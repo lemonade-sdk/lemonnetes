@@ -40,8 +40,8 @@ curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/do
 .\l8s.exe install --model Qwen3-4B-Instruct-2507
 .\l8s.exe user add ana
 $env:L8S_KEY = .\l8s.exe key create --user ana; .\l8s.exe env | Invoke-Expression
-$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-'{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}' | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" -d '@-'
+[IO.File]::WriteAllText("$env:TEMP\l8s-hello.json", '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}')
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@$env:TEMP\l8s-hello.json"
 ```
 
 The first request loads the model, so it takes longer. Any OpenAI-compatible app connects with the same URL, key, and certificate. The default engine holds 16,384 tokens a request on a GPU, and 4,096 on the CPU, which fits Claude Code's first request on a GPU but not a working session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets the engines coding agents need. To check what you downloaded, [verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release).
