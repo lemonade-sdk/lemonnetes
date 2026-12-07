@@ -239,7 +239,6 @@ where
 }
 
 async fn engines(client: Client, settings: &Settings) -> Result<(String, bool), String> {
-    let mut ready = true;
     let served: BTreeMap<String, String> = list_kind(
         &Api::<Model>::namespaced(client.clone(), &settings.namespace),
         "Models",
@@ -254,14 +253,22 @@ async fn engines(client: Client, settings: &Settings) -> Result<(String, bool), 
     )
     .await?;
     if engines.is_empty() {
-        return Ok((String::new(), ready));
+        return Ok((String::new(), true));
     }
-    let mut rows = vec![["ENGINE", "MODEL", "TAGS", "READY", "WHY NOT"].map(str::to_owned)];
+    Ok(engine_table(&engines, &served))
+}
+
+/// The engines' table, each on its host, from their `ModelDeployments` and the served names of
+/// their Models; and whether every engine is ready.
+fn engine_table(engines: &[ModelDeployment], served: &BTreeMap<String, String>) -> (String, bool) {
+    let mut ready = true;
+    let mut rows = vec![["ENGINE", "HOST", "MODEL", "TAGS", "READY", "WHY NOT"].map(str::to_owned)];
     for engine in engines {
         let why = condition(engine.status.as_ref(), "Ready");
         ready &= why.is_ok();
         rows.push([
             engine.metadata.name.clone().unwrap_or_default(),
+            engine.spec.node.clone(),
             served
                 .get(&engine.spec.model)
                 .unwrap_or(&engine.spec.model)
@@ -275,7 +282,7 @@ async fn engines(client: Client, settings: &Settings) -> Result<(String, bool), 
             why.err().unwrap_or_default(),
         ]);
     }
-    Ok((table(&rows), ready))
+    (table(&rows), ready)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -984,6 +991,38 @@ mod tests {
         assert_eq!(
             why_not_ready(&crashing).unwrap(),
             "lemonade CrashLoopBackOff, last ended OOMKilled: back-off 40s"
+        );
+    }
+
+    #[test]
+    fn each_engine_is_listed_on_its_host() {
+        let engine = |name: &str, node: &str, ready: &str| -> ModelDeployment {
+            serde_json::from_value(serde_json::json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "ModelDeployment",
+                "metadata": {"name": name},
+                "spec": {"node": node, "model": "qwen-model", "trustedFor": []},
+                "status": {"conditions": [{
+                    "type": "Ready", "status": ready, "reason": "r", "message": "loading",
+                    "lastTransitionTime": "2026-12-07T00:00:00Z"
+                }]}
+            }))
+            .unwrap()
+        };
+        let served = BTreeMap::from([("qwen-model".to_owned(), "Qwen3.6-35B-A3B".to_owned())]);
+        let (listed, ready) = engine_table(
+            &[
+                engine("lemonade-qwen-1", "host-1", "True"),
+                engine("lemonade-qwen-2", "host-5", "False"),
+            ],
+            &served,
+        );
+        assert!(!ready);
+        assert_eq!(
+            listed,
+            "ENGINE           HOST    MODEL            TAGS    READY  WHY NOT\n\
+             lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  public  yes\n\
+             lemonade-qwen-2  host-5  Qwen3.6-35B-A3B  public  no     loading\n"
         );
     }
 
