@@ -1454,6 +1454,24 @@ mod tests {
         }
     }
 
+    /// A JSON log of this thread's events to `writer`, while the guards live. Tracing caches each
+    /// callsite's interest from whichever thread hits it first, as other tests' threads do with no
+    /// subscriber: a second dispatcher keeps it per event, and the rebuild drops what's cached.
+    fn log_json<W>(writer: W) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard)
+    where
+        W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
+    {
+        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .json()
+                .with_writer(writer)
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
+        (second, guard)
+    }
+
     fn meta(name: &str) -> ObjectMeta {
         ObjectMeta {
             name: Some(name.to_owned()),
@@ -3420,11 +3438,7 @@ mod tests {
     fn a_request_refused_before_it_opens_is_audited_under_its_key() {
         let logged = Captured::default();
         let seen = logged.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .json()
-            .with_writer(move || seen.clone())
-            .finish();
-        let _logging = tracing::subscriber::set_default(subscriber);
+        let _logging = log_json(move || seen.clone());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -3564,14 +3578,7 @@ mod tests {
         let (writer, flush) = tracing_appender::non_blocking::NonBlockingBuilder::default()
             .lossy(false)
             .finish(captured.clone());
-        let subscriber = tracing_subscriber::fmt()
-            .json()
-            .with_writer(writer)
-            .finish();
-        // With one dispatcher alive, tracing caches each callsite's interest from whichever thread
-        // hits it first, as other tests' threads do with none; a second keeps interest per event.
-        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _logging = tracing::subscriber::set_default(subscriber);
+        let _logging = log_json(writer);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

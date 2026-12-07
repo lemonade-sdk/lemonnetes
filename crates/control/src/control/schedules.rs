@@ -346,7 +346,12 @@ fn check(schedule: impl Fn(&Fixture) + Send + Sync + 'static) {
         .with_max_level(tracing::Level::INFO)
         .with_writer(move || writer.clone())
         .finish();
+    // Tracing caches each callsite's interest from whichever thread hits it first, as other tests'
+    // threads do with no subscriber: a second dispatcher keeps it per event, and the rebuild drops
+    // what's cached.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _log = tracing::subscriber::set_default(log);
+    tracing::callsite::rebuild_interest_cache();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
