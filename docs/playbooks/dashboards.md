@@ -48,10 +48,10 @@ Perses loads the dashboard within two minutes. Prometheus keeps 7 days of data, 
 ## Open it
 
 ```bash
-kubectl -n monitoring port-forward svc/perses 8080
+kubectl -n monitoring port-forward svc/perses 8081:8080
 ```
 
-Open <http://localhost:8080>, then the `lemonnetes` project and its `Lemonnetes` dashboard. Perses runs any query it's given, so NetworkPolicies keep every pod out: only someone who may port-forward in `monitoring` reads the graphs, and no one can change them from Perses. From another computer, forward the port over SSH with `ssh -N -L 8080:localhost:8080 <you>@<host>`, then open <http://localhost:8080> there.
+Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. Perses runs any query it's given, so NetworkPolicies keep every pod out: only someone who may port-forward in `monitoring` reads the graphs, and no one can change them from Perses. From another computer, forward the port over SSH with `ssh -N -L 8081:localhost:8081 <you>@<host>`, then open <http://localhost:8081> there.
 
 ## On Windows
 

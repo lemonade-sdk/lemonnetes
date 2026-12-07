@@ -102,13 +102,13 @@ When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap agai
 
 ## Work on a repository
 
-Git over `coder ssh` brings a repository in from your clone and the agent's commits out; you push with your own credentials, which never enter the workspace. From your clone's root, after the `export` in [Give a person an agent](#give-a-person-an-agent), these steps bring Lemonnetes's `main` into `demo` on a new branch, `my-change`:
+Git over `coder ssh` brings a repository in from your clone and the agent's commits out; you push with your own credentials, which never enter the workspace. From your clone's root, after the `export` in [Give a person an agent](#give-a-person-an-agent), these steps bring your checkout into `demo`, as its `main`, on a new branch, `my-change`:
 
 1. Make the repository in the workspace, and send it `main` and the new branch. With `GIT_SSH_COMMAND`, Git runs `coder ssh` in place of `ssh`, so `demo:lemonnetes` is the folder `lemonnetes` in `demo`:
 
    ```bash
    coder ssh demo -- 'git init -q -b my-change lemonnetes && git -C lemonnetes config receive.denyCurrentBranch updateInstead'
-   GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git push demo:lemonnetes main main:my-change
+   GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git push demo:lemonnetes HEAD:refs/heads/main HEAD:refs/heads/my-change
    ```
 
 2. The agent's commits carry your Coder account's name and email. To change them, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com`. Pass both values: without `--always-prompt`, Coder's CLI 2.40.0 keeps the last start's values, and with it, the CLI asks for any value left out.
@@ -126,7 +126,7 @@ Git over `coder ssh` brings a repository in from your clone and the agent's comm
    ```bash
    GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git fetch demo:lemonnetes my-change:my-change
    coder ssh demo -- cat pr.md > .demo/pr.md
-   git log -p main..my-change
+   git log -p HEAD..my-change
    ```
 
    Read its changes to `.github/` closely, since a workflow it adds or changes runs with the repository's secrets once pushed, or push to a fork first. Then push the branch and open the pull request as your own, in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.

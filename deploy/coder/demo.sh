@@ -268,10 +268,10 @@ gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/l8s/ca.crt -o /dev/nu
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
 direct=
 for lemonade in $(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.items[*].status.podIP}'); do
-  direct="$direct$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")"
+  direct="${direct:+$direct }$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")"
 done
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pods $direct, where 000 is no answer."
-[ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ -n "$direct" ] && [ -z "${direct//000/}" ] || exit 1
+[ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ -n "$direct" ] && [ -z "$(tr -d ' ' <<< "${direct//000/}")" ] || exit 1
 
 cat <<EOF
 

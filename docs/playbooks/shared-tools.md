@@ -45,7 +45,7 @@ With tools on, the gateway serves MCP at `/mcp`, and each key sees and calls onl
      claude mcp add --transport http -s user l8s "$($env:OPENAI_BASE_URL -replace '/v1$', '')/mcp" --header 'Authorization: Bearer ${L8S_KEY}'
      ```
 
-   - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, under External Tool Servers, add a connection of type MCP (Streamable HTTP), with the URL, and Bearer auth with the key. Everyone using the connection works at its key's tags, so limit it to the people cleared for them, with its access control.
+   - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, under External Tool Servers, add a connection of type MCP (Streamable HTTP), with the ID `l8s`, the URL, and Bearer auth with the key. With [Connect apps](connect-apps.md#open-webui)' values, which turn `ENABLE_PERSISTENT_CONFIG` off, Open WebUI forgets the connection when it restarts, so add it again then. Everyone using the connection works at its key's tags, so limit it to the people cleared for them, with its access control.
 
 4. To let keys with no tags read documentation, list the sites the docs fetcher may read; with none, the default, there's no docs fetcher, and nothing reaches the internet for it. `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. Save this as `docs-fetch.yaml`:
 

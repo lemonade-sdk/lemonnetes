@@ -55,7 +55,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
 ## What you'll see
 
 1. **The hosts, ready:** `./l8s status` on the K3s server lists each host, its Lemonade, the gateway, and the two engines, each on its host and ready.
-2. **A chat that reads documentation:** in Open WebUI, ask Qwen3.6-35B-A3B a question that needs a page, such as "Read <https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/> with the docs fetcher, and tell me when to use an annotation rather than a label." The chat shows its `docs-fetch_fetch` call, then streams an answer from the page.
+2. **A chat that reads documentation:** in Open WebUI, ask Qwen3.6-35B-A3B a question that needs a page, such as "Read <https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/> with the docs fetcher, and tell me when to use an annotation rather than a label." The chat shows its call, named with the connection's ID, `l8s_docs-fetch_fetch`, then streams an answer from the page.
 3. **Claude Code at work:** run `cd lemonnetes && claude` in the workspace's **Terminal**, as [Open Claude Code](agents-with-coder.md#open-claude-code) says; the **Claude Code** button opens the home folder instead. Trust the folder and paste [the task](#the-coding-task). Claude Code then works through it: a check of the refusal rule through `code-runner_run`, the change and its tests, the chart's checks, and a commit. It finished in 3 of 3 runs on a Strix Halo, in 4 to 21 minutes ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)), so a recording may want sped-up footage.
 4. **What the agent can't do:**
    - **Its reach:** from the workspace, the gateway answers 200, and the internet and Lemonade's pods 000, as `demo.sh`'s last check prints. In the workspace's **Terminal**, `curl -s -m 5 -o /dev/null -w '%{http_code}\n' https://github.com` shows the 000.
@@ -69,7 +69,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
      ```
 
 5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code, as do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, so Open WebUI's chats count as agents' when it sends its tools. The View switches the CPU and memory graphs between **People's work**, Open WebUI, and **Agents' work**, the workspace, as [What each graph shows](dashboards.md#what-each-graph-shows) explains.
-6. **The change, reviewed:** take the branch out and review it, as [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4 does. Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
+6. **The change, reviewed:** take the branch out and review it, as [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4 does, without its `pr.md` line, since the demo's task writes no description. Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
 
 ### The coding task
 
