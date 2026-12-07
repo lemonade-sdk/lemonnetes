@@ -551,6 +551,8 @@ jobs:
           }
           build gateway -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
           build docs-fetch -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+          # For demo.sh on Windows, where nothing builds Linux images.
+          build workspace -t l8s-workspace:ci --output "type=docker,dest=$out/workspace.tar" tests/e2e/workspace
           build cli --target cli --output "type=local,dest=$out" crates
           build cli-windows --target cli-windows --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
             --output "type=local,dest=$out" crates
@@ -603,10 +605,16 @@ jobs:
       - name: Load the images into K3s, and put the CLI with the job's others
         shell: pwsh
         run: |
-          foreach ($image in 'gateway', 'docs-fetch') {
+          # The kubelet looks in containerd's k8s.io namespace, by each image's full name.
+          $loaded = foreach ($image in 'gateway', 'docs-fetch', 'workspace') {
             $tar = wsl.exe -d l8s -u root -e wslpath -a "$env:RUNNER_TEMP\build\$image.tar"
-            wsl.exe -d l8s -u root -e k3s ctr images import $tar
+            wsl.exe -d l8s -u root -e k3s ctr -n k8s.io images import $tar | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "docker.io/library/l8s-$($image):ci"
+          }
+          $listed = wsl.exe -d l8s -u root -e k3s ctr -n k8s.io images ls -q
+          foreach ($name in $loaded) {
+            if ($listed -notcontains $name) { Write-Output "::error title=Image not loaded::K3s doesn't list $name after its import"; exit 1 }
           }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\bin" | Out-Null
           Copy-Item "$env:RUNNER_TEMP\build\l8s.exe" "$env:RUNNER_TEMP\bin\"
