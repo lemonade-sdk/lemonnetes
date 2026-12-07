@@ -244,7 +244,9 @@ jobs:
           fi
 
       - name: Licenses, advisories, and sources
-        run: cargo deny --log-level error check --show-stats
+        run: |
+          source ../.github/scripts/annotate-failures.sh
+          cargo deny --log-level error check --show-stats
 
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
