@@ -155,6 +155,9 @@ enum Command {
         /// Only the last lines.
         #[arg(long)]
         tail: Option<i64>,
+        /// With several hosts, the Node whose Lemonade's log to print.
+        #[arg(long, value_name = "NODE")]
+        host: Option<String>,
     },
     /// Print the custom resource definitions.
     Crds,
@@ -326,8 +329,21 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Forward { port } => {
             status::forward(settings.client(false).await?, &settings, port).await?;
         }
-        Command::Logs { part, follow, tail } => {
-            status::logs(settings.client(false).await?, &settings, part, follow, tail).await?;
+        Command::Logs {
+            part,
+            follow,
+            tail,
+            host,
+        } => {
+            status::logs(
+                settings.client(false).await?,
+                &settings,
+                part,
+                follow,
+                tail,
+                host,
+            )
+            .await?;
         }
     }
     Ok(ExitCode::SUCCESS)

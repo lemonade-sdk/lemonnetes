@@ -411,12 +411,70 @@ pub enum Part {
     Download,
 }
 
+/// The name of the pod whose log `l8s logs` prints, from the component's pods and the optional host.
+///
+/// With several hosts each runs its own Lemonade, its pods labelled `l8s.io/host`; one without the
+/// label is the chart's single Lemonade. The newest pod of the chosen host wins, so a restart shows
+/// the new pod's log.
+fn pick_pod(
+    pods: &[Pod],
+    part: Part,
+    host: Option<&str>,
+    namespace: &str,
+) -> Result<String, String> {
+    if host.is_some() && part != Part::Lemonade {
+        return Err("--host applies to the lemonade log only; the gateway and the model download run once per install".to_owned());
+    }
+    let host_of = |pod: &Pod| pod.labels().get("l8s.io/host").cloned();
+    let mut hosts: Vec<String> = pods.iter().filter_map(host_of).collect();
+    hosts.sort();
+    hosts.dedup();
+    if let Some(wanted) = host {
+        let mine: Vec<&Pod> = pods
+            .iter()
+            .filter(|p| host_of(p).as_deref() == Some(wanted))
+            .collect();
+        return newest(&mine).ok_or_else(|| {
+            if hosts.is_empty() {
+                format!("no Lemonade runs on {wanted}: this install runs Lemonade on one host only")
+            } else {
+                format!(
+                    "no Lemonade runs on {wanted}: Lemonade runs on {}",
+                    hosts.join(" and ")
+                )
+            }
+        });
+    }
+    if hosts.len() > 1 {
+        return Err(format!(
+            "Lemonade runs on {}; pass --host",
+            hosts.join(" and ")
+        ));
+    }
+    let all: Vec<&Pod> = pods.iter().collect();
+    newest(&all).ok_or_else(|| {
+        let name = match part {
+            Part::Lemonade => "lemonade",
+            Part::Gateway => "gateway",
+            Part::Download => "download",
+        };
+        format!("no {name} pod in {namespace}")
+    })
+}
+
+fn newest(pods: &[&Pod]) -> Option<String> {
+    pods.iter()
+        .max_by_key(|p| p.metadata.creation_timestamp.clone())
+        .and_then(|p| p.metadata.name.clone())
+}
+
 pub async fn logs(
     client: Client,
     settings: &Settings,
     part: Part,
     follow: bool,
     tail: Option<i64>,
+    host: Option<String>,
 ) -> Result<(), String> {
     let (component, container) = match part {
         Part::Lemonade => ("lemonade", "lemonade"),
@@ -424,20 +482,12 @@ pub async fn logs(
         Part::Download => ("download", "download"),
     };
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
-    let mut listed = pods
+    let listed = pods
         .list(&ListParams::default().labels(&selector(settings, component)))
         .await
         .map_err(|e| format!("listing pods: {e}"))?
         .items;
-    listed.sort_by(|a, b| {
-        a.metadata
-            .creation_timestamp
-            .cmp(&b.metadata.creation_timestamp)
-    });
-    let pod = listed
-        .last()
-        .and_then(|p| p.metadata.name.clone())
-        .ok_or_else(|| format!("no {component} pod in {}", settings.namespace))?;
+    let pod = pick_pod(&listed, part, host.as_deref(), &settings.namespace)?;
     let params = LogParams {
         container: Some(container.to_owned()),
         follow,
@@ -588,6 +638,85 @@ mod tests {
         assert_eq!(
             why_not_ready(&crashing).unwrap(),
             "lemonade CrashLoopBackOff, last ended OOMKilled: back-off 40s"
+        );
+    }
+
+    fn lemonade_pod(name: &str, host: Option<&str>, created: &str) -> Pod {
+        let labels = host.map(|h| serde_json::json!({"l8s.io/host": h}));
+        serde_json::from_value(serde_json::json!({
+            "metadata": {"name": name, "creationTimestamp": created, "labels": labels}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn one_lemonade_without_the_host_label_is_chosen_as_before() {
+        let pods = [
+            lemonade_pod("old", None, "2026-01-01T00:00:00Z"),
+            lemonade_pod("new", None, "2026-01-02T00:00:00Z"),
+        ];
+        assert_eq!(pick_pod(&pods, Part::Lemonade, None, "l").unwrap(), "new");
+    }
+
+    #[test]
+    fn several_hosts_need_the_flag_and_it_picks_the_hosts_pod() {
+        let pods = [
+            lemonade_pod("a", Some("agent-0"), "2026-01-01T00:00:00Z"),
+            lemonade_pod("b", Some("agent-1"), "2026-01-02T00:00:00Z"),
+        ];
+        assert_eq!(
+            pick_pod(&pods, Part::Lemonade, None, "l").unwrap_err(),
+            "Lemonade runs on agent-0 and agent-1; pass --host"
+        );
+        assert_eq!(
+            pick_pod(&pods, Part::Lemonade, Some("agent-0"), "l").unwrap(),
+            "a"
+        );
+    }
+
+    #[test]
+    fn a_host_with_no_pod_names_the_hosts_that_run_lemonade() {
+        let pods = [
+            lemonade_pod("a", Some("agent-0"), "2026-01-01T00:00:00Z"),
+            lemonade_pod("b", Some("agent-1"), "2026-01-02T00:00:00Z"),
+        ];
+        assert_eq!(
+            pick_pod(&pods, Part::Lemonade, Some("agent-2"), "l").unwrap_err(),
+            "no Lemonade runs on agent-2: Lemonade runs on agent-0 and agent-1"
+        );
+        let single = [lemonade_pod("a", None, "2026-01-01T00:00:00Z")];
+        assert_eq!(
+            pick_pod(&single, Part::Lemonade, Some("agent-2"), "l").unwrap_err(),
+            "no Lemonade runs on agent-2: this install runs Lemonade on one host only"
+        );
+    }
+
+    #[test]
+    fn a_hosts_newest_pod_wins_after_a_restart() {
+        let pods = [
+            lemonade_pod("a-old", Some("agent-0"), "2026-01-01T00:00:00Z"),
+            lemonade_pod("a-new", Some("agent-0"), "2026-01-03T00:00:00Z"),
+            lemonade_pod("b", Some("agent-1"), "2026-01-04T00:00:00Z"),
+        ];
+        assert_eq!(
+            pick_pod(&pods, Part::Lemonade, Some("agent-0"), "l").unwrap(),
+            "a-new"
+        );
+    }
+
+    #[test]
+    fn the_host_flag_is_refused_for_the_gateway_and_the_download() {
+        let pods = [lemonade_pod("g", None, "2026-01-01T00:00:00Z")];
+        for part in [Part::Gateway, Part::Download] {
+            assert!(
+                pick_pod(&pods, part, Some("agent-0"), "l")
+                    .unwrap_err()
+                    .starts_with("--host applies to the lemonade log only")
+            );
+        }
+        assert_eq!(
+            pick_pod(&[], Part::Gateway, None, "l").unwrap_err(),
+            "no gateway pod in l"
         );
     }
 }
