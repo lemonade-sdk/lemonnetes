@@ -51,13 +51,13 @@ engines:
   - name: agents
     model: Qwen3.6-35B-A3B
     tags: []
-    ctxSize: 65536
+    ctxSize: 131072
 engineParallel: 2
 ```
 
-- **Slots:** one interactive Claude Code session needs two, since its side requests, such as titles and checks, share the engine with its turns; at `engineParallel: 2` and a `ctxSize` of 65,536, Claude Code passed 15 of 15 tasks, never compacting, for about 2 GB more GTT than one slot of 32,768 ([findings](../findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)). The gateway holds requests beyond the slots, and refuses one that waits 300 seconds (`gateway.slotWaitSeconds`) with 429 `engine_busy`. Each slot takes another `ctxSize` of KV cache in the GPU's memory. `demo.yaml`'s small CPU model keeps one slot of 32,768, within a CPU runner's memory.
+- **Slots:** one interactive Claude Code session needs two, since its side requests, such as titles and checks, share the engine with its turns. At two slots of 131,072, Claude Code finished the demo's task in 3 of 3 runs without compacting, in about 27.9 GB of GPU memory ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). The gateway holds requests beyond the slots, and refuses one that waits 300 seconds (`gateway.slotWaitSeconds`) with 429 `engine_busy`. Each slot takes another `ctxSize` of KV cache in the GPU's memory. `demo.yaml`'s small CPU model keeps one slot of 32,768, within a CPU runner's memory.
 - **Another model:** take its pins as [Declare models](models.md#declare-models) says. Claude Code's first request holds about 9,500 tokens of its own instructions and tools, so give the engine a `ctxSize` of 32,768 or more.
-- **The answer cap:** Claude Code keeps room for its answer inside its context, so the demo caps each answer at an eighth of the engine's `ctxSize`, 8,192 tokens at 65,536, the template's `max_output_tokens`; without the cap, Claude Code compacts until it stops with "Autocompact is thrashing" ([why](../design.md#claude-codes-settings)).
+- **The answer cap:** Claude Code keeps room for its answer inside its context, so the demo caps each answer at an eighth of the engine's `ctxSize`, at most 8,192 tokens, the template's `max_output_tokens`; without the cap, Claude Code compacts until it stops with "Autocompact is thrashing" ([why](../design.md#claude-codes-settings)).
 - **The prompt cache:** a turn reuses the engine's cache while the conversation holds a slot ([findings](../findings.md#coder-hosted-claude-code-in-a-restricted-container-with-no-lemonnetes-code-and-the-shared-prompt-cache-cut-a-repeated-calls-first-token-from-10150-s-to-0041-s)). With more people taking turns than slots, a turn processes its whole conversation again. People with the same tags share the cache, with what that lets them infer ([security.md](../security.md#threats)).
 
 ## Give a person an agent

@@ -239,7 +239,7 @@ if [ "$issuer" != "$namespace" ]; then
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
-  --variable max_output_tokens="$(jq -b -r '.ctxSize / 8 | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
+  --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
 
 echo "== ana's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then

@@ -357,6 +357,22 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - **Limits:** one host; n = 3 per task and setting; one compaction session each; settings in sequence, so the wall-time rise isn't separated from drift; one uncapped failure couldn't run its tests for lack of pytest, so its 2 failures aren't the cap's alone, though its compactions are; small synthetic tasks, no long sessions, no one else on the engine.
 - **Grade:** one session, with the runs in randomized order.
 
+### At the demo's two slots of 131,072 on a Strix Halo's GPU, Claude Code finished the demo's task in 3 of 3 runs and never compacted
+
+- **Evidence:** the demo's [coding task](playbooks/run-the-demo.md#the-coding-task), pasted verbatim, three runs one after another, the only load on the engine:
+
+| Run | Wall time | Turns | Compacted | `code-runner_run` calls | Decode | Prefill | `engine_busy` | Chart tests after, of 318 before | Task's "done" |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 635 s | 46 | 0 | 1 | 39.9 tok/s | 756 tok/s | 0 | 324 | yes |
+| 2 | 1,270 s | 120 | 0 | 5 | 39.1 tok/s | 655 tok/s | 0 | 325 | yes |
+| 3 | 260 s | 25 | 0 | 2 | 41.4 tok/s | 798 tok/s | 0 | 324 | yes |
+
+- In every run, the first `code-runner_run` call came before any file was read, the chart's tests and `helm lint --strict` passed, and Claude Code committed, then checked `git log -1`.
+- **Memory:** the engine took GTT from 35 MiB to 27,906 MiB of 64,042, with no fallback or OOM. A Radeon Pro W7900 at the same setting, on ROCm, held 27,933 MiB of VRAM.
+- **Conditions:** 2026-12-07; Lemonade 2026.49.0 with llama-server b12633 on Vulkan; K3s v1.37.2+k3s1; the agents playbook's Qwen3.6-35B-A3B from the chart's catalog, `ctxSize` 131,072, and `engineParallel` 2, without `--kv-unified`, so the engine ran `--ctx-size 262144 --parallel 2 --cache-ram 0` and logged `n_slots = 2, n_ctx_slot = 131072, kv_unified = 'false'`; Claude Code 2.1.334 in the agents workspace, with `context_tokens` 131,072 and `max_output_tokens` 8,192. GTT read from `mem_info_gtt_used`; decode and prefill from Lemonade's metrics.
+- **Limits:** one host; n = 3; one task; the runs in sequence, so their spread, 260 s to 1,270 s, isn't separated from drift.
+- **Grade:** one session.
+
 ### Published agent sandboxes are small and mostly idle at the median, with a large tail
 
 - **Device:** datacenter servers.
