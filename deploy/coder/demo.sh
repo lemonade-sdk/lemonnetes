@@ -66,7 +66,17 @@ build() {
   fi
   docker build -t "$1" "$2"
   case $distribution in
-    k3s) docker save "$1" | sudo k3s ctr images import - ;;
+    k3s)
+      # K3s's own import, unlike ctr's, lets its embedded registry serve the image to other hosts by digest.
+      sudo k3s ctr -n k8s.io images rm "docker.io/library/$1" > /dev/null 2>&1 || true
+      docker save "$1" | sudo install -D -m 600 /dev/stdin "/var/lib/rancher/k3s/agent/images/${1//[:\/]/_}.tar"
+      waited=0
+      until sudo k3s ctr -n k8s.io images ls -q | grep -xF "docker.io/library/$1" > /dev/null; do
+        [ "$((waited += 1))" -le 60 ] ||
+          { echo "K3s didn't import $1 from its images folder within 60 s; its log says why" >&2; exit 1; }
+        sleep 1
+      done
+      ;;
     rke2) docker save "$1" | sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import - ;;
     kubeadm) docker save "$1" | sudo ctr -n k8s.io images import - ;;
     k0s) docker save "$1" | "${k0s[@]}" ctr images import - ;;

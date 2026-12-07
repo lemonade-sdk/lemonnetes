@@ -230,25 +230,21 @@ jobs:
 
       - name: Tests
         run: |
-          cargo test --workspace --locked
-          cargo test -p control --features shuttle --lib --locked
-          cargo test -p gateway --features shuttle --bins --locked
+          bash ../.github/scripts/cargo-test.sh --workspace --locked
+          bash ../.github/scripts/cargo-test.sh -p control --features shuttle --lib --locked
+          bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --bins --locked
 
       - name: Kind
         timeout-minutes: 10
         run: bash ../.github/scripts/cluster.sh kind
 
       - name: Control and the CLI against the API server
-        run: |
-          set -o pipefail
-          # Each failing test, with where it panicked and why, shows on the run's page too.
-          if ! L8S_KUBECONFIG=$KUBECONFIG cargo test --workspace --locked --test kube -- --ignored 2>&1 | tee "$RUNNER_TEMP/kube.log"; then
-            awk '/^thread .* panicked at /{test = $2; gsub("\047", "", test); at = $NF; sub(/:$/, "", at); getline why; print "::error title=" test " failed::" at ": " why}' "$RUNNER_TEMP/kube.log"
-            exit 1
-          fi
+        run: L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
 
       - name: Licenses, advisories, and sources
-        run: cargo deny --log-level error check --show-stats
+        run: |
+          source ../.github/scripts/annotate-failures.sh
+          cargo deny --log-level error check --show-stats
 
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs

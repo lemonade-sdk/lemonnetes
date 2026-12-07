@@ -52,7 +52,7 @@ The docs fetcher's image builds the same way, with `docker build -t l8s-docs-fet
 
 | Distribution | Load an image you built |
 | --- | --- |
-| K3s | `docker save <image> \| sudo k3s ctr images import -` |
+| K3s | `docker save <image> \| sudo install -D -m 600 /dev/stdin /var/lib/rancher/k3s/agent/images/<name>.tar`, which K3s imports and its embedded registry shares with the other hosts |
 | RKE2 | `docker save <image> \| sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import -` |
 | kubeadm, with containerd | `docker save <image> \| sudo ctr -n k8s.io images import -` |
 | k0s | `docker save <image> \| sudo k0s ctr images import -` |

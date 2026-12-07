@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Sourced by the end-to-end action's steps: the command that fails a step, and the last lines the step printed,
-# show on the run's page, which anyone can read without signing in, unlike the log. Given a part's name, it also
-# notes there how long the step took, since the API times a composite action only as a whole.
+# Sourced by CI's steps: the command that fails a step, and the last lines the step printed, show on the run's
+# page, which anyone can read without signing in, unlike the log. Given a part's name, it also notes there how
+# long the step took, since the API times a composite action only as a whole.
 
 annotated_output=$(mktemp)
 exec > >(tee "$annotated_output") 2>&1
@@ -15,7 +15,7 @@ annotate_failure() {
   command=${command//$'\r'/%0D}
   command=${command//$'\n'/%0A}
   # On a line of its own, since the failed command's output may end without a newline.
-  printf '\n::error title=End-to-end step failed::%s\n' "${command:0:6000}"
+  printf '\n::error title=Step failed::%s\n' "${command:0:6000}"
 }
 
 set -E

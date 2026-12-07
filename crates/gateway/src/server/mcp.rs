@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::{KeyHash, Name, TAGS_HEADER};
-use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE};
+use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use parking_lot::Mutex;
@@ -186,6 +186,16 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<super:
     let message = format!("{}: {}", refusal.code, refusal.message);
     let body = json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}});
     let mut response = full(status, "application/json", body.to_string());
+    // A JSON-RPC error sent as a 200 carries no Retry-After: only the 429s and 503s do.
+    if matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+    ) && let Some(seconds) = refusal.retry_after()
+    {
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    }
     response.extensions_mut().insert(Refused(refusal.code));
     response
 }
@@ -845,8 +855,9 @@ mod tests {
                 "unknown_tool",
             ),
         ] {
-            let (status, error) =
-                answer(gateway.clone().handle(post(KEY, None, body)).await.unwrap()).await;
+            let response = gateway.clone().handle(post(KEY, None, body)).await.unwrap();
+            assert!(response.headers().get(RETRY_AFTER).is_none(), "{code}");
+            let (status, error) = answer(response).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(error["id"], 7);
             assert_eq!(error["error"]["code"], -32602);
@@ -1151,14 +1162,17 @@ mod tests {
     #[tokio::test]
     async fn no_route_yet_is_no_tool() {
         let (gateway, _) = gateway(StatusCode::NOT_FOUND).await;
-        let (status, error) = answer(
-            gateway
-                .clone()
-                .handle(post(KEY, None, INITIALIZE))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let response = gateway
+            .clone()
+            .handle(post(KEY, None, INITIALIZE))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers().get(RETRY_AFTER).unwrap(),
+            "5",
+            "a no_tools refusal is one a client should retry"
+        );
+        let (status, error) = answer(response).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(
             error["error"]["message"]
