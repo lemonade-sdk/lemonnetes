@@ -107,7 +107,7 @@ Several hosts form one K3s cluster behind one gateway, each with its own Lemonad
    helm install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade -f hosts.yaml --timeout 30m
    ```
 
-   Anyone in `registry.clients` may pull from zot. Helm, not `l8s install`, installed this release, so set who issues keys ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4): `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`. Then `l8s status` shows each host's engines, and keys and apps work as in the README's [Try it](../../README.md#try-it), at the K3s server's address.
+   Anyone in `registry.clients` may pull from zot. Helm, not `l8s install`, installed this release, so set who issues keys ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4): `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`. Then `l8s status` shows each host's engines, `l8s logs lemonade --host <node>` prints a host's Lemonade's log, and keys and apps work as in the README's [Try it](../../README.md#try-it), at the K3s server's address.
 
    After each install and upgrade, `kubectl -n lemonade get l8smodel` shows whether zot holds each served model's images: `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing ones. kube-state-metrics can export it to a dashboard.
 

@@ -158,7 +158,7 @@ enum Command {
         /// Only the last lines.
         #[arg(long)]
         tail: Option<i64>,
-        /// With several hosts, the pod on this Node [default: the newest].
+        /// With several hosts, the Node whose pod's log to print.
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
     },
