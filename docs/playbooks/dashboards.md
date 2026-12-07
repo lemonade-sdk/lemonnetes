@@ -87,7 +87,7 @@ The View at the top switches the CPU, memory, and share graphs between five scop
 | Nodes not ready | Nodes not Ready, `false` or `unknown`, and cordoned nodes. `kubectl describe node` gives the reason. |
 | Engines not ready | Engines control doesn't find ready, with their node and reason, such as `NodeNotReady` or `EndpointNotReady`, which `kubectl -n lemonade describe modeldeployments` explains. |
 | Pods not ready | Running or pending pods in `lemonade` and `monitoring` that aren't Ready, with their phase and a waiting container's reason, an init container's first, such as `CrashLoopBackOff`. |
-| Tokens per second | Tokens each engine generated and prompt tokens it read, as its answers report them. A streamed chat completion reports none unless its client sets `stream_options.include_usage`, and Lemonade's streamed `/v1/messages`, which Claude Code uses, reports 0 on llama.cpp, so agents' tokens don't show here. |
+| Tokens per second | Tokens each llama.cpp engine generated and prompt tokens it read outside its cache, as Lemonade counts them, on every route, Claude Code's included. |
 | Time to first token | From a request's arrival at the gateway to its streamed answer's first output, text or a tool call. Agents' requests offer tools, as Claude Code's do; chat's don't. |
 | Requests by tags and outcome | Requests per second by their key's tags and outcome: `ok`, `cut` when a stream stopped early, `engine_error` when Lemonade answered with an error, or a refusal's code, as [Troubleshooting](troubleshooting.md#errors-from-the-gateway) lists. An unknown key has no tags. |
 | Wait for an engine | Requests' wait for a slot. One that waits 300 s (`gateway.slotWaitSeconds`) is refused as `engine_busy`, and counts there. |
