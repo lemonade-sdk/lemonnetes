@@ -40,6 +40,7 @@ curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/do
 .\l8s.exe install --model Qwen3-4B-Instruct-2507
 .\l8s.exe user add ana
 $env:L8S_KEY = .\l8s.exe key create --user ana; .\l8s.exe env | Invoke-Expression
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}' | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" -d '@-'
 ```
 
