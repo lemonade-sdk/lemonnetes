@@ -37,11 +37,11 @@ The script keeps its files, the CLIs and Coder's password included, in `.demo`, 
 1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads it from npm and checks its SHA-256 when you build.
 2. Installs Lemonnetes on the CPU, or adds its engine to the README's install with `--release lemonade`, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. It replaces the install's models and engines, so run it on a test cluster, or before you declare your own. For a GPU, install Lemonnetes as the README does first.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.0 from its chart, checked by its SHA-256. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out; for a team, put a managed or operator-run database, such as [CloudNativePG](https://cloudnative-pg.io)'s, with backups, in the `coder-db` Secret's `url`.
-4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives ana a Lemonnetes User.
-5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes ana Coder's first user and admin, and issues ana's key into the Secret named for ana's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`, without which Claude Code assumes 1,000,000 tokens.
-6. Creates ana's workspace, `demo`, asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod.
+4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives alice a Lemonnetes User.
+5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`, without which Claude Code assumes 1,000,000 tokens.
+6. Creates alice's workspace, `demo`, asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod.
 
-Then sign in to Coder at the address the script prints, as `ana@example.com`, with the password in `.demo/coder-password`, and open Claude Code in `demo`. Each run starts a background port-forward, which lasts until the host restarts or you end it, and adds its process ID to `.demo/port-forward.pid`. From another computer, forward the port over SSH, as [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway) does. To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
+Then sign in to Coder at the address the script prints, as `alice@example.com`, with the password in `.demo/coder-password`, and open Claude Code in `demo`. Each run starts a background port-forward, which lasts until the host restarts or you end it, and adds its process ID to `.demo/port-forward.pid`. From another computer, forward the port over SSH, as [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway) does. To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
 Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B, the demo's GPU model ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does, put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`, and run the script again with `--release lemonade`, which downloads the model's 23.3 GB within its 30-minute timeout:
 
@@ -69,12 +69,12 @@ export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PW
 export L8S_AS=l8s-demo L8S_AS_GROUPS=l8s:operators
 ```
 
-1. Add them to Coder, in the dashboard's **Admin settings**, **Users**, or with `coder users create --username lee --email lee@example.com`, which prints their password.
+1. Add them to Coder, in the dashboard's **Admin settings**, **Users**, or with `coder users create --username bob --email bob@example.com`, which prints their password.
 2. Give them a Lemonnetes User with the tags they're cleared for, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) does, and issue their key into the Secret named for their Coder user ID:
 
    ```bash
-   id=$(coder users show lee -o json | jq -b -r .id)
-   l8s key create --user lee --expires 30d |
+   id=$(coder users show bob -o json | jq -b -r .id)
+   l8s key create --user bob --expires 30d |
      jq -R -b --arg name "l8s-key-$id" '{apiVersion: "v1", kind: "Secret", metadata: {name: $name}, stringData: {key: .}}' |
      kubectl -n agents create -f -
    ```
@@ -85,7 +85,7 @@ export L8S_AS=l8s-demo L8S_AS_GROUPS=l8s:operators
 A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew it, delete their Secret, issue a key into it again, and restart their workspaces. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
-id=$(coder users show lee -o json | jq -b -r .id)
+id=$(coder users show bob -o json | jq -b -r .id)
 kubectl -n agents get secret "l8s-key-$id" -o jsonpath='{.data.key}' | base64 -d | l8s key close
 kubectl -n agents delete secret "l8s-key-$id"
 ```
@@ -111,7 +111,7 @@ Git over `coder ssh` brings a repository in from your clone and the agent's comm
    GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git push demo:lemonnetes main main:my-change
    ```
 
-2. The agent's commits carry your Coder account's name and email. To change them, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "git_name=Ana Example" --parameter git_email=ana@example.com`. Pass both values: without `--always-prompt`, Coder's CLI 2.40.0 keeps the last start's values, and with it, the CLI asks for any value left out.
+2. The agent's commits carry your Coder account's name and email. To change them, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com`. Pass both values: without `--always-prompt`, Coder's CLI 2.40.0 keeps the last start's values, and with it, the CLI asks for any value left out.
 3. Open Claude Code in the repository with `coder ssh -t demo -- 'cd lemonnetes && claude'`, and give it the task. It can't reach the issue tracker, so paste the issue's text, and ask for what you'd ask of a person, such as:
 
    ```text

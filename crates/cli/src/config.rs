@@ -299,8 +299,8 @@ mod tests {
 
     fn dirs() -> Dirs {
         Dirs {
-            config: PathBuf::from("/home/ana/.config/l8s"),
-            cache: PathBuf::from("/home/ana/.cache/l8s"),
+            config: PathBuf::from("/home/alice/.config/l8s"),
+            cache: PathBuf::from("/home/alice/.cache/l8s"),
         }
     }
 
@@ -309,7 +309,7 @@ mod tests {
         let file = File {
             namespace: Some("ai".to_owned()),
             release: Some("team".to_owned()),
-            as_user: Some("ana".to_owned()),
+            as_user: Some("alice".to_owned()),
             as_groups: vec![OPERATORS.to_owned()],
             ..File::default()
         };
@@ -343,7 +343,7 @@ mod tests {
         let kubeconfig = dir.join("kubeconfig");
         fs::write(
             &kubeconfig,
-            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t, as: lee, as-groups: [l8s:operators]}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
+            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t, as: bob, as-groups: [l8s:operators]}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
         )
         .unwrap();
         let with = |as_user: Option<&str>, as_groups: &[&str]| {
@@ -359,14 +359,14 @@ mod tests {
             )
         };
         let kept = with(None, &[]).config(true).await.unwrap().auth_info;
-        assert_eq!(kept.impersonate.as_deref(), Some("lee"));
+        assert_eq!(kept.impersonate.as_deref(), Some("bob"));
         assert_eq!(kept.impersonate_groups, Some(vec![OPERATORS.to_owned()]));
-        let set = with(Some("ana"), &["ops"])
+        let set = with(Some("alice"), &["ops"])
             .config(true)
             .await
             .unwrap()
             .auth_info;
-        assert_eq!(set.impersonate.as_deref(), Some("ana"));
+        assert_eq!(set.impersonate.as_deref(), Some("alice"));
         assert_eq!(set.impersonate_groups, Some(vec!["ops".to_owned()]));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -402,7 +402,7 @@ mod tests {
     fn an_empty_variable_counts_as_unset() {
         let file = File {
             namespace: Some("ai".to_owned()),
-            as_user: Some("ana".to_owned()),
+            as_user: Some("alice".to_owned()),
             ..File::default()
         };
         let empty = Flags {
@@ -415,7 +415,7 @@ mod tests {
         let settings = Settings::resolve(empty, file, dirs());
         assert_eq!(settings.namespace, "ai");
         assert_eq!(settings.kubeconfig, None);
-        assert_eq!(settings.as_user.as_deref(), Some("ana"));
+        assert_eq!(settings.as_user.as_deref(), Some("alice"));
         assert_eq!(settings.as_groups, Vec::<String>::new());
     }
 }

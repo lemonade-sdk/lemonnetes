@@ -354,11 +354,11 @@ mod tests {
     #[test]
     fn a_refused_impersonation_says_who_grants_it() {
         let refused = api_error(
-            r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"users \"ana\" is forbidden: User \"system:serviceaccount:default:l8s-cli-sa\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope","reason":"Forbidden","details":{"name":"ana","kind":"users"},"code":403}"#,
+            r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"users \"alice\" is forbidden: User \"system:serviceaccount:default:l8s-cli-sa\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope","reason":"Forbidden","details":{"name":"alice","kind":"users"},"code":403}"#,
         );
         assert_eq!(
-            refusal(&refused, "reading User ana"),
-            "reading User ana: you may not act in l8s:operators; ask a cluster admin for the right to impersonate it, or issue keys under a kubeconfig in that group"
+            refusal(&refused, "reading User alice"),
+            "reading User alice: you may not act in l8s:operators; ask a cluster admin for the right to impersonate it, or issue keys under a kubeconfig in that group"
         );
     }
 
@@ -377,8 +377,8 @@ mod tests {
     fn columns_line_up() {
         let rows = [
             ["NAME", "CLEARANCE"].map(str::to_owned),
-            ["ana", "finance,legal"].map(str::to_owned),
+            ["alice", "finance,legal"].map(str::to_owned),
         ];
-        assert_eq!(table(&rows), "NAME  CLEARANCE\nana   finance,legal\n");
+        assert_eq!(table(&rows), "NAME   CLEARANCE\nalice  finance,legal\n");
     }
 }

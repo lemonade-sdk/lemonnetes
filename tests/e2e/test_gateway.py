@@ -381,7 +381,7 @@ def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, ke
                 }
             ],
             "thinking": {"type": "enabled", "budget_tokens": 1024},
-            "metadata": {"user_id": "ana"},
+            "metadata": {"user_id": "alice"},
         },
         key=keys["finance"],
     )

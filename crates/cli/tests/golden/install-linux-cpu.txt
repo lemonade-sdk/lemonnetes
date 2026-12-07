@@ -1,17 +1,17 @@
 Steps that need root (each runs through sudo):
-  sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096' sh -s - < /home/ana/.cache/l8s/k3s-install.sh
-  (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/ana/.config/l8s/kubeconfig)
+  sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096' sh -s - < /home/alice/.cache/l8s/k3s-install.sh
+  (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/alice/.config/l8s/kubeconfig)
 
 Plan:
-  [you]   curl -fsSL --create-dirs -o /home/ana/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
-  [check] sha256 /home/ana/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked
-  [sudo]  sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096' sh -s - < /home/ana/.cache/l8s/k3s-install.sh
-  [sudo]  (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/ana/.config/l8s/kubeconfig)
-  [write] /home/ana/.config/l8s/config.json: {"kubeconfig":"/home/ana/.config/l8s/kubeconfig","namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha","as":"ana","asGroups":["l8s:operators"]}
+  [you]   curl -fsSL --create-dirs -o /home/alice/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
+  [check] sha256 /home/alice/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked
+  [sudo]  sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096' sh -s - < /home/alice/.cache/l8s/k3s-install.sh
+  [sudo]  (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/alice/.config/l8s/kubeconfig)
+  [write] /home/alice/.config/l8s/config.json: {"kubeconfig":"/home/alice/.config/l8s/kubeconfig","namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
-  [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade --kubeconfig /home/ana/.config/l8s/kubeconfig > /home/ana/.cache/l8s/crds.yaml)
-  [kube]  apply the custom resource definitions in /home/ana/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
+  [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade --kubeconfig /home/alice/.config/l8s/kubeconfig > /home/alice/.cache/l8s/crds.yaml)
+  [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [kube]  apply Namespace lemonade, labeled pod-security.kubernetes.io/enforce=restricted
-  [helm]  helm upgrade --install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-0.6B","Qwen3-4B-Instruct-2507"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' --namespace lemonade --kubeconfig /home/ana/.config/l8s/kubeconfig
+  [helm]  helm upgrade --install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-0.6B","Qwen3-4B-Instruct-2507"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' --namespace lemonade --kubeconfig /home/alice/.config/l8s/kubeconfig
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, for at most 15 min

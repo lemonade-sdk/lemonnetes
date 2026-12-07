@@ -130,12 +130,12 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
      kubectl -n lemonade get secret lemonade-gateway-ca -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate
      ```
 
-3. Give each person a User with the tags they're cleared for: `l8s user add ana --clearance finance`, which also changes an existing User's clearance. `l8s user list` lists Users; `l8s user remove ana` deletes one and closes all their keys.
+3. Give each person a User with the tags they're cleared for: `l8s user add alice --clearance finance`, which also changes an existing User's clearance. `l8s user list` lists Users; `l8s user remove alice` deletes one and closes all their keys.
 
 4. Issue keys with `l8s key create`, which prints the key once; Lemonnetes keeps only its SHA-256. A key's label, its set of tags, is `--label`; a key without one reaches the engines for no tags, such as the chart's default ones:
 
    ```bash
-   l8s key create --user ana --label finance --expires 30d
+   l8s key create --user alice --label finance --expires 30d
    ```
 
    Only members of the `l8s:operators` group create keys. `l8s key` impersonates that group, as the user `l8s install` ran as, unless `--as` and `--as-group` say otherwise. A cluster admin may impersonate it, and that right issues keys for any User in any namespace. To let someone issue keys without it, add them to the group in your cluster's authentication.

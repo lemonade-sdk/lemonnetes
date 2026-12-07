@@ -175,13 +175,13 @@ helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/c
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
-echo "== The gateway's certificate for workspaces, and a Lemonnetes User for ana"
+echo "== The gateway's certificate for workspaces, and a Lemonnetes User for alice"
 tls=$(kubectl -n "$namespace" get deploy "$release-gateway" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
 kubectl -n "$namespace" get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/l8s-ca.pem
 kubectl -n agents create configmap l8s-ca --from-file=ca.crt=.demo/l8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n "$namespace" get users.l8s.lemonade-server.ai ana >/dev/null 2>&1 || "$l8s" -n "$namespace" user add ana
+kubectl -n "$namespace" get users.l8s.lemonade-server.ai alice >/dev/null 2>&1 || "$l8s" -n "$namespace" user add alice
 
-echo "== Coder's first user, ana, ana's key, and the template"
+echo "== Coder's first user, alice, alice's key, and the template"
 # A new port-forward on every run, on a port kubectl picks and holds, so no other program answers there in Coder's place.
 # Not localhost, whose IPv6 address another program could hold on the same port.
 nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 > .demo/port-forward.log 2>&1 &
@@ -209,22 +209,22 @@ fi
 [ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 | tr -d '\r' > .demo/coder-password)
 # On every run, since each run's port-forward has a new port, and the CLI would send its saved session to the old one.
 if curl -sf "$url/api/v2/users/first" > /dev/null; then
-  token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
+  token=$(printf '{"email": "alice@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
     curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
-    { echo "Coder refused ana's password in .demo/coder-password" >&2; exit 1; }
+    { echo "Coder refused alice's password in .demo/coder-password" >&2; exit 1; }
   # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
   printf '%s\n' "$token" | "$coder" login "$url" >/dev/null
 else
-  CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username ana \
-    --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
+  CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username alice \
+    --first-user-email alice@example.com --first-user-full-name Alice --first-user-trial=false
 fi
-ana_id=$("$coder" users show ana -o json | jq -b -e -r .id)
+alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
 # A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another.
-issuer=$(kubectl -n agents get secret "l8s-key-$ana_id" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
+issuer=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
 if [ "$issuer" != "$namespace" ]; then
   if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
     # Its Session may be gone already: expired, closed by hand, or closed by a run that stopped before the new key.
-    old=$(kubectl -n agents get secret "l8s-key-$ana_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+    old=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
     session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o name)
     if [ -n "$session" ]; then
       "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
@@ -232,16 +232,16 @@ if [ "$issuer" != "$namespace" ]; then
       echo "The old key's Session in $issuer was already gone"
     fi
   fi
-  key=$("$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user ana --expires 30d)
-  kubectl -n agents delete secret "l8s-key-$ana_id" --ignore-not-found
-  printf '%s' "$key" | jq -R -b --arg name "l8s-key-$ana_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
+  key=$("$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 30d)
+  kubectl -n agents delete secret "l8s-key-$alice_id" --ignore-not-found
+  printf '%s' "$key" | jq -R -b --arg name "l8s-key-$alice_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
     metadata: {name: $name, annotations: {"l8s.lemonade-server.ai/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
   --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
 
-echo "== ana's workspace, demo"
+echo "== alice's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then
   "$coder" update demo --yes --use-parameter-defaults
 else
@@ -276,6 +276,6 @@ echo "From the workspace, the gateway answers $gateway, the internet $internet, 
 cat <<EOF
 
 The demo runs. Coder's dashboard is at $url, through a port-forward in the background:
-sign in as ana@example.com, with the password in .demo/coder-password, and open the workspace demo.
+sign in as alice@example.com, with the password in .demo/coder-password, and open the workspace demo.
 From this terminal: CODER_CONFIG_DIR=.demo/coder-config CODER_USE_KEYRING=false $coder ssh -t demo -- claude
 EOF

@@ -15,10 +15,10 @@ Its server sends one key for all its users. A key per person needs its direct co
 
 Run these with `kubectl` and Helm, from a clone of the repository at the release's tag, as the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) makes, for `deploy/open-webui/values.yaml`, with the `l8s` CLI from the README's Try it copied into it:
 
-1. Make a namespace for ana's Open WebUI, with the gateway's certificate and a key that goes straight into a Secret:
+1. Make a namespace for alice's Open WebUI, with the gateway's certificate and a key that goes straight into a Secret:
 
    ```bash
-   export L8S_KEY=$(./l8s key create --user ana --expires 30d)
+   export L8S_KEY=$(./l8s key create --user alice --expires 30d)
    eval "$(./l8s env)"
    kubectl create namespace open-webui
    kubectl label namespace open-webui pod-security.kubernetes.io/enforce=restricted
@@ -27,7 +27,7 @@ Run these with `kubectl` and Helm, from a clone of the repository at the release
    ```
 
    ```powershell
-   $env:L8S_KEY = .\l8s.exe key create --user ana --expires 30d
+   $env:L8S_KEY = .\l8s.exe key create --user alice --expires 30d
    .\l8s.exe env | Invoke-Expression
    kubectl create namespace open-webui
    kubectl label namespace open-webui pod-security.kubernetes.io/enforce=restricted
@@ -72,7 +72,7 @@ A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To replace i
 ```bash
 kubectl -n open-webui get secret l8s-key -o jsonpath='{.data.key}' | base64 -d | ./l8s key close
 kubectl -n open-webui delete secret l8s-key
-export L8S_KEY=$(./l8s key create --user ana --expires 30d)
+export L8S_KEY=$(./l8s key create --user alice --expires 30d)
 printf '%s' "$L8S_KEY" | kubectl -n open-webui create secret generic l8s-key --from-file=key=/dev/stdin
 kubectl -n open-webui rollout restart statefulset/open-webui
 ```
@@ -80,7 +80,7 @@ kubectl -n open-webui rollout restart statefulset/open-webui
 ```powershell
 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n open-webui get secret l8s-key -o jsonpath='{.data.key}'))) | .\l8s.exe key close
 kubectl -n open-webui delete secret l8s-key
-$env:L8S_KEY = .\l8s.exe key create --user ana --expires 30d
+$env:L8S_KEY = .\l8s.exe key create --user alice --expires 30d
 @{apiVersion = "v1"; kind = "Secret"; metadata = @{name = "l8s-key"}; stringData = @{key = $env:L8S_KEY}} | ConvertTo-Json | kubectl -n open-webui create -f -
 kubectl -n open-webui rollout restart statefulset/open-webui
 ```
@@ -105,7 +105,7 @@ models:
     apiKey: <the key>
     roles: [chat, edit, apply]
     requestOptions:
-      caBundlePath: /home/ana/.config/l8s/ca-lemonade-lemonade.pem
+      caBundlePath: /home/alice/.config/l8s/ca-lemonade-lemonade.pem
 ```
 
 The file holds the key, so keep it private. `caBundlePath` trusts the certificate, beside the public CAs, for this model's requests only; without it, the chat fails with "Connection error.".

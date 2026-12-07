@@ -22,8 +22,8 @@ fn install_keeps_a_packaged_chart_s_full_path_for_later_commands() {
             "--dry-run",
         ])
         .current_dir(&dir)
-        .env("USER", "ana")
-        .env("USERNAME", "ana")
+        .env("USER", "alice")
+        .env("USERNAME", "alice")
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("APPDATA", dir.join("config"))
         .env("XDG_CACHE_HOME", dir.join("cache"))

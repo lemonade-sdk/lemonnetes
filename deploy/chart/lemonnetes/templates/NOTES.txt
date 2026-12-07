@@ -5,9 +5,9 @@ The gateway serves HTTPS on port {{ .Values.service.port }}. Check it, give a pe
 l8s:operators, which only l8s install sets up for you, and set up this shell for apps:
 
   {{ $l8s }} status
-  {{ $l8s }} user add ana
+  {{ $l8s }} user add alice
   export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
-  export L8S_KEY=$({{ $l8s }} key create --user ana)
+  export L8S_KEY=$({{ $l8s }} key create --user alice)
   eval "$({{ $l8s }} env)"
 {{- if not .Values.models }}
 

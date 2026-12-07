@@ -504,7 +504,7 @@ mod tests {
     fn linux() -> Host {
         Host {
             os: Os::Linux,
-            login: "ana".to_owned(),
+            login: "alice".to_owned(),
             render_gid: Some(992),
         }
     }
@@ -517,7 +517,7 @@ mod tests {
     }
 
     fn linux_settings(flags: Flags) -> Settings {
-        settings(flags, "/home/ana/.config/l8s", "/home/ana/.cache/l8s")
+        settings(flags, "/home/alice/.config/l8s", "/home/alice/.cache/l8s")
     }
 
     // Only Linux builds a Linux plan; elsewhere its paths take that OS's separators.
@@ -571,7 +571,7 @@ mod tests {
             ..Options::default()
         };
         let flags = Flags {
-            kubeconfig: Some(PathBuf::from("/home/ana/kind.yaml")),
+            kubeconfig: Some(PathBuf::from("/home/alice/kind.yaml")),
             namespace: Some("ai".to_owned()),
             ..local_chart()
         };
@@ -587,7 +587,7 @@ mod tests {
     fn windows_starts_rancher_desktop_and_runs_on_the_cpu() {
         let host = Host {
             os: Os::Windows,
-            login: "ana".to_owned(),
+            login: "alice".to_owned(),
             render_gid: None,
         };
         let options = Options {
@@ -597,9 +597,9 @@ mod tests {
         };
         let settings = settings(
             local_chart(),
-            "C:/Users/ana/AppData/Roaming/l8s",
+            "C:/Users/alice/AppData/Roaming/l8s",
             // Backslashes, as on Windows, so a path l8s quotes for a shell is quoted on every OS.
-            r"C:\Users\ana\AppData\Local\l8s",
+            r"C:\Users\alice\AppData\Local\l8s",
         );
         golden(
             "install-windows",
@@ -610,7 +610,7 @@ mod tests {
     #[test]
     fn the_steps_after_k3s_reach_the_cluster_through_its_kubeconfig() {
         let elsewhere = Flags {
-            kubeconfig: Some(PathBuf::from("/home/ana/kind.yaml")),
+            kubeconfig: Some(PathBuf::from("/home/alice/kind.yaml")),
             context: Some("kind-other".to_owned()),
             ..local_chart()
         };
@@ -623,7 +623,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             installed.kubeconfig,
-            Some(Path::new("/home/ana/.config/l8s").join("kubeconfig"))
+            Some(Path::new("/home/alice/.config/l8s").join("kubeconfig"))
         );
         assert_eq!(installed.context, None);
     }
@@ -748,7 +748,7 @@ mod tests {
     fn a_released_l8s_installs_its_release_s_chart_on_windows() {
         let host = Host {
             os: Os::Windows,
-            login: "ana".to_owned(),
+            login: "alice".to_owned(),
             render_gid: None,
         };
         let options = Options {
@@ -757,8 +757,8 @@ mod tests {
         };
         let settings = settings(
             Flags::default(),
-            "C:/Users/ana/AppData/Roaming/l8s",
-            r"C:\Users\ana\AppData\Local\l8s",
+            "C:/Users/alice/AppData/Roaming/l8s",
+            r"C:\Users\alice\AppData\Local\l8s",
         );
         golden(
             "install-windows-released",
@@ -808,8 +808,8 @@ mod tests {
     #[test]
     fn a_kept_version_holds_for_later_commands_and_a_newer_l8s_until_another_is_given() {
         let dirs = Dirs {
-            config: PathBuf::from("/home/ana/.config/l8s"),
-            cache: PathBuf::from("/home/ana/.cache/l8s"),
+            config: PathBuf::from("/home/alice/.config/l8s"),
+            cache: PathBuf::from("/home/alice/.cache/l8s"),
         };
         let upgrade = |flags: Flags, kept: &File, release: &str| {
             let settings = Settings::resolve(flags, kept.clone(), dirs.clone());

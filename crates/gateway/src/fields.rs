@@ -954,7 +954,7 @@ mod tests {
             "model": "Qwen3-0.6B",
             "max_tokens": 64,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
-            "metadata": {"user_id": "ana"},
+            "metadata": {"user_id": "alice"},
             "container": "container_1",
             "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": [{"type": "document", "source": {"type": "text", "data": "42"}}]}]

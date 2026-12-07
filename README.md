@@ -28,8 +28,8 @@ On Linux, `l8s install` installs K3s and AMD's GPU device plugin, then Lemonnete
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
 ./l8s install --model Qwen3-4B-Instruct-2507
-./l8s user add ana
-export L8S_KEY=$(./l8s key create --user ana) && eval "$(./l8s env)"
+./l8s user add alice
+export L8S_KEY=$(./l8s key create --user alice) && eval "$(./l8s env)"
 curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
@@ -38,8 +38,8 @@ On Windows, with Rancher Desktop installed, `l8s install` starts its Kubernetes,
 ```powershell
 curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 .\l8s.exe install --model Qwen3-4B-Instruct-2507
-.\l8s.exe user add ana
-$env:L8S_KEY = .\l8s.exe key create --user ana; .\l8s.exe env | Invoke-Expression
+.\l8s.exe user add alice
+$env:L8S_KEY = .\l8s.exe key create --user alice; .\l8s.exe env | Invoke-Expression
 [IO.File]::WriteAllText("$env:TEMP\l8s-hello.json", '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}')
 curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@$env:TEMP\l8s-hello.json"
 ```

@@ -28,20 +28,20 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    ```
 
    The gateway keeps each conversation on an engine while it has room. Each engine has two slots of 131,072 tokens, since one Claude Code session already sends side requests beside its own, as [Run the demo](agents-with-coder.md#run-the-demo) says, in about 27.9 GB of GPU memory. `./l8s status` shows each host's Lemonade and engine ready once the model is on both. Then set who issues keys, as `l8s install` would: `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`.
-2. Put the same `models`, `engines`, and `engineParallel` in [demo.yaml](../../deploy/coder/demo.yaml), since the demo's script replaces the release's engines with its own. Then run the script with the first engine's host. It installs Coder, gives ana a Coder account, a Lemonnetes User, and a key, and creates ana's workspace, `demo`, with each answer capped at 8,192 tokens, the template's `max_output_tokens`, and Claude Code's context, `context_tokens`, at the engine's `ctxSize`:
+2. Put the same `models`, `engines`, and `engineParallel` in [demo.yaml](../../deploy/coder/demo.yaml), since the demo's script replaces the release's engines with its own. Then run the script with the first engine's host. It installs Coder, gives alice a Coder account, a Lemonnetes User, and a key, and creates alice's workspace, `demo`, with each answer capped at 8,192 tokens, the template's `max_output_tokens`, and Claude Code's context, `context_tokens`, at the engine's `ctxSize`:
 
    ```bash
    deploy/coder/demo.sh --distribution k3s --release lemonade --host host-2
    ```
 
-3. Turn on the code runner: install agent-sandbox, as [Give keys shared tools](shared-tools.md#turn-tools-on) step 1 does, then turn tools on without tags, so they serve keys with no tags, such as ana's:
+3. Turn on the code runner: install agent-sandbox, as [Give keys shared tools](shared-tools.md#turn-tools-on) step 1 does, then turn tools on without tags, so they serve keys with no tags, such as alice's:
 
    ```bash
    helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set tools.enabled=true
    ```
 
 4. Turn on the docs fetcher with its example's sites, `kubernetes.io`, `helm.sh`, and `docs.github.com`, as [Give keys shared tools](shared-tools.md#turn-tools-on) step 4 does.
-5. Install Open WebUI for ana and make its first account, as [Connect apps](connect-apps.md#open-webui) steps 1 to 3 do. Give it the shared tools at `https://lemonade.lemonade.svc:13308/mcp`, with the key Connect apps step 1 left in `L8S_KEY`, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says.
+5. Install Open WebUI for alice and make its first account, as [Connect apps](connect-apps.md#open-webui) steps 1 to 3 do. Give it the shared tools at `https://lemonade.lemonade.svc:13308/mcp`, with the key Connect apps step 1 left in `L8S_KEY`, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says.
 6. Install Prometheus and Perses, with the gateway's metrics and the dashboard, as [Install Prometheus and Perses](dashboards.md#install-prometheus-and-perses) does, and open the dashboard, as [Open it](dashboards.md#open-it) does.
 7. Set up the CLIs `demo.sh` left in `.demo`, as [Give a person an agent](agents-with-coder.md#give-a-person-an-agent) does. Bring this repository in and set the agent's commit name and email, as [Work on a repository](agents-with-coder.md#work-on-a-repository) steps 1 and 2 do. Then connect Claude Code to the shared tools, as the Claude Code line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says, and check that the chart's tests pass before the task:
 
@@ -64,8 +64,8 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    - **Tags:** in the shell [Connect apps](connect-apps.md#open-webui) step 1 set up, call the docs fetcher with a tagged key, which gets `internet_tool_public_only` ([what it means](troubleshooting.md#errors-from-the-gateway)):
 
      ```bash
-     ./l8s user add lee --clearance legal
-     curl -s --cacert "$L8S_CA" "${OPENAI_BASE_URL%/v1}/mcp" -H "Authorization: Bearer $(./l8s key create --user lee --label legal --expires 1h)" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "docs-fetch_fetch", "arguments": {"url": "https://kubernetes.io/"}}}'
+     ./l8s user add bob --clearance legal
+     curl -s --cacert "$L8S_CA" "${OPENAI_BASE_URL%/v1}/mcp" -H "Authorization: Bearer $(./l8s key create --user bob --label legal --expires 1h)" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "docs-fetch_fetch", "arguments": {"url": "https://kubernetes.io/"}}}'
      ```
 
 5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code, as do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, so Open WebUI's chats count as agents' when it sends its tools. The View switches the CPU and memory graphs between **People's work**, Open WebUI, and **Agents' work**, the workspace, as [What each graph shows](dashboards.md#what-each-graph-shows) explains.

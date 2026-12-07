@@ -477,8 +477,8 @@ mod tests {
             },
             File::default(),
             Dirs {
-                config: PathBuf::from("/home/ana/.config/l8s"),
-                cache: PathBuf::from("/home/ana/.cache/l8s"),
+                config: PathBuf::from("/home/alice/.config/l8s"),
+                cache: PathBuf::from("/home/alice/.cache/l8s"),
             },
         );
         let current = [

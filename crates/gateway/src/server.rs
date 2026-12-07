@@ -1468,7 +1468,7 @@ mod tests {
         writer.apply_watcher_event(&watcher::Event::Apply(object));
     }
 
-    /// Control with caches as its watches fill them: ana, cleared for finance, holds a finance
+    /// Control with caches as its watches fill them: alice, cleared for finance, holds a finance
     /// session under `KEY`, and engine-finance serves model Qwen3-0.6B to finance, ready behind
     /// Service lemonade-lemonade on node-a, at the returned listener's address.
     fn control() -> (Control, Writer<Session>, std::net::TcpListener) {
@@ -1478,7 +1478,7 @@ mod tests {
 
     /// `control()` over `count` hosts: from the second on, engine-finance-1 and onward serve the
     /// same model to finance on node-1 and onward, each behind a Service of its own at its own
-    /// listener, and ana holds a second finance session, under `OTHER_KEY`.
+    /// listener, and alice holds a second finance session, under `OTHER_KEY`.
     fn hosts(count: usize) -> (Control, Writer<Session>, Vec<std::net::TcpListener>) {
         let engines: Vec<std::net::TcpListener> = (0..count)
             .map(|_| {
@@ -1574,15 +1574,15 @@ mod tests {
     }
 
     fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node, EndpointSlice) {
-        let ana = User {
-            metadata: meta("ana"),
+        let alice = User {
+            metadata: meta("alice"),
             spec: UserSpec {
                 clearance: vec!["finance".to_owned()],
             },
         };
         let session = Session {
             metadata: ObjectMeta {
-                owner_references: ana.owner_ref(&()).map(|owner| vec![owner]),
+                owner_references: alice.owner_ref(&()).map(|owner| vec![owner]),
                 ..meta(&String::from(KeyHash::of(KEY)))
             },
             spec: SessionSpec {
@@ -1664,7 +1664,7 @@ mod tests {
                 ..EndpointPort::default()
             }]),
         };
-        (ana, session, model, deployment, node, slice)
+        (alice, session, model, deployment, node, slice)
     }
 
     /// A gateway over `control`, and `engine`, the listener the test answers on as its engine.
@@ -2373,7 +2373,7 @@ mod tests {
         let body = json!({
             "model": "Qwen3-0.6B",
             "max_tokens": 32,
-            "metadata": {"user_id": "ana"},
+            "metadata": {"user_id": "alice"},
             "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": "What is 7 times 6?"}]
         });
@@ -2751,7 +2751,7 @@ mod tests {
         // Checked first, and never printed, so a failure below can print the text.
         let hash = String::from(KeyHash::of(KEY));
         for (what, value) in [
-            ("a User's name", "ana"),
+            ("a User's name", "alice"),
             ("a key", KEY),
             ("a key's hash", hash.as_str()),
             ("a model's name", "Qwen3"),

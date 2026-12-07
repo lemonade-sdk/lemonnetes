@@ -3,11 +3,11 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [check] stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs containerd with Kubernetes off or at 1.37.1
-  [you]   rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --wait --wait-timeout=330s > 'C:/Users/ana/AppData/Local/l8s/rdctl-start.log' 2>&1, stopped after 6 min
-  [write] C:/Users/ana/AppData/Roaming/l8s/config.json: {"context":"rancher-desktop","namespace":"lemonade","release":"lemonade","as":"ana","asGroups":["l8s:operators"]}
+  [you]   rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --wait --wait-timeout=330s > 'C:/Users/alice/AppData/Local/l8s/rdctl-start.log' 2>&1, stopped after 6 min
+  [write] C:/Users/alice/AppData/Roaming/l8s/config.json: {"context":"rancher-desktop","namespace":"lemonade","release":"lemonade","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
-  [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade --kube-context rancher-desktop > 'C:/Users/ana/AppData/Local/l8s/crds.yaml')
-  [kube]  apply the custom resource definitions in C:/Users/ana/AppData/Local/l8s/crds.yaml server-side, as field manager helm, taking their fields
+  [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade --kube-context rancher-desktop > 'C:/Users/alice/AppData/Local/l8s/crds.yaml')
+  [kube]  apply the custom resource definitions in C:/Users/alice/AppData/Local/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [kube]  apply Namespace lemonade, labeled pod-security.kubernetes.io/enforce=restricted
   [helm]  helm upgrade --install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' --namespace lemonade --kube-context rancher-desktop
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min

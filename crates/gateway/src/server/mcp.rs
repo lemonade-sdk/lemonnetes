@@ -528,10 +528,10 @@ mod tests {
 
     const KEY: &str = "l8s-finance";
     const OTHER_KEY: &str = "l8s-finance-other";
-    /// A key at `{finance, legal}`, above ana's clearance since it narrowed to finance.
+    /// A key at `{finance, legal}`, above alice's clearance since it narrowed to finance.
     const NARROWED_KEY: &str = "l8s-finance-legal";
 
-    /// Control with every cache listed; ana, cleared for finance, holding `KEY` and `OTHER_KEY` at
+    /// Control with every cache listed; alice, cleared for finance, holding `KEY` and `OTHER_KEY` at
     /// `{finance}`, and `NARROWED_KEY` at `{finance, legal}`;
     /// tool `runner`, approved for finance, and `search`, which reaches the internet.
     fn control() -> Control {
@@ -561,8 +561,8 @@ mod tests {
             "lemonade",
             DEFAULT_MAX_SESSION_LIFETIME,
         );
-        let ana = User {
-            metadata: meta("ana"),
+        let alice = User {
+            metadata: meta("alice"),
             spec: UserSpec {
                 clearance: vec!["finance".to_owned()],
             },
@@ -575,7 +575,7 @@ mod tests {
             sessions_writer.apply_watcher_event(&watcher::Event::Apply(Session {
                 metadata: ObjectMeta {
                     creation_timestamp: Some(Time(Timestamp::now())),
-                    owner_references: ana.owner_ref(&()).map(|owner| vec![owner]),
+                    owner_references: alice.owner_ref(&()).map(|owner| vec![owner]),
                     ..meta(&String::from(KeyHash::of(key)))
                 },
                 spec: SessionSpec {
@@ -584,7 +584,7 @@ mod tests {
                 },
             }));
         }
-        users_writer.apply_watcher_event(&watcher::Event::Apply(ana));
+        users_writer.apply_watcher_event(&watcher::Event::Apply(alice));
         for (name, internet) in [("runner", false), ("search", true)] {
             let tool: Tool = serde_json::from_value(json!({
                 "metadata": meta(name),

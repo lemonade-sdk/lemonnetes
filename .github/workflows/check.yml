@@ -417,7 +417,7 @@ jobs:
           grep -qxF "models trust only the gateway's CA: True; MCP trusts only the gateway's CA: True; MCP to the gateway: 200" <<< "$trust"
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
           # The first account administers Open WebUI, as a person makes it in the browser.
-          token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Ana", "email": "ana@example.com", "password": "ci-password"}' \
+          token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
           curl -sfN -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
             -d '{"model": "Qwen3-0.6B", "stream": true, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}' > "$RUNNER_TEMP/open-webui.sse"
@@ -1002,12 +1002,12 @@ jobs:
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           bash -euo pipefail "$script.ci"
 
-      - name: Open WebUI answers through the gateway, and ana's key runs a program with the code runner through /mcp
+      - name: Open WebUI answers through the gateway, and alice's key runs a program with the code runner through /mcp
         timeout-minutes: 10
         run: |
           export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
-          token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Ana", "email": "ana@example.com", "password": "ci-password"}' \
+          token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
           # At demo.yaml's 32,768-token context, Qwen3-0.6B's thinking can outlast the gateway's 10 minutes.
           answer=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
@@ -1015,7 +1015,7 @@ jobs:
             jq -r '.choices[0].message.content')
           echo "Open WebUI's answer, through the gateway: $answer"
           grep -q 42 <<< "$answer"
-          L8S_KEY=$(./l8s key create --user ana --expires 1h)
+          L8S_KEY=$(./l8s key create --user alice --expires 1h)
           export L8S_KEY
           ./l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
           eval "$(./l8s env)"
