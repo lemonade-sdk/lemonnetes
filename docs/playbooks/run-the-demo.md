@@ -22,13 +22,13 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    ```yaml
    models: [Qwen3.6-35B-A3B]
    engines:
-     - {name: qwen-1, model: Qwen3.6-35B-A3B, tags: [], ctxSize: 65536, host: host-2}
-     - {name: qwen-2, model: Qwen3.6-35B-A3B, tags: [], ctxSize: 65536, host: host-3}
+     - {name: qwen-1, model: Qwen3.6-35B-A3B, tags: [], ctxSize: 131072, host: host-2}
+     - {name: qwen-2, model: Qwen3.6-35B-A3B, tags: [], ctxSize: 131072, host: host-3}
    engineParallel: 2
    ```
 
-   The gateway keeps each conversation on an engine while it has room. Each engine has two slots of 65,536 tokens, since one Claude Code session already sends side requests beside its own, as [Run the demo](agents-with-coder.md#run-the-demo) says; Claude Code passed 15 of 15 tasks at these settings, for about 2 GB more GTT than one slot of 32,768 ([findings](../findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)). `./l8s status` shows each host's Lemonade and engine ready once the model is on both. Then set who issues keys, as `l8s install` would: `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`.
-2. Put the same `models`, `engines`, and `engineParallel` in [demo.yaml](../../deploy/coder/demo.yaml), since the demo's script replaces the release's engines with its own. Then run the script with the first engine's host. It installs Coder, makes ana its first user, gives ana a Lemonnetes User and a key, and creates ana's workspace, `demo`, with each answer capped at 8,192 tokens, an eighth of the engine's `ctxSize`, as the template's `max_output_tokens`, and Claude Code's context, `context_tokens`, at the engine's `ctxSize`:
+   The gateway keeps each conversation on an engine while it has room. Each engine has two slots of 131,072 tokens, since one Claude Code session already sends side requests beside its own, as [Run the demo](agents-with-coder.md#run-the-demo) says, in about 27.9 GB of GPU memory. `./l8s status` shows each host's Lemonade and engine ready once the model is on both. Then set who issues keys, as `l8s install` would: `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`.
+2. Put the same `models`, `engines`, and `engineParallel` in [demo.yaml](../../deploy/coder/demo.yaml), since the demo's script replaces the release's engines with its own. Then run the script with the first engine's host. It installs Coder, gives ana a Coder account, a Lemonnetes User, and a key, and creates ana's workspace, `demo`, with each answer capped at 8,192 tokens, the template's `max_output_tokens`, and Claude Code's context, `context_tokens`, at the engine's `ctxSize`:
 
    ```bash
    deploy/coder/demo.sh --distribution k3s --release lemonade --host host-2
@@ -43,7 +43,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
 4. Turn on the docs fetcher with its example's sites, `kubernetes.io`, `helm.sh`, and `docs.github.com`, as [Give keys shared tools](shared-tools.md#turn-tools-on) step 4 does.
 5. Install Open WebUI for ana and make its first account, as [Connect apps](connect-apps.md#open-webui) steps 1 to 3 do. Give it the shared tools at `https://lemonade.lemonade.svc:13308/mcp`, with the key Connect apps step 1 left in `L8S_KEY`, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says.
 6. Install Prometheus and Perses, with the gateway's metrics and the dashboard, as [Install Prometheus and Perses](dashboards.md#install-prometheus-and-perses) does, and open the dashboard, as [Open it](dashboards.md#open-it) does.
-7. Set up the CLIs `demo.sh` left in `.demo`, as [Give a person an agent](agents-with-coder.md#give-a-person-an-agent) does. Bring this repository in on a branch, `chart-pod-annotations` in place of `my-change`, and set the agent's commit name and email, as [Work on a repository](agents-with-coder.md#work-on-a-repository) steps 1 and 2 do. Then connect Claude Code to the shared tools, as the Claude Code line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says, and check that the chart's tests pass before the task:
+7. Set up the CLIs `demo.sh` left in `.demo`, as [Give a person an agent](agents-with-coder.md#give-a-person-an-agent) does. Bring this repository in and set the agent's commit name and email, as [Work on a repository](agents-with-coder.md#work-on-a-repository) steps 1 and 2 do. Then connect Claude Code to the shared tools, as the Claude Code line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says, and check that the chart's tests pass before the task:
 
    ```bash
    coder ssh demo -- sh -s <<'EOF'
@@ -56,41 +56,38 @@ Run these on the K3s server, from a clone of the repository at the release's tag
 
 1. **The hosts, ready:** `./l8s status` on the K3s server lists each host, its Lemonade, the gateway, and the two engines, each on its host and ready.
 2. **A chat that reads documentation:** in Open WebUI, ask Qwen3.6-35B-A3B a question that needs a page, such as "Read <https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/> with the docs fetcher, and tell me when to use an annotation rather than a label." The chat shows its `docs-fetch_fetch` call, then streams an answer from the page.
-3. **Claude Code at work:** run `cd lemonnetes && claude` in the workspace's **Terminal**, or `coder ssh -t demo -- 'cd lemonnetes && claude'`, as [Open Claude Code](agents-with-coder.md#open-claude-code) says; the **Claude Code** button opens the home folder instead. Trust the folder and paste [the task](#the-coding-task). Claude Code then works through it: its new tests failing, the change, a check of the refusal rule through `code-runner_run`, the chart's checks, a commit, and the pull request's description. How often a local model finishes this task at these settings isn't measured, so it may need a nudge or a second try.
-4. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code, as do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, so Open WebUI's chats count as agents' when it sends its tools. The View switches the CPU and memory graphs between **People's work**, Open WebUI, and **Agents' work**, the workspace, as [What each graph shows](dashboards.md#what-each-graph-shows) explains.
-5. **The change, reviewed:** take the branch and the description out and review them, as [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4 does, with `chart-pod-annotations` in place of `my-change`. Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
+3. **Claude Code at work:** run `cd lemonnetes && claude` in the workspace's **Terminal**, as [Open Claude Code](agents-with-coder.md#open-claude-code) says; the **Claude Code** button opens the home folder instead. Trust the folder and paste [the task](#the-coding-task). Claude Code then works through it: a check of the refusal rule through `code-runner_run`, the change and its tests, the chart's checks, and a commit. It finished in 3 of 3 runs on a Strix Halo, in 4 to 21 minutes ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)), so a recording may want sped-up footage.
+4. **What the agent can't do:**
+   - **Its reach:** from the workspace, the gateway answers 200, and the internet and Lemonade's pods 000, as `demo.sh`'s last check prints. In the workspace's **Terminal**, `curl -s -m 5 -o /dev/null -w '%{http_code}\n' https://github.com` shows the 000.
+   - **The sandbox:** ask Claude Code to run `import urllib.request; urllib.request.urlopen("https://example.com", timeout=5)` with `code-runner_run`. It fails: a sandbox has no network.
+   - **The fetcher's sites:** in Open WebUI, ask for `https://example.com/` with the docs fetcher. It refuses a site off its list.
+   - **Tags:** in the shell [Connect apps](connect-apps.md#open-webui) step 1 set up, call the docs fetcher with a tagged key, which gets `internet_tool_public_only` ([what it means](troubleshooting.md#errors-from-the-gateway)):
+
+     ```bash
+     ./l8s user add lee --clearance legal
+     curl -s --cacert "$L8S_CA" "${OPENAI_BASE_URL%/v1}/mcp" -H "Authorization: Bearer $(./l8s key create --user lee --label legal --expires 1h)" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "docs-fetch_fetch", "arguments": {"url": "https://kubernetes.io/"}}}'
+     ```
+
+5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code, as do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, so Open WebUI's chats count as agents' when it sends its tools. The View switches the CPU and memory graphs between **People's work**, Open WebUI, and **Agents' work**, the workspace, as [What each graph shows](dashboards.md#what-each-graph-shows) explains.
+6. **The change, reviewed:** take the branch out and review it, as [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4 does. Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
 
 ### The coding task
 
-[Issue 67](https://github.com/lemonade-sdk/lemonnetes/issues/67) is a chart change with tests, which the workspace can check offline. Paste this into Claude Code:
+The task is [issue 67](https://github.com/lemonade-sdk/lemonnetes/issues/67) for the gateway's pod only, a chart change with tests that the workspace can check offline. Paste this into Claude Code:
 
 ```text
-Fix issue 67 of this repository. The workspace has no internet, so here is its text:
+Add pod annotations and labels for the gateway's pod in this repository's Helm chart. The workspace has no internet, so here is the task in full.
 
----
-# Let operators add annotations and labels to Lemonnetes's pods
+Teams often need their own annotations and labels on the pods a chart runs, for a service mesh's sidecar injection, a backup tool's opt-out, or a cost-allocation label. Lemonnetes's chart has no way to add them to the gateway's pod today. The chart's own labels must win: a `podLabels` entry can't set `app.kubernetes.io/name`, `app.kubernetes.io/instance`, or `app.kubernetes.io/component`, which the Services and NetworkPolicies select on.
 
-Teams often need their own annotations and labels on the pods a chart runs: for a service mesh's sidecar injection, a backup tool's opt-out, a cost-allocation label, or a monitoring scrape hint. Lemonnetes's chart has no way to add them today. `values.yaml` has `nodeSelector`, `tolerations`, and `affinity` for placement, but no `podAnnotations` or `podLabels`.
-
-What to do:
-1. Add `podAnnotations` and `podLabels` to `deploy/chart/lemonnetes/values.yaml` and `values.schema.json`, both maps of strings, empty by default, for Lemonade's pod, and the same two under `gateway` for the gateway's pod.
-2. Render them into the pod templates of `templates/deployment.yaml` and `templates/gateway.yaml`, beside the chart's own annotations and labels.
-3. The chart's own labels must win: a `podLabels` entry can't change the labels the Services and NetworkPolicies select on (`app.kubernetes.io/name`, `app.kubernetes.io/instance`, `app.kubernetes.io/component`), so refuse such a key with a clear message.
-
-Done when:
-- helm-unittest tests show each value rendered onto its pod, empty values rendering nothing, and a selector label refused;
-- `helm lint --strict` and the two-renders check pass;
-- the playbook's "Change a setting" list names the new values in one line.
----
-
-Work in this order:
-1. Read .github/CONTRIBUTING.md and the chart's existing tests in deploy/chart/lemonnetes/tests.
-2. Write the helm-unittest tests first, run `helm unittest deploy/chart/lemonnetes`, and show that they fail.
-3. Implement the change.
-4. Check the refusal rule from step 3 with the code-runner_run tool, which runs a short program in a sandbox that can't see your files: write a Python function that takes a dict of pod labels and returns the selector keys it would refuse, and assert that {"team": "a", "app.kubernetes.io/name": "x"} refuses only app.kubernetes.io/name, with the data in the program.
-5. Run `helm unittest deploy/chart/lemonnetes`, the `helm lint --strict` commands and the two-renders check from CONTRIBUTING.md's chart section (skip the catalog lint, which needs yq, and kubeconform, which needs the internet), and `typos --config .github/typos.toml`. All must pass.
-6. Commit on the current branch, chart-pod-annotations, with a short message.
-7. Write a pull request description to ~/pr.md: what changed, how it was tested, and "Fixes #67".
+Do these steps in order:
+1. Before reading or editing any file, call the code-runner_run tool once (the tool, not Bash): write a short Python function over a labels dict, with the data inline, and assert that {"team": "a", "app.kubernetes.io/name": "x"} refuses only the selector key.
+2. Add `podAnnotations` and `podLabels` under `gateway` in `deploy/chart/lemonnetes/values.yaml` and `values.schema.json`, both maps of strings, empty by default.
+3. Render them into the pod template in `deploy/chart/lemonnetes/templates/gateway.yaml`, beside the chart's own annotations and labels.
+4. Refuse a `podLabels` key that is one of the three selector labels, with a clear message, using `fail` in the template.
+5. Add helm-unittest tests in deploy/chart/lemonnetes/tests: each value rendered onto the gateway's pod, empty values rendering nothing, and a selector label refused.
+6. Run `helm unittest deploy/chart/lemonnetes` and `helm lint --strict deploy/chart/lemonnetes`, and fix anything that fails.
+7. Run `git commit` on the current branch with a short message, then run `git log -1` and check that it shows your commit. The task isn't done until it does.
 ```
 
 ## On one host
@@ -117,8 +114,8 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, as the README's [Try it](..
 ## The demo's settings
 
 - **Model:** Qwen3.6-35B-A3B, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
-- **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags, each with a `ctxSize` of 65,536 and `engineParallel` 2, as step 1 sets them.
-- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins, with answers capped at 8,192 tokens (`max_output_tokens`) and its context (`context_tokens`) at the engine's `ctxSize`, settings that passed 15 of 15 tasks ([findings](../findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)).
+- **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags, each with a `ctxSize` of 131,072 and `engineParallel` 2, as step 1 sets them.
+- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins, with answers capped at 8,192 tokens (`max_output_tokens`) and its context (`context_tokens`) at the engine's `ctxSize`.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
 
 ## Troubleshooting

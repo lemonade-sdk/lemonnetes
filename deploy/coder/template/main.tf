@@ -29,7 +29,7 @@ variable "context_tokens" {
 
 variable "max_output_tokens" {
   type        = number
-  description = "The most tokens Claude Code asks for in one answer, which it keeps room for inside context_tokens: an eighth of it."
+  description = "The most tokens Claude Code asks for in one answer, which it keeps room for inside context_tokens: an eighth of it, at most 8,192."
   default     = 8192
 }
 
