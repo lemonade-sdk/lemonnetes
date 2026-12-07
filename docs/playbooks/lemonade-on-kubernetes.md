@@ -543,11 +543,11 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 | 404 | `route_not_served` | The gateway doesn't serve that path; the message lists the paths it does |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and the other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429 | `engine_busy` | The engine has `engineParallel` requests running and 32 waiting, or one waited 30 seconds; retry after the `Retry-After` seconds |
-| 503 | `gateway_busy` | The gateway is reading 128 MiB of request bodies at once; retry shortly |
+| 429 | `engine_busy` | The engine has `engineParallel` requests running and 32 waiting, or one waited 30 seconds; retry after the `Retry-After` seconds, 1 |
+| 503 | `gateway_busy` | The gateway is reading 128 MiB of request bodies at once; the answer carries `Retry-After: 1` |
 | 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung; `l8s logs` shows why. `engine_answer_truncated` also means an answer that isn't streamed passed 8 MiB, such as long speech as `wav`; ask for `mp3`, or less at once |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key or didn't know the engine: restart the gateway after replacing Lemonade's keys, and check `l8s logs gateway` |
-| 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or the gateway is starting or stopped; `l8s status` shows each engine's readiness, and why not |
+| 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or the gateway is starting or stopped; `l8s status` shows each engine's readiness, and why not. The answer carries `Retry-After: 5` |
 | 200 on `/mcp` | `unknown_tool`, `tool_serves_other_label`, `internet_tool_public_only` | A refused tool call comes back as a JSON-RPC error whose message starts with the code: the Tool doesn't exist or control refuses it, it isn't approved for one of the key's tags, or it reaches the internet and the key has tags. `kubectl -n lemonade get tools` shows each Tool's tags |
 | 400 on `/mcp` | `batch_not_served`, `method_not_served`, `invalid_message` | Send one JSON-RPC message per request, of the methods the message lists |
 | 404, 503 on `/mcp` | `tools_not_enabled`, `no_tools` | Turn tools on, as [Give keys shared tools](#give-keys-shared-tools) shows; or no Tool is served yet, which `kubectl -n lemonade get tools` shows |

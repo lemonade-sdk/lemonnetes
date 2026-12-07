@@ -307,7 +307,13 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
     } else {
         json!({"error": {"message": refusal.message, "type": "l8s", "code": refusal.code}})
     };
-    full(refusal.status, "application/json", body.to_string())
+    let mut response = full(refusal.status, "application/json", body.to_string());
+    if let Some(seconds) = refusal.retry_after() {
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    response
 }
 
 /// The answer to kubelet's liveness probe, on the health port: `/livez` and nothing else, with no
@@ -757,17 +763,14 @@ impl Gateway {
         };
         let busy = || {
             self.metrics.request(route.as_str(), tags, "engine_busy");
-            let mut busy = refused(
+            refused(
                 &Refusal::new(
                     StatusCode::TOO_MANY_REQUESTS,
                     "engine_busy",
                     "the model's engine for this key is busy; try again shortly",
                 ),
                 route == Route::Messages,
-            );
-            busy.headers_mut()
-                .insert(RETRY_AFTER, HeaderValue::from_static("1"));
-            busy
+            )
         };
         let (candidate, admitted, running) = match self.admit(&opened.session, &opened.candidates) {
             Placed::Nowhere => return Err(not_ready()),
@@ -2509,6 +2512,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(response.status(), status, "{path}");
                 assert!(response.headers().get(label::HEADER).is_none(), "{path}");
+                assert!(response.headers().get(RETRY_AFTER).is_none(), "{path}");
             }
         }
         for (request, status) in [
@@ -2666,6 +2670,104 @@ mod tests {
         waiting.abort();
         assert!(waiting.await.unwrap_err().is_cancelled());
         assert_eq!(held().await.as_deref(), Some("0"));
+    }
+
+    fn chat(key: &str, path: &str, body: &'static str) -> Request<Full<Bytes>> {
+        Request::post(path)
+            .header(AUTHORIZATION, format!("Bearer {key}"))
+            .body(Full::new(Bytes::from_static(body.as_bytes())))
+            .unwrap()
+    }
+
+    const CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
+
+    async fn retry_after(
+        gateway: &Arc<Gateway>,
+        request: Request<Full<Bytes>>,
+    ) -> (StatusCode, Option<String>) {
+        let response = gateway.clone().handle(request).await.unwrap();
+        let after = response
+            .headers()
+            .get(RETRY_AFTER)
+            .map(|v| v.to_str().unwrap().to_owned());
+        (response.status(), after)
+    }
+
+    #[tokio::test]
+    async fn a_busy_engine_says_to_retry_in_1_second_in_both_shapes() {
+        let (control, _sessions, _engines) = control();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        gateway.engines.lock().insert(
+            "engine-finance".to_owned(),
+            (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0))),
+        );
+        for path in ["/v1/chat/completions", "/v1/messages"] {
+            let (status, after) = retry_after(&gateway, chat(KEY, path, CHAT)).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
+            assert_eq!(after.as_deref(), Some("1"), "{path}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_gateway_holding_its_byte_budget_says_to_retry_in_1_second() {
+        let gateway = Arc::new(Gateway::new(
+            control().0,
+            "lemonade-key".to_owned(),
+            128,
+            IDLE,
+            PARALLEL,
+        ));
+        let _held = gateway
+            .body_budget
+            .clone()
+            .acquire_many_owned(128)
+            .await
+            .unwrap();
+        let waiting = Request::post("/v1/chat/completions")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(CONTENT_LENGTH, 10)
+            .body(Full::new(Bytes::from_static(b"0123456789")))
+            .unwrap();
+        let (status, after) = retry_after(&gateway, waiting).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(after.as_deref(), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn an_unready_gateway_says_to_retry_in_5_seconds_and_other_refusals_say_nothing() {
+        let unready = Arc::new(Gateway::new(
+            unlisted(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        for path in ["/v1/chat/completions", "/v1/messages"] {
+            let (status, after) = retry_after(&unready, chat(KEY, path, CHAT)).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+            assert_eq!(after.as_deref(), Some("5"), "{path}");
+        }
+        let gateway = Arc::new(Gateway::new(
+            control().0,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        for (key, body, status) in [
+            (KEY, r#"{"messages": []}"#, StatusCode::BAD_REQUEST),
+            ("l8s-unknown", CHAT, StatusCode::UNAUTHORIZED),
+        ] {
+            let (got, after) = retry_after(&gateway, chat(key, "/v1/chat/completions", body)).await;
+            assert_eq!(got, status);
+            assert_eq!(after, None);
+        }
     }
 
     #[test]

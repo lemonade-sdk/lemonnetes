@@ -4,6 +4,14 @@ use control::{ErrorCode, ErrorReply};
 use http::StatusCode;
 use policy::Denial;
 
+/// Seconds a client waits after a busy refusal: a full engine or gateway clears as soon as a
+/// request ends.
+pub const RETRY_BUSY: u32 = 1;
+
+/// Seconds a client waits after a not-ready refusal: an engine's start takes at least this long
+/// (Qwen3-4B loaded in 2.8 to 3.4 s on a Strix Halo), so a sooner retry would likely be refused again.
+pub const RETRY_NOT_READY: u32 = 5;
+
 /// The status, a stable code, and a message without content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -18,6 +26,20 @@ impl Refusal {
             status,
             code,
             message: message.into(),
+        }
+    }
+
+    /// Seconds a client should wait before retrying, for the 429s and 503s that clients retry.
+    pub fn retry_after(&self) -> Option<u32> {
+        match (self.status, self.code) {
+            (
+                StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE,
+                "engine_busy" | "gateway_busy",
+            ) => Some(RETRY_BUSY),
+            (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE, _) => {
+                Some(RETRY_NOT_READY)
+            }
+            _ => None,
         }
     }
 
@@ -102,6 +124,37 @@ mod tests {
         for (reply, status) in cases {
             assert_eq!(Refusal::from(reply.clone()).status, status, "{reply:?}");
         }
+    }
+
+    #[test]
+    fn only_the_429s_and_503s_say_when_to_retry() {
+        let after = |status, code| Refusal::new(status, code, "m").retry_after();
+        assert_eq!(after(StatusCode::TOO_MANY_REQUESTS, "engine_busy"), Some(1));
+        assert_eq!(
+            after(StatusCode::SERVICE_UNAVAILABLE, "gateway_busy"),
+            Some(1)
+        );
+        for code in [
+            "deployment_not_ready",
+            "node_not_ready",
+            "not_ready",
+            "unavailable",
+        ] {
+            assert_eq!(
+                after(StatusCode::SERVICE_UNAVAILABLE, code),
+                Some(5),
+                "{code}"
+            );
+        }
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::BAD_GATEWAY,
+        ] {
+            assert_eq!(after(status, "x"), None, "{status}");
+        }
+        assert_eq!(Refusal::invalid_key().retry_after(), None);
     }
 
     #[test]
