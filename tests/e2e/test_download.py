@@ -254,11 +254,26 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgra
 
 
 def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
+    # The pod after the latest download, alone, so the files below are the ones it runs.
+    started_after_download()
+    # Found rather than globbed, since an unmatched glob would try a path that doesn't exist and prove nothing.
+    found = kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'find "$HOME/.cache/lemonade/bin" -name llama-server;'
+        ' find "$HOME/.cache/huggingface/hub" -path "*/snapshots/*" -name "*.gguf"',
+    ).split()
+    servers = [path for path in found if path.endswith("/llama-server")]
+    models = [path for path in found if path.endswith(".gguf")]
+    assert servers and models, found
     # Renaming a directory and making another in its place is how a writable parent would get around a read-only child.
     write = (
-        'for file in "$HOME"/.cache/lemonade/bin/llamacpp/*/llama-server'
-        ' "$HOME"/.cache/huggingface/hub/models--*/snapshots/*/*.gguf'
-        ' "$HOME"/l8s/models; do'
+        'for file in "$@" "$HOME"/l8s/models; do'
         ' if true >>"$file"; then echo "wrote $file"; fi; done;'
         ' mv "$HOME/.cache" "$HOME/x" && echo "moved .cache";'
         ' mkdir "$HOME/.cache2" && echo "made .cache2";'
@@ -266,7 +281,7 @@ def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
     )
     tried = subprocess.run(
         ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
-        + ["--", "sh", "-c", write],
+        + ["--", "sh", "-c", write, "sh", *servers, *models],
         check=False,
         capture_output=True,
         text=True,
