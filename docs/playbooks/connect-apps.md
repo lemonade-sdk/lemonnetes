@@ -1,6 +1,6 @@
 # Connect apps to the gateway
 
-`l8s env` prints the four things every app needs, and [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
+Every app needs four things, and `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
 
 - **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it. Yours must too.
 - **A key,** `OPENAI_API_KEY`. Everyone who uses the app acts as the key's person, at its tags.

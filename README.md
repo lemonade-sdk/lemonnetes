@@ -13,7 +13,7 @@
 One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale.
 
 - **A key per person,** over HTTPS, with each set of data tags on its own engines.
-- **One URL for several hosts,** where the gateway spreads the load and routes each conversation back to the engine that holds its cache.
+- **One URL for several hosts,** where the gateway spreads the load and routes each conversation to the engine holding its cache.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
@@ -21,9 +21,9 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 
 ## Try it
 
-Lemonnetes runs on Linux and Windows, and CI tests both on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
+Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-**On Linux,** you need `sudo`, `curl`, and Helm. Get the CLI, put it on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+**On Linux,** you need `sudo`, `curl`, and Helm. Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
@@ -31,7 +31,7 @@ sudo install l8s /usr/local/bin/
 l8s install --model Qwen3-4B-Instruct-2507
 ```
 
-Give alice a key, load it with the gateway's URL and certificate, and say hello:
+Give alice a key, load the gateway's URL and certificate, and say hello:
 
 ```bash
 l8s user add alice
@@ -41,7 +41,7 @@ echo '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content
 curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello.json
 ```
 
-**On Windows,** you need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. The CLI goes on your PATH with no admin rights, and `l8s install` starts Rancher Desktop's Kubernetes:
+**On Windows,** you need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
@@ -51,7 +51,7 @@ $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507
 ```
 
-Windows PowerShell drops the double quotes inside a program's arguments, so the request goes in a file:
+Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file:
 
 ```powershell
 l8s user add alice
@@ -73,11 +73,11 @@ The first request loads the model, so it's slower. Any OpenAI-compatible app wor
 
 ## Contributing
 
-Ask questions and share ideas in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
+Bring questions and ideas to an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
 ## License
 
-Lemonnetes is an open-source project, licensed under the [Apache License 2.0](LICENSE).
+Lemonnetes is licensed under the [Apache License 2.0](LICENSE).
 
 [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models the docs use.
 

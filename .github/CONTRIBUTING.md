@@ -4,7 +4,7 @@ Thanks for your interest in Lemonnetes! It's an experimental prototype: its inte
 
 ## Issues and pull requests
 
-Ask questions and share ideas in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). Small fixes can go straight to a pull request. For anything bigger, such as a new component or dependency, open an issue first to agree on the approach.
+Ask questions and share ideas in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
 
 ## Labels
 
@@ -66,7 +66,7 @@ Build the docs fetcher's image the same way, and name it in `tools.docsFetch.ima
 docker build -t l8s-docs-fetch:dev deploy/docs-fetch
 ```
 
-Other distributions load an image you built in their own way:
+Other distributions load an image you built their own way:
 
 | Distribution | Load an image you built |
 | --- | --- |
@@ -96,7 +96,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 
 ### The end-to-end tests, on the CPU
 
-Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hosts, started by [cluster.sh](scripts/cluster.sh). On Windows, they run in K3s in a WSL2 distro, started by [start-wsl-k3s.ps1](scripts/start-wsl-k3s.ps1), with Windows' own kubectl, Helm, and `l8s`. Each job:
+Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hosts, started by [cluster.sh](scripts/cluster.sh), and on Windows in K3s in a WSL2 distro, started by [start-wsl-k3s.ps1](scripts/start-wsl-k3s.ps1), with Windows' own kubectl, Helm, and `l8s`. Each job:
 
 1. loads the gateway's image from the one build job, with [load-image.sh](scripts/load-image.sh), or `k3s ctr` in the distro on Windows;
 2. installs it with the engines in [gateway.yaml](../tests/e2e/gateway.yaml) and [engines.json](../tests/e2e/engines.json);
@@ -115,7 +115,7 @@ On each pull request, K3s and Windows run all of it, split across four jobs each
 - `download`: the download Job's tests;
 - `apps`: the demo, Open WebUI, and the dashboards.
 
-Each other cluster runs one job, with the NetworkPolicy check, whose restore is an upgrade, and the demo. It also runs the tests marked `smoke`: one of each route, of the code runner, and of the hosts' placement and copies. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster. When it fails, it opens an issue labelled `nightly`, or comments on the open one, with each failed job and its annotations.
+Each other cluster runs one job: the NetworkPolicy check, whose restore is an upgrade, the demo, and the tests marked `smoke`, one of each route, of the code runner, and of the hosts' placement and copies. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster. When it fails, it opens an issue labelled `nightly`, or comments on the open one, with each failed job and its annotations.
 
 | Cluster | The gateway's certificate | Also |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ Three more jobs run install steps as written, with the pull request's chart, on 
 - the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
 - the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace.
 
-A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned as the release pins it. The jobs that run a playbook's commands upgrade with that chart too.
+A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands upgrade with that chart too.
 
 ### The build, and its cache
 
@@ -149,7 +149,7 @@ One job builds the gateway's and the docs fetcher's images and the CLI for Linux
 - A run started by hand on a branch saves layers that only that branch's later runs read.
 - The release's builds use no cache.
 
-The jobs that install start once the build, lint, the chart on Helm 3, and the comment check have passed. A pull request that fails those doesn't start any cluster.
+The jobs that install start once the build, lint, the chart on Helm 3, and the comment check have passed, so a pull request that fails those starts no cluster.
 
 ### The release's dry run
 
@@ -187,7 +187,7 @@ docker run --rm -v "$PWD:/workdir:ro" "$markdownlint" --config .github/.markdown
 docker run --rm -v "$PWD:/input:ro" -w /input "$lychee" --offline --include-fragments --no-progress --hidden .
 ```
 
-Check the chart: lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.35, 1.36, and 1.37, and the unit tests:
+The chart: lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.35, 1.36, and 1.37, and the unit tests:
 
 ```bash
 out=$(mktemp -d)
@@ -216,7 +216,7 @@ docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools helm unittest lemonnetes
 ```
 
-Check the workflows and scripts:
+The workflows and scripts:
 
 ```bash
 actionlint=$(pin docker.io/rhysd/actionlint:)
@@ -225,7 +225,7 @@ docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .
 docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline .
 ```
 
-In K3s, the end-to-end tests run after an upgrade from the latest release's chart. This chart must still take its values, since a release's value names are a promise. Before the first release, the job installs this commit's chart without an upgrade. The upgrade runs with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) CPU command and the [dashboards playbook's](../docs/playbooks/dashboards.md#install-prometheus-and-perses) monitor, alerts, and dashboard. Then the job rolls back, upgrades, uninstalls, and installs again. It checks that the model stays on its volume, and that the keys stay the same until the uninstall.
+In K3s, the end-to-end tests run after an upgrade from the latest release's chart, whose values this chart must still take, since a release's value names are a promise. Before the first release, the job installs this commit's chart without an upgrade. The upgrade runs with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) CPU command and the [dashboards playbook's](../docs/playbooks/dashboards.md#install-prometheus-and-perses) monitor, alerts, and dashboard. Then the job rolls back, upgrades, uninstalls, and installs again, checking that the model stays on its volume, and the keys stay the same until the uninstall.
 
 To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`:
 
@@ -238,7 +238,7 @@ kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/cha
 helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu --set gateway.enabled=false
 ```
 
-The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a test install. Each test has 10 minutes. Past that, pytest prints every thread's stack and ends the run. In GitHub Actions, the first 10 failures and timeouts also show as errors on the run's page, and so does the command that fails a step of the end-to-end action. Anyone can read that page without signing in. Anything that looks like a key is redacted.
+The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a test install. Each test has 10 minutes. Past that, pytest prints every thread's stack and ends the run. In GitHub Actions, the first 10 failures and timeouts, and the command that fails a step of the end-to-end action, also show as errors on the run's page. Anyone can read it without signing in, with anything that looks like a key redacted.
 
 To test the README's install on a GPU, port-forward to Lemonade's pod as below, and pass the backend and the model:
 
@@ -280,7 +280,7 @@ export OPENAI_API_KEY
 kill "$forward"
 ```
 
-Then issue keys as a member of `l8s:operators`: one closed, one expired, and one to each of four people who share the finance engine, in `KEYS_PEOPLE`. The gateway's and the download Job's tests upgrade the install, so they need `--upgrades`. `-m "not slow"` skips tests that download more than 1 GB. Control deletes the expired Session after every Session made before it. Once it's gone, the gateway knows every key:
+Then issue keys as a member of `l8s:operators`: one closed, one expired, and one to each of four people who share the finance engine, in `KEYS_PEOPLE`. The gateway's and the download Job's tests upgrade the install, so they need `--upgrades`. `-m "not slow"` skips tests that download more than 1 GB. Once control deletes the expired Session, after every Session made before it, the gateway knows every key:
 
 ```bash
 export PATH=/tmp/l8s-bin:$PATH
@@ -315,7 +315,7 @@ End the port-forward and delete the cluster with `kind delete cluster --name l8s
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests run against a throwaway [kind](https://kind.sigs.k8s.io) cluster. They apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json):
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo

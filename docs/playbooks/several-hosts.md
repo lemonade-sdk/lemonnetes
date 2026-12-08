@@ -1,18 +1,18 @@
 # Run it on several hosts
 
-Several hosts form one K3s cluster behind one gateway. Each host runs its own Lemonade. It pulls models and a llama.cpp build as images from other hosts, or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)).
+Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and a llama.cpp build as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)).
 
-- **Requirements:** K3s v1.36.2 or later, for image volumes. CI tests v1.37.2. The K3s server needs `curl`, Helm, and `kubectl`, which K3s brings. Between the hosts, open TCP ports 6443 for the API server, 10250 for the kubelet, 5001 for the embedded registry, and 30500 for zot. Open UDP port 51820 for WireGuard, which encrypts what crosses the LAN, prompts included.
+- **Requirements:** K3s v1.36.2 or later, for image volumes. CI tests v1.37.2. The K3s server needs `curl` and Helm. Between the hosts, open TCP ports 6443 (the API server), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included).
 - **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`. Point the others' timesyncd at it. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
-- **Models and backends:** hosts serve only `llamacpp` models from Hugging Face, for chat, embeddings, and reranking. They use the `vulkan`, `cpu`, or `rocm` backend, on the K3s server's CPU architecture. The download Job installs Vulkan and CPU builds on the K3s server. `settings.llamacpp.<backend>_bin` names the build's image. It takes a llama.cpp release, such as `b6500`, or `builtin`, not `latest` or a path.
-- **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family. So each `rocm` host names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs the build for this Lemonade version, a Job builds it, about once per upgrade. It builds from TheRock's stable channel (`rocm_install_method`) on the family's first host. It stops that host's Lemonade and takes about 26 GB of its disk. If values name the wrong family, it stops and names the right one. The image is 13.1 GB for `gfx1100`. Its first pull to each ROCm host took 129 s over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)).
-- **zot's disk:** for each model repository and build, zot keeps the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three builds per GPU family and three revisions of each model. A rollback past those downloads and builds again.
-- **One GPU family per ROCm host:** AMD's device plugin offers every GPU as `amd.com/gpu`. On a host with two families, Lemonade's pod may get the wrong one. It then stops before Lemonade starts, naming the family. Turn the other GPU off in firmware, or [name GPUs by product](#name-gpus-by-product).
+- **Models and backends:** hosts serve only `llamacpp` models from Hugging Face, for chat, embeddings, and reranking, with the `vulkan`, `cpu`, or `rocm` backend on the K3s server's CPU architecture. The download Job installs Vulkan and CPU builds on the K3s server. `settings.llamacpp.<backend>_bin` names the build's image: a llama.cpp release, such as `b6500`, or `builtin`, not `latest` or a path.
+- **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family, so each `rocm` host names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs the build for this Lemonade version, about once per upgrade, a Job builds it from TheRock's stable channel (`rocm_install_method`) on the family's first host, stopping its Lemonade and taking about 26 GB of its disk. If values name the wrong family, the Job stops and names the right one. The 13.1 GB `gfx1100` image's first pull to each ROCm host took 129 s over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)).
+- **zot's disk:** zot keeps, per model repository and build, the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three builds per GPU family and three revisions of each model. A rollback past those downloads and builds again.
+- **One GPU family per ROCm host:** AMD's device plugin offers every GPU as `amd.com/gpu`. On a host with two families, Lemonade's pod may get the wrong one, and stops before Lemonade starts, naming the family. Turn the other GPU off in firmware, or [name GPUs by product](#name-gpus-by-product).
 - **Windows:** a Windows host can't join with a GPU, since WSL2 gives pods none.
 
 ## Set up the hosts
 
-1. On a computer of your own, make the registry's CA, and a certificate for the K3s server's address or a name every host resolves. Keep `ca.key` there, off the cluster. It signs the next certificate before this one expires in 825 days.
+1. On a computer of your own, make the registry's CA, and a certificate for the K3s server's address or a name every host resolves. Keep `ca.key` there, off the cluster, to sign the next certificate before this one expires in 825 days.
 
    ```bash
    server=server.example.lan
@@ -23,7 +23,7 @@ Several hosts form one K3s cluster behind one gateway. Each host runs its own Le
    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -days 825 -extfile tls.ext -out tls.crt
    ```
 
-2. On every host, before installing K3s, copy `ca.crt` and name the registry for K3s. Start with the K3s server. The `mirrors` entries let each host pull from the others before zot:
+2. On every host, the K3s server first, before installing K3s, copy `ca.crt` and name the registry. The `mirrors` entries let each host pull from the others before zot:
 
    ```bash
    server=server.example.lan
@@ -39,9 +39,9 @@ Several hosts form one K3s cluster behind one gateway. Each host runs its own Le
    EOF
    ```
 
-3. On the K3s server, install K3s and AMD's GPU device plugin, as `l8s install` does, for every host. Choose each node's name now, here and in step 4. Values and `kubectl` use it, and K3s ties an agent's certificates to it. Changing it later means reinstalling K3s on that host.
+3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Its config file turns on the embedded registry, WireGuard, and Secrets encrypted in K3s's datastore. Write it, and download and check the installer and the chart:
+   Write its config file, and download and check the installer and the chart:
 
    ```bash
    node=host-1
@@ -59,7 +59,7 @@ Several hosts form one K3s cluster behind one gateway. Each host runs its own Le
    echo "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695  amd-gpu-0.22.0.tgz" | sha256sum -c
    ```
 
-   If both checks print `OK`, install K3s and the device plugin, and make a join token that expires in 30 minutes. The label keeps K3s's load balancer from publishing the gateway's address on every host:
+   If both checks print `OK`, install K3s and the device plugin, and make a join token. The label keeps K3s's load balancer from publishing the gateway's address on every host:
 
    ```bash
    INSTALL_K3S_VERSION=v1.37.2+k3s1 sh k3s-install.sh
@@ -72,7 +72,7 @@ Several hosts form one K3s cluster behind one gateway. Each host runs its own Le
    sudo k3s token create --ttl 30m
    ```
 
-4. On each other host, save the token where only root reads it. Write the config file with the host's own node name, and check the installer:
+4. On each other host, save the token where only root reads it. Write the config file with its own node name, and check the installer:
 
    ```bash
    server=server.example.lan
@@ -124,7 +124,7 @@ Several hosts form one K3s cluster behind one gateway. Each host runs its own Le
      - {name: qwen-2, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-3}
    ```
 
-6. Copy `tls.crt`, `tls.key`, and `ca.crt` to the K3s server. On your computer, delete `tls.key` and `tls.csr`, and keep `ca.key`. On the K3s server, give zot its key and certificate in a Secret, delete `tls.key` there too, and install the chart with the values:
+6. Copy `tls.crt`, `tls.key`, and `ca.crt` to the K3s server. On your computer, delete `tls.key` and `tls.csr`. On the K3s server, give zot its key and certificate in a Secret, delete `tls.key` there too, and install the chart:
 
    ```bash
    kubectl create namespace lemonade
@@ -136,27 +136,27 @@ Several hosts form one K3s cluster behind one gateway. Each host runs its own Le
 
    Anyone in `registry.clients` can pull from zot.
 
-   Helm installed this release, not `l8s install`, so a cluster admin acts as a member of `l8s:operators` to issue keys ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4). Members of the group skip this:
+   To issue keys, a cluster admin acts as a member of `l8s:operators` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4):
 
    ```bash
    export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
    ```
 
-   `l8s status` shows each host's engines, and `l8s logs lemonade --host <node>` prints the log of that host's Lemonade. Keys and apps work as in the README's [Try it](../../README.md#try-it), at the K3s server's address.
+   `l8s status` shows each host's engines, and `l8s logs lemonade --host <node>` prints that host's Lemonade log. Keys and apps work as in the README's [Try it](../../README.md#try-it), at the K3s server's address.
 
-   After each install and upgrade, check that zot holds each served model's images:
+   After each install and upgrade, check zot holds each served model's images:
 
    ```bash
    kubectl -n lemonade get l8smodel
    ```
 
-   `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images. kube-state-metrics can export it to a dashboard.
+   `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
 
 ## Name GPUs by product
 
-From its image 1.31.0.12, AMD's device plugin names each GPU by product in place of `amd.com/gpu`, with `-resource_naming_strategy=product`. On a host with both, it named a Radeon Pro W7900 `amd.com/gpu-pro-w7900`, and a Radeon 780M `amd.com/gpu-780m`. A host's `devices` can then name one, such as `{amd.com/gpu-pro-w7900: 1}`.
+From its image 1.31.0.12, AMD's device plugin names each GPU by product in place of `amd.com/gpu`, with `-resource_naming_strategy=product`. On a host with both, it named a Radeon Pro W7900 `amd.com/gpu-pro-w7900`, and a Radeon 780M `amd.com/gpu-780m`. A host's `devices` can then name one.
 
-The amd-gpu chart 0.22.0 from step 3 can't pass the flag ([ROCm/k8s-device-plugin issue 122](https://github.com/ROCm/k8s-device-plugin/issues/122)). So run the newer image, pinned by digest, and patch the flag into its DaemonSet. Save the patch as `product-names.yaml`:
+The amd-gpu chart 0.22.0 from step 3 can't pass the flag ([ROCm/k8s-device-plugin issue 122](https://github.com/ROCm/k8s-device-plugin/issues/122)). So run the newer image, pinned by digest, and patch the flag into its DaemonSet from `product-names.yaml`:
 
 ```yaml
 - op: add
@@ -173,20 +173,20 @@ helm upgrade amd-gpu amd-gpu-0.22.0.tgz --namespace kube-system --reuse-values -
 kubectl -n kube-system patch daemonset amd-gpu-device-plugin-daemonset --type=json --patch-file product-names.yaml
 ```
 
-Every later `helm upgrade` of amd-gpu drops the patch. Every host then offers `amd.com/gpu` again, and a Lemonade whose `devices` name a product can't schedule until you patch again.
+Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.com/gpu` again, and a Lemonade whose `devices` name a product can't schedule until patched again.
 
 ## Upgrade, or move from one host
 
-Install and upgrade several hosts with the Helm CLI. It lets the chart read two things from the cluster: the registry's push password, made once, and which ROCm families are built. GitOps tools render without the cluster. At every render they'd make a new password, and at every sync they'd rebuild every ROCm family, stopping its host. With them:
+Install and upgrade several hosts with the Helm CLI, which lets the chart read the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster. At every render they'd make a new password, and at every sync rebuild every ROCm family, stopping its host. With them:
 
-- Put a password in a Secret with the keys `password` and `htpasswd`. `htpasswd -nbB l8s-push <password>` prints the `htpasswd` value.
+- Put a password in a Secret with the keys `password` and `htpasswd`, the latter from `htpasswd -nbB l8s-push <password>`.
 - Name the Secret in `registry.existingSecret`, and in `zot.externalSecrets` in place of `l8s-registry-htpasswd`.
 - Leave ROCm hosts out.
 
 The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. To move from one host:
 
-1. Uninstall with `helm -n lemonade uninstall lemonade`. It keeps the custom resource definitions and the models' volume, `lemonade-models`, for reuse.
-2. Apply this chart's definitions. A Model's `Available` condition needs them, and Helm installs them only on a first install:
+1. Uninstall with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and the models' volume, `lemonade-models`.
+2. Apply this chart's definitions, which a Model's `Available` condition needs; Helm installs them only on a first install:
 
    ```bash
    helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
@@ -194,11 +194,11 @@ The chart refuses an upgrade that adds hosts to a one-host install, since the do
 
 3. Install as above.
 
-A host's Lemonade starts from values at every pod start, so a setting changed through Lemonade lasts until its pod restarts. Set settings in values instead ([Change a setting](lemonade-on-kubernetes.md#change-a-setting)).
+A host's Lemonade starts from values at every pod start, so a setting changed through Lemonade lasts until its pod restarts. Set settings in values ([Change a setting](lemonade-on-kubernetes.md#change-a-setting)).
 
 ## Repair a host's copy of a model
 
-If a host's Lemonade stops with "differs from its pins", that host's copy is damaged:
+If a host's Lemonade stops with "differs from its pins", its copy is damaged:
 
 1. Scale the Deployment `lemonade-<node>` to 0.
 2. On the host, run `sudo k3s crictl rmi <image>`, with the image `kubectl -n lemonade describe pod` names.

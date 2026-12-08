@@ -85,7 +85,7 @@ On ROCm, an engine leaves its GPU local memory for the next process on the GPU t
 
 Other settings, in the same kind of file:
 
-- **Devices,** by resource name. A count of 0 leaves one out, and later upgrades keep it out. CPU only: `backend: cpu` and `devices: {amd.com/gpu: 0}`. Back on the GPU: `backend: auto` and `devices: {amd.com/gpu: 1}`. Devices you set replace the default, `amd.com/gpu`. For a GPU under the device plugin's product naming: `devices: {amd.com/gpu-pro-w7900: 1}`.
+- **Devices,** by resource name. A count of 0 leaves one out, and later upgrades keep it out. CPU only: `backend: cpu` and `devices: {amd.com/gpu: 0}`. Back on the GPU after a `--cpu` install: run `l8s install` without `--cpu`, which installs the device plugin and sets the render group, then set `backend: auto` and `devices: {amd.com/gpu: 1}`. Devices you set replace the default, `amd.com/gpu`. For a GPU under the device plugin's product naming: `devices: {amd.com/gpu-pro-w7900: 1}`.
 - **Another Service port:** `service: {port: 13310}`. Use it in the URL. For a port-forward's local port, see [The port-forward fails](troubleshooting.md#problems-and-fixes).
 - **Lemonade's settings,** by their names in its `config.json`: `settings: {ctx_size: 8192}`. The llama.cpp backend is `backend`. A setting changed through Lemonade wins in its pod, but not in the download Job, so set what the Job needs, such as `backend`, in values. [What the chart sets](models.md#what-lemonade-features-work-and-how-to-set-them) lists the settings it refuses or drops.
 - **The pod's CPU and memory,** on a shared host: `resources: {requests: {cpu: 2, memory: 8Gi}}`. A memory limit must leave room for models in the host's memory, as on the CPU. It also needs `settings.ctx_size`, or Lemonade sizes the context from the host's memory, past the limit.
@@ -130,7 +130,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
    - **The chart's own certificate** is self-signed, with no CA, and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. Only an install or upgrade from its day 795 on replaces it, so upgrade between days 795 and 825. A rollback reapplies the old one.
    - **With cert-manager,** the install's own CA signs it. cert-manager renews it, and the gateway rereads it every 30 seconds, so apps notice only a new CA.
 
-   `l8s status` shows when the certificate apps trust expires: the CA with cert-manager, or else the chart's own. For the chart's own, it also shows when an upgrade starts replacing it.
+   `l8s status` shows when the gateway's certificate expires, and for the chart's own, when an upgrade starts replacing it. With cert-manager, this prints the CA's expiry: `kubectl -n lemonade get secret lemonade-gateway-ca -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate`.
 
 3. Add a User for each person, with the tags the User is cleared for:
 
@@ -160,7 +160,13 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
    curl --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models"
    ```
 
-   `l8s env` sets `OPENAI_BASE_URL`, `OPENAI_API_KEY` from `L8S_KEY`, and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing there without a key. Apps trust the certificate for this URL only, never system-wide.
+   ```powershell
+   $env:L8S_KEY = '<the key>'
+   l8s env | Invoke-Expression
+   curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+   ```
+
+   `l8s env` sets `OPENAI_BASE_URL`, `L8S_MCP_URL`, the gateway's `/mcp`, `OPENAI_API_KEY` from `L8S_KEY`, and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide.
 
    - **Python's OpenAI SDK** reads the URL and key from the same variables. Give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
 
@@ -203,7 +209,7 @@ The port-forward follows one pod, so start it again after an upgrade or restart.
 
 ## Issue new keys
 
-The `lemonade-api-key` Secret holds two keys. The `api-key` serves apps without the gateway, and only the gateway with it. The `admin-api-key` can also change Lemonade's settings, so keep it to yourself. `kubectl -n lemonade exec deploy/lemonade -- lemonade ...` uses it inside the pod. To replace both:
+The `lemonade-api-key` Secret holds two keys. The `api-key` serves apps without the gateway, and only the gateway with it. The `admin-api-key` can also change Lemonade's settings, so keep it to yourself. `kubectl -n lemonade exec deploy/lemonade -- lemonade ...` uses it inside the pod. To replace both, run `l8s install` with the flags you installed with, such as `--cpu` or `--no-k3s`:
 
 ```bash
 kubectl -n lemonade delete secret lemonade-api-key

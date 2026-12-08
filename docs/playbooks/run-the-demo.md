@@ -3,21 +3,21 @@
 The demo shows one team's private AI on its own hosts:
 
 - A person reads Kubernetes's documentation through a chat in Open WebUI.
-- Claude Code fixes an issue in this repository from a Coder workspace. It runs a check in the shared code runner.
+- Claude Code fixes an issue in this repository from a Coder workspace, running a check in the shared code runner.
 - A dashboard shows the hosts' GPUs and the gateway's traffic.
 
-Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs. No cloud model is called. Each step links to the playbook that explains it. For a smaller demo, see [On one host](#on-one-host).
+Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs. No cloud model is called. [On one host](#on-one-host) is a smaller demo.
 
 ## What you need
 
 - **Two or more Linux hosts with AMD GPUs** on one LAN, with the ports open that [Run it on several hosts](several-hosts.md) lists.
 - **On the K3s server:** `curl`, `git`, Docker, Helm, `kubectl`, `jq`, and `openssl`.
-- **Room for the model,** which downloads 23.3 GB. [The demo's settings](#the-demos-settings) names it.
-- **Without a GPU,** run the steps on one host's CPU, as in [On the CPU](#on-the-cpu). The coding task needs the GPU's model, though.
+- **Room for the model,** 23.3 GB, which [The demo's settings](#the-demos-settings) names.
+- **Without a GPU,** [On the CPU](#on-the-cpu) runs the steps on one host's CPU, all but the coding task.
 
 ## Set it up
 
-Run these on the K3s server, from a clone of the repository at the release's tag. The agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) makes the clone.
+Run these on the K3s server, in the clone at the release's tag that the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) makes.
 
 1. Get the `l8s` CLI from the README's [Try it](../../README.md#try-it). Install Lemonnetes on the hosts with [Run it on several hosts](several-hosts.md) steps 1 to 6. Put these `models`, `engines`, and `engineParallel` in step 5's values, with your nodes' names from `kubectl get nodes` in place of `host-2` and `host-3`:
 
@@ -29,7 +29,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    engineParallel: 2
    ```
 
-   The gateway keeps each conversation on an engine while it has room. Each engine has two slots of 131,072 tokens, in about 27.3 GiB of GPU memory. One Claude Code session already sends side requests beside its own ([why](agents-with-coder.md#run-the-demo)). Once the model is on both hosts, `l8s status` shows each host's Lemonade and engine ready.
+   Each engine has two slots of 131,072 tokens, in about 27.3 GiB of GPU memory. One Claude Code session sends side requests beside its own ([why](agents-with-coder.md#run-the-demo)). Once the model is on both hosts, `l8s status` shows them ready.
 
    To issue keys as a cluster admin, act as a member of `l8s:operators`, as `l8s install` would. Skip this if you're in the group:
 
@@ -43,7 +43,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    deploy/coder/demo.sh --distribution k3s --release lemonade --host host-2
    ```
 
-   It installs Coder, and gives alice a Coder account, a Lemonnetes User, and a key. Then it creates alice's workspace, `demo`. The template's `max_output_tokens` caps each answer at 8,192 tokens. Its `context_tokens` sets Claude Code's context to the engine's `ctxSize`.
+   It installs Coder, gives alice a Coder account, a Lemonnetes User, and a key, and creates alice's workspace, `demo`.
 
 3. Turn on the code runner. Install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1. Then turn tools on without tags, so they serve keys with no tags, such as alice's:
 
@@ -52,7 +52,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    ```
 
 4. Turn on the docs fetcher with its example's sites, from [Give keys shared tools](shared-tools.md#turn-tools-on) step 4.
-5. Install Open WebUI for alice, and make its first account, with [Connect apps](connect-apps.md#open-webui) steps 1 to 3. Then add the shared tools, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says. Use the URL `https://lemonade.lemonade.svc:13308/mcp`, and the key that Connect apps step 1 left in `L8S_KEY`.
+5. Install Open WebUI for alice, and make its first account, with [Connect apps](connect-apps.md#open-webui) steps 1 to 3. Then add the shared tools at `https://lemonade.lemonade.svc:13308/mcp`, with the key Connect apps step 1 left in `L8S_KEY`, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says.
 6. Install Prometheus and Perses, with the gateway's metrics and the dashboard, from [Install Prometheus and Perses](dashboards.md#install-prometheus-and-perses). Open the dashboard with [Open it](dashboards.md#open-it).
 7. Set up the CLIs `demo.sh` left in `.demo`, with the `export` lines in [Give a person an agent](agents-with-coder.md#give-a-person-an-agent). Bring this repository in, and set the agent's commit name and email, with [Work on a repository](agents-with-coder.md#work-on-a-repository) steps 1 and 2. Then connect Claude Code to the [shared tools](shared-tools.md#turn-tools-on), and check that the chart's tests pass before the task:
 
@@ -67,14 +67,14 @@ Run these on the K3s server, from a clone of the repository at the release's tag
 
 ## What you'll see
 
-1. **The hosts, ready:** run `l8s status` on the K3s server. It lists each host, its Lemonade, the gateway, and the two engines, each on its host and ready.
+1. **The hosts, ready:** `l8s status` on the K3s server lists each host, its Lemonade, the gateway, and the two engines, each on its host and ready.
 2. **A chat that reads documentation:** in Open WebUI, ask Qwen3.6-35B-A3B a question that needs a page, such as:
 
    ```text
    Read https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/ with the docs fetcher, and tell me when to use an annotation rather than a label.
    ```
 
-   The chat shows its call, `l8s_docs-fetch_fetch`, named with the connection's ID. Then it streams an answer from the page.
+   The chat shows its call, `l8s_docs-fetch_fetch`, named with the connection's ID, then streams an answer from the page.
 3. **Claude Code at work:** in the workspace's **Terminal**, run:
 
    ```bash
@@ -90,7 +90,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
      From the workspace, the gateway answers 200, the internet 000, and Lemonade's pods 000 000, where 000 is no answer.
      ```
 
-     To show the 000 yourself, run this in the workspace's **Terminal**. It prints `000`:
+     To see the 000 yourself, run this in the workspace's **Terminal**:
 
      ```bash
      curl -s -m 5 -o /dev/null -w '%{http_code}\n' https://github.com
@@ -102,7 +102,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
      import urllib.request; urllib.request.urlopen("https://example.com", timeout=5)
      ```
 
-     It fails, since a sandbox has no network. The call's output ends with:
+     It fails: a sandbox has no network. The call's output ends with:
 
      ```text
      urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>
@@ -137,8 +137,8 @@ Run these on the K3s server, from a clone of the repository at the release's tag
 
      The dashboard's **Refused, by reason** then lists it by its code.
 
-5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code. So do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's. So Open WebUI's chats count as agents' when it sends its tools. Set the View to **People's work** for Open WebUI's CPU and memory, or **Agents' work** for the workspace's ([What each graph shows](dashboards.md#what-each-graph-shows)).
-6. **The change, reviewed:** take the branch out of the workspace and review it, as in [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4:
+5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code. So do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, as Open WebUI's chats do when it sends its tools. Set the View to **People's work** for Open WebUI's CPU and memory, or **Agents' work** for the workspace's ([What each graph shows](dashboards.md#what-each-graph-shows)).
+6. **The change, reviewed:** take the branch out and review it, as in [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4:
 
    ```bash
    GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git fetch demo:lemonnetes my-change:my-change
@@ -149,7 +149,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
 
 ### The coding task
 
-Paste this into Claude Code. It's [issue 67](https://github.com/lemonade-sdk/lemonnetes/issues/67), for the gateway's pod only: a chart change with tests that the workspace can check offline.
+Paste this into Claude Code. It's [issue 67](https://github.com/lemonade-sdk/lemonnetes/issues/67), for the gateway's pod only: a chart change with tests the workspace can check offline.
 
 ```text
 Add pod annotations and labels for the gateway's pod in this repository's Helm chart. The workspace has no internet, so here is the task in full.
@@ -189,9 +189,9 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README'
 
 ## The demo's settings
 
-- **Model:** Qwen3.6-35B-A3B, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file. The chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml) pins it.
-- **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags. Step 1 gives each a `ctxSize` of 131,072 and `engineParallel` 2.
-- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins. `max_output_tokens` caps its answers at 8,192 tokens, and `context_tokens` sets its context to the engine's `ctxSize`.
+- **Model:** Qwen3.6-35B-A3B, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
+- **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags, each with a `ctxSize` of 131,072 and `engineParallel` 2.
+- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins. The template's `max_output_tokens` caps its answers at 8,192 tokens, and `context_tokens` sets its context to the engine's `ctxSize`.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
 
 ## Troubleshooting
@@ -200,7 +200,7 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README'
 
 ## Remove it
 
-Remove each part, in this order:
+Remove each part in order:
 
 1. The dashboard, with [Remove it](dashboards.md#remove-it).
 2. Open WebUI, with the end of [Connect apps](connect-apps.md#open-webui).
