@@ -27,7 +27,7 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    engineParallel: 2
    ```
 
-   The gateway keeps each conversation on an engine while it has room. Each engine has two slots of 131,072 tokens, since one Claude Code session already sends side requests beside its own, as [Run the demo](agents-with-coder.md#run-the-demo) says, in about 27.9 GB of GPU memory. `./l8s status` shows each host's Lemonade and engine ready once the model is on both. Then, as a cluster admin, act as a member of `l8s:operators` to issue keys, as `l8s install` would: `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`. A member of the group leaves this out.
+   The gateway keeps each conversation on an engine while it has room. Each engine has two slots of 131,072 tokens, since one Claude Code session already sends side requests beside its own, as [Run the demo](agents-with-coder.md#run-the-demo) says, in about 27.3 GiB of GPU memory. `./l8s status` shows each host's Lemonade and engine ready once the model is on both. Then, as a cluster admin, act as a member of `l8s:operators` to issue keys, as `l8s install` would: `export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators`. A member of the group leaves this out.
 2. Put the same `models`, `engines`, and `engineParallel` in [demo.yaml](../../deploy/coder/demo.yaml), since the demo's script replaces the release's engines with its own. Then run the script with the first engine's host. It installs Coder, gives alice a Coder account, a Lemonnetes User, and a key, and creates alice's workspace, `demo`, with each answer capped at 8,192 tokens, the template's `max_output_tokens`, and Claude Code's context, `context_tokens`, at the engine's `ctxSize`:
 
    ```bash
