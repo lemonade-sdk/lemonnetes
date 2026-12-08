@@ -179,7 +179,7 @@ docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$(pin docker.i
 docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline .
 ```
 
-In K3s, the end-to-end tests run after an upgrade from the latest release's chart, whose values this chart must still take, since only a release's value names are a promise; before the first release, from the previous commit's, without that check. The upgrade runs with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) CPU command and the [dashboards playbook's](../docs/playbooks/dashboards.md#install-prometheus-and-perses) monitor, alerts, and dashboard. Then the job rolls back, upgrades, uninstalls, and installs again, checking that the model stays on its volume and the keys stay the same until the uninstall. To try an upgrade, in a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`:
+In K3s, the end-to-end tests run after an upgrade from the latest release's chart, whose values this chart must still take, since a release's value names are a promise; before the first release, the job installs this commit's chart without an upgrade. The upgrade runs with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) CPU command and the [dashboards playbook's](../docs/playbooks/dashboards.md#install-prometheus-and-perses) monitor, alerts, and dashboard. Then the job rolls back, upgrades, uninstalls, and installs again, checking that the model stays on its volume and the keys stay the same until the uninstall. To try an upgrade, in a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`:
 
 ```bash
 base=$(mktemp -d)

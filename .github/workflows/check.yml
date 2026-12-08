@@ -325,33 +325,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
 
       - name: K3s
         timeout-minutes: 15
         run: bash .github/scripts/cluster.sh k3s
 
-      - name: Base chart, the latest release's, or before the first release, the previous commit's
+      - name: Base chart, the latest release's
         id: base
         env:
           CHART: deploy/chart/lemonnetes
         run: |
           latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
-          if [ -n "$latest" ]; then
-            git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
-            base=v$latest released=true
-          else
-            base=HEAD^ released=false
-          fi
-          if ! git cat-file -e "$base:$CHART" 2>/dev/null; then
-            echo "::notice::$base has no chart at $CHART, so this job installs this commit's chart without an upgrade or a rollback."
+          if [ -z "$latest" ]; then
+            echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
             exit 0
           fi
+          git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
           mkdir "$RUNNER_TEMP/base"
-          git archive "$base" "$CHART" | tar -x -C "$RUNNER_TEMP/base"
+          git archive "v$latest" "$CHART" | tar -x -C "$RUNNER_TEMP/base"
           echo "chart=$RUNNER_TEMP/base/$CHART" >> "$GITHUB_OUTPUT"
-          echo "released=$released" >> "$GITHUB_OUTPUT"
 
       - &download-build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -364,7 +357,6 @@ jobs:
         timeout-minutes: 30
         with:
           upgrade-from: ${{ steps.base.outputs.chart }}
-          upgrade-from-release: ${{ steps.base.outputs.released }}
           flavor: k3s
           # K3s's built-in ServiceLB serves the gateway at the host's address, as the README installs it.
           load-balancer: "true"

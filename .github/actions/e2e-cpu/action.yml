@@ -5,9 +5,6 @@ inputs:
   upgrade-from:
     description: Install this chart first with the test model, then upgrade to this commit's chart as the playbook does.
     default: ""
-  upgrade-from-release:
-    description: Whether upgrade-from is a release's chart, whose values this chart must still take.
-    default: "false"
   flavor:
     description: The cluster cluster.sh started, for loading the gateway's image into it.
     default: ""
@@ -178,13 +175,10 @@ runs:
       shell: bash
       env:
         BASE_CHART: ${{ inputs.upgrade-from }}
-        BASE_RELEASED: ${{ inputs.upgrade-from-release }}
       run: |
         source .github/scripts/annotate-failures.sh 'upgrade'
-        # Only a release's value names are a promise; an unreleased base may name values this chart has renamed.
-        if [ "$BASE_RELEASED" = true ]; then
-          helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
-        fi
+        # A release's value names are a promise: this chart must still take them.
+        helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the playbook says.
@@ -196,10 +190,6 @@ runs:
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum -c "$RUNNER_TEMP/keys.sha256"
-        # Before the first release, main's chart served the l8s.io group, which this chart doesn't read.
-        if [ "$BASE_RELEASED" != true ]; then
-          kubectl delete crd users.l8s.io sessions.l8s.io models.l8s.io modeldeployments.l8s.io tools.l8s.io --ignore-not-found
-        fi
 
     - name: Install the PodMonitor and PrometheusRule CRDs, then create the gateway's monitor, alerts, and dashboard with the dashboards playbook's command
       if: inputs.upgrade-from

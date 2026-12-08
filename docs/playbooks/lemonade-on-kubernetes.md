@@ -64,7 +64,7 @@ flowchart TB
 
 ## Change a setting
 
-[values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. An upgrade with `--reset-then-reuse-values`, as here and in `l8s`'s own upgrades, changes one, keeps your other settings, and takes the chart's new defaults for the rest. Plain `--reuse-values` keeps the old chart's every value instead, so a newer chart refuses one it renamed, such as `registry.orasImage`, and stops before changing anything:
+[values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. An upgrade with `--reset-then-reuse-values`, as here and in `l8s`'s own upgrades, changes one, keeps your other settings, and takes the chart's new defaults for the rest. Plain `--reuse-values` keeps the old chart's every value instead, so a newer chart refuses one it renamed, and stops before changing anything:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set backend=rocm
