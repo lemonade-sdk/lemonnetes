@@ -34,7 +34,10 @@ use crate::status::{Part, Shell};
 #[derive(Parser)]
 #[command(
     name = "l8s",
-    version,
+    version = match config::RELEASE_VERSION {
+        Some(version) => version,
+        None => env!("CARGO_PKG_VERSION"),
+    },
     about = "Install Lemonnetes, and manage its models, people, and keys",
     after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
 )]
