@@ -114,9 +114,13 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
 /// Top-level fields a body may have: no client sends more, and each is held while it waits.
 const MAX_FIELDS: usize = 128;
 
-/// Image sizes a request may ask for: the defaults of Lemonade's stable-diffusion.cpp models
-/// (256, 512, and 1024 a side) and the step between them.
-const IMAGE_SIZES: [&str; 4] = ["256x256", "512x512", "768x768", "1024x1024"];
+/// An image's pixels, at most: the largest default of Lemonade's stable-diffusion.cpp models,
+/// 1024 a side, since a step's work grows with them; wide and tall images share the budget.
+const MAX_IMAGE_PIXELS: u32 = 1024 * 1024;
+
+/// An image's sides step by 64, the multiple every stable-diffusion.cpp model takes, up to 2048.
+const IMAGE_SIDE_STEP: u32 = 64;
+const MAX_IMAGE_SIDE: u32 = 2048;
 
 /// Sampling steps an image may take: diffusers' default, beyond the 20 that Lemonade's slowest
 /// stable-diffusion.cpp models default to.
@@ -470,10 +474,20 @@ fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Result<(), Ref
             if raw("n").is_some_and(|n| serde_json::from_str::<i64>(n).ok() != Some(1)) {
                 Some("n is 1".to_owned())
             } else if raw("size").is_some_and(|size| {
-                !serde_json::from_str::<String>(size)
-                    .is_ok_and(|size| IMAGE_SIZES.contains(&size.as_str()))
+                !serde_json::from_str::<String>(size).is_ok_and(|size| {
+                    size.split_once('x')
+                        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+                        .is_some_and(|(w, h)| {
+                            [w, h].iter().all(|side| {
+                                (IMAGE_SIDE_STEP..=MAX_IMAGE_SIDE).contains(side)
+                                    && side % IMAGE_SIDE_STEP == 0
+                            }) && w * h <= MAX_IMAGE_PIXELS
+                        })
+                })
             }) {
-                Some(format!("size is one of {}", IMAGE_SIZES.join(", ")))
+                Some(format!(
+                    "size is WIDTHxHEIGHT, each a multiple of {IMAGE_SIDE_STEP} up to {MAX_IMAGE_SIDE}, at most {MAX_IMAGE_PIXELS} pixels in all, such as 1024x1024 or 1024x576"
+                ))
             } else if raw("steps").is_some_and(|steps| {
                 !serde_json::from_str::<i64>(steps)
                     .is_ok_and(|steps| (1..=MAX_IMAGE_STEPS).contains(&steps))
@@ -1114,6 +1128,38 @@ mod tests {
             refused(Route::Speech, &speech(MAX_SPEECH_CHARS + 1)),
             "field_out_of_range"
         );
+    }
+
+    #[test]
+    fn an_image_of_any_shape_within_the_pixel_budget_is_served_and_others_refused() {
+        let size = |size: &str| json!({"model": "m", "prompt": "p", "size": size}).to_string();
+        for within in [
+            "64x64", "256x256", "1024x576", "576x1024", "768x1344", "2048x512",
+        ] {
+            assert_eq!(
+                refused(Route::ImageGenerations, &size(within)),
+                "",
+                "{within}"
+            );
+        }
+        for beyond in [
+            "1024x1088",
+            "2048x1024",
+            "4096x64",
+            "1000x1000",
+            "0x0",
+            "-64x64",
+            "1024X1024",
+            "1024x1024x1",
+            "x",
+            "",
+        ] {
+            assert_eq!(
+                refused(Route::ImageGenerations, &size(beyond)),
+                "field_out_of_range",
+                "{beyond}"
+            );
+        }
     }
 
     #[test]
