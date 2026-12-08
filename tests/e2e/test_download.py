@@ -272,9 +272,13 @@ def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
     models = [path for path in found if path.endswith(".gguf")]
     assert servers and models, found
     # Renaming a directory and making another in its place is how a writable parent would get around a read-only child.
+    # A new file beside each llama-server shows its mount is read-only even while it runs: Linux refuses to open a
+    # running program for writing with "Text file busy" before it checks the mount.
     write = (
         'for file in "$@" "$HOME"/l8s/models; do'
         ' if true >>"$file"; then echo "wrote $file"; fi; done;'
+        ' for file in "$@"; do case $file in */llama-server) probe="${file%/*}/l8s-probe";'
+        ' if true >"$probe"; then echo "wrote $probe"; fi;; esac; done;'
         ' mv "$HOME/.cache" "$HOME/x" && echo "moved .cache";'
         ' mkdir "$HOME/.cache2" && echo "made .cache2";'
         ' echo probe >"$HOME/.config/probe" && rm "$HOME/.config/probe" && echo "wrote .config"'
@@ -286,15 +290,38 @@ def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
         capture_output=True,
         text=True,
     )
-    assert tried.stdout.splitlines() == ["wrote .config"], tried
+    # What protects each llama-server: its owner and mode, the volume's mounts, and whether it runs.
+    look = (
+        'for file in "$@"; do stat -c "%U %a %n" "$file"; done;'
+        ' grep " /var/lib/lemonade" /proc/self/mountinfo;'
+        ' for exe in /proc/[0-9]*/exe; do case $(readlink "$exe") in'
+        ' */llama-server) echo "running: $(readlink "$exe")";; esac; done'
+    )
+    looked = subprocess.run(
+        ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
+        + ["--", "sh", "-c", look, "sh", *servers],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    evidence = f"stdout:\n{tried.stdout}\nstderr:\n{tried.stderr}\nin the pod:\n{looked.stdout}"
+    assert tried.stdout.splitlines() == ["wrote .config"], evidence
     refusals = [
         line for line in tried.stderr.splitlines() if "Read-only file system" in line
     ]
-    assert any("/llama-server:" in line for line in refusals), tried
-    assert any(".gguf:" in line for line in refusals), tried
-    assert any("/l8s/models:" in line for line in refusals), tried
-    assert any("/.cache" in line and "mv" in line for line in refusals), tried
-    assert any("/.cache2" in line for line in refusals), tried
+    assert any("/l8s-probe:" in line for line in refusals), evidence
+    servers_refused = [
+        line for line in tried.stderr.splitlines() if "/llama-server:" in line
+    ]
+    assert servers_refused, evidence
+    assert all(
+        "Read-only file system" in line or "Text file busy" in line
+        for line in servers_refused
+    ), evidence
+    assert any(".gguf:" in line for line in refusals), evidence
+    assert any("/l8s/models:" in line for line in refusals), evidence
+    assert any("/.cache" in line and "mv" in line for line in refusals), evidence
+    assert any("/.cache2" in line for line in refusals), evidence
 
 
 def test_a_file_changed_after_the_download_keeps_lemonade_from_starting_until_an_upgrade(
