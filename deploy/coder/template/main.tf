@@ -145,111 +145,84 @@ resource "kubernetes_persistent_volume_claim_v1" "home" {
   }
 }
 
-resource "kubernetes_deployment_v1" "main" {
-  count            = data.coder_workspace.me.start_count
-  wait_for_rollout = false
-  metadata {
-    name      = local.name
-    namespace = "agents"
-    labels    = local.labels
-  }
-  spec {
-    replicas = 1
-    selector {
-      match_labels = local.labels
+locals {
+  # kubernetes_deployment_v1's typed schema has no hostUsers argument yet (hashicorp/terraform-provider-kubernetes
+  # issue 2818), so the workspace pod goes through kubernetes_manifest, which sends the object as written.
+  workspace_pod_spec = {
+    automountServiceAccountToken = false
+    # A user namespace of its own, not the host's, since K3s's containerd 2.3.7-k3s1 and Kubernetes 1.37 both meet
+    # UserNamespacesSupport's minimums (containerd 2.0+, stable and locked on since 1.36); the node's kernel also
+    # needs idmap mount support (Linux 6.3+, on the filesystem under /var/lib/kubelet/pods and every pod volume).
+    hostUsers = false
+    securityContext = {
+      runAsUser      = 1000
+      runAsGroup     = 1000
+      runAsNonRoot   = true
+      fsGroup        = 1000
+      seccompProfile = { type = "RuntimeDefault" }
     }
-    strategy {
-      type = "Recreate"
-    }
-    template {
-      metadata {
-        labels = local.labels
+    containers = [
+      {
+        name    = "dev"
+        image   = var.image
+        command = ["sh", "-c", coder_agent.main.init_script]
+        securityContext = {
+          runAsNonRoot             = true
+          allowPrivilegeEscalation = false
+          capabilities             = { drop = ["ALL"] }
+        }
+        env = concat(
+          [
+            { name = "CODER_AGENT_TOKEN", value = coder_agent.main.token },
+            {
+              name      = "ANTHROPIC_AUTH_TOKEN"
+              valueFrom = { secretKeyRef = { name = "l8s-key-${data.coder_workspace_owner.me.id}", key = "key" } }
+            },
+            # Claude Code leaves ANTHROPIC_AUTH_TOKEN empty in an MCP server's headers, so /mcp takes the key by this name.
+            {
+              name      = "L8S_KEY"
+              valueFrom = { secretKeyRef = { name = "l8s-key-${data.coder_workspace_owner.me.id}", key = "key" } }
+            },
+          ],
+          [for k, v in local.claude_code : { name = k, value = v }]
+        )
+        resources = {
+          requests = { cpu = "250m", memory = "512Mi" }
+          limits   = { cpu = "2", memory = "2Gi" }
+        }
+        volumeMounts = [
+          { name = "home", mountPath = "/home/coder" },
+          { name = "l8s-ca", mountPath = "/etc/l8s", readOnly = true },
+        ]
       }
-      spec {
-        automount_service_account_token = false
-        security_context {
-          run_as_user     = 1000
-          run_as_group    = 1000
-          run_as_non_root = true
-          fs_group        = 1000
-          seccomp_profile {
-            type = "RuntimeDefault"
-          }
-        }
-        container {
-          name    = "dev"
-          image   = var.image
-          command = ["sh", "-c", coder_agent.main.init_script]
-          security_context {
-            # Unset, the provider writes false here, which restricted Pod Security refuses.
-            run_as_non_root            = true
-            allow_privilege_escalation = false
-            capabilities {
-              drop = ["ALL"]
-            }
-          }
-          env {
-            name  = "CODER_AGENT_TOKEN"
-            value = coder_agent.main.token
-          }
-          env {
-            name = "ANTHROPIC_AUTH_TOKEN"
-            value_from {
-              secret_key_ref {
-                name = "l8s-key-${data.coder_workspace_owner.me.id}"
-                key  = "key"
-              }
-            }
-          }
-          # Claude Code leaves ANTHROPIC_AUTH_TOKEN empty in an MCP server's headers, so /mcp takes the key by this name.
-          env {
-            name = "L8S_KEY"
-            value_from {
-              secret_key_ref {
-                name = "l8s-key-${data.coder_workspace_owner.me.id}"
-                key  = "key"
-              }
-            }
-          }
-          dynamic "env" {
-            for_each = local.claude_code
-            content {
-              name  = env.key
-              value = env.value
-            }
-          }
-          resources {
-            requests = {
-              cpu    = "250m"
-              memory = "512Mi"
-            }
-            limits = {
-              cpu    = "2"
-              memory = "2Gi"
-            }
-          }
-          volume_mount {
-            name       = "home"
-            mount_path = "/home/coder"
-          }
-          volume_mount {
-            name       = "l8s-ca"
-            mount_path = "/etc/l8s"
-            read_only  = true
-          }
-        }
-        volume {
-          name = "home"
-          persistent_volume_claim {
-            claim_name = kubernetes_persistent_volume_claim_v1.home.metadata[0].name
-          }
-        }
-        volume {
-          name = "l8s-ca"
-          config_map {
-            name = "l8s-ca"
-          }
-        }
+    ]
+    volumes = [
+      {
+        name                  = "home"
+        persistentVolumeClaim = { claimName = kubernetes_persistent_volume_claim_v1.home.metadata[0].name }
+      },
+      { name = "l8s-ca", configMap = { name = "l8s-ca" } },
+    ]
+  }
+}
+
+resource "kubernetes_manifest" "main" {
+  count = data.coder_workspace.me.start_count
+  manifest = {
+    apiVersion = "apps/v1"
+    kind       = "Deployment"
+    metadata = {
+      name      = local.name
+      namespace = "agents"
+      labels    = local.labels
+    }
+    spec = {
+      replicas = 1
+      selector = { matchLabels = local.labels }
+      strategy = { type = "Recreate" }
+      template = {
+        metadata = { labels = local.labels }
+        spec     = local.workspace_pod_spec
       }
     }
   }
