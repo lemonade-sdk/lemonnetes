@@ -336,6 +336,7 @@ jobs:
         env:
           CHART: deploy/chart/lemonnetes
         run: |
+          source .github/scripts/annotate-failures.sh 'base chart'
           latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
           if [ -z "$latest" ]; then
             echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
@@ -436,6 +437,7 @@ jobs:
       - name: Roll back to the base chart
         if: matrix.shard == 'upgrade' && steps.base.outputs.chart
         run: |
+          source .github/scripts/annotate-failures.sh 'rollback'
           helm -n lemonade rollback lemonade 1
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
@@ -444,7 +446,9 @@ jobs:
       - name: Upgrade again, then uninstall and install again, keeping the models' volume
         if: matrix.shard == 'upgrade'
         run: |
-          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.enabled=false
+          source .github/scripts/annotate-failures.sh 'upgrade again'
+          # The release's own values: the base's after the rollback, or this commit's, whose tools need the gateway.
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
