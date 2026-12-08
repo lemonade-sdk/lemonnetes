@@ -1,4 +1,4 @@
-image: ghcr.io/lemonade-sdk/lemonade-server:v2026.49.0@sha256:cf0fae58107144eb1a1746ce7f53b814b2b76af5b6c4b48f2d507de028d4869e
+image: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.7@sha256:2ef6c66b5bb3f839532d305f4180acef0932407c689ee9cd56f514f4b83668f7
 
 # Lemonade's llama.cpp backend: auto, vulkan, rocm, cuda, or cpu.
 backend: auto
@@ -49,7 +49,7 @@ zot:
     name: l8s-registry
   image:
     repository: ghcr.io/project-zot/zot-minimal
-    tag: v2.1.23@sha256:59cb5740832970818903c5ce104425762664c7880835ee566506aad397cd3458
+    tag: v2.1.24@sha256:a28ce4b659c680e367de58595122805028b6d73b5487fb48c7219b46f6a82430
   # The models and builds, kept across restarts.
   persistence: true
   pvc:
@@ -192,7 +192,7 @@ tools:
         memory: 256Mi
     sandbox:
       # An image with python3, sh, and cat.
-      image: docker.io/library/python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+      image: docker.io/library/python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
       # A RuntimeClass for the sandboxes, such as a VM runtime's. Empty: the default, which shares the host's kernel.
       runtimeClassName: ""
       resources:
