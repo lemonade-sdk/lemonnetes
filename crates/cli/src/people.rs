@@ -1,4 +1,4 @@
-//! `l8s user` and `l8s key`: people, their clearance, and their keys.
+//! `l8s user` and `l8s key`: people, each person's clearance, and keys.
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::KeyHash;
@@ -292,7 +292,7 @@ pub async fn list_users(client: Client, namespace: &str) -> Result<String, Strin
     Ok(table(&rows))
 }
 
-/// Deletes `name`'s User, which closes all their keys.
+/// Deletes `name`'s User, which closes all of the User's keys.
 pub async fn remove_user(
     client: Client,
     namespace: &str,
@@ -307,7 +307,7 @@ pub async fn remove_user(
         .delete(name, &params)
         .await
         .map_err(|e| refusal(&e, &format!("removing User {name}")))?;
-    eprintln!("Removed User {name}, and closed their keys.");
+    eprintln!("Removed User {name}, and closed all of {name}'s keys.");
     Ok(())
 }
 

@@ -123,7 +123,7 @@ enum Command {
     /// List, add, load, and unload models.
     #[command(subcommand)]
     Models(ModelsCommand),
-    /// Add, list, and remove the people who get keys, with their clearance.
+    /// Add, list, and remove the people who get keys, with each person's clearance.
     #[command(subcommand)]
     User(UserCommand),
     /// Issue, list, and close keys, as a member of l8s:operators.
@@ -204,16 +204,16 @@ enum ModelsCommand {
 
 #[derive(Subcommand)]
 enum UserCommand {
-    /// Add a person, or change their clearance.
+    /// Add a person, or change a person's clearance.
     Add {
         name: String,
-        /// The tags of data they may hold, comma-separated. None: public data only.
+        /// The tags of data the person may hold, comma-separated. None: public data only.
         #[arg(long, value_delimiter = ',')]
         clearance: Vec<String>,
     },
-    /// List the people who get keys, with their clearance.
+    /// List the people who get keys, with each person's clearance.
     List,
-    /// Remove a person, closing all their keys.
+    /// Remove a person, and close all of that person's keys.
     Remove { name: String },
 }
 
@@ -329,7 +329,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                     eprintln!("l8s: upgraded {} with the values given.", installed.release);
                 } else {
                     eprintln!(
-                        "l8s: installed. Add a person with l8s user add <name>, give them a key with l8s key create --user <name>, and connect apps with l8s env."
+                        "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
                     );
                 }
             }
