@@ -168,18 +168,20 @@ tests:
         values: 0+5x29 _x15
       - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="engine_unreachable"}
         values: 0+1x29 _x15
+      - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="internal_error"}
+        values: 0+1x29 _x15
     promql_expr_test:
-      - expr: "(round(sum by (outcome, tags) (increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_requests_total)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) (increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_requests_total)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 10m
         exp_samples:
           - labels: '{outcome="internet_tool_public_only"}'
             value: 2
-      - expr: "(round(sum by (outcome, tags) (increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_requests_total)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) (increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_requests_total)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 28m
         exp_samples:
           - labels: '{outcome="None in the last 15 minutes"}'
             value: 0
-      - expr: "(round(sum by (outcome, tags) (increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_requests_total)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) (increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_requests_total)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 42m
         exp_samples:
           - labels: '{outcome="No data from the gateway"}'
