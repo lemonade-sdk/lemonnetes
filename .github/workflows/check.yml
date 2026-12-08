@@ -483,8 +483,8 @@ jobs:
           script=$RUNNER_TEMP/try-it.sh
           awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```bash$/{code = 1}' README.md > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64 && chmod +x l8s"
-          install="./l8s install "
+          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
@@ -732,8 +732,8 @@ jobs:
           tr -d '\r' < README.md |
             awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```powershell$/{code = 1}' > "$script"
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          install=".\\l8s.exe install "
+          download="curl.exe -fsSL --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
@@ -741,8 +741,10 @@ jobs:
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           # Try it starts a stopped Rancher Desktop, as after a person installs it; the image stays loaded.
           rdctl shutdown
-          # The CLI where the download leaves it, and the chart with the gateway's image pinned, as the release packages it.
-          cp "$RUNNER_TEMP/build/l8s.exe" .
+          # The CLI where the download leaves it, in the folder Try it puts on PATH, and the chart with the gateway's image pinned, as the release packages it.
+          folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
+          mkdir -p "$folder"
+          cp "$RUNNER_TEMP/build/l8s.exe" "$folder/"
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
           sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
