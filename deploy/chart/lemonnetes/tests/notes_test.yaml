@@ -53,11 +53,13 @@ tests:
   - it: names this release and its namespace for l8s's status, user, key, and env
     asserts:
       - matchRegexRaw:
+          pattern: "a member of the group leaves that line out"
+      - matchRegexRaw:
           pattern: "  l8s -n ai --release team-ai status\n"
       - matchRegexRaw:
           pattern: "  l8s -n ai --release team-ai user add alice\n"
       - matchRegexRaw:
-          pattern: "  export L8S_AS=\\$USER L8S_AS_GROUPS=l8s:operators\n  export L8S_KEY=\\$\\(l8s -n ai --release team-ai key create --user alice\\)\n"
+          pattern: "  export L8S_AS=\\$USER L8S_AS_GROUPS=l8s:operators  # as a cluster admin\n  export L8S_KEY=\\$\\(l8s -n ai --release team-ai key create --user alice\\)\n"
       - matchRegexRaw:
           pattern: "  eval \"\\$\\(l8s -n ai --release team-ai env\\)\"\n"
       - notMatchRegexRaw:
