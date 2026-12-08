@@ -99,7 +99,9 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    - **The sandbox:** ask Claude Code to run this with `code-runner_run`:
 
      ```python
-     import urllib.request; urllib.request.urlopen("https://example.com", timeout=5)
+     import urllib.request
+
+     urllib.request.urlopen("https://example.com", timeout=5)
      ```
 
      It fails: a sandbox has no network. The call's output ends with:
