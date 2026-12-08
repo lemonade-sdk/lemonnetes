@@ -22,14 +22,14 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 503 | `gateway_busy` | The gateway holds 128 MiB of request bodies, each counted twice: as read, and as sent on. Retry after `Retry-After: 1` |
 | 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung. `l8s logs` shows why. `engine_answer_truncated` also means an unstreamed JSON answer passed 8 MiB. Ask for less at once |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway. See `l8s logs gateway` |
-| 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or the gateway is starting or stopped. Retry after `Retry-After: 5`. `l8s status` shows each engine's readiness, and why |
+| 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped. Retry after `Retry-After: 5`. `l8s status` shows each engine's readiness, and why |
 | 200 on `/mcp` | `unknown_tool`, `tool_serves_other_label`, `internet_tool_public_only` | A JSON-RPC error starting with the code. The Tool doesn't exist or is refused, isn't approved for one of the key's tags, or reaches the internet and the key has tags. `kubectl -n lemonade get tools` shows Tools' tags |
 | 400 on `/mcp` | `batch_not_served`, `method_not_served`, `invalid_message` | Send one JSON-RPC message per request, with a method the message lists |
 | 404, 503 on `/mcp` | `tools_not_enabled`, `no_tools` | [Turn tools on](shared-tools.md#turn-tools-on). Or no Tool is served yet, as `kubectl -n lemonade get tools` shows. A 503 says `Retry-After: 5` |
 | 200 on `/mcp` | `too_many_tool_calls` | The key has 2 tool calls running. The call comes back as the tool's own error, `isError` true. Try again once one ends. The gateway's metrics count it under this code |
 | 403, 404 on `/mcp` | `session_of_another_key`, `session_not_found` | An MCP session belongs to the key that began it. It ends after 30 minutes unused, or at a gateway restart. Begin another |
 | 502 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
-| 500 | `unknown_request`, `request_not_unstarted`, `request_not_started` | A gateway bug. Retry, then report it with `l8s logs gateway` |
+| 500 | `internal_error`, `unknown_request`, `request_not_unstarted`, `request_not_started` | A gateway bug. Retry, then report it with `l8s logs gateway` |
 
 ## Problems and fixes
 
