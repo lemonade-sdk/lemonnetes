@@ -1,0 +1,7 @@
+metrics:
+  namespace: monitoring
+  gatewayPodMonitor: true
+  dashboard: true
+  podMonitor:
+    labels:
+      release: kube-prometheus-stack
