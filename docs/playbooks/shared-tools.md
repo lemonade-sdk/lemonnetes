@@ -39,7 +39,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    Install with it:
 
    ```bash
-   l8s install --values tools.yaml
+   l8s install --no-k3s --values tools.yaml
    kubectl -n lemonade get tools
    ```
 
@@ -81,7 +81,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher, and nothing reaches the internet for it. Install with it. The released chart pins the docs fetcher's image on ghcr.io by its digest:
 
    ```bash
-   l8s install --values docs-fetch.yaml
+   l8s install --no-k3s --values docs-fetch.yaml
    ```
 
    The tool, `docs-fetch_fetch`, names the listed sites in its description. It fetches a page over HTTPS and returns it as Markdown, 5,000 characters at a time. A page the site's robots.txt disallows comes back as an error. On kubernetes.io and helm.sh, the Markdown keeps no links. A model reaches another page only by a URL it knows, or with the `raw` argument, for HTML. The tool doesn't search. docs.github.com's search answers a fetch in JSON, such as `https://docs.github.com/api/search/v1?query=workflow%20syntax&version=free-pro-team@latest&language=en&client_name=lemonnetes`. kubernetes.io's and helm.sh's searches run only in the browser.

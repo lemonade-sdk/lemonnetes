@@ -208,9 +208,8 @@ runs:
         kubectl apply --server-side -f "$RUNNER_TEMP/podmonitors.yaml" -f "$RUNNER_TEMP/prometheusrules.yaml"
         kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com crd/prometheusrules.monitoring.coreos.com --timeout=1m
         # The dashboards playbook's upgrade, with the build job's CLI and this pull request's chart in place of the
-        # release's, and --no-k3s, since Helm installed the release; the dashboard's ConfigMap goes in the namespace
-        # kube-prometheus-stack would make.
-        tr -d '\r' < docs/playbooks/dashboards.md | grep -qx 'l8s install --values deploy/monitoring/lemonnetes.yaml'
+        # release's; the dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
+        tr -d '\r' < docs/playbooks/dashboards.md | grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
         kubectl create namespace monitoring
         PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
         kubectl -n lemonade get podmonitor/lemonade-gateway prometheusrule/lemonade-gateway

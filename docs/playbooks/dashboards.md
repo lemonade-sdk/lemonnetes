@@ -55,7 +55,7 @@ metrics:
 ```
 
 ```bash
-l8s install --values deploy/monitoring/lemonnetes.yaml
+l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
 ```
 
 Perses loads the dashboard within two minutes.
@@ -194,7 +194,7 @@ metrics:
 ```
 
 ```bash
-l8s install --values metrics-off.yaml
+l8s install --no-k3s --values metrics-off.yaml
 helm -n monitoring uninstall perses kube-prometheus-stack
 kubectl delete namespace monitoring
 ```
