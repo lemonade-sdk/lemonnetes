@@ -422,11 +422,11 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
 
 /// Whether `l8s install --values` upgrades the release in place: it exists on the cluster l8s
 /// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
-/// the kubeconfig's cluster isn't the one the install would make.
-pub fn upgrades(options: &Options, settings: &Settings) -> bool {
-    !options.values.is_empty()
+/// the kubeconfig's cluster isn't the one the install would make, so `installed` never runs then.
+pub fn upgrades(options: &Options, settings: &Settings) -> Result<bool, String> {
+    Ok(!options.values.is_empty()
         && (options.no_k3s || settings.dirs.file().exists())
-        && installed(settings)
+        && installed(settings)?)
 }
 
 /// Upgrades the existing release with `options.values` alone, from the chart and version it
@@ -455,6 +455,17 @@ pub fn upgrade(
             .to_string();
     }
     let mut steps = crd_steps(settings, &chart.reference, chart.version.as_ref()).to_vec();
+    // An explicit --chart, named here or already in config.json, and an explicit --version,
+    // which pins one on the released chart alone too, stay set after this upgrade, so a later
+    // l8s install --values uses them too, instead of a saved older chart.
+    steps.push(Step::Write {
+        path: settings.dirs.file(),
+        file: Box::new(File {
+            chart: chart.named.then(|| chart.reference.clone()),
+            chart_version: settings.chart_version.clone(),
+            ..settings.file.clone()
+        }),
+    });
     let mut args = vec![
         "upgrade".to_owned(),
         settings.release.clone(),
@@ -479,10 +490,16 @@ pub fn upgrade(
     Ok(Plan(steps))
 }
 
-/// Whether the release exists where `settings` point, as Helm sees it; false when Helm can't
-/// reach a cluster yet, as before l8s installs one.
-pub fn installed(settings: &Settings) -> bool {
-    helm_output(settings, &["status", &settings.release]).is_ok()
+/// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls
+/// this once a cluster is already expected to answer, so an error here, such as a lost API
+/// server or an expired kubeconfig, is a real failure, not an absent release, and comes back as
+/// one; only Helm's own "release: not found" does.
+pub fn installed(settings: &Settings) -> Result<bool, String> {
+    match helm_output(settings, &["status", &settings.release]) {
+        Ok(_) => Ok(true),
+        Err(e) if e.contains("release: not found") => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Runs helm and returns what it printed.
@@ -680,7 +697,7 @@ mod tests {
         };
         let first = linux_settings(released());
         assert!(!first.dirs.file().exists());
-        assert!(!upgrades(&options, &first));
+        assert!(!upgrades(&options, &first).unwrap());
     }
 
     #[test]
@@ -703,6 +720,99 @@ mod tests {
         assert_eq!(
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
+        );
+    }
+
+    #[test]
+    fn an_upgrade_persists_an_explicit_chart_or_version_but_not_the_released_default() {
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            ..Options::default()
+        };
+        let named = upgrade(&options, &linux_settings(released()), None)
+            .unwrap()
+            .to_string();
+        assert!(named.contains(
+            r#"config.json: {"chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}"#
+        ));
+        let unnamed = upgrade(
+            &options,
+            &linux_settings(Flags::default()),
+            Some("0.1.0-alpha"),
+        )
+        .unwrap()
+        .to_string();
+        assert!(unnamed.contains("config.json: {}"), "{unnamed}");
+    }
+
+    /// A scratch directory under the system's temp directory, for a test that runs a real script
+    /// as `helm`; removed on drop, so a failed assertion still cleans it up.
+    #[cfg(unix)]
+    struct FakeHelm(PathBuf);
+
+    #[cfg(unix)]
+    impl FakeHelm {
+        /// A `helm` that ignores its arguments and gives `output` on `stderr`, with `code`.
+        fn new(name: &str, code: i32, output: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir =
+                std::env::temp_dir().join(format!("l8s-install-{name}-{}", std::process::id()));
+            if dir.exists() {
+                fs::remove_dir_all(&dir).unwrap();
+            }
+            fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("helm");
+            fs::write(
+                &script,
+                format!("#!/bin/sh\necho '{output}' >&2\nexit {code}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            Self(script)
+        }
+
+        fn settings(&self) -> Settings {
+            settings(
+                Flags {
+                    helm: Some(self.0.clone()),
+                    ..Flags::default()
+                },
+                "/home/alice/.config/l8s",
+                "/home/alice/.cache/l8s",
+            )
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for FakeHelm {
+        fn drop(&mut self) {
+            if let Some(dir) = self.0.parent() {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_release_helm_reports_not_found_is_absent() {
+        let helm = FakeHelm::new("absent", 1, "Error: release: not found");
+        assert_eq!(installed(&helm.settings()), Ok(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helm_status_failure_other_than_not_found_is_an_error_not_an_absent_release() {
+        let helm = FakeHelm::new(
+            "unreachable",
+            1,
+            "Error: Kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\"",
+        );
+        let refused = installed(&helm.settings()).unwrap_err();
+        assert!(
+            refused.ends_with(
+                "failed: Error: Kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\""
+            ),
+            "{refused}"
         );
     }
 

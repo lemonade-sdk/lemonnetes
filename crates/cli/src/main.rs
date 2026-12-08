@@ -306,7 +306,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 device_groups,
                 values,
             };
-            let upgrade = install::upgrades(&options, &settings);
+            let upgrade = install::upgrades(&options, &settings)?;
             let (plan, installed) = if upgrade {
                 (
                     install::upgrade(&options, &settings, config::RELEASE_VERSION)?,
