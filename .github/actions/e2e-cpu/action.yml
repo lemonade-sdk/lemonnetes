@@ -433,7 +433,14 @@ runs:
           # pytest exits 5 when the markers select no test, as smoke selects none of those marked alone.
           python -m pytest "${tools[@]}" "${options[@]}" -m "${markers:+$markers and }alone" || [ $? = 5 ] || status=1
         fi
-        exit "$status"
+        # A connection l8s forward drops, when it can't reach the gateway through the API server, reaches the tests
+        # as a reset; its log says why.
+        if [ "$status" != 0 ] && [ -s "$RUNNER_TEMP/port-forward-gateway.log" ]; then
+          echo "l8s forward's log ends:"
+          tail -n 15 "$RUNNER_TEMP/port-forward-gateway.log"
+        fi
+        # A failing command rather than exit, so the failure's annotation shows the lines above.
+        (exit "$status")
 
     - name: The download Job, which takes turns with Lemonade; a wrong pin fails the upgrade, and an added model downloads before Lemonade serves it
       if: inputs.hosts != 'true' && contains(fromJSON('["all", "download"]'), inputs.suites)
