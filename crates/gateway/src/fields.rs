@@ -482,6 +482,8 @@ fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Result<(), Ref
                                 (IMAGE_SIDE_STEP..=MAX_IMAGE_SIDE).contains(side)
                                     && side % IMAGE_SIDE_STEP == 0
                             }) && w * h <= MAX_IMAGE_PIXELS
+                                // The size goes on as sent, so only its plain spelling.
+                                && size == format!("{w}x{h}")
                         })
                 })
             }) {
@@ -1149,6 +1151,8 @@ mod tests {
             "1000x1000",
             "0x0",
             "-64x64",
+            "+64x64",
+            "0064x064",
             "1024X1024",
             "1024x1024x1",
             "x",
