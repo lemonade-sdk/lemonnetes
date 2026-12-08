@@ -22,9 +22,9 @@ From a clone of the repository at the release's tag, as the agents playbook's [R
 ```bash
 curl -fsSL -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
 curl -fsSL -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
-echo "f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764  kube-prometheus-stack-94.4.0.tgz" | sha256sum -c -
-echo "f27e211a620a29e587be7b246a565abe22cb7a24812538be7dd6577453db858b  perses-0.24.1.tgz" | sha256sum -c -
-helm install kube-prometheus-stack kube-prometheus-stack-94.4.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
+echo "f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764  kube-prometheus-stack-94.4.0.tgz" | sha256sum -c - &&
+echo "f27e211a620a29e587be7b246a565abe22cb7a24812538be7dd6577453db858b  perses-0.24.1.tgz" | sha256sum -c - &&
+helm install kube-prometheus-stack kube-prometheus-stack-94.4.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml &&
 helm install perses perses-0.24.1.tgz --namespace monitoring -f deploy/monitoring/perses.yaml
 ```
 

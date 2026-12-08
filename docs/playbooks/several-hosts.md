@@ -44,13 +44,13 @@ Several hosts form one K3s cluster behind one gateway, each with its own Lemonad
    ```bash
    node=host-1
    curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
-   echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  k3s-install.sh" | sha256sum -c
+   echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  k3s-install.sh" | sha256sum -c &&
    INSTALL_K3S_VERSION=v1.37.2+k3s1 INSTALL_K3S_EXEC="--node-name=$node --disable=traefik --embedded-registry --flannel-backend=wireguard-native --secrets-encryption --kubelet-arg=pod-max-pids=4096" sh k3s-install.sh
    (umask 077 && mkdir -p ~/.config/l8s && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.config/l8s/kubeconfig)
    export KUBECONFIG=~/.config/l8s/kubeconfig
    kubectl label node "$node" svccontroller.k3s.cattle.io/enablelb=true
    curl -fsSLO https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-0.22.0/amd-gpu-0.22.0.tgz
-   echo "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695  amd-gpu-0.22.0.tgz" | sha256sum -c
+   echo "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695  amd-gpu-0.22.0.tgz" | sha256sum -c &&
    helm upgrade --install amd-gpu amd-gpu-0.22.0.tgz --namespace kube-system \
      --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5
    sudo k3s token create --ttl 30m
@@ -64,7 +64,7 @@ Several hosts form one K3s cluster behind one gateway, each with its own Lemonad
    sudo install -m 600 /dev/null /etc/rancher/k3s/join-token
    sudo tee /etc/rancher/k3s/join-token >/dev/null  # paste the token, then press Ctrl-D
    curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
-   echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  k3s-install.sh" | sha256sum -c
+   echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  k3s-install.sh" | sha256sum -c &&
    INSTALL_K3S_VERSION=v1.37.2+k3s1 INSTALL_K3S_EXEC="--node-name=$node --kubelet-arg=pod-max-pids=4096" K3S_URL="https://$server:6443" K3S_TOKEN_FILE=/etc/rancher/k3s/join-token sh k3s-install.sh
    ```
 

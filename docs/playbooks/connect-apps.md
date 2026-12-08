@@ -39,7 +39,7 @@ Run these with `kubectl` and Helm, from a clone of the repository at the release
 
    ```bash
    curl -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   echo "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53  open-webui-18.5.0.tgz" | sha256sum -c -
+   echo "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53  open-webui-18.5.0.tgz" | sha256sum -c - &&
    helm install open-webui open-webui-18.5.0.tgz --namespace open-webui -f deploy/open-webui/values.yaml
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
