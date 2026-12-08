@@ -40,11 +40,13 @@ jobs:
             echo "The nightly run of the full suite on every distribution failed: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             echo
             gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate \
-              --jq '.jobs[] | select(.conclusion == "failure") | [.id, .name, .html_url] | @tsv' |
-              while IFS=$'\t' read -r id name url; do
+              --jq '.jobs[] | select(.conclusion == "failure") | [.check_run_url, .name, .html_url] | @tsv' |
+              while IFS=$'\t' read -r check name url; do
                 echo "- [$name]($url)"
-                gh api "repos/$GH_REPO/check-runs/$id/annotations" \
-                  --jq '.[] | select(.annotation_level != "notice") | "  - \(.message | split("\n")[0] | .[0:300])"'
+                # The issue still opens, naming the job, if its annotations can't be read.
+                gh api "${check#"$GITHUB_API_URL"/}/annotations" \
+                  --jq '.[] | select(.annotation_level != "notice") | "  - \(.message | split("\n")[0] | .[0:300])"' ||
+                  echo "  - (its annotations couldn't be read)"
               done
           } > "$body"
           cat "$body"
