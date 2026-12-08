@@ -118,7 +118,7 @@ enum Command {
         values: Vec<PathBuf>,
     },
     /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
-    /// ready; exits 1 unless all are.
+    /// ready, and when the gateway's certificate expires; exits 1 unless all are ready.
     Status,
     /// List, add, load, and unload models.
     #[command(subcommand)]
