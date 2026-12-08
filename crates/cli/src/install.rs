@@ -700,6 +700,7 @@ mod tests {
         assert!(!upgrades(&options, &first).unwrap());
     }
 
+    #[cfg(unix)]
     #[test]
     fn values_files_upgrade_an_existing_release_from_its_own_chart_and_nothing_else() {
         let options = Options {
