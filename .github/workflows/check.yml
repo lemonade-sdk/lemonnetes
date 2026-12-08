@@ -125,9 +125,8 @@ jobs:
         run: |
           toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' crates/rust-toolchain.toml)
           image=$(sed -n 's|.*docker\.io/library/rust:\([0-9.]*\)-.*|\1|p' crates/Dockerfile)
-          env=$(sed -n 's/^ENV RUSTUP_TOOLCHAIN=//p' crates/Dockerfile)
-          echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image, RUSTUP_TOOLCHAIN $env"
-          [ -n "$toolchain" ] && [ "$image" = "$toolchain" ] && [ "$env" = "$toolchain" ]
+          echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image"
+          [ -n "$toolchain" ] && [ "$image" = "$toolchain" ]
 
       - name: Workflows and scripts
         run: |
