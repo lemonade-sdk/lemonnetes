@@ -34,7 +34,7 @@ kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].s
 
 The namespace admin then installs with `--skip-crds --set clusterResources=false`, setting what Helm can't read:
 
-- `gateway.apiServer.cidrs` and `gateway.apiServer.ports`: the addresses, each with `/32`, and the ports the third command printed.
+- `gateway.apiServer.cidrs` and `gateway.apiServer.ports`: the addresses, each with `/32`, or `/128` for IPv6, and the ports the third command printed.
 - With tools on, `clusterDNS.serviceIP`: cluster DNS's address, which the last command printed.
 - `node`, from `kubectl get nodes`, and the addresses apps use, in `tls.ipAddresses` or `tls.dnsNames`.
 
