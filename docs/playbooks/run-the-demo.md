@@ -61,12 +61,14 @@ Run these on the K3s server, from a clone of the repository at the release's tag
    - **Its reach:** from the workspace, the gateway answers 200, and the internet and Lemonade's pods 000, as `demo.sh`'s last check prints. In the workspace's **Terminal**, `curl -s -m 5 -o /dev/null -w '%{http_code}\n' https://github.com` shows the 000.
    - **The sandbox:** ask Claude Code to run `import urllib.request; urllib.request.urlopen("https://example.com", timeout=5)` with `code-runner_run`. It fails: a sandbox has no network.
    - **The fetcher's sites:** in Open WebUI, ask for `https://example.com/` with the docs fetcher. It refuses a site off its list.
-   - **Tags:** in the shell [Connect apps](connect-apps.md#open-webui) step 1 set up, call the docs fetcher with a tagged key, which gets `internet_tool_public_only` ([what it means](troubleshooting.md#errors-from-the-gateway)):
+   - **Tags:** in the shell [Connect apps](connect-apps.md#open-webui) step 1 set up, call the docs fetcher with a tagged key, which gets `internet_tool_public_only`:
 
      ```bash
      ./l8s user add bob --clearance legal
      curl -s --cacert "$L8S_CA" "${OPENAI_BASE_URL%/v1}/mcp" -H "Authorization: Bearer $(./l8s key create --user bob --label legal --expires 1h)" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "docs-fetch_fetch", "arguments": {"url": "https://kubernetes.io/"}}}'
      ```
+
+     The dashboard's **Refused, by reason** then lists it by its code.
 
 5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code, as do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, so Open WebUI's chats count as agents' when it sends its tools. The View switches the CPU and memory graphs between **People's work**, Open WebUI, and **Agents' work**, the workspace, as [What each graph shows](dashboards.md#what-each-graph-shows) explains.
 6. **The change, reviewed:** take the branch out and review it, as [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4 does, without its `pr.md` line, since the demo's task writes no description. Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
