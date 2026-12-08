@@ -1,4 +1,10 @@
 version: 2
+# The Rust toolchain and the images that build with it move in one pull request, since CI requires they agree.
+multi-ecosystem-groups:
+  rust:
+    schedule:
+      interval: weekly
+
 updates:
   - package-ecosystem: github-actions
     directories:
@@ -53,8 +59,14 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: docker
+    directory: /crates
+    multi-ecosystem-group: rust
+    patterns: ["*"]
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
     directories:
-      - /crates
       - /deploy/coder
       - /deploy/coder/claude-code
       - /deploy/docs-fetch
@@ -92,8 +104,8 @@ updates:
 
   - package-ecosystem: rust-toolchain
     directory: /crates
-    schedule:
-      interval: weekly
+    multi-ecosystem-group: rust
+    patterns: ["*"]
     cooldown:
       default-days: 7
 
