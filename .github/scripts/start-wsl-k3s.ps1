@@ -19,6 +19,10 @@ $hash = (Get-FileHash -Algorithm SHA256 $rootfs).Hash
 if ($hash -ne $env:UBUNTU_WSL_SHA256) { throw "$env:UBUNTU_WSL_URL is $hash, not $env:UBUNTU_WSL_SHA256" }
 wsl.exe --import $Distro (Join-Path $dir $Distro) $rootfs --version 2
 if ($LASTEXITCODE -ne 0) { throw "wsl --import exited $LASTEXITCODE" }
+# Windows reaches the API server at the VM's own address, not through WSL's localhost relay, which reset the
+# tests' connections to it under load.
+$address = ("$(wsl.exe -d $Distro -u root -e hostname -I)".Trim() -split '\s+')[0]
+if ($LASTEXITCODE -ne 0 -or $address -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "the distro's address isn't an IPv4 address: '$address'" }
 
 # K3s's install script, at the version and hash l8s install uses, puts the binary in place. It starts no service,
 # since the distro runs no systemd; the server below runs under a wsl.exe of its own.
@@ -32,7 +36,7 @@ $hash = (Get-FileHash -Algorithm SHA256 $script).Hash
 if ($hash -ne $scriptSha256) { throw "K3s's install.sh at $k3sVersion is $hash, not $scriptSha256" }
 $server = Join-Path $dir 'k3s-server.sh'
 # WSL mounts / private, and kubelet needs shared propagation for its volume mounts.
-[IO.File]::WriteAllText($server, "mount --make-rshared /`nexec k3s server --disable=traefik --write-kubeconfig-mode=0644 >>/var/log/k3s.log 2>&1`n")
+[IO.File]::WriteAllText($server, "mount --make-rshared /`nexec k3s server --disable=traefik --tls-san $address --write-kubeconfig-mode=0644 >>/var/log/k3s.log 2>&1`n")
 $wslDir = wsl.exe -d $Distro -u root -e wslpath -a $dir
 if ($LASTEXITCODE -ne 0) { throw "wslpath exited $LASTEXITCODE" }
 wsl.exe -d $Distro -u root -e env "INSTALL_K3S_VERSION=$k3sVersion" INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true sh "$wslDir/k3s-install.sh"
@@ -60,14 +64,13 @@ $kubeconfig = Join-Path $env:USERPROFILE '.kube\config'
 New-Item -ItemType Directory -Force (Split-Path $kubeconfig) | Out-Null
 $config = wsl.exe -d $Distro -u root -e cat /etc/rancher/k3s/k3s.yaml
 if ($LASTEXITCODE -ne 0) { throw "reading K3s's kubeconfig exited $LASTEXITCODE" }
-Set-Content -Encoding ascii $kubeconfig $config
-# WSL publishes the distro's listening ports at the host's 127.0.0.1, where the kubeconfig points.
+Set-Content -Encoding ascii $kubeconfig ($config -replace 'https://127\.0\.0\.1:6443', "https://$($address):6443")
 $deadline = [DateTime]::UtcNow.AddSeconds(60)
 do {
     kubectl get nodes -o wide 2>$null
     $reached = $LASTEXITCODE -eq 0
     if (-not $reached) { Start-Sleep -Seconds 2 }
 } while (-not $reached -and [DateTime]::UtcNow -lt $deadline)
-if (-not $reached) { throw "kubectl on Windows didn't reach K3s at 127.0.0.1:6443 within 60 s" }
+if (-not $reached) { throw "kubectl on Windows didn't reach K3s at $($address):6443 within 60 s" }
 "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 Write-Output "::notice title=timing::K3s in WSL2 took $([int]$clock.Elapsed.TotalSeconds) s"
