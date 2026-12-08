@@ -129,7 +129,7 @@ enum Command {
     /// Issue, list, and close keys, as a member of l8s:operators.
     Key(Key),
     #[command(
-        about = "Print OPENAI_BASE_URL, OPENAI_API_KEY, and the certificate to trust, for apps"
+        about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps"
     )]
     Env {
         /// The shell to print for [default: powershell on Windows, sh elsewhere].

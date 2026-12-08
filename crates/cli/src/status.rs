@@ -455,7 +455,8 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
     Ok(path)
 }
 
-/// Lines that set what apps read: the gateway's URL, the key, and the certificate to trust.
+/// Lines that set what apps read: the gateway's URLs, for models and for tools, the key, and the
+/// certificate to trust.
 pub async fn env(
     settings: &Settings,
     shell: Shell,
@@ -506,6 +507,10 @@ pub async fn env(
     };
     let ca = ca.display().to_string();
     let mut out = shell.set("OPENAI_BASE_URL", &url);
+    out.push_str(&shell.set(
+        "L8S_MCP_URL",
+        &format!("{}/mcp", url.strip_suffix("/v1").unwrap_or(&url)),
+    ));
     match key {
         Some(key) => out.push_str(&shell.set("OPENAI_API_KEY", &key)),
         None => eprintln!("l8s: no key: pass --key-file, or set L8S_KEY, for OPENAI_API_KEY"),

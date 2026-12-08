@@ -30,6 +30,6 @@ fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
     assert!(sh.status.success());
     assert_eq!(
         String::from_utf8_lossy(&sh.stdout),
-        "export OPENAI_BASE_URL='https://192.0.2.10:13308/v1'\nexport L8S_CA='ca.pem'\nexport NODE_EXTRA_CA_CERTS='ca.pem'\n"
+        "export OPENAI_BASE_URL='https://192.0.2.10:13308/v1'\nexport L8S_MCP_URL='https://192.0.2.10:13308/mcp'\nexport L8S_CA='ca.pem'\nexport NODE_EXTRA_CA_CERTS='ca.pem'\n"
     );
 }
