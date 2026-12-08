@@ -62,6 +62,36 @@ tests:
           value: 1536Mi
         documentIndex: 1
 
+  - it: gives each host's import Lemonade's CPU and memory, and a ROCm host's its devices too
+    template: deployment.yaml
+    set:
+      resources:
+        requests:
+          cpu: "2"
+        limits:
+          memory: 8Gi
+      hosts:
+        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        - {node: host-b, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].resources
+          value:
+            requests:
+              cpu: "2"
+            limits:
+              memory: 8Gi
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.initContainers[0].resources
+          value:
+            requests:
+              cpu: "2"
+            limits:
+              memory: 8Gi
+              amd.com/gpu: 1
+        documentIndex: 1
+
   - it: selects each host's pod alone, in its Deployment and its Service
     asserts:
       - equal:
@@ -70,11 +100,11 @@ tests:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: lemonade
-            l8s.io/host: host-b
+            l8s.lemonade-server.ai/host: host-b
         template: deployment.yaml
         documentIndex: 1
       - equal:
-          path: spec.template.metadata.labels["l8s.io/host"]
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/host"]
           value: host-b
         template: deployment.yaml
         documentIndex: 1
@@ -89,7 +119,7 @@ tests:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: lemonade
-            l8s.io/host: host-b
+            l8s.lemonade-server.ai/host: host-b
         template: service.yaml
         documentIndex: 2
 
@@ -106,7 +136,7 @@ tests:
               name: lemonade-lemonade-host-b
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-b-47ecfe76
+          value: lemonade-qwen-b-a222779f
 
   - it: gives each host's Lemonade only its engines, their models, and its backend
     template: configmap.yaml

@@ -32,7 +32,7 @@ metadata:
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
 rules:
-  - apiGroups: [l8s.io]
+  - apiGroups: [l8s.lemonade-server.ai]
     resources: [models/status]
     resourceNames: [{{ $served | uniq | sortAlpha | join ", " }}]
     verbs: [get, patch]
@@ -128,7 +128,7 @@ spec:
               set -eu
               host=$KUBERNETES_SERVICE_HOST
               case $host in *:*) host="[$host]" ;; esac
-              api="https://$host:$KUBERNETES_SERVICE_PORT/apis/l8s.io/v1alpha1/namespaces/{{ .Release.Namespace }}/models"
+              api="https://$host:$KUBERNETES_SERVICE_PORT/apis/l8s.lemonade-server.ai/v1alpha1/namespaces/{{ .Release.Namespace }}/models"
               call() {
                 curl -sS --fail-with-body --cacert /var/run/secrets/l8s/ca.crt -H "Authorization: Bearer $(cat /var/run/secrets/l8s/token)" "$@"
               }
@@ -157,10 +157,16 @@ spec:
               EOF
                 [ "${was:-}" = "$status" ] || since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 call -X PATCH -H "Content-Type: application/apply-patch+yaml" \
-                  "$api/$model/status?fieldManager=l8s-registry-status&force=true" -d "$(printf '{"apiVersion":"l8s.io/v1alpha1","kind":"Model","metadata":{"name":"%s"},"status":{"conditions":[{"type":"Available","status":"%s","reason":"%s","message":"%s","observedGeneration":%s,"lastTransitionTime":"%s"}]}}' \
+                  "$api/$model/status?fieldManager=l8s-registry-status&force=true" -d "$(printf '{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"Model","metadata":{"name":"%s"},"status":{"conditions":[{"type":"Available","status":"%s","reason":"%s","message":"%s","observedGeneration":%s,"lastTransitionTime":"%s"}]}}' \
                     "$model" "$status" "$reason" "$message" "$generation" "$since")" >/dev/null
                 echo "l8s: $model is Available=$status ($reason)"
               done < /etc/lemonade/available.txt
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           volumeMounts:

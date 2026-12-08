@@ -1,0 +1,46 @@
+# Only scan.yml's pull-request gate reads this; the weekly scan still reports every entry.
+vulnerabilities:
+  - id: CVE-2026-124851
+    purls: ["pkg:deb/debian/libzstd1"]
+    statement: docker.io/library/python:3.14-slim-trixie, libzstd1, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: CVE-2026-114613
+    purls: ["pkg:pypi/msgpack"]
+    statement: docker.io/library/python:3.14-slim-trixie, pip's msgpack, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: GHSA-6v7p-g79w-8964
+    purls: ["pkg:pypi/msgpack"]
+    statement: docker.io/library/python:3.14-slim-trixie, pip's msgpack, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: CVE-2025-47273
+    purls: ["pkg:pypi/setuptools"]
+    statement: docker.io/library/python:3.14-slim-trixie, pip's setuptools, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: CVE-2026-97687
+    purls: ["pkg:pypi/urllib3"]
+    statement: docker.io/library/python:3.14-slim-trixie, pip's urllib3, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: CVE-2026-97689
+    purls: ["pkg:pypi/urllib3"]
+    statement: docker.io/library/python:3.14-slim-trixie, pip's urllib3, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: CVE-2026-140044
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: ghcr.io/oras-project/oras:v1.4.0, busybox, no fixed release upstream yet
+    expired_at: 2027-01-02
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: >-
+      ghcr.io/oras-project/oras:v1.4.0, OpenSSL, no fixed release upstream yet.
+      docker.io/library/python:3.14-slim-trixie, Debian's OpenSSL, fixed in 3.5.10-1~deb13u1 but not yet in the image; in the code runner's sandboxes only /usr/bin/openssl imports OpenSSL's QUIC client, and their NetworkPolicy denies all ingress and egress, so a program can only exhaust its own 256 MiB sandbox, deleted after the call; the docs fetcher has no QUIC user and its libssl3t64 is upgraded
+    expired_at: 2026-12-18
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: >-
+      ghcr.io/oras-project/oras:v1.4.0, OpenSSL, no fixed release upstream yet.
+      docker.io/library/python:3.14-slim-trixie, Debian's OpenSSL, fixed in 3.5.10-1~deb13u1 but not yet in the image; in the code runner's sandboxes only /usr/bin/openssl imports OpenSSL's QUIC client, and their NetworkPolicy denies all ingress and egress, so a program can only exhaust its own 256 MiB sandbox, deleted after the call; the docs fetcher has no QUIC user and its libssl3t64 is upgraded
+    expired_at: 2026-12-18
+  - id: CVE-2026-78661
+    purls: ["pkg:golang/golang.org/x/net"]
+    statement: ghcr.io/project-zot/zot-minimal:v2.1.23, golang.org/x/net, no fixed release upstream yet
+    expired_at: 2027-01-02

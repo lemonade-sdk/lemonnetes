@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
+use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,11 +23,10 @@ use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, Config, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::control::{CONDITION_TYPES, Control, Stores};
+use crate::control::{CONDITION_TYPES, Control, Shown, Stores};
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
 use crate::sync::Mutex;
 
@@ -44,9 +44,10 @@ const WATCH_TIMEOUT_SECS: u32 = 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often control sweeps ended sessions besides at each deadline.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
-/// How often control makes a round-trip for each kind it watches, and how long it waits for one:
-/// together, the 15 s within which an API server that stopped answering counts as failing. A
-/// slow answer only restarts the watch, since a refusal waits for `STALE_AFTER` of failing.
+/// How often control makes a round-trip for each kind it watches, and how long until an unanswered
+/// one counts as failing: together, the 15 s within which an API server that stopped answering
+/// counts as failing. An answer that comes later, within `READ_TIMEOUT`, clears it, so a slow API
+/// server never reaches `STALE_AFTER`.
 const PROBE_INTERVAL: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -73,10 +74,10 @@ fn watch_failure(error: &watcher::Error) -> String {
 
 /// Keeps `writer`'s cache equal to the API server's view of `api`, without managed fields, and
 /// tells control of each event once it's in the cache. Each change sends on every one of
-/// `triggers`. After a failure of the watch or of its `probe`, which is
-/// logged, it backs off and starts a new watch, which lists everything again: kube's watcher
-/// recovers from some failures without an event, which would leave control unable to tell that
-/// its cache is current again.
+/// `triggers`. After a failure of the watch, which is logged, it backs off and starts a new watch,
+/// which lists everything again: kube's watcher recovers from some failures without an event,
+/// which would leave control unable to tell that its cache is current again. Its `probe` runs
+/// beside it, and never restarts it.
 async fn mirror<K>(
     api: Api<K>,
     config: watcher::Config,
@@ -86,22 +87,14 @@ async fn mirror<K>(
 ) where
     K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
 {
-    let (unanswered, mut probe_failed) = watch::channel(());
     let mut probing = JoinSet::new();
-    probing.spawn(probe(api.clone(), control.clone(), unanswered));
+    probing.spawn(probe(api.clone(), control.clone()));
     let mut backoff = watcher::DefaultBackoff::default();
     loop {
         let events = watcher(api.clone(), config.clone())
             .modify(|object| object.managed_fields_mut().clear());
         let mut events = pin!(events);
-        // A new watch lists everything again, so only probes failing after it restart it.
-        probe_failed.mark_unchanged();
-        loop {
-            let event = tokio::select! {
-                event = events.next() => event,
-                _ = probe_failed.changed() => break,
-            };
-            let Some(event) = event else { break };
+        while let Some(event) = events.next().await {
             if let Ok(event) = &event {
                 writer.apply_watcher_event(event);
             }
@@ -129,42 +122,55 @@ async fn mirror<K>(
     }
 }
 
-/// Lists one object of `api`'s kind every `PROBE_INTERVAL`; when one isn't answered within
-/// `PROBE_TIMEOUT`, records `K` as failing and restarts its watch. kube's watcher retries a watch
-/// that stops answering without an error, so only a round-trip of control's own shows a stalled
-/// API server, while a quiet watch that works passes it.
-async fn probe<K>(api: Api<K>, control: Control, unanswered: watch::Sender<()>)
+/// Lists one object of `api`'s kind every `PROBE_INTERVAL`, starting at a random point in the
+/// first, so the kinds' round-trips don't arrive together. One not answered within `PROBE_TIMEOUT`
+/// records `K` as failing until a round-trip is answered, the late one included. kube's watcher
+/// retries a watch that stops answering without an error, so only a round-trip of control's own
+/// shows a stalled API server, while a quiet watch that works passes it.
+async fn probe<K>(api: Api<K>, control: Control)
 where
     K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
 {
-    let mut every = tokio::time::interval(PROBE_INTERVAL);
+    let kind = K::kind(&());
+    let offset = RandomState::new().hash_one(kind.as_ref()) % (PROBE_INTERVAL.as_secs() * 1000);
+    let mut every = tokio::time::interval_at(
+        Instant::now() + Duration::from_millis(offset),
+        PROBE_INTERVAL,
+    );
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let answered = tokio::time::timeout(
-            PROBE_TIMEOUT,
-            api.list_metadata(&ListParams::default().limit(1)),
-        )
-        .await;
-        let failure = match answered {
-            Ok(Ok(_)) => continue,
-            Ok(Err(error)) => api_failure(&error),
-            Err(_) => format!("no answer within {} s", PROBE_TIMEOUT.as_secs()),
+        let params = ListParams::default().limit(1);
+        let mut listed = pin!(api.list_metadata(&params));
+        let answered = if let Ok(answered) = tokio::time::timeout(PROBE_TIMEOUT, &mut listed).await
+        {
+            answered
+        } else {
+            tracing::event!(
+                tracing::Level::WARN,
+                { l8s.kind = %kind, error.r#type = format!("no answer within {} s", PROBE_TIMEOUT.as_secs()) },
+                "the API server didn't answer"
+            );
+            control.failed(&kind, Shown::RoundTrip);
+            listed.await
         };
-        tracing::event!(
-            tracing::Level::WARN,
-            { l8s.kind = %K::kind(&()), error.r#type = failure },
-            "the API server didn't answer"
-        );
-        control.failed(&K::kind(&()));
-        unanswered.send_modify(|()| ());
+        match answered {
+            Ok(_) => control.answered(&kind),
+            Err(error) => {
+                tracing::event!(
+                    tracing::Level::WARN,
+                    { l8s.kind = %kind, error.r#type = api_failure(&error) },
+                    "the API server didn't answer"
+                );
+                control.failed(&kind, Shown::RoundTrip);
+            }
+        }
     }
 }
 
-/// Wakes control at each deadline no watch reports, once its caches have synced, and sweeps at
-/// each deadline and every `SWEEP_INTERVAL`, which also catches a session that arrived already
-/// ended or a delete that failed. One sweep runs at a time, in a task of its own, so cuts go on
-/// while the API server is unreachable.
+/// Sweeps at each deadline no watch reports, once control's caches have synced, and every
+/// `SWEEP_INTERVAL`, which also catches a session that arrived already ended or a delete that
+/// failed. One sweep runs at a time, in a task of its own.
 async fn deadlines(control: Control) {
     let mut since = (Timestamp::now(), Instant::now());
     control.synced().await;
@@ -177,7 +183,6 @@ async fn deadlines(control: Control) {
         // One `now` for both what has passed and what's next, so no deadline falls between.
         let now = (Timestamp::now(), Instant::now());
         if control.passed(since, now) {
-            control.deadline_reached();
             sweep = true;
         }
         since = now;
@@ -529,10 +534,13 @@ mod tests {
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
     use kube::{Api, Client, Config};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::time::Instant;
 
-    use super::{api_failure, deadlines, watch_failure};
+    use super::{
+        PROBE_INTERVAL, PROBE_TIMEOUT, READ_TIMEOUT, api_failure, deadlines, probe, watch_failure,
+    };
     use crate::control::{Control, STALE_AFTER, Stores};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
 
@@ -560,33 +568,6 @@ mod tests {
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
         (control, writer)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn each_deadline_cuts_at_the_first_wake_up_after_it_even_before_sync() {
-        let unreachable = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap()));
-        let (control, _sessions) = control_through(unreachable.unwrap());
-        let mut changes = control.changes();
-        tokio::spawn(deadlines(control.clone()));
-        // Into its wait for the caches.
-        tokio::task::yield_now().await;
-
-        // A watch reaches STALE_AFTER while control waits for its caches.
-        control.observe::<Model>(&Err(watcher::Error::NoResourceVersion));
-        tokio::time::advance(STALE_AFTER + Duration::from_secs(1)).await;
-        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-        changes.mark_unchanged();
-        tokio::time::timeout(Duration::from_millis(1), changes.changed())
-            .await
-            .expect("a deadline passed before sync didn't cut")
-            .unwrap();
-
-        // Another falls between two sweep ticks, and cuts then, not at the next tick.
-        control.observe::<Node>(&Err(watcher::Error::NoResourceVersion));
-        let failed = Instant::now();
-        changes.mark_unchanged();
-        changes.changed().await.unwrap();
-        assert_eq!(failed.elapsed(), STALE_AFTER);
     }
 
     /// An API server that counts each connection, then holds it open without answering, or,
@@ -669,13 +650,107 @@ mod tests {
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
     }
 
+    /// An API server that answers each list after `delay`, with no items, or never if `None`.
+    async fn slow_api_server(delay: Option<Duration>) -> Client {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    loop {
+                        let mut chunk = [0u8; 1024];
+                        let Ok(n) = socket.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&chunk[..n]);
+                        if !request.ends_with(b"\r\n\r\n") {
+                            continue;
+                        }
+                        request.clear();
+                        let Some(delay) = delay else {
+                            std::future::pending::<()>().await;
+                            return;
+                        };
+                        tokio::time::sleep(delay).await;
+                        let list = r#"{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadataList","metadata":{},"items":[]}"#;
+                        let answer = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{list}",
+                            list.len()
+                        );
+                        if socket.write_all(answer.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        let mut config = Config::new(url.parse().unwrap());
+        config.read_timeout = Some(READ_TIMEOUT);
+        Client::try_from(config).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_api_server_fails_its_round_trips_only_until_they_are_answered() {
+        let late = PROBE_TIMEOUT + Duration::from_secs(2);
+        let client = slow_api_server(Some(late)).await;
+        let (control, _sessions) = control_through(client.clone());
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        tokio::spawn(probe(
+            Api::<User>::namespaced(client, "lemonade"),
+            control.clone(),
+        ));
+        let mut failing = 0;
+        let started = Instant::now();
+        while started.elapsed() < PROBE_INTERVAL * 20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(
+                control.current().is_ok(),
+                "ready after {:?}",
+                started.elapsed()
+            );
+            failing += usize::from(
+                control
+                    .next_deadline((Timestamp::now(), Instant::now()))
+                    .is_some(),
+            );
+        }
+        // Failing for the 2 s of each 10 between its probe's timeout and its answer.
+        assert!((70..=90).contains(&failing), "{failing}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_api_server_that_never_answers_makes_control_refuse_within_75_s() {
+        let client = slow_api_server(None).await;
+        let (control, _sessions) = control_through(client.clone());
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        tokio::spawn(probe(
+            Api::<User>::namespaced(client, "lemonade"),
+            control.clone(),
+        ));
+        let started = Instant::now();
+        while control.current().is_ok() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let refused = started.elapsed();
+        assert!(
+            refused >= PROBE_TIMEOUT + STALE_AFTER
+                && refused <= PROBE_INTERVAL + PROBE_TIMEOUT + STALE_AFTER + Duration::from_secs(1),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn a_failed_call_is_told_without_its_message() {
         let forbidden = || {
             kube::Error::Api(Box::new(Status {
                 code: 403,
                 reason: "Forbidden".to_owned(),
-                message: r#"users.l8s.io "alice" is forbidden: User "system:serviceaccount:lemonade:l8s-control" cannot list resource"#.to_owned(),
+                message: r#"users.l8s.lemonade-server.ai "alice" is forbidden: User "system:serviceaccount:lemonade:l8s-control" cannot list resource"#.to_owned(),
                 ..Status::default()
             }))
         };

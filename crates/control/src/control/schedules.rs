@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -203,49 +202,22 @@ fn client(control: &Control, key: &KeyHash, end: End) {
 
 type Revoke = Box<dyn FnOnce() + Send>;
 
-/// Runs four clients, with keys and ends the schedule picks, beside `revokers` and a gateway
-/// that rechecks on every change until they finish. Then checks the requests still open, and
-/// the audit lines in `lines`.
+/// Runs four clients, with keys and ends the schedule picks, beside `revokers` until they
+/// finish. Then checks the audit lines in `lines`.
 fn run(control: &Control, revokers: Vec<Revoke>, lines: &Lines) {
     let mut rng = shuttle::rand::thread_rng();
     let ends = [End::Complete, End::Fail, End::Stream, End::Hold];
-    let mut changes = control.changes();
     let mut threads = Vec::new();
     for key in [ALICE, BOB, CAROL, [ALICE, BOB, CAROL][rng.gen_range(0..3)]] {
         let (control, end) = (control.clone(), ends[rng.gen_range(0..ends.len())]);
         threads.push(thread::spawn(move || client(&control, &key, end)));
     }
     threads.extend(revokers.into_iter().map(thread::spawn));
-    let done = Arc::new(AtomicBool::new(false));
-    let gateway = thread::spawn({
-        let (control, done) = (control.clone(), done.clone());
-        move || {
-            while !done.load(Ordering::SeqCst) {
-                if changes.has_changed().unwrap() {
-                    // Seen before the recheck, so a change during it starts another.
-                    changes.mark_unchanged();
-                    drop(control.recheck());
-                }
-                thread::yield_now();
-            }
-            if changes.has_changed().unwrap() {
-                drop(control.recheck());
-            }
-        }
-    });
     for thread in threads {
         thread.join().unwrap();
     }
-    done.store(true, Ordering::SeqCst);
-    gateway.join().unwrap();
 
     let requests = control.inner.requests.lock();
-    for request in requests.open.values() {
-        assert!(
-            control.current().is_ok() && control.still_allowed(request).is_ok(),
-            "a request outlived its revocation"
-        );
-    }
     let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
     let mut revoked = BTreeSet::new();
     let mut opened_under = BTreeMap::new();
@@ -277,7 +249,7 @@ fn run(control: &Control, revokers: Vec<Revoke>, lines: &Lines) {
                     "granted after revocation\n{text}"
                 );
             }
-            "request_completed" | "request_failed" | "request_cut" => {
+            "request_completed" | "request_failed" => {
                 ends.entry(id).or_default().push(action.to_owned());
             }
             _ => {}
@@ -318,15 +290,13 @@ fn revocations(world: World) -> Vec<Revoke> {
         }
     });
     let expiring_bob: Revoke = Box::new({
-        let (control, sessions) = (control.clone(), sessions.clone());
+        let sessions = sessions.clone();
         move || {
             // A session never changes, so this write stands in for the clock passing its expiry.
             bobs.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
             let expired = watcher::Event::Apply(bobs.clone());
             sessions.lock().unwrap().apply_watcher_event(&expired);
             tracing::event!(target: "schedules", tracing::Level::INFO, revoked = bobs.uid());
-            thread::yield_now();
-            control.deadline_reached();
         }
     });
     let replacing_carol: Revoke = Box::new(move || {
@@ -351,10 +321,8 @@ fn stale_watch(world: World, runtime: &Runtime) -> Vec<Revoke> {
             .observe::<User>(&Err(watcher::Error::NoResourceVersion));
         thread::yield_now();
         // Crossing `STALE_AFTER` is a moment, not a cache write, so a decision that read the
-        // clock just before may still grant, and nothing is logged as revoked: the wake-up cuts.
+        // clock just before may still grant, and nothing is logged as revoked.
         handle.block_on(tokio::time::advance(STALE_AFTER));
-        thread::yield_now();
-        world.control.deadline_reached();
     })]
 }
 
@@ -378,7 +346,12 @@ fn check(schedule: impl Fn(&Fixture) + Send + Sync + 'static) {
         .with_max_level(tracing::Level::INFO)
         .with_writer(move || writer.clone())
         .finish();
+    // Tracing caches each callsite's interest from whichever thread hits it first, as other tests'
+    // threads do with no subscriber: a second dispatcher keeps it per event, and the rebuild drops
+    // what's cached.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _log = tracing::subscriber::set_default(log);
+    tracing::callsite::rebuild_interest_cache();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
@@ -403,7 +376,7 @@ fn check(schedule: impl Fn(&Fixture) + Send + Sync + 'static) {
 }
 
 #[test]
-fn requests_end_once_and_none_outlives_a_revocation_an_expiry_or_a_replaced_session() {
+fn requests_end_once_and_none_is_granted_after_a_revocation_an_expiry_or_a_replaced_session() {
     check(|fixture| {
         let world = world(fixture.client.clone());
         let control = world.control.clone();
@@ -412,7 +385,7 @@ fn requests_end_once_and_none_outlives_a_revocation_an_expiry_or_a_replaced_sess
 }
 
 #[test]
-fn requests_end_once_and_none_outlives_a_stale_watch() {
+fn requests_end_once_while_a_watch_goes_stale() {
     check(|fixture| {
         let world = world(fixture.client.clone());
         let control = world.control.clone();

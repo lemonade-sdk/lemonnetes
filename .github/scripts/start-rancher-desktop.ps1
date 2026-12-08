@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+trap { Write-Output "::error title=Rancher Desktop start failed::$($_.InvocationInfo.Line.Trim()): $($_.Exception.Message)"; exit 1 }
 $diagnostics = Join-Path $env:RUNNER_TEMP 'rd-diagnostics'
 
 function Invoke-WithDeadline {
@@ -22,12 +23,6 @@ function Invoke-WithDeadline {
     return $null
 }
 
-# WSL gives its VM half the runner's 16 GB by default, which the end-to-end engines and K3s outgrow.
-# WSL reads this file as its VM starts, so no VM may be running yet.
-$wslconfig = Join-Path $env:USERPROFILE '.wslconfig'
-Set-Content -Encoding ascii $wslconfig @('[wsl2]', 'memory=10GB')
-Write-Output "$($wslconfig):"
-Get-Content $wslconfig
 New-Item -ItemType Directory -Force $diagnostics | Out-Null
 try {
     $exit = Invoke-WithDeadline wsl @('--shutdown') 60 (Join-Path $diagnostics 'wsl_shutdown_before_start.txt')
@@ -91,14 +86,9 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         $dir = $env:RD_DIAGNOSTICS_DIR
         Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 30 Id, Name, CPU, WorkingSet64, Path |
             Format-Table -AutoSize | Out-String -Width 300 | Out-File (Join-Path $dir 'processes.txt')
+        # The copy holds the runner's Docker credential until the workflow's next step redacts it and prints its end.
         if ($env:RD_LOGS_DIR -and (Test-Path $env:RD_LOGS_DIR)) {
             Copy-Item -Recurse $env:RD_LOGS_DIR (Join-Path $dir 'rd-logs')
-            # Rancher Desktop logs the Docker config it writes, with the runner's Docker Hub credential in it.
-            Get-ChildItem -Recurse -File (Join-Path $dir 'rd-logs') | ForEach-Object {
-                $file = $_.FullName
-                @(Get-Content $file | Where-Object { $_ -notmatch '"auths"|docker config' }) | Set-Content $file
-            }
-            Get-Content (Join-Path $dir 'rd-logs' 'background.log') -Tail 50 -ErrorAction SilentlyContinue | ForEach-Object { $_.Substring(0, [Math]::Min($_.Length, 500)) }
         }
         Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 |
             Select-Object FreePhysicalMemory, TotalVisibleMemorySize, FreeVirtualMemory | Format-List | Out-String | Tee-Object (Join-Path $dir 'memory.txt')

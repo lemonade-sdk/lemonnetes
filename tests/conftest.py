@@ -142,6 +142,24 @@ def kubectl(*args: str) -> str:
     ).stdout
 
 
+def pinned(image: str) -> str:
+    """Reads an image's tag and digest from the pins file, where Dependabot keeps them up to date.
+
+    Args:
+        image: The image's name, such as `docker.io/library/busybox`.
+
+    Returns:
+        The image, with its tag and digest.
+    """
+    pins = os.path.join(
+        os.path.dirname(__file__), "..", ".github", "pins", "Dockerfile"
+    )
+    with open(pins, encoding="utf-8") as lines:
+        return next(
+            line.split()[1] for line in lines if line.startswith(f"FROM {image}:")
+        )
+
+
 @dataclasses.dataclass(frozen=True)
 class LoadedModel:
     """A declared model the tests loaded, and the GPU memory loading it took."""
@@ -181,6 +199,18 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "engines(*names): needs these engines; deselected where the install lacks any of them",
     )
+    config.addinivalue_line(
+        "markers",
+        "upgrades: upgrades the install and rolls it back, so it runs only with --upgrades",
+    )
+    config.addinivalue_line(
+        "markers",
+        "smoke: one check of a route, tool, or host behaviour, which every distribution's job runs",
+    )
+    config.addinivalue_line(
+        "markers",
+        "alone: takes away what other tests use, or an upgrade would undo it, so CI runs it with no other test at once",
+    )
 
 
 def declared_engines() -> set[str] | None:
@@ -207,6 +237,12 @@ def pytest_collection_modifyitems(
     for item in items:
         if item.get_closest_marker("timeout") is None:
             item.add_marker(pytest.mark.timeout(600, method="thread"))
+        if item.get_closest_marker("upgrades") and not config.getoption("--upgrades"):
+            item.add_marker(
+                pytest.mark.skip(
+                    reason="run with --upgrades, which upgrades the install and rolls it back"
+                )
+            )
     needing = [item for item in items if item.get_closest_marker("engines")]
     declared = declared_engines() if needing else None
     if declared is None:
@@ -223,9 +259,14 @@ def pytest_collection_modifyitems(
 
 
 ANNOTATIONS = {"left": 10}
+# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: any
+# run of 8 hex digits, and whatever follows l8s-.
 KEYLIKE = re.compile(
-    r"l8s[-_][0-9a-f]{16,}|(?i:bearer)\s+\S+|(?i:api[-_]?key)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+"
+    r"l8s[-_][^\s'\"]*|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
+    r"|(?i:api[-_]?key)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+"
 )
+# The arguments pytest prints for a failing frame, one name = value per line, such as the keys.
+ARGUMENT = re.compile(r"^[A-Za-z_]\w* = .*$\n?", re.MULTILINE)
 
 
 def annotate(title: str, text: str) -> None:
@@ -233,7 +274,8 @@ def annotate(title: str, text: str) -> None:
 
     Args:
         title: The annotation's title, such as the test's node id.
-        text: The failure; only its first 3,000 characters are shown.
+        text: The failure, without its frames' arguments; only its last 3,000 characters, which
+            end with the assertion, are shown.
     """
     if os.environ.get("GITHUB_ACTIONS") != "true" or ANNOTATIONS["left"] == 0:
         return
@@ -242,7 +284,7 @@ def annotate(title: str, text: str) -> None:
         if name.startswith("KEY") or name == "OPENAI_API_KEY":
             for secret in value.split():
                 text = text.replace(secret, f"<{name}>")
-    text = KEYLIKE.sub("<redacted>", text)[:3000]
+    text = KEYLIKE.sub("<redacted>", ARGUMENT.sub("", text))[-3000:]
     escape = {"%": "%25", "\r": "%0D", "\n": "%0A"}
     data = "".join(escape.get(c, c) for c in text)
     title = "".join({**escape, ":": "%3A", ",": "%2C"}.get(c, c) for c in title)

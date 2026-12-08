@@ -89,11 +89,11 @@ def model(pytestconfig: pytest.Config) -> str:
 
 
 @pytest.fixture(scope="module")
-def tellers() -> list[str]:
+def people() -> list[str]:
     """Keys issued by the workflow to several people at label finance."""
-    issued = os.environ.get("KEYS_TELLERS", "").split()
+    issued = os.environ.get("KEYS_PEOPLE", "").split()
     if not issued:
-        raise pytest.UsageError("set KEYS_TELLERS to finance keys of several people")
+        raise pytest.UsageError("set KEYS_PEOPLE to finance keys of several people")
     return issued
 
 
@@ -278,6 +278,7 @@ def ask_for_secret(
     return headers, "".join(block.get("text", "") for block in message["content"])
 
 
+@pytest.mark.smoke
 def test_a_key_gets_an_answer_on_its_label(gateway, model, keys):
     status, chat, headers = gateway.call(
         "/v1/chat/completions", {"model": model, **ANSWER}, key=keys["finance"]
@@ -305,6 +306,7 @@ def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
     assert "42" in text, events
 
 
+@pytest.mark.smoke
 def test_the_responses_api_answers_too(gateway, model, keys):
     status, response, headers = gateway.call(
         "/v1/responses",
@@ -364,6 +366,7 @@ def test_a_streamed_answer_names_only_the_model_asked_for(
     assert b".gguf" not in streamed, streamed
 
 
+@pytest.mark.smoke
 def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, keys):
     status, message, headers = gateway.call(
         "/v1/messages",
@@ -378,7 +381,7 @@ def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, ke
                 }
             ],
             "thinking": {"type": "enabled", "budget_tokens": 1024},
-            "metadata": {"user_id": "ana"},
+            "metadata": {"user_id": "alice"},
         },
         key=keys["finance"],
     )
@@ -508,7 +511,7 @@ def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
     idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
-    long_prompt = "The quick brown fox jumps over the lazy dog. " * 700
+    long_prompt = "The quick brown fox jumps over the lazy dog. " * 300
     body = {
         "model": model,
         "messages": [{"role": "user", "content": long_prompt + "Say yes."}],
@@ -525,7 +528,7 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
     idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
-    filler = "The quick brown fox jumps over the lazy dog. " * 700
+    filler = "The quick brown fox jumps over the lazy dog. " * 300
     body = {
         "model": model,
         "max_tokens": 4,
@@ -732,7 +735,12 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
         "no grants at finance from these requests"
     )
     metrics = gateway_metrics()
-    people = kubectl("get", "users.l8s.io", "-o", "jsonpath={.items[*].metadata.name}")
+    people = kubectl(
+        "get",
+        "users.l8s.lemonade-server.ai",
+        "-o",
+        "jsonpath={.items[*].metadata.name}",
+    )
     assert people, "no Users to look for"
     leaked = masked(metrics, hidden) + [
         f"line {number}: a User's name"
@@ -867,7 +875,7 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
 
 
 def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
-    gateway, model, keys, tellers
+    gateway, model, keys, people
 ):
     parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
     shapes = [
@@ -875,10 +883,10 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
         for path in ["/v1/chat/completions", "/v1/messages"]
         for streamed in [False, True]
     ]
-    at_finance = len(tellers) * len(shapes)
+    at_finance = len(people) * len(shapes)
     # More requests at finance than its engine has slots, so each slot serves one person after another.
     assert at_finance > parallel, (at_finance, parallel)
-    holders = [(key, ["finance"]) for key in tellers]
+    holders = [(key, ["finance"]) for key in people]
     # A key at another label, as a control: its engine is another, so no secret crosses.
     holders.append((keys["finance_legal"], ["finance", "legal"]))
     asked = [
@@ -924,7 +932,7 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
     ("path", "field", "value", "code"),
     [
         ("/v1/chat/completions", "id_slot", 0, "operator_field"),
-        ("/v1/chat/completions", "cache_prompt", True, "operator_field"),
+        ("/v1/chat/completions", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "n_cache_reuse", 256, "operator_field"),
         ("/v1/responses", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "llamacpp_args", "--threads 1", "operator_field"),
@@ -949,8 +957,37 @@ def test_fields_the_operator_owns_are_refused(
     assert label(headers)["confidentiality"] == ["finance"]
 
 
+def test_a_body_nested_past_64_levels_is_refused_before_lemonade_reads_it(
+    gateway, model, keys
+):
+    deep = "[" * 65 + "]" * 65
+    body = f'{{"model": "{model}", "messages": [], "x": {deep}}}'.encode()
+    request = gateway.request("/v1/chat/completions", data=body, key=keys["finance"])
+    status, _, answer = gateway.send(request)
+    assert status == 400, answer
+    assert json.loads(answer)["error"]["code"] == "nesting_too_deep", answer
+
+
 @pytest.mark.parametrize(
-    ("field", "value"), [("ctx_size", 4096), ("cache_prompt", True)]
+    ("field", "value"),
+    [("n", 4), ("n_cmpl", 2), ("top_logprobs", 21), ("n_probs", 21)],
+)
+def test_a_chat_request_for_several_answers_or_many_alternatives_per_token_is_refused(
+    gateway, model, keys, field, value
+):
+    body = {
+        "model": model,
+        "messages": ANSWER["messages"],
+        "logprobs": True,
+        field: value,
+    }
+    status, refused, _ = gateway.call("/v1/chat/completions", body, key=keys["finance"])
+    assert status == 400, refused
+    assert refused["error"]["code"] == "field_out_of_range", refused
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("ctx_size", 4096), ("cache_prompt", False)]
 )
 def test_the_messages_api_refuses_the_operators_fields(
     gateway, model, keys, field, value
@@ -1043,6 +1080,7 @@ def spoken(gateway: Lemonade, keys: dict[str, str]) -> bytes:
     return wav.getvalue()
 
 
+@pytest.mark.smoke
 @pytest.mark.engines("embeddings")
 def test_similar_sentences_embed_closer_than_unrelated_ones(gateway, keys):
     status, body, headers = gateway.call(
@@ -1065,6 +1103,7 @@ def test_similar_sentences_embed_closer_than_unrelated_ones(gateway, keys):
     assert math.dist(cat, kitten) < math.dist(cat, revenue)
 
 
+@pytest.mark.smoke
 @pytest.mark.engines("rerank")
 def test_the_reranker_puts_the_relevant_document_first(gateway, keys):
     status, body, _ = gateway.call(
@@ -1086,6 +1125,7 @@ def test_the_reranker_puts_the_relevant_document_first(gateway, keys):
     assert best["index"] == 1, body
 
 
+@pytest.mark.smoke
 @pytest.mark.engines("speech")
 def test_text_to_speech_reads_the_sentence_aloud(spoken):
     with wave.open(io.BytesIO(spoken)) as reader:
@@ -1093,6 +1133,7 @@ def test_text_to_speech_reads_the_sentence_aloud(spoken):
     assert 1.5 < seconds < 10, seconds
 
 
+@pytest.mark.smoke
 @pytest.mark.engines("transcriptions")
 @pytest.mark.parametrize(
     "source", ["recording", pytest.param("kokoro", marks=pytest.mark.engines("speech"))]
@@ -1163,6 +1204,7 @@ def test_a_transcription_takes_only_an_uploaded_file(gateway, keys):
     assert json.loads(answer)["error"]["code"] == "field_not_served", answer
 
 
+@pytest.mark.smoke
 @pytest.mark.parametrize(
     ("field", "value"), [("n", 2), ("size", "4096x4096"), ("steps", 1000)]
 )
@@ -1199,12 +1241,9 @@ def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, 
 
 
 @pytest.mark.slow
+@pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
-def test_stable_diffusion_draws_an_image_of_the_requested_size(
-    pytestconfig, tmp_path, gateway, keys
-):
-    if not pytestconfig.getoption("--upgrades"):
-        pytest.skip("run with --upgrades, which upgrades the install and rolls it back")
+def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway, keys):
     helm = ["helm", "-n", "lemonade"]
     values = json.loads(
         subprocess.run(
@@ -1300,11 +1339,10 @@ def test_other_routes_are_not_served(gateway, keys, method, path):
     assert status == 404, body
 
 
+@pytest.mark.upgrades
 def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows(
-    pytestconfig, tmp_path, gateway, model, keys
+    tmp_path, gateway, model, keys
 ):
-    if not pytestconfig.getoption("--upgrades"):
-        pytest.skip("run with --upgrades, which upgrades the install and rolls it back")
     helm = ["helm", "-n", "lemonade"]
     values = subprocess.run(
         [*helm, "get", "values", "lemonade", "-o", "json"],

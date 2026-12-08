@@ -19,10 +19,13 @@
 {{- end }}
 
 {{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
-chat, for the public label, at a context that fits a 4B model's four slots in a few GiB. */}}
+chat, for the public label: on a device, at a context that holds an agent's first request, 16,384,
+whose four slots take at most 9 GiB of KV cache for a catalog model; on the CPU, where that cache
+takes host memory, 4,096. */}}
 {{- define "l8s.engines" -}}
 {{- $engines := .Values.engines | default list }}
 {{- if and .Values.gateway.enabled (not $engines) }}
+{{- $ctxSize := ternary 4096 16384 (or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson))) }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
 {{- if and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) }}
@@ -31,7 +34,7 @@ chat, for the public label, at a context that fits a 4B model's four slots in a 
 {{- if or (ne $name .name) (gt (len $name) 40) (regexMatch "-[0-9a-f]{6}$" $name) }}
 {{- $name = printf "%s-%s" ($name | trunc 33 | trimSuffix "-") (sha256sum .name | trunc 6) }}
 {{- end }}
-{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" 4096) }}
+{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" $ctxSize) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -84,10 +87,11 @@ seccompProfile:
   type: RuntimeDefault
 {{- end }}
 
-{{- /* The devices with a count, as JSON, which Lemonade's pod and the download Job's both request. */}}
+{{- /* The devices with a count, as JSON, which Lemonade's pod and the download Job's both request;
+one amd.com/gpu unless devices is set, so a map of your own replaces it rather than joining it. */}}
 {{- define "l8s.devices" -}}
 {{- $devices := dict }}
-{{- range $name, $count := .Values.devices }}
+{{- range $name, $count := ternary .Values.devices (dict "amd.com/gpu" 1) (hasKey .Values "devices") }}
 {{- if $count }}
 {{- $_ := set $devices $name $count }}
 {{- end }}
@@ -110,12 +114,15 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $engines := include "l8s.engines" . | fromJsonArray }}
 {{- $lemonades := list }}
 {{- if not .Values.hosts }}
+{{- $node := include "l8s.node" . }}
 {{- range $engines }}
 {{- if .host }}
 {{- fail (printf "engine %s names a host, so list it in hosts" .name) }}
 {{- end }}
+{{- $_ := set . "node" $node }}
+{{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" (include "l8s.node" .) "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
+{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
 {{- else }}
 {{- if not .Values.gateway.enabled }}
 {{- fail "hosts needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
@@ -131,6 +138,9 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- end }}
 {{- if not .Values.zot.enabled }}
 {{- fail "with hosts, set zot.enabled=true: the download and ROCm build Jobs push each host's models and build there" }}
+{{- end }}
+{{- if not (or .Values.zot.nodeSelector .Values.zot.affinity) }}
+{{- fail (printf "with hosts, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: %s, so zot's volume and its port stay on that node" .Values.node) }}
 {{- end }}
 {{- if and .Release.IsUpgrade (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name) }}
 {{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hosts" }}
@@ -228,6 +238,8 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $on := list }}
 {{- range $engines }}
 {{- if eq .host $host }}
+{{- $_ := set . "node" $host }}
+{{- $_ := set . "service" $service }}
 {{- $on = append $on . }}
 {{- end }}
 {{- end }}
@@ -282,6 +294,29 @@ affinity:
     - port: 53
       protocol: UDP
     - port: 53
+      protocol: TCP
+{{- end }}
+
+{{- /* An egress rule to port 443 anywhere outside the private, shared, loopback, link-local, IETF
+protocol, benchmarking, reserved, and NAT64 ranges and egress.extraExcludedCIDRs, each family's own. */}}
+{{- define "l8s.httpsOutsideExcluded" -}}
+{{- $excluded := concat (list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.168.0.0/16" "198.18.0.0/15" "240.0.0.0/4" "::1/128" "64:ff9b::/96" "64:ff9b:1::/48" "fc00::/7" "fe80::/10") (.Values.egress.extraExcludedCIDRs | default list) }}
+- to:
+    {{- range $all := list "0.0.0.0/0" "::/0" }}
+    - ipBlock:
+        cidr: {{ $all }}
+        {{- $family := list }}
+        {{- range $excluded | uniq }}
+        {{- if eq (contains ":" .) (contains ":" $all) }}
+        {{- $family = append $family . }}
+        {{- end }}
+        {{- end }}
+        {{- with $family }}
+        except: {{ toJson . }}
+        {{- end }}
+    {{- end }}
+  ports:
+    - port: 443
       protocol: TCP
 {{- end }}
 
@@ -421,14 +456,18 @@ otherwise every tag its engines serve. */}}
 {{- $approved | uniq | sortAlpha | toJson }}
 {{- end }}
 
-{{- /* An engine's name also carries its label, its tags and its model's approvals, so a new label
-makes a new engine, and data of one label never reaches an engine that held another's. */}}
-{{- define "l8s.deploymentObject" -}}
+{{- /* A ModelDeployment's spec, as JSON, for an engine from l8s.lemonades, which sets its node and Service. */}}
+{{- define "l8s.deploymentSpec" -}}
 {{- $root := index . 0 }}
 {{- $engine := index . 1 }}
-{{- $model := include "l8s.modelObject" (list $root $engine.model) }}
-{{- $label := list ($engine.tags | default list | uniq | sortAlpha) (include "l8s.approvedFor" (list $root $engine.model) | fromJsonArray) | toJson }}
-{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s/%s" ($engine.host | default (include "l8s.node" $root)) $model $label) | trunc 8) }}
+{{- toJson (dict "node" $engine.node "model" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service)) }}
+{{- end }}
+
+{{- /* Named by its whole spec, which never changes, so any change to it makes a new one; the spec holds
+the engine's label, its tags and its model's approvals through the Model's name, so a new label makes
+a new engine, and data of one label never reaches an engine that held another's. */}}
+{{- define "l8s.deploymentObject" -}}
+{{- printf "%s-%s-%s" (index . 0).Release.Name (index . 1).name (include "l8s.deploymentSpec" . | sha256sum | trunc 8) }}
 {{- end }}
 
 {{- define "l8s.tlsSource" -}}
@@ -515,6 +554,15 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
 {{- end }}
 {{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false) }}
+{{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
+{{- if $argsOption }}
+{{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
+{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram)[\"']?(\\s|=|$)" $args }}
+{{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
+{{- end }}
+{{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
+{{- $_ := set $options $argsOption (join " " (compact (list $args "--cache-ram 0"))) }}
+{{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" $model.name) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
 {{- $_ := set $definition "source" . }}
@@ -557,14 +605,20 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
 {{- end }}
 {{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram|--cache-idle-slots)[\"']?(\\s|=|$)" $args }}
-{{- fail (printf "model %s sets llama-server's host-memory prompt cache, which engines run without (llama.cpp issue 27148)" $model.name) }}
+{{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
 {{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
-{{- $cache := "--cache-ram 0 --no-cache-idle-slots" }}
+{{- $cache := "--cache-ram 0" }}
+{{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. */}}
+{{- $batch := "" }}
+{{- $labels := $model.labels | default list }}
+{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) (not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args)) }}
+{{- $batch = printf "-b %d -ub %d" (int $engine.ctxSize) (int $engine.ctxSize) }}
+{{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- $_ := set $options $argsOption (join " " (compact (list $args $cache $slots))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -903,17 +957,29 @@ done < /etc/lemonade/{{ $list }}
 
 {{- /* The container that pushes each image a pack left in /pack, as the only holder of the push password, and deletes it. */}}
 {{- define "l8s.pushContainer" -}}
+{{- $images := include "l8s.images" . | fromJson }}
+{{- $expected := list }}
+{{- range $images.models }}{{ $expected = append $expected .path }}{{ end }}
+{{- range $images.builds }}{{ $expected = append $expected .path }}{{ end }}
 - name: push
-  image: {{ .Values.registry.orasImage }}
+  image: {{ .Values.registry.oras.image }}
   command:
     - sh
     - -c
     - |
       set -eu
+      {{- /* The pack's writer ran downloaded code, so only regular files are read, and only an image the chart expects is pushed. */}}
+      odd=$(find /pack \( -type l -o ! -type f ! -type d \) | head -n1)
+      [ -z "$odd" ] || { echo "l8s: $odd in the pack is a link or a special file, so nothing is pushed"; exit 1; }
       for image in /pack/*/; do
         [ -e "$image/ref" ] || continue
         cd "$image"
-        ref=l8s-registry.{{ .Release.Namespace }}.svc:5000/$(cat ref)
+        path=$(cat ref)
+        case " {{ $expected | sortAlpha | uniq | join " " }} " in
+          *" $path "*) ;;
+          *) echo "l8s: ${image}ref names an image this release doesn't expect, so nothing more is pushed"; exit 1 ;;
+        esac
+        ref=l8s-registry.{{ .Release.Namespace }}.svc:5000/$path
         set --
         layer=0
         while [ -e "$layer.tar" ]; do
@@ -932,6 +998,12 @@ done < /etc/lemonade/{{ $list }}
   env:
     - name: HOME
       value: /tmp
+  resources:
+    requests:
+      cpu: 50m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
   securityContext:
     {{- include "l8s.containerSecurityContext" . | nindent 12 }}
   volumeMounts:

@@ -28,7 +28,7 @@ impl fmt::Display for WireError {
 
 impl std::error::Error for WireError {}
 
-/// An identifier: user, deployment, node, model, compartment or reason code. The character set
+/// An identifier: user, deployment, node, model, tag, or reason code. The character set
 /// and length rule out free text, so no call field can carry prompt or output content.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

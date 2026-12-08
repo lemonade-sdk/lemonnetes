@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use policy::CallerKind;
 use rmcp::model::{
@@ -35,7 +36,9 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 use tracing::Level;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
@@ -47,6 +50,10 @@ const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPEC
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest program a call takes.
 const MAX_CODE: u64 = 256 << 10;
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+/// How long calls get, once Kubernetes asks the runner to stop, to delete their sandboxes and
+/// answer, within the pod's 30 s grace period.
+const DRAIN: Duration = Duration::from_secs(25);
 
 #[derive(Clone)]
 struct Runner {
@@ -201,8 +208,17 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     let limit = Duration::from_secs(limit);
+    let stopping = CancellationToken::new();
+    let sandboxes = Sandboxes::new(
+        client,
+        &namespace,
+        pool,
+        limit,
+        cluster_dns,
+        stopping.clone(),
+    );
     let runner = Runner {
-        sandboxes: Arc::new(Sandboxes::new(client, &namespace, pool, limit, cluster_dns)),
+        sandboxes: Arc::new(sandboxes),
         runs: Arc::new(Semaphore::new(runs)),
         limit,
     };
@@ -221,21 +237,39 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("{LISTEN}: {e}"))?;
     tracing::info!(listen = %LISTEN, "serving");
+    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+    let graceful = GracefulShutdown::new();
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
-        };
-        let service = service.clone();
-        tokio::spawn(async move {
-            let connection = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADER_TIMEOUT)
-                .serve_connection(TokioIo::new(stream), service);
-            if let Err(error) = connection.await {
-                tracing::debug!(%error, "a connection ended with an error");
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else {
+                    tokio::time::sleep(ACCEPT_RETRY).await;
+                    continue;
+                };
+                let service = service.clone();
+                let watcher = graceful.watcher();
+                tokio::spawn(async move {
+                    let connection = http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(HEADER_TIMEOUT)
+                        .serve_connection(TokioIo::new(stream), service);
+                    if let Err(error) = watcher.watch(connection).await {
+                        tracing::debug!(%error, "a connection ended with an error");
+                    }
+                });
             }
-        });
+            _ = terminate.recv() => break,
+        }
     }
+    drop(listener);
+    stopping.cancel();
+    if tokio::time::timeout(DRAIN, graceful.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!("stopped with calls still answering");
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

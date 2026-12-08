@@ -163,7 +163,7 @@ tests:
               ports:
                 - port: http
 
-  - it: tells the gateway the install's longest key lifetime and its idle timeout
+  - it: tells the gateway the install's longest key lifetime and its timeouts
     template: gateway.yaml
     documentIndex: 3
     asserts:
@@ -175,10 +175,30 @@ tests:
           content: {name: L8S_IDLE_TIMEOUT_SECONDS, value: "60"}
       - contains:
           path: spec.template.spec.containers[0].env
+          content: {name: L8S_SLOT_WAIT_SECONDS, value: "300"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_HEADERS_TIMEOUT_SECONDS, value: "600"}
+      - contains:
+          path: spec.template.spec.containers[0].env
           content: {name: L8S_CONNECTIONS_PER_SOURCE, value: "64"}
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_ENGINE_PARALLEL, value: "4"}
+
+  - it: gives the gateway its default timeouts when an upgrade's reused values lack them
+    template: gateway.yaml
+    documentIndex: 3
+    set:
+      gateway.slotWaitSeconds: null
+      gateway.headersTimeoutSeconds: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_SLOT_WAIT_SECONDS, value: "300"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_HEADERS_TIMEOUT_SECONDS, value: "600"}
 
   - it: admits other pods to the gateway's TLS port alone, and lets it reach only DNS, Lemonade, and the API server
     template: networkpolicy.yaml
@@ -257,6 +277,22 @@ tests:
       - failedTemplate:
           errorPattern: "set gateway.apiServer.cidrs and gateway.apiServer.ports"
 
+  - it: refuses an API server address without its prefix length, which the API server would reject partway through the install
+    template: networkpolicy.yaml
+    set:
+      gateway.apiServer.cidrs: [192.0.2.1]
+    asserts:
+      - failedTemplate:
+          errorPattern: "gateway.apiServer.cidrs.0.*does not match pattern"
+
+  - it: refuses a prefix length in the certificate's addresses
+    template: tls.yaml
+    set:
+      tls.ipAddresses: [192.0.2.10/32]
+    asserts:
+      - failedTemplate:
+          errorPattern: "tls.ipAddresses.0.*does not match pattern"
+
   - it: refuses a second gateway in a namespace
     template: gateway.yaml
     kubernetesProvider:
@@ -319,7 +355,7 @@ tests:
         documentIndex: 1
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-0110d17a
+          value: lemonade-finance-8fdb1ab4
         documentIndex: 1
 
   - it: makes a new ModelDeployment when an engine's tags change, so it never serves two labels
@@ -337,7 +373,7 @@ tests:
           pattern: ^lemonade-finance-[0-9a-f]{8}$
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-0110d17a
+          value: lemonade-finance-8fdb1ab4
 
   - it: makes a new Model, and new ModelDeployments on it, when the model's approvals change, so no engine's label changes in place
     template: engines.yaml
@@ -358,7 +394,7 @@ tests:
         documentIndex: 0
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-0110d17a
+          value: lemonade-finance-8fdb1ab4
         documentIndex: 1
       - notEqual:
           path: spec.model
@@ -389,7 +425,7 @@ tests:
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: lemonade-finance-0110d17a
+          value: lemonade-finance-8fdb1ab4
         documentIndex: 1
       - equal:
           path: spec.trustedFor
@@ -453,7 +489,7 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-0110d17a
+          value: lemonade-finance-8fdb1ab4
 
   - it: approves a model for its engines' tags unless told otherwise
     template: engines.yaml
@@ -474,19 +510,19 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"model_name": "user.lemonade-finance-legal-641bf7e8"'
+          pattern: '"model_name": "user.lemonade-finance-legal-2eccfd1f"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"ctx_size": 16384'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"llamacpp_args": "--cache-ram 0 --no-cache-idle-slots --parallel 4"'
+          pattern: '"llamacpp_args": "--cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["defaults.json"]
           pattern: '"max_loaded_models": 2'
         template: configmap.yaml
 
-  - it: keeps a model's own arguments for its engines, before the chart's cache and slot settings, which win
+  - it: keeps a model's own arguments, before the chart's cache and slot settings, which win
     template: download.yaml
     documentIndex: 0
     set:
@@ -502,10 +538,10 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
-          pattern: '"llamacpp_args": "-fa on --cache-ram 0 --no-cache-idle-slots --parallel 4"'
+          pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["model-0.json"]
-          pattern: '"llamacpp_args": "-fa on"'
+          pattern: '"llamacpp_args": "-fa on --cache-ram 0"'
 
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
     template: download.yaml
@@ -521,7 +557,7 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which engines run without"
+          errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off"
 
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on with a quoted flag
     template: download.yaml
@@ -537,7 +573,43 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which engines run without"
+          errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off"
+
+  - it: gives a model the chart loads itself no host-memory prompt cache, with the gateway on, and keeps its own slots
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - matchRegex:
+          path: data["model-0.json"]
+          pattern: '"llamacpp_args": "--cache-ram 0"'
+
+  - it: gives a model no host-memory prompt cache with the gateway off
+    template: download.yaml
+    documentIndex: 0
+    set:
+      gateway.enabled: false
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp-hrx
+          recipeOptions: {hrx_args: "-fa on"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - matchRegex:
+          path: data["model-0.json"]
+          pattern: '"hrx_args": "-fa on --cache-ram 0"'
 
   - it: refuses a model whose own arguments set llama-server's slots with a quoted flag
     template: download.yaml
@@ -576,7 +648,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
-          pattern: '"hrx_args": "-fa on --cache-ram 0 --no-cache-idle-slots --parallel 4"'
+          pattern: '"hrx_args": "-fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 32768'
@@ -656,7 +728,34 @@ tests:
           pattern: '"labels": \[\n    "embeddings"\n  \],'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"ctx_size": 8192,\n    "llamacpp_args": "--cache-ram 0 --no-cache-idle-slots --parallel 4"'
+          pattern: '"ctx_size": 8192,\n    "llamacpp_args": "-b 2048 -ub 2048 --cache-ram 0 --parallel 4"'
+
+  - it: batches a reranking engine's whole slot at once, since its input can't be split, unless its model sets a batch
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - bge-reranker-v2-m3
+        - name: other-reranker
+          recipe: llamacpp
+          labels: [reranking]
+          recipeOptions:
+            llamacpp_args: "--ubatch-size=1024"
+          checkpoints:
+            main:
+              checkpoint: example/other-reranker-GGUF:Q8_0
+              files:
+                other-reranker.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      engines:
+        - {name: rerank, model: bge-reranker-v2-m3, tags: [finance], ctxSize: 8192}
+        - {name: other, model: other-reranker, tags: [finance], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "-b 8192 -ub 8192 --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "--ubatch-size=1024 --cache-ram 0 --parallel 4"'
 
   - it: refuses a context for an engine whose recipe takes none
     template: download.yaml
@@ -759,7 +858,7 @@ tests:
           value: "true"
       - equal:
           path: rules[0].apiGroups
-          value: [l8s.io]
+          value: [l8s.lemonade-server.ai]
 
   - it: leaves the cluster-scoped objects to a cluster admin when told to
     template: cluster.yaml
@@ -776,10 +875,10 @@ tests:
       - equal:
           path: rules
           value:
-            - apiGroups: [l8s.io]
+            - apiGroups: [l8s.lemonade-server.ai]
               resources: [sessions]
               verbs: [create, delete, get, list]
-            - apiGroups: [l8s.io]
+            - apiGroups: [l8s.lemonade-server.ai]
               resources: [users]
               verbs: [get]
             - apiGroups: [apps]
@@ -802,7 +901,7 @@ tests:
           path: metadata.annotations["helm.sh/resource-policy"]
           value: keep
       - equal:
-          path: metadata.annotations["l8s.io/names"]
+          path: metadata.annotations["l8s.lemonade-server.ai/names"]
           value: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
 
   - it: keeps its self-signed certificate across upgrades while its names stay the same
@@ -822,8 +921,8 @@ tests:
             name: lemonade-gateway-tls
             namespace: lemonade
             annotations:
-              l8s.io/names: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
-              l8s.io/renew-after: "4102444800"
+              l8s.lemonade-server.ai/names: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
+              l8s.lemonade-server.ai/renew-after: "4102444800"
           data:
             tls.crt: a2VwdA==
             tls.key: a2VwdC1rZXk=
@@ -841,7 +940,7 @@ tests:
           path: data["ca.crt"]
           value: a2VwdA==
       - equal:
-          path: metadata.annotations["l8s.io/renew-after"]
+          path: metadata.annotations["l8s.lemonade-server.ai/renew-after"]
           value: "4102444800"
 
   - it: makes a new self-signed certificate when its names change, or as it nears its end
@@ -861,8 +960,8 @@ tests:
             name: lemonade-gateway-tls
             namespace: lemonade
             annotations:
-              l8s.io/names: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
-              l8s.io/renew-after: "1"
+              l8s.lemonade-server.ai/names: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
+              l8s.lemonade-server.ai/renew-after: "1"
           data:
             tls.crt: a2VwdA==
             tls.key: a2VwdC1rZXk=
@@ -942,7 +1041,7 @@ tests:
         template: gateway.yaml
         documentIndex: 3
 
-  - it: runs the gateway locked down, ready over HTTPS and live on a port of its own, Guaranteed, and with its priority
+  - it: runs the gateway locked down, ready over HTTPS and live on a port of its own, requesting near its use within its limits, and with its priority
     template: gateway.yaml
     documentIndex: 3
     asserts:
@@ -973,7 +1072,7 @@ tests:
           value: {cpu: "1", memory: 1Gi}
       - equal:
           path: spec.template.spec.containers[0].resources.requests
-          value: {cpu: "1", memory: 1Gi}
+          value: {cpu: 100m, memory: 128Mi}
       - equal:
           path: spec.template.spec.priorityClassName
           value: l8s-lemonade-lemonade-100000

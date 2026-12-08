@@ -10,9 +10,24 @@ use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::{Client, Config};
 use serde::{Deserialize, Serialize};
 
+use crate::plan::write_private;
+
 pub const NAMESPACE: &str = "lemonade";
 pub const RELEASE: &str = "lemonade";
 pub const OPERATORS: &str = "l8s:operators";
+/// The chart a released l8s installs by default, at the release's own version.
+pub const RELEASED_CHART: &str = "oci://ghcr.io/lemonade-sdk/charts/lemonnetes";
+/// The release this l8s was built for; none for a development build.
+pub const RELEASE_VERSION: Option<&str> = option_env!("L8S_VERSION");
+
+/// The chart to install or upgrade with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chart {
+    pub reference: String,
+    pub version: Option<String>,
+    /// Named with `--chart`, `L8S_CHART`, or in config.json, so config.json keeps it.
+    pub named: bool,
+}
 
 /// `config.json` in l8s's directory, which `l8s install` writes.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,10 +70,7 @@ impl File {
 
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        fs::write(path, json + "\n").map_err(|e| format!("{}: {e}", path.display()))
+        write_private(path, (json + "\n").as_bytes())
     }
 }
 
@@ -71,6 +83,21 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn of_user() -> Result<Self, String> {
+        // etcetera looks up the home directory even when XDG's variables name both, which fails
+        // for a user without one, such as a uid with no passwd entry.
+        let xdg = |name| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+        };
+        if !cfg!(windows)
+            && let (Some(config), Some(cache)) = (xdg("XDG_CONFIG_HOME"), xdg("XDG_CACHE_HOME"))
+        {
+            return Ok(Self {
+                config: config.join("l8s"),
+                cache: cache.join("l8s"),
+            });
+        }
         let base = etcetera::choose_base_strategy().map_err(|e| e.to_string())?;
         Ok(Self {
             config: base.config_dir().join("l8s"),
@@ -155,6 +182,31 @@ impl Settings {
         }
     }
 
+    /// The chart `--chart`, `L8S_CHART`, or config.json names; otherwise, for a released l8s,
+    /// built for `release`, that release's chart. Either is at the version `--version`,
+    /// `L8S_CHART_VERSION`, or config.json gives, else the released chart at `release`.
+    pub fn chart(&self, release: Option<&str>) -> Result<Chart, String> {
+        if let Some(reference) = self.chart.clone() {
+            return Ok(Chart {
+                reference,
+                version: self.chart_version.clone(),
+                named: true,
+            });
+        }
+        let release = release.ok_or(
+            "this l8s is a development build, with no release's chart to install by default: name the chart with --chart, such as deploy/chart/lemonnetes in a clone of the repository",
+        )?;
+        Ok(Chart {
+            reference: RELEASED_CHART.to_owned(),
+            version: Some(
+                self.chart_version
+                    .clone()
+                    .unwrap_or_else(|| release.to_owned()),
+            ),
+            named: false,
+        })
+    }
+
     /// The process's own: its flags and variables, and the user's `config.json`.
     pub fn of_process(flags: Flags) -> Result<Self, String> {
         let dirs = Dirs::of_user()?;
@@ -165,6 +217,12 @@ impl Settings {
     /// A client of the cluster; `impersonate` acts as `as_user` in `as_groups`, as kubectl's
     /// `--as` and `--as-group` do.
     pub async fn client(&self, impersonate: bool) -> Result<Client, String> {
+        Client::try_from(self.config(impersonate).await?).map_err(|e| e.to_string())
+    }
+
+    /// The kubeconfig's settings; `impersonate` sets the user and groups l8s has, and keeps those
+    /// the kubeconfig's user sets where l8s has none.
+    async fn config(&self, impersonate: bool) -> Result<Config, String> {
         let options = KubeConfigOptions {
             context: self.context.clone(),
             ..KubeConfigOptions::default()
@@ -183,17 +241,43 @@ impl Settings {
             None => Config::infer().await.map_err(|e| e.to_string())?,
         };
         if impersonate {
-            if self.as_user.is_none() && !self.as_groups.is_empty() {
+            if let Some(user) = &self.as_user {
+                config.auth_info.impersonate = Some(user.clone());
+            }
+            if !self.as_groups.is_empty() {
+                config.auth_info.impersonate_groups = Some(self.as_groups.clone());
+            }
+            if config.auth_info.impersonate.is_none()
+                && let Some(groups) = &config.auth_info.impersonate_groups
+            {
                 return Err(format!(
                     "--as-group needs --as, the user to act as in {}",
-                    self.as_groups.join(", ")
+                    groups.join(", ")
                 ));
             }
-            config.auth_info.impersonate.clone_from(&self.as_user);
-            config.auth_info.impersonate_groups =
-                (!self.as_groups.is_empty()).then(|| self.as_groups.clone());
         }
-        Client::try_from(config).map_err(|e| e.to_string())
+        Ok(config)
+    }
+
+    /// The kubeconfig's context l8s uses: `context`, else the kubeconfig's current one.
+    pub fn context_name(&self) -> Option<String> {
+        if self.context.is_some() {
+            return self.context.clone();
+        }
+        match &self.kubeconfig {
+            Some(path) => Kubeconfig::read_from(path),
+            None => Kubeconfig::read(),
+        }
+        .ok()?
+        .current_context
+    }
+
+    /// The labels of the release's pods and objects of one `component`, such as `lemonade`.
+    pub fn selector(&self, component: &str) -> String {
+        format!(
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance={},app.kubernetes.io/component={component}",
+            self.release
+        )
     }
 
     /// Helm's flags for the same cluster and namespace.
@@ -215,8 +299,8 @@ mod tests {
 
     fn dirs() -> Dirs {
         Dirs {
-            config: PathBuf::from("/home/ana/.config/l8s"),
-            cache: PathBuf::from("/home/ana/.cache/l8s"),
+            config: PathBuf::from("/home/alice/.config/l8s"),
+            cache: PathBuf::from("/home/alice/.cache/l8s"),
         }
     }
 
@@ -225,7 +309,7 @@ mod tests {
         let file = File {
             namespace: Some("ai".to_owned()),
             release: Some("team".to_owned()),
-            as_user: Some("ana".to_owned()),
+            as_user: Some("alice".to_owned()),
             as_groups: vec![OPERATORS.to_owned()],
             ..File::default()
         };
@@ -236,12 +320,12 @@ mod tests {
         );
         assert_eq!(saved.as_groups, [OPERATORS]);
         let given = Flags {
-            namespace: Some("lab".to_owned()),
+            namespace: Some("ai".to_owned()),
             as_groups: vec!["ops".to_owned()],
             ..Flags::default()
         };
         let overridden = Settings::resolve(given, file, dirs());
-        assert_eq!(overridden.namespace, "lab");
+        assert_eq!(overridden.namespace, "ai");
         assert_eq!(overridden.release, "team");
         assert_eq!(overridden.as_groups, ["ops"]);
         let defaults = Settings::resolve(Flags::default(), File::default(), dirs());
@@ -252,11 +336,73 @@ mod tests {
         assert_eq!(defaults.helm, PathBuf::from("helm"));
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_kubeconfig_s_own_impersonation_stays_unless_l8s_sets_one() {
+        let dir = std::env::temp_dir().join(format!("l8s-config-as-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::write(
+            &kubeconfig,
+            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t, as: bob, as-groups: [l8s:operators]}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
+        )
+        .unwrap();
+        let with = |as_user: Option<&str>, as_groups: &[&str]| {
+            Settings::resolve(
+                Flags {
+                    kubeconfig: Some(kubeconfig.clone()),
+                    as_user: as_user.map(str::to_owned),
+                    as_groups: as_groups.iter().map(|g| (*g).to_owned()).collect(),
+                    ..Flags::default()
+                },
+                File::default(),
+                dirs(),
+            )
+        };
+        let kept = with(None, &[]).config(true).await.unwrap().auth_info;
+        assert_eq!(kept.impersonate.as_deref(), Some("bob"));
+        assert_eq!(kept.impersonate_groups, Some(vec![OPERATORS.to_owned()]));
+        let set = with(Some("alice"), &["ops"])
+            .config(true)
+            .await
+            .unwrap()
+            .auth_info;
+        assert_eq!(set.impersonate.as_deref(), Some("alice"));
+        assert_eq!(set.impersonate_groups, Some(vec!["ops".to_owned()]));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_context_is_the_one_given_else_the_kubeconfig_s_current_one() {
+        let dir = std::env::temp_dir().join(format!("l8s-config-context-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::write(
+            &kubeconfig,
+            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: rancher-desktop, context: {cluster: c, user: u}}, {name: x, context: {cluster: c, user: u}}]\ncurrent-context: rancher-desktop\n",
+        )
+        .unwrap();
+        let with = |context: Option<&str>| {
+            Settings::resolve(
+                Flags {
+                    kubeconfig: Some(kubeconfig.clone()),
+                    context: context.map(str::to_owned),
+                    ..Flags::default()
+                },
+                File::default(),
+                dirs(),
+            )
+            .context_name()
+        };
+        assert_eq!(with(None).as_deref(), Some("rancher-desktop"));
+        assert_eq!(with(Some("x")).as_deref(), Some("x"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn an_empty_variable_counts_as_unset() {
         let file = File {
             namespace: Some("ai".to_owned()),
-            as_user: Some("ana".to_owned()),
+            as_user: Some("alice".to_owned()),
             ..File::default()
         };
         let empty = Flags {
@@ -269,7 +415,7 @@ mod tests {
         let settings = Settings::resolve(empty, file, dirs());
         assert_eq!(settings.namespace, "ai");
         assert_eq!(settings.kubeconfig, None);
-        assert_eq!(settings.as_user.as_deref(), Some("ana"));
+        assert_eq!(settings.as_user.as_deref(), Some("alice"));
         assert_eq!(settings.as_groups, Vec::<String>::new());
     }
 }

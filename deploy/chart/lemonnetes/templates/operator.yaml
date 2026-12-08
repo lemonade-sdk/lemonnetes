@@ -9,10 +9,10 @@ metadata:
   labels:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
 rules:
-  - apiGroups: ["l8s.io"]
+  - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["sessions"]
     verbs: ["create", "delete", "get", "list"]
-  - apiGroups: ["l8s.io"]
+  - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["users"]
     verbs: ["get"]
   - apiGroups: ["apps"]

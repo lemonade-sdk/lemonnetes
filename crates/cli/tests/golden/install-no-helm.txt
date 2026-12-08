@@ -1,0 +1,1 @@
+l8s install runs Helm, and /nonexistent/l8s-test/helm doesn't start (No such file or directory (os error 2)): install Helm, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM

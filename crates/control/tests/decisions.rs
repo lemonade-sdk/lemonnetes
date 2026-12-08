@@ -1,5 +1,6 @@
 //! Control's decisions over its caches: a request's arrival, dispatch, and end; who may use which
-//! engine; which open requests a change cuts; and when control can't decide at all.
+//! engine; which started requests a change refuses at their end; and when control can't decide at
+//! all.
 
 mod common;
 
@@ -10,9 +11,9 @@ use common::{
     deployment, endpoint_slice, key_hash, model, name, node, put, remove, session, user,
     user_with_uid,
 };
-use control::crd::{ServiceRef, Session, User};
+use control::crd::{ServiceRef, User};
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
-use k8s_openapi::api::discovery::v1::{EndpointPort, EndpointSlice};
+use k8s_openapi::api::discovery::v1::EndpointPort;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::watcher;
@@ -31,15 +32,6 @@ fn started(world: &World, key: &str, deployment: &str) -> u64 {
         .dispatch(&key_hash(key), request, &name(deployment))
         .unwrap();
     request
-}
-
-fn cut(world: &World) -> Vec<(u64, Denial)> {
-    world
-        .control
-        .recheck()
-        .into_iter()
-        .map(|c| (c.request, c.denial))
-        .collect()
 }
 
 #[tokio::test]
@@ -170,7 +162,7 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
 }
 
 #[tokio::test]
-async fn a_narrowed_clearance_refuses_the_session_and_cuts_its_streams() {
+async fn a_narrowed_clearance_refuses_the_session_and_its_started_requests() {
     let mut world = World::new();
     let alice = user("alice", &["finance", "legal"]);
     put(&mut world.sessions, session("key-l", &alice, &["legal"]));
@@ -184,14 +176,11 @@ async fn a_narrowed_clearance_refuses_the_session_and_cuts_its_streams() {
     put(&mut world.users, user("alice", &["finance"]));
 
     assert_eq!(
-        cut(&world),
-        [(
-            legal,
-            Denial::LabelExceedsClearance {
-                requested: Label::new(["legal"]),
-                clearance: Label::new(["finance"]),
-            }
-        )]
+        denial(world.control.complete_request(&key_hash("key-l"), legal)),
+        Denial::LabelExceedsClearance {
+            requested: Label::new(["legal"]),
+            clearance: Label::new(["finance"]),
+        }
     );
     assert!(matches!(
         denial(world.control.open_request(&key_hash("key-l"), None)),
@@ -204,13 +193,16 @@ async fn a_narrowed_clearance_refuses_the_session_and_cuts_its_streams() {
 }
 
 #[tokio::test]
-async fn deleting_a_user_refuses_their_keys_for_good_and_cuts_their_streams() {
+async fn deleting_a_user_refuses_their_keys_and_started_requests_for_good() {
     let mut world = World::new();
     let bobs = started(&world, "key-b", DEPLOYMENT);
 
     remove(&mut world.users, user("bob", &["finance"]));
 
-    assert_eq!(cut(&world), [(bobs, Denial::UserRevoked)]);
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::UserRevoked
+    );
     assert_eq!(
         code(world.control.check_key(&key_hash("key-b"))),
         ErrorCode::InvalidApiKey
@@ -228,7 +220,7 @@ async fn deleting_a_user_refuses_their_keys_for_good_and_cuts_their_streams() {
 }
 
 #[tokio::test]
-async fn a_user_or_session_being_deleted_is_refused_and_cuts_its_streams() {
+async fn a_user_or_session_being_deleted_is_refused_with_its_started_requests() {
     let mut world = World::new();
     let alices = started(&world, "key-a", DEPLOYMENT);
     let bobs = started(&world, "key-b", DEPLOYMENT);
@@ -242,8 +234,12 @@ async fn a_user_or_session_being_deleted_is_refused_and_cuts_its_streams() {
     put(&mut world.sessions, bobs_session);
 
     assert_eq!(
-        cut(&world),
-        [(alices, Denial::UserRevoked), (bobs, Denial::SessionClosed)]
+        denial(world.control.complete_request(&key_hash("key-a"), alices)),
+        Denial::UserRevoked
+    );
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::SessionClosed
     );
     for key in ["key-a", "key-b"] {
         assert_eq!(
@@ -279,7 +275,7 @@ async fn a_session_has_exactly_one_owner_and_it_is_a_user() {
 }
 
 #[tokio::test]
-async fn an_expired_session_is_refused_and_cuts_its_streams() {
+async fn an_expired_session_is_refused_with_its_started_requests() {
     let mut world = World::new();
     let bobs = started(&world, "key-b", DEPLOYMENT);
 
@@ -287,7 +283,10 @@ async fn an_expired_session_is_refused_and_cuts_its_streams() {
     expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
     put(&mut world.sessions, expired);
 
-    assert_eq!(cut(&world), [(bobs, Denial::SessionExpired)]);
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::SessionExpired
+    );
     let refused = world.control.check_key(&key_hash("key-b"));
     assert_eq!(refused.clone().unwrap_err().code, ErrorCode::InvalidApiKey);
     assert_eq!(denial(refused), Denial::SessionExpired);
@@ -306,8 +305,8 @@ async fn a_session_however_created_is_refused_past_the_maximum_lifetime() {
     put(&mut world.sessions, over);
 
     assert!(matches!(
-        cut(&world).as_slice(),
-        [(request, Denial::ExpiryBeyondMaximum { .. })] if *request == bobs
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::ExpiryBeyondMaximum { .. }
     ));
     assert!(matches!(
         denial(world.control.check_key(&key_hash("key-b"))),
@@ -316,7 +315,7 @@ async fn a_session_however_created_is_refused_past_the_maximum_lifetime() {
 }
 
 #[tokio::test]
-async fn a_session_replaced_under_the_same_key_cuts_the_old_ones_streams() {
+async fn a_session_replaced_under_the_same_key_refuses_the_old_ones_requests() {
     let mut world = World::new();
     let bobs = started(&world, "key-b", DEPLOYMENT);
 
@@ -324,7 +323,10 @@ async fn a_session_replaced_under_the_same_key_cuts_the_old_ones_streams() {
     again.meta_mut().uid = Some("session-key-b-again".to_owned());
     put(&mut world.sessions, again);
 
-    assert_eq!(cut(&world), [(bobs, Denial::SessionClosed)]);
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::SessionClosed
+    );
 }
 
 #[tokio::test]
@@ -340,7 +342,10 @@ async fn an_engines_label_is_its_trusted_tags_within_its_models_approval() {
 
     put(&mut world.models, model("qwen3", MODEL, &["finance"]));
 
-    assert_eq!(cut(&world), [(legal, Denial::DeploymentServesOtherLabel)]);
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-l"), legal)),
+        Denial::DeploymentServesOtherLabel
+    );
     assert_eq!(
         denial(
             world
@@ -422,7 +427,7 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
 }
 
 #[tokio::test]
-async fn a_stream_is_cut_when_its_engine_comes_to_serve_another_label() {
+async fn a_request_is_refused_when_its_engine_comes_to_serve_another_label() {
     let mut world = World::new();
     let finance = started(&world, "key-a", DEPLOYMENT);
 
@@ -431,7 +436,10 @@ async fn a_stream_is_cut_when_its_engine_comes_to_serve_another_label() {
         deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
     );
 
-    assert_eq!(cut(&world), [(finance, Denial::DeploymentServesOtherLabel)]);
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-a"), finance)),
+        Denial::DeploymentServesOtherLabel
+    );
 }
 
 #[tokio::test]
@@ -648,7 +656,6 @@ async fn a_cordoned_or_unready_node_takes_no_new_work_but_lets_started_streams_f
 
         put(&mut world.nodes, node(NODE, "uid-node-a", ready, cordoned));
 
-        assert_eq!(cut(&world), []);
         let next = world
             .control
             .open_request(&key_hash("key-a"), None)
@@ -672,7 +679,7 @@ async fn a_cordoned_or_unready_node_takes_no_new_work_but_lets_started_streams_f
 }
 
 #[tokio::test]
-async fn a_node_deleted_or_joined_again_cuts_its_streams() {
+async fn a_node_deleted_or_joined_again_refuses_its_requests() {
     let mut world = World::new();
     let deleted = started(&world, "key-a", DEPLOYMENT);
     let rejoined = started(&world, "key-b", OTHER_DEPLOYMENT);
@@ -684,11 +691,12 @@ async fn a_node_deleted_or_joined_again_cuts_its_streams() {
     );
 
     assert_eq!(
-        cut(&world),
-        [
-            (deleted, Denial::RequestCut),
-            (rejoined, Denial::RequestCut)
-        ]
+        denial(world.control.complete_request(&key_hash("key-a"), deleted)),
+        Denial::RequestCut
+    );
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), rejoined)),
+        Denial::RequestCut
     );
 }
 
@@ -723,58 +731,34 @@ async fn an_engine_takes_work_only_on_a_node_with_an_identity() {
 }
 
 #[tokio::test]
-async fn a_deployment_or_model_created_again_cuts_its_streams() {
+async fn a_deployment_or_model_created_again_refuses_its_requests() {
     let mut world = World::new();
     let on_deployment = started(&world, "key-a", DEPLOYMENT);
 
     let mut again = deployment(DEPLOYMENT, NODE, &["finance"]);
     again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
     put(&mut world.deployments, again);
-    assert_eq!(cut(&world), [(on_deployment, Denial::RequestCut)]);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), on_deployment)
+        ),
+        Denial::RequestCut
+    );
 
     let on_model = started(&world, "key-b", OTHER_DEPLOYMENT);
     let mut again = model("qwen3", MODEL, &["finance", "legal"]);
     again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
     put(&mut world.models, again);
-    assert_eq!(cut(&world), [(on_model, Denial::RequestCut)]);
-}
-
-#[tokio::test]
-async fn closing_a_session_cuts_its_streams_and_refuses_its_key() {
-    let mut world = World::new();
-    let request = started(&world, "key-b", DEPLOYMENT);
-    let unstarted = world
-        .control
-        .open_request(&key_hash("key-b"), None)
-        .unwrap()
-        .request;
-
-    remove(
-        &mut world.sessions,
-        session("key-b", &user("bob", &["finance"]), &["finance"]),
-    );
-
-    let cuts = world.control.recheck();
-    let shown: Vec<(u64, &str, &Denial)> = cuts
-        .iter()
-        .map(|c| (c.request, c.session.as_str(), &c.denial))
-        .collect();
     assert_eq!(
-        shown,
-        [
-            (request, "session-key-b", &Denial::SessionClosed),
-            (unstarted, "session-key-b", &Denial::SessionClosed)
-        ],
-        "a cut names its session, for the gateway to erase what it cached"
-    );
-    assert_eq!(
-        code(world.control.check_key(&key_hash("key-b"))),
-        ErrorCode::InvalidApiKey
+        denial(world.control.complete_request(&key_hash("key-b"), on_model)),
+        Denial::RequestCut
     );
 }
 
 #[tokio::test]
-async fn a_deleted_deployment_or_model_cuts_its_streams() {
+async fn a_deleted_deployment_or_model_refuses_its_requests() {
     let mut world = World::new();
     let on_deleted = started(&world, "key-a", DEPLOYMENT);
     let on_other = started(&world, "key-b", OTHER_DEPLOYMENT);
@@ -783,13 +767,23 @@ async fn a_deleted_deployment_or_model_cuts_its_streams() {
         &mut world.deployments,
         deployment(DEPLOYMENT, NODE, &["finance"]),
     );
-    assert_eq!(cut(&world), [(on_deleted, Denial::UnknownDeployment)]);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), on_deleted)
+        ),
+        Denial::UnknownDeployment
+    );
 
     remove(
         &mut world.models,
         model("qwen3", MODEL, &["finance", "legal"]),
     );
-    assert_eq!(cut(&world), [(on_other, Denial::UnknownDeployment)]);
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), on_other)),
+        Denial::UnknownDeployment
+    );
 }
 
 #[tokio::test]
@@ -865,46 +859,6 @@ async fn listing_models_reads_eligibility() {
         (world.control.users(), world.control.sessions()),
         (Some(2), Some(3))
     );
-}
-
-#[tokio::test]
-async fn only_changes_that_can_cut_signal_a_recheck() {
-    let world = World::new();
-    let mut changes = world.control.changes();
-    changes.mark_unchanged();
-    let alice = user("alice", &["finance", "legal"]);
-
-    world
-        .control
-        .observe(&Ok(watcher::Event::Apply(endpoint_slice(
-            DEPLOYMENT, NODE, false,
-        ))));
-    world.control.observe(&Ok(watcher::Event::Apply(session(
-        "key-new",
-        &alice,
-        &["finance"],
-    ))));
-    world
-        .control
-        .observe::<EndpointSlice>(&Ok(watcher::Event::InitApply(endpoint_slice(
-            DEPLOYMENT, NODE, true,
-        ))));
-    assert!(!changes.has_changed().unwrap());
-
-    let mut closing = session("key-a", &alice, &["finance"]);
-    closing.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
-    for signals in [
-        watcher::Event::Apply(closing.clone()),
-        watcher::Event::Delete(closing),
-        watcher::Event::InitDone,
-    ] {
-        changes.mark_unchanged();
-        world.control.observe::<Session>(&Ok(signals));
-        assert!(changes.has_changed().unwrap());
-    }
-    changes.mark_unchanged();
-    world.control.observe(&Ok(watcher::Event::Apply(alice)));
-    assert!(changes.has_changed().unwrap());
 }
 
 #[tokio::test]
@@ -988,21 +942,14 @@ async fn a_request_ends_while_a_watch_is_stale() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_watch_failing_past_stale_after_stops_decisions_and_cuts_every_stream() {
+async fn a_watch_failing_past_stale_after_stops_decisions() {
     let world = World::new();
-    let alices = started(&world, "key-a", DEPLOYMENT);
-    let bobs = world
-        .control
-        .open_request(&key_hash("key-b"), None)
-        .unwrap()
-        .request;
 
     world
         .control
         .observe::<User>(&Err(watcher::Error::NoResourceVersion));
     tokio::time::advance(STALE_AFTER.saturating_sub(Duration::from_secs(1))).await;
     world.control.check_key(&key_hash("key-a")).unwrap();
-    assert_eq!(cut(&world), []);
 
     tokio::time::advance(Duration::from_secs(1)).await;
     assert_eq!(
@@ -1010,10 +957,6 @@ async fn a_watch_failing_past_stale_after_stops_decisions_and_cuts_every_stream(
         ErrorCode::Unavailable
     );
     assert_eq!(world.control.users(), None);
-    assert_eq!(
-        cut(&world),
-        [(alices, Denial::WatchFailing), (bobs, Denial::WatchFailing)]
-    );
 
     // A new watch lists everything again, and only its end shows the watch works.
     world.control.observe::<User>(&Ok(watcher::Event::Init));

@@ -4,8 +4,8 @@ use control::{ErrorCode, ErrorReply};
 use http::StatusCode;
 use policy::Denial;
 
-/// Seconds a client waits after a busy refusal: a full engine or gateway clears as soon as a
-/// request ends.
+/// Seconds a client waits after a busy refusal: a full engine, the gateway's byte budget, or a key's
+/// body share clears as soon as a request ends.
 pub const RETRY_BUSY: u32 = 1;
 
 /// Seconds a client waits after a not-ready refusal: an engine's start takes at least this long
@@ -34,7 +34,7 @@ impl Refusal {
         match (self.status, self.code) {
             (
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE,
-                "engine_busy" | "gateway_busy",
+                "engine_busy" | "gateway_busy" | "key_bodies_busy",
             ) => Some(RETRY_BUSY),
             (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE, _) => {
                 Some(RETRY_NOT_READY)
@@ -130,6 +130,10 @@ mod tests {
     fn only_the_429s_and_503s_say_when_to_retry() {
         let after = |status, code| Refusal::new(status, code, "m").retry_after();
         assert_eq!(after(StatusCode::TOO_MANY_REQUESTS, "engine_busy"), Some(1));
+        assert_eq!(
+            after(StatusCode::TOO_MANY_REQUESTS, "key_bodies_busy"),
+            Some(1)
+        );
         assert_eq!(
             after(StatusCode::SERVICE_UNAVAILABLE, "gateway_busy"),
             Some(1)

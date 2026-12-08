@@ -3,10 +3,10 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
-    "name": "users.l8s.io"
+    "name": "users.l8s.lemonade-server.ai"
   },
   "spec": {
-    "group": "l8s.io",
+    "group": "l8s.lemonade-server.ai",
     "names": {
       "kind": "User",
       "plural": "users",
@@ -75,10 +75,10 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
-    "name": "sessions.l8s.io"
+    "name": "sessions.l8s.lemonade-server.ai"
   },
   "spec": {
-    "group": "l8s.io",
+    "group": "l8s.lemonade-server.ai",
     "names": {
       "kind": "Session",
       "plural": "sessions",
@@ -166,10 +166,10 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
-    "name": "modeldeployments.l8s.io"
+    "name": "modeldeployments.l8s.lemonade-server.ai"
   },
   "spec": {
-    "group": "l8s.io",
+    "group": "l8s.lemonade-server.ai",
     "names": {
       "kind": "ModelDeployment",
       "plural": "modeldeployments",
@@ -348,10 +348,10 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
-    "name": "models.l8s.io"
+    "name": "models.l8s.lemonade-server.ai"
   },
   "spec": {
-    "group": "l8s.io",
+    "group": "l8s.lemonade-server.ai",
     "names": {
       "kind": "Model",
       "plural": "models",
@@ -583,10 +583,10 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
-    "name": "tools.l8s.io"
+    "name": "tools.l8s.lemonade-server.ai"
   },
   "spec": {
-    "group": "l8s.io",
+    "group": "l8s.lemonade-server.ai",
     "names": {
       "kind": "Tool",
       "plural": "tools",
@@ -633,16 +633,6 @@
               "spec": {
                 "description": "A tool that keys reach through the gateway's `/mcp`, served by an MCP server in this namespace.\n`metadata.name` is the prefix of its tools' names, as `NAME_tool`, so it holds no underscore.",
                 "properties": {
-                  "approval": {
-                    "default": "never",
-                    "description": "When a person approves a call first: `never`, `always`, or when an agent's key makes it.",
-                    "enum": [
-                      "never",
-                      "always",
-                      "agent"
-                    ],
-                    "type": "string"
-                  },
                   "approvedFor": {
                     "description": "Tags whose data the tool may receive: it serves sessions whose tags are all here, and only\npublic sessions if it reaches the internet.",
                     "items": {
@@ -754,7 +744,7 @@
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "only approval changes: create a new Tool",
+                    "message": "only descriptions change: create a new Tool",
                     "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation"
                   }
                 ]

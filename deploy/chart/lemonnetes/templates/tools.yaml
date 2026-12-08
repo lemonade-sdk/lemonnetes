@@ -141,7 +141,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              l8s.io/tool-server: "true"
+              l8s.lemonade-server.ai/tool-server: "true"
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -165,7 +165,7 @@ spec:
     metadata:
       labels:
         {{- include "l8s.codeRunnerSelectorLabels" . | nindent 8 }}
-        l8s.io/tool-server: "true"
+        l8s.lemonade-server.ai/tool-server: "true"
     spec:
       serviceAccountName: {{ $runner }}
       enableServiceLinks: false
@@ -258,7 +258,7 @@ spec:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     {{- include "l8s.apiServerEgress" . | nindent 4 }}
 ---
-apiVersion: l8s.io/v1alpha1
+apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata:
   name: code-runner
@@ -275,5 +275,4 @@ spec:
     sideEffects: false
   approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
   isolation: perCall
-  approval: never
 {{- end }}

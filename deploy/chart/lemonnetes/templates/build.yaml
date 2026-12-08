@@ -82,11 +82,13 @@ spec:
               value: /etc/lemonade/download.json
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- with $limits }}
           resources:
+            requests:
+              {{- merge (dict "ephemeral-storage" "30Gi") ((.Values.resources).requests | default dict) | toYaml | nindent 14 }}
+            {{- with $limits }}
             limits:
               {{- toYaml . | nindent 14 }}
-          {{- end }}
+            {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             - name: registry-ca

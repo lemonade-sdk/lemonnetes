@@ -52,6 +52,25 @@ tests:
           value: lemonade-build-rocm-gfx1151
         documentIndex: 1
 
+  - it: requests the disk the build takes unpacked and packed, beside Lemonade's requests, and small, fixed resources for its push
+    template: build.yaml
+    documentIndex: 0
+    set:
+      resources:
+        requests:
+          cpu: "2"
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].resources.requests
+          value:
+            cpu: "2"
+            ephemeral-storage: 30Gi
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
+
   - it: checks the registry first, then the GPU's family, then installs and packs the build
     template: build.yaml
     documentIndex: 0
@@ -124,7 +143,7 @@ tests:
           value: lemonade-stop
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'labelSelector=app.kubernetes.io/component=lemonade,app.kubernetes.io/instance=lemonade,app.kubernetes.io/name=l8s,l8s.io/host=\$\{target##\*:\}'
+          pattern: 'labelSelector=app.kubernetes.io/component=lemonade,app.kubernetes.io/instance=lemonade,app.kubernetes.io/name=l8s,l8s.lemonade-server.ai/host=\$\{target##\*:\}'
         documentSelector:
           path: metadata.name
           value: lemonade-stop

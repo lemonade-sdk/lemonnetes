@@ -129,24 +129,7 @@ spec:
         - port: proxy
   egress:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
-    {{- $excluded := .Values.egress.excludedCIDRs | default list }}
-    - to:
-        {{- range $all := list "0.0.0.0/0" "::/0" }}
-        - ipBlock:
-            cidr: {{ $all }}
-            {{- $family := list }}
-            {{- range $excluded }}
-            {{- if eq (contains ":" .) (contains ":" $all) }}
-            {{- $family = append $family . }}
-            {{- end }}
-            {{- end }}
-            {{- with $family }}
-            except: {{ toJson . }}
-            {{- end }}
-        {{- end }}
-      ports:
-        - port: 443
-          protocol: TCP
+    {{- include "l8s.httpsOutsideExcluded" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -163,7 +146,7 @@ spec:
     metadata:
       labels:
         {{- include "l8s.docsFetchSelectorLabels" . | nindent 8 }}
-        l8s.io/tool-server: "true"
+        l8s.lemonade-server.ai/tool-server: "true"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -263,7 +246,7 @@ spec:
       ports:
         - port: 3128
 ---
-apiVersion: l8s.io/v1alpha1
+apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata:
   name: docs-fetch
@@ -280,8 +263,6 @@ spec:
     sideEffects: false
   approvedFor: []
   isolation: perLabel
-  # agent once approvals are built: a person approves each call an agent's key makes.
-  approval: never
   descriptions:
     fetch: {{ $description | quote }}
 {{- end }}

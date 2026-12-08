@@ -1,7 +1,10 @@
-# Models that values can name in models, each pinned by the SHA-256 Hugging Face lists for every file.
+# Models that values can name in models, each pinned by the SHA-256 Hugging Face lists for every file,
+# with its files' size and its f16 KV cache per token in the layers that attend to the whole context.
 models:
   - name: Qwen3-0.6B
     recipe: llamacpp
+    weightsMiB: 365
+    kvCacheKiBPerToken: 112
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -9,6 +12,8 @@ models:
           Qwen3-0.6B-Q4_0.gguf: "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"
   - name: Qwen3-4B-Instruct-2507
     recipe: llamacpp
+    weightsMiB: 2382
+    kvCacheKiBPerToken: 144
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M
@@ -16,6 +21,8 @@ models:
           Qwen3-4B-Instruct-2507-Q4_K_M.gguf: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
   - name: Qwen3-30B-A3B-Instruct-2507
     recipe: llamacpp
+    weightsMiB: 17698
+    kvCacheKiBPerToken: 96
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf
@@ -23,6 +30,8 @@ models:
           Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf: "6c997b8af17debdfb01d890214400ccbab00db6acc0ba8da5de1cc906c4774d0"
   - name: Qwen3-Coder-30B-A3B-Instruct
     recipe: llamacpp
+    weightsMiB: 17698
+    kvCacheKiBPerToken: 96
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
@@ -30,6 +39,8 @@ models:
           Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf: "fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e2093056f088ad"
   - name: Qwen3.6-35B-A3B
     recipe: llamacpp
+    weightsMiB: 22183
+    kvCacheKiBPerToken: 20
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
@@ -41,6 +52,8 @@ models:
           mmproj-F16.gguf: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
   - name: gpt-oss-20b
     recipe: llamacpp
+    weightsMiB: 11549
+    kvCacheKiBPerToken: 24
     checkpoints:
       main:
         checkpoint: ggml-org/gpt-oss-20b-GGUF:gpt-oss-20b-MXFP4.gguf
@@ -48,6 +61,8 @@ models:
           gpt-oss-20b-MXFP4.gguf: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
   - name: gpt-oss-120b
     recipe: llamacpp
+    weightsMiB: 60451
+    kvCacheKiBPerToken: 36
     checkpoints:
       main:
         checkpoint: ggml-org/gpt-oss-120b-GGUF:gpt-oss-120b-MXFP4.gguf
@@ -55,6 +70,8 @@ models:
           gpt-oss-120b-MXFP4.gguf: "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
   - name: Gemma-3-4b-it
     recipe: llamacpp
+    weightsMiB: 3187
+    kvCacheKiBPerToken: 20
     checkpoints:
       main:
         checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
@@ -66,6 +83,8 @@ models:
           mmproj-model-f16.gguf: "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb"
   - name: Llama-3.2-3B-Instruct
     recipe: llamacpp
+    weightsMiB: 1966
+    kvCacheKiBPerToken: 112
     checkpoints:
       main:
         checkpoint: unsloth/Llama-3.2-3B-Instruct-GGUF:Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf
@@ -73,6 +92,8 @@ models:
           Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf: "2ca38452bd9f4348251abbc3f8234ecf0ddf9b96bfcbe639d4375b2721175d0b"
   - name: Phi-4-mini-instruct
     recipe: llamacpp
+    weightsMiB: 2377
+    kvCacheKiBPerToken: 128
     checkpoints:
       main:
         checkpoint: unsloth/Phi-4-mini-instruct-GGUF:Phi-4-mini-instruct-Q4_K_M.gguf
@@ -80,6 +101,8 @@ models:
           Phi-4-mini-instruct-Q4_K_M.gguf: "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
   - name: Qwen3-Embedding-0.6B
     recipe: llamacpp
+    weightsMiB: 610
+    kvCacheKiBPerToken: 112
     labels: [embeddings]
     checkpoints:
       main:
@@ -88,6 +111,7 @@ models:
           Qwen3-Embedding-0.6B-Q8_0.gguf: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
   - name: bge-reranker-v2-m3
     recipe: llamacpp
+    weightsMiB: 607
     labels: [reranking]
     checkpoints:
       main:

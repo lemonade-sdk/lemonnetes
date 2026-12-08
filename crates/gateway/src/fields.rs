@@ -88,7 +88,8 @@ impl Route {
 }
 
 /// Fields the operator owns: a request naming one is refused, so a client can't steer the engine's
-/// slots, prompt cache, context, or launch arguments.
+/// slots, prompt cache, context, or launch arguments. `cache_prompt: true`, llama-server's
+/// default, changes nothing, so it passes.
 const OPERATOR_FIELDS: [&str; 6] = [
     "id_slot",
     "cache_prompt",
@@ -131,6 +132,17 @@ const MAX_SPEECH_CHARS: usize = 4096;
 /// Speaking speeds a speech request may ask for: `OpenAI`'s range. Kokoro's audio, and the work to
 /// make it, grow as the speed falls: at 0.01, one sentence took 49 s and 16.8 MB.
 const SPEECH_SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=4.0;
+
+/// The deepest a body's arrays and objects may nest, since deep nesting can exhaust an engine's
+/// parser; real requests, tool schemas included, nest far less.
+pub const MAX_DEPTH: usize = 64;
+
+/// The most alternatives per token a request may ask for: `OpenAI`'s maximum `top_logprobs`, since
+/// each alternative costs the engine memory until the answer ends.
+const MAX_TOP_LOGPROBS: i64 = 20;
+
+/// Fields that make one request several: each must be 1, since a request takes one slot.
+const ONE_ANSWER_FIELDS: [&str; 3] = ["n", "n_cmpl", "best_of"];
 
 /// A checked body, the model it names, and whether it offers tools, as agents' requests do.
 pub struct Checked<'a> {
@@ -390,7 +402,37 @@ impl<'de> Deserialize<'de> for SystemRole {
     }
 }
 
-/// Refuses an image or speech request that would start more work than its route allows, or that
+/// What a chat request asks beyond one answer with a few alternatives per token, if anything.
+fn beyond_one_answer<'a>(raw: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
+    let alternatives = |value: &str| {
+        serde_json::from_str::<i64>(value).is_ok_and(|n| (0..=MAX_TOP_LOGPROBS).contains(&n))
+    };
+    if let Some(field) = ONE_ANSWER_FIELDS
+        .iter()
+        .find(|f| raw(f).is_some_and(|n| serde_json::from_str::<i64>(n).ok() != Some(1)))
+    {
+        Some(format!(
+            "{field} is 1: a request takes one of its engine's slots"
+        ))
+    } else if let Some(field) = ["top_logprobs", "n_probs"]
+        .iter()
+        .find(|f| raw(f).is_some_and(|n| !alternatives(n)))
+    {
+        Some(format!(
+            "{field} is an integer from 0 to {MAX_TOP_LOGPROBS}"
+        ))
+    } else if raw("logprobs").is_some_and(|logprobs| {
+        serde_json::from_str::<bool>(logprobs).is_err() && !alternatives(logprobs)
+    }) {
+        Some(format!(
+            "logprobs is true, false, or an integer from 0 to {MAX_TOP_LOGPROBS}"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Refuses a request that would start more work than its route allows, or an image request that
 /// carries stable-diffusion.cpp's settings in its prompt.
 fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
@@ -462,6 +504,7 @@ fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Result<(), Ref
                 None
             }
         }
+        Route::ChatCompletions | Route::Responses | Route::Messages => beyond_one_answer(raw),
         _ => None,
     };
     match beyond {
@@ -474,8 +517,42 @@ fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Result<(), Ref
     }
 }
 
+/// Refuses JSON whose arrays and objects nest deeper than `MAX_DEPTH`, read byte by byte, so a
+/// body of any depth takes no more than its scan; invalid JSON is left to the parser.
+pub fn within_depth(body: &[u8]) -> Result<(), Refusal> {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for byte in body {
+        if in_string {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return Err(Refusal::new(
+                        StatusCode::BAD_REQUEST,
+                        "nesting_too_deep",
+                        format!("the body nests arrays and objects more than {MAX_DEPTH} deep"),
+                    ));
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Checks `body` for `route`, and keeps its fields for `Checked::body_for`.
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
+    within_depth(body)?;
     let fields = top_level(body)?;
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let model = raw("model")
@@ -488,10 +565,10 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 "the body names no model",
             )
         })?;
-    if let Some((field, _)) = fields
-        .iter()
-        .find(|(k, _)| OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
-    {
+    if let Some((field, _)) = fields.iter().find(|(k, v)| {
+        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
+            && !(k == "cache_prompt" && v.get() == "true")
+    }) {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "operator_field",
@@ -864,6 +941,10 @@ mod tests {
                 let body = format!(r#"{{"model": "m", "input": "hi", "{field}": 1}}"#);
                 assert_eq!(refused(route, &body), "operator_field", "{field}");
             }
+            for (value, code) in [("false", "operator_field"), ("true", "")] {
+                let body = format!(r#"{{"model": "m", "input": "hi", "cache_prompt": {value}}}"#);
+                assert_eq!(refused(route, &body), code, "cache_prompt {value}");
+            }
         }
     }
 
@@ -873,7 +954,7 @@ mod tests {
             "model": "Qwen3-0.6B",
             "max_tokens": 64,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
-            "metadata": {"user_id": "ana"},
+            "metadata": {"user_id": "alice"},
             "container": "container_1",
             "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": [{"type": "document", "source": {"type": "text", "data": "42"}}]}]
@@ -1033,6 +1114,82 @@ mod tests {
             refused(Route::Speech, &speech(MAX_SPEECH_CHARS + 1)),
             "field_out_of_range"
         );
+    }
+
+    #[test]
+    fn a_body_nested_deeper_than_max_depth_is_refused_on_every_route_by_a_scan_without_recursion() {
+        let nested = |depth: usize| {
+            format!(
+                r#"{{"model": "m", "messages": [], "input": "hi", "x": {}{}}}"#,
+                "[".repeat(depth - 1),
+                "]".repeat(depth - 1)
+            )
+        };
+        for route in Route::ALL {
+            if route == Route::Transcriptions {
+                continue;
+            }
+            let served = route.served().is_none();
+            let within = refused(route, &nested(MAX_DEPTH));
+            assert!(within != "nesting_too_deep", "{route:?}");
+            assert!(!served || within.is_empty(), "{route:?}: {within}");
+            for depth in [MAX_DEPTH + 1, 100_000] {
+                assert_eq!(
+                    refused(route, &nested(depth)),
+                    "nesting_too_deep",
+                    "{route:?} {depth}"
+                );
+            }
+        }
+        let quoted = format!(
+            r#"{{"model": "m", "x": "{}\"{}", "y": [{{}}]}}"#,
+            "[".repeat(1000),
+            "{".repeat(1000)
+        );
+        assert_eq!(within_depth(quoted.as_bytes()), Ok(()), "brackets in text");
+        // A small stack holds the scan of a million levels.
+        let deep = "[".repeat(1_000_000);
+        let scanned = std::thread::Builder::new()
+            .stack_size(32 << 10)
+            .spawn(move || within_depth(deep.as_bytes()).map_err(|r| r.code))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(scanned, Err("nesting_too_deep"));
+    }
+
+    #[test]
+    fn a_chat_request_asking_for_several_answers_or_many_alternatives_per_token_is_refused() {
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            for field in [
+                r#""n": 4"#,
+                r#""n": 0"#,
+                r#""n": "1""#,
+                r#""n_cmpl": 2"#,
+                r#""best_of": 2"#,
+                r#""top_logprobs": 21"#,
+                r#""top_logprobs": -1"#,
+                r#""top_logprobs": 2.5"#,
+                r#""n_probs": 21"#,
+                r#""n_probs": [1]"#,
+                r#""logprobs": 21"#,
+                r#""logprobs": "true""#,
+            ] {
+                let body = format!(r#"{{"model": "m", "messages": [], {field}}}"#);
+                assert_eq!(refused(route, &body), "field_out_of_range", "{field}");
+            }
+            for field in [
+                r#""n": 1"#,
+                r#""n_cmpl": 1"#,
+                r#""logprobs": true, "top_logprobs": 20"#,
+                r#""logprobs": false"#,
+                r#""logprobs": 5"#,
+                r#""n_probs": 0"#,
+            ] {
+                let body = format!(r#"{{"model": "m", "messages": [], {field}}}"#);
+                assert_eq!(refused(route, &body), "", "{field}");
+            }
+        }
     }
 
     #[test]
@@ -1224,7 +1381,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_of_many_small_values_or_deep_nesting_takes_no_more_than_its_size() {
+    fn a_body_of_many_small_values_takes_no_more_than_its_size_and_deep_nesting_is_refused() {
         let numbers = format!(
             r#"{{"model": "m", "messages": [{}0]}}"#,
             "0,".repeat(4 << 20)
@@ -1242,9 +1399,7 @@ mod tests {
             "[".repeat(10_000),
             "]".repeat(10_000)
         );
-        let checked = check(Route::ChatCompletions, deep.as_bytes()).unwrap();
-        assert!(matches!(&checked.body, Body::Json(fields) if fields.len() == 2));
-        assert!(checked.body_for("user.engine").len() < deep.len() + 64);
+        assert_eq!(refused(Route::ChatCompletions, &deep), "nesting_too_deep");
     }
 
     #[test]

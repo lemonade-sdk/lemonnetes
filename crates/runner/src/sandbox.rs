@@ -125,6 +125,8 @@ pub struct Sandboxes {
     /// Cluster DNS, which a sandbox is ready only once it can't reach: it must answer here, or a
     /// sandbox failing to reach it shows nothing.
     cluster_dns: SocketAddr,
+    /// Cancelled when the runner stops, ending every run.
+    stopping: CancellationToken,
 }
 
 /// The exit code a finished exec's status reports.
@@ -147,13 +149,15 @@ fn exit_code(status: &Status) -> Option<i32> {
 
 impl Sandboxes {
     /// Sandboxes in `namespace`, claimed from warm pool `pool`, each running for at most `limit`,
-    /// each ready once it can't reach `cluster_dns`, cluster DNS's Service.
+    /// each ready once it can't reach `cluster_dns`, cluster DNS's Service, and each ended when
+    /// `stopping` is cancelled.
     pub fn new(
         client: Client,
         namespace: &str,
         pool: String,
         limit: Duration,
         cluster_dns: IpAddr,
+        stopping: CancellationToken,
     ) -> Self {
         let resource = |kind: &str| {
             ApiResource::from_gvk(&GroupVersionKind::gvk(
@@ -173,11 +177,12 @@ impl Sandboxes {
             pool,
             limit,
             cluster_dns: SocketAddr::new(cluster_dns, 53),
+            stopping,
         }
     }
 
     /// Runs `code` in a sandbox of its own, then deletes the sandbox, whatever happened: when the
-    /// run ends, when `cancelled` fires, or when the call is dropped.
+    /// run ends, when `cancelled` fires, when the runner stops, or when the call is dropped.
     pub async fn run(
         &self,
         language: Language,
@@ -229,6 +234,9 @@ impl Sandboxes {
         let ran = tokio::select! {
             ran = Box::pin(self.run_claimed(&claim.name, claimed, language, code)) => ran,
             () = cancelled.cancelled() => Err(Failed("the call was cancelled".to_owned())),
+            () = self.stopping.cancelled() => {
+                Err(Failed("the code runner is stopping; try again shortly".to_owned()))
+            }
         };
         claim.delete().await;
         ran
@@ -410,8 +418,8 @@ fn api_failure(error: &kube::Error) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use http_body_util::Full;
     use hyper::body::{Bytes, Incoming};
@@ -556,6 +564,86 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("a dropped claim wasn't deleted");
+    }
+
+    #[tokio::test]
+    async fn a_run_the_runner_stops_during_ends_and_deletes_its_claim() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let methods = Arc::new(Mutex::new(Vec::new()));
+        tokio::spawn({
+            let methods = methods.clone();
+            async move {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let methods = methods.clone();
+                    // A claim is created, and its sandbox never starts.
+                    let service = service_fn(move |request: http::Request<Incoming>| {
+                        let method = request.method().clone();
+                        methods.lock().unwrap().push(method.clone());
+                        async move {
+                            if method == http::Method::GET {
+                                std::future::pending::<()>().await;
+                            }
+                            let claim = json!({"apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+                                               "kind": "SandboxClaim", "metadata": {"name": "run-1"}});
+                            let mut answer =
+                                http::Response::new(Full::new(Bytes::from(claim.to_string())));
+                            if method == http::Method::POST {
+                                *answer.status_mut() = http::StatusCode::CREATED;
+                            }
+                            Ok::<_, std::convert::Infallible>(answer)
+                        }
+                    });
+                    tokio::spawn(
+                        hyper::server::conn::http1::Builder::new()
+                            .serve_connection(TokioIo::new(socket), service),
+                    );
+                }
+            }
+        });
+        let client = Client::try_from(kube::Config::new(
+            format!("http://{address}").parse().unwrap(),
+        ))
+        .unwrap();
+        let stopping = CancellationToken::new();
+        let mut sandboxes = Sandboxes::new(
+            client,
+            "sandboxes",
+            "code-runner".to_owned(),
+            Duration::from_secs(30),
+            address.ip(),
+            stopping.clone(),
+        );
+        sandboxes.cluster_dns = address;
+        let run = tokio::spawn(async move {
+            sandboxes
+                .run(
+                    Language::Shell,
+                    "true",
+                    CallerKind::Unknown,
+                    &CancellationToken::new(),
+                )
+                .await
+        });
+        for _ in 0..50 {
+            if methods.lock().unwrap().contains(&http::Method::GET) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        stopping.cancel();
+        let Err(Failed(why)) = tokio::time::timeout(Duration::from_secs(5), run)
+            .await
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("a run the runner stopped during ran");
+        };
+        assert!(why.contains("stopping"), "{why}");
+        let methods = methods.lock().unwrap();
+        assert_eq!(methods.first(), Some(&http::Method::POST), "{methods:?}");
+        assert_eq!(methods.last(), Some(&http::Method::DELETE), "{methods:?}");
     }
 
     #[test]

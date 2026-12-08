@@ -7,16 +7,21 @@ use std::io::ErrorKind;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node};
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
 
 use crate::config::{File, Settings};
+use crate::install::{
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop,
+    rancher_desktop_settings,
+};
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -34,6 +39,11 @@ pub struct Run {
     pub stdin_sha256: Option<&'static str>,
     /// Replaced only once the command succeeds, by a file only you may read.
     pub stdout: Option<PathBuf>,
+    /// How long the command may run before l8s stops it, and says `stuck` of it.
+    pub deadline: Option<(Duration, &'static str)>,
+    /// Takes the command's output and errors in place of l8s's own, which a command may hand on
+    /// to a process that outlives l8s, as rdctl start does to Rancher Desktop.
+    pub log: Option<PathBuf>,
 }
 
 impl Run {
@@ -44,6 +54,8 @@ impl Run {
             stdin: None,
             stdin_sha256: None,
             stdout: None,
+            deadline: None,
+            log: None,
         }
     }
 
@@ -65,20 +77,21 @@ impl Run {
         let mut checked = None;
         if let Some(path) = &self.stdin {
             if let Some(sha256) = self.stdin_sha256 {
-                let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let got = hex::encode(digest(&SHA256, &bytes));
-                if got != sha256 {
-                    return Err(format!(
-                        "{} has SHA-256 {got}, not the pinned {sha256}",
-                        path.display()
-                    ));
-                }
-                checked = Some(bytes);
+                checked = Some(checked_read(path, sha256)?);
                 command.stdin(Stdio::piped());
             } else {
                 let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 command.stdin(Stdio::from(file));
             }
+        }
+        if let Some(path) = &self.log {
+            let dir = path.parent().unwrap_or(Path::new("."));
+            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let output = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let errors = output
+                .try_clone()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            command.stdout(output).stderr(errors);
         }
         let partial = match &self.stdout {
             Some(path) => {
@@ -100,7 +113,24 @@ impl Run {
                         .write_all(bytes)
                         .map_err(|e| format!("{program}: {e}"))?;
                 }
-                child.wait().map_err(|e| format!("{program}: {e}"))
+                let Some((limit, stuck)) = self.deadline else {
+                    return child.wait().map_err(|e| format!("{program}: {e}"));
+                };
+                let started = Instant::now();
+                loop {
+                    if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
+                        return Ok(status);
+                    }
+                    if started.elapsed() >= limit {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!(
+                            "{program} didn't return within {}; {stuck}",
+                            spoken(limit)
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
             });
         match (ran, &self.stdout, partial) {
             (Ok(status), Some(path), Some(partial)) if status.success() => {
@@ -111,13 +141,44 @@ impl Run {
                 if let Some(partial) = partial {
                     let _ = fs::remove_file(partial);
                 }
-                Err(match ran {
+                let failed = match ran {
                     Ok(status) => format!("{self} failed: {status}"),
                     Err(e) => e,
+                };
+                Err(match &self.log {
+                    Some(path) => format!("{failed}; its output is in {}", path.display()),
+                    None => failed,
                 })
             }
         }
     }
+}
+
+/// The bytes of `path`, if their SHA-256 is `sha256`.
+fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got = hex::encode(digest(&SHA256, &bytes));
+    if got != sha256 {
+        return Err(format!(
+            "{} has SHA-256 {got}, not the pinned {sha256}",
+            path.display()
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Writes `bytes` to `path` in a new file only you may read, which takes its place only once
+/// it's whole.
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let (mut file, partial) = partial(path)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&partial, path));
+    written.map_err(|e| {
+        let _ = fs::remove_file(&partial);
+        format!("{}: {e}", path.display())
+    })
 }
 
 /// A new file beside `path`, only you may read, to take its place once it's whole.
@@ -154,6 +215,9 @@ impl fmt::Display for Run {
         if let Some(path) = &self.stdin {
             write!(line, " < {}", quote(&path.display().to_string()))?;
         }
+        if let Some(path) = &self.log {
+            write!(line, " > {} 2>&1", quote(&path.display().to_string()))?;
+        }
         match &self.stdout {
             Some(path) => write!(
                 f,
@@ -188,6 +252,14 @@ pub enum Kube {
         namespace: String,
         deployment: String,
     },
+    /// The custom resource definitions in the file, applied server-side as Helm's, since Helm
+    /// applies a chart's only on its first install.
+    Crds(PathBuf),
+    /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
+    Lemonades {
+        namespace: String,
+        selector: String,
+    },
 }
 
 impl fmt::Display for Kube {
@@ -196,7 +268,7 @@ impl fmt::Display for Kube {
             Kube::WaitNode => write!(
                 f,
                 "wait for a Node to be Ready, for at most {}",
-                minutes(NODE_TIMEOUT)
+                spoken(NODE_TIMEOUT)
             ),
             Kube::Namespace(name) => write!(
                 f,
@@ -208,22 +280,45 @@ impl fmt::Display for Kube {
             } => write!(
                 f,
                 "wait for Deployment {namespace}/{deployment} to roll out, for at most {}",
-                minutes(ROLLOUT_TIMEOUT)
+                spoken(ROLLOUT_TIMEOUT)
+            ),
+            Kube::Lemonades { namespace, .. } => write!(
+                f,
+                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}",
+                spoken(ROLLOUT_TIMEOUT)
+            ),
+            Kube::Crds(path) => write!(
+                f,
+                "apply the custom resource definitions in {} server-side, as field manager helm, taking their fields",
+                path.display()
             ),
         }
     }
 }
 
-fn minutes(duration: Duration) -> String {
-    format!("{} min", duration.as_secs() / 60)
+fn spoken(duration: Duration) -> String {
+    match duration.as_secs() {
+        seconds if seconds % 60 == 0 => format!("{} min", seconds / 60),
+        seconds => format!("{seconds} s"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Run(Run),
     Helm(Run),
-    Write { path: PathBuf, file: Box<File> },
+    /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
+    Check {
+        path: PathBuf,
+        sha256: &'static str,
+    },
+    Write {
+        path: PathBuf,
+        file: Box<File>,
+    },
     Kube(Kube),
+    /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
+    RancherDesktop,
 }
 
 impl Step {
@@ -232,6 +327,7 @@ impl Step {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
+            Step::Check { .. } | Step::RancherDesktop => "check",
             Step::Write { .. } => "write",
             Step::Kube(_) => "kube",
         }
@@ -241,7 +337,11 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Step::Run(run) | Step::Helm(run) => write!(f, "{run}"),
+            Step::Run(run) | Step::Helm(run) => match run.deadline {
+                Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
+                None => write!(f, "{run}"),
+            },
+            Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Write { path, file } => write!(
                 f,
                 "{}: {}",
@@ -249,6 +349,10 @@ impl fmt::Display for Step {
                 serde_json::to_string(file).map_err(|_| fmt::Error)?
             ),
             Step::Kube(kube) => write!(f, "{kube}"),
+            Step::RancherDesktop => write!(
+                f,
+                "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
+            ),
         }
     }
 }
@@ -295,7 +399,11 @@ impl Plan {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
                 Step::Run(run) | Step::Helm(run) => run.run()?,
+                Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
+                Step::RancherDesktop => {
+                    check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
+                }
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -325,7 +433,7 @@ impl Kube {
                 };
                 tokio::time::timeout(NODE_TIMEOUT, ready)
                     .await
-                    .map_err(|_| format!("no Node was Ready after {}", minutes(NODE_TIMEOUT)))
+                    .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
             }
             Kube::Namespace(name) => {
                 let namespace = Namespace {
@@ -357,20 +465,75 @@ impl Kube {
                 deployment,
             } => {
                 let api: Api<Deployment> = Api::namespaced(client, namespace);
-                let done = await_condition(api, deployment, |d: Option<&Deployment>| {
-                    d.is_some_and(is_rolled_out)
-                });
-                match tokio::time::timeout(ROLLOUT_TIMEOUT, done).await {
-                    Ok(Ok(_)) => Ok(()),
-                    Ok(Err(e)) => Err(format!("watching Deployment {deployment}: {e}")),
-                    Err(_) => Err(format!(
-                        "Deployment {deployment} didn't roll out in {}; l8s status says why",
-                        minutes(ROLLOUT_TIMEOUT)
-                    )),
+                rollout(&api, std::slice::from_ref(deployment)).await
+            }
+            Kube::Crds(path) => {
+                let text =
+                    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let definitions: Vec<CustomResourceDefinition> = serde_saphyr::from_multiple(&text)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let api: Api<CustomResourceDefinition> = Api::all(client);
+                let apply = PatchParams::apply("helm").force();
+                for definition in definitions {
+                    let name = definition.metadata.name.clone().unwrap_or_default();
+                    match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
+                        Ok(_) => {}
+                        Err(kube::Error::Api(status)) if status.is_forbidden() => {
+                            eprintln!(
+                                "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
+                            );
+                            return Ok(());
+                        }
+                        Err(e) => {
+                            return Err(format!("applying CustomResourceDefinition {name}: {e}"));
+                        }
+                    }
                 }
+                Ok(())
+            }
+            Kube::Lemonades {
+                namespace,
+                selector,
+            } => {
+                let api: Api<Deployment> = Api::namespaced(client, namespace);
+                let names: Vec<String> = api
+                    .list(&ListParams::default().labels(selector))
+                    .await
+                    .map_err(|e| format!("listing Lemonade's Deployments: {e}"))?
+                    .items
+                    .into_iter()
+                    .filter_map(|d| d.metadata.name)
+                    .collect();
+                if names.is_empty() {
+                    return Err(format!("{namespace} has no Deployment of Lemonade"));
+                }
+                rollout(&api, &names).await
             }
         }
     }
+}
+
+/// Waits for each of `deployments` to roll out, for at most `ROLLOUT_TIMEOUT` in all.
+async fn rollout(api: &Api<Deployment>, deployments: &[String]) -> Result<(), String> {
+    let all = async {
+        for deployment in deployments {
+            await_condition(api.clone(), deployment, |d: Option<&Deployment>| {
+                d.is_some_and(is_rolled_out)
+            })
+            .await
+            .map_err(|e| format!("watching Deployment {deployment}: {e}"))?;
+        }
+        Ok(())
+    };
+    tokio::time::timeout(ROLLOUT_TIMEOUT, all)
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "{} didn't roll out in {}; l8s status says why",
+                deployments.join(", "),
+                spoken(ROLLOUT_TIMEOUT)
+            ))
+        })
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
@@ -393,14 +556,14 @@ pub fn is_ready(node: &Node) -> bool {
         .is_some_and(|c| c.iter().any(|c| c.type_ == "Ready" && c.status == "True"))
 }
 
-/// Compares `plan` with `tests/golden/<name>.txt`, with `/` as the separator on every OS; with
+/// Compares `output` with `tests/golden/<name>.txt`, with `/` as the separator on every OS; with
 /// `L8S_BLESS` set, writes it instead.
 #[cfg(test)]
-pub fn golden(name: &str, plan: &Plan) {
+pub fn golden(name: &str, output: &impl fmt::Display) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(format!("{name}.txt"));
-    let text = plan.to_string().replace('\\', "/");
+    let text = output.to_string().replace('\\', "/");
     if std::env::var_os("L8S_BLESS").is_some() {
         fs::write(&path, &text).unwrap();
     }
@@ -461,6 +624,113 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_check_stops_the_plan_before_a_step_reads_a_file_with_another_sha256() {
+        let dir = scratch("check");
+        let chart = dir.join("amd-gpu.tgz");
+        fs::write(&chart, "echo k3s\n").unwrap();
+        let read = dir.join("read");
+        let settings = Settings::resolve(
+            crate::config::Flags::default(),
+            File::default(),
+            crate::config::Dirs {
+                config: dir.clone(),
+                cache: dir.clone(),
+            },
+        );
+        let plan = |sha256| {
+            Plan(vec![
+                Step::Check {
+                    path: chart.clone(),
+                    sha256,
+                },
+                Step::Run(Run::new([
+                    "cp".to_owned(),
+                    chart.display().to_string(),
+                    read.display().to_string(),
+                ])),
+            ])
+        };
+        let refused = plan("0000000000000000000000000000000000000000000000000000000000000000")
+            .run(&settings)
+            .await
+            .unwrap_err();
+        assert!(refused.contains("not the pinned"), "{refused}");
+        assert!(!read.exists());
+        plan("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97")
+            .run(&settings)
+            .await
+            .unwrap();
+        assert_eq!(fs::read_to_string(&read).unwrap(), "echo k3s\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_write_replaces_a_looser_file_whole() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch("private");
+        let path = dir.join("l8s/config.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"{}\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_past_its_deadline_is_stopped_and_says_what_to_do() {
+        let mut hangs = Run::new(["sleep", "30"]);
+        hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
+        let started = Instant::now();
+        assert_eq!(
+            hangs.run().unwrap_err(),
+            "sleep didn't return within 1 s; quit it, and try again"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let mut quick = Run::new(["true"]);
+        quick.deadline = Some((Duration::from_secs(10), "quit it, and try again"));
+        quick.run().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_logged_command_writes_its_output_and_errors_to_its_log_alone() {
+        let dir = scratch("log");
+        let log = dir.join("cache/rdctl-start.log");
+        let mut fails = Run::new(["sh", "-c", "echo out; echo err >&2; exit 3"]);
+        fails.log = Some(log.clone());
+        assert_eq!(
+            fails.to_string(),
+            format!(
+                "sh -c 'echo out; echo err >&2; exit 3' > {} 2>&1",
+                log.display()
+            )
+        );
+        assert_eq!(
+            fails.run().unwrap_err(),
+            format!(
+                "{fails} failed: exit status: 3; its output is in {}",
+                log.display()
+            )
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), "out\nerr\n");
+        let mut again = Run::new(["echo", "again"]);
+        again.log = Some(log.clone());
+        again.run().unwrap();
+        assert_eq!(fs::read_to_string(&log).unwrap(), "again\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_failed_command_leaves_its_output_file_as_it_was() {
         let dir = scratch("failed");
@@ -498,6 +768,60 @@ mod tests {
             "observedGeneration": 2, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1
         }));
         assert!(!is_rolled_out(&old));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn the_chart_s_definitions_apply_over_another_manager_s_and_again() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let settings = Settings::resolve(
+            crate::config::Flags {
+                kubeconfig: Some(PathBuf::from(kubeconfig)),
+                ..crate::config::Flags::default()
+            },
+            File::default(),
+            crate::config::Dirs {
+                config: PathBuf::new(),
+                cache: PathBuf::new(),
+            },
+        );
+        let client = settings.client(false).await.unwrap();
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        let api: Api<CustomResourceDefinition> = Api::all(client.clone());
+        let mut users = serde_saphyr::from_multiple::<CustomResourceDefinition>(
+            &fs::read_to_string(&crds).unwrap(),
+        )
+        .unwrap()
+        .into_iter()
+        .find(|d| d.metadata.name.as_deref() == Some("users.l8s.lemonade-server.ai"))
+        .unwrap();
+        users.spec.versions[0].additional_printer_columns = None;
+        api.patch(
+            "users.l8s.lemonade-server.ai",
+            &PatchParams::apply("kubectl").force(),
+            &Patch::Apply(&users),
+        )
+        .await
+        .unwrap();
+        for _ in 0..2 {
+            Kube::Crds(crds.clone()).run(client.clone()).await.unwrap();
+        }
+        let applied = api.get("users.l8s.lemonade-server.ai").await.unwrap();
+        assert!(
+            applied.spec.versions[0]
+                .additional_printer_columns
+                .is_some()
+        );
+        let managers: Vec<String> = applied
+            .metadata
+            .managed_fields
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|m| m.manager)
+            .collect();
+        assert!(managers.iter().any(|m| m == "helm"), "{managers:?}");
     }
 
     #[test]

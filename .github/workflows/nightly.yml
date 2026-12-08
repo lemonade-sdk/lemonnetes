@@ -1,0 +1,59 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check, with the full suite on every distribution
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
+    with:
+      full: true
+
+  report:
+    name: An issue for a failed nightly run
+    needs: check
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # To list the run's failed jobs and read their annotations.
+      actions: read
+      checks: read
+      # To open the nightly issue, or comment on the open one.
+      issues: write
+    steps:
+      - name: Open the nightly issue, or comment on the open one, with each failed job and its annotations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          body=$RUNNER_TEMP/nightly.md
+          {
+            echo "The nightly run of the full suite on every distribution failed: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select(.conclusion == "failure") | [.check_run_url, .name, .html_url] | @tsv' |
+              while IFS=$'\t' read -r check name url; do
+                echo "- [$name]($url)"
+                # The issue still opens, naming the job, if its annotations can't be read.
+                gh api "${check#"$GITHUB_API_URL"/}/annotations" \
+                  --jq '.[] | select(.annotation_level != "notice") | "  - \(.message | split("\n")[0] | .[0:300])"' ||
+                  echo "  - (its annotations couldn't be read)"
+              done
+          } > "$body"
+          cat "$body"
+          gh label create nightly --color B60205 --description "The nightly full suite failed" 2>/dev/null || true
+          issue=$(gh issue list --label nightly --state open --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file "$body"
+          else
+            gh issue create --title "The nightly full suite failed" --label nightly --body-file "$body"
+          fi

@@ -9,7 +9,28 @@
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
 memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. */}}
 {{- if and .Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
-{{- $_ := set $requests "memory" (printf "%dMi" (add 512 (mul (len $lemonade.engines) .Values.engineMemoryMiB))) }}
+{{- $memory := add 512 (mul (len $lemonade.engines) .Values.engineMemoryMiB) }}
+{{- /* On the CPU, host memory also holds each model's weights, once however many engines map them, and each engine's KV cache. */}}
+{{- if or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
+{{- $models := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $_ := set $models .name . }}
+{{- end }}
+{{- $weights := dict }}
+{{- range $lemonade.engines }}
+{{- $model := get $models .model }}
+{{- $_ := set $weights .model ($model.weightsMiB | default 0) }}
+{{- $memory = add $memory (div (add (mul ($model.kvCacheKiBPerToken | default 0) .ctxSize $.Values.engineParallel) 1023) 1024) }}
+{{- end }}
+{{- range $weights }}
+{{- $memory = add $memory . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $requests "memory" (printf "%dMi" $memory) }}
+{{- end }}
+{{- /* With the gateway, a CPU request lifts Lemonade's CPU weight off the minimum that pods without one share. */}}
+{{- if and .Values.gateway.enabled (not (hasKey $requests "cpu")) (not (hasKey $limits "cpu")) }}
+{{- $_ := set $requests "cpu" "500m" }}
 {{- end }}
 {{- $repos := dict }}
 {{- $only := list }}
@@ -36,7 +57,7 @@ metadata:
   labels:
     {{- include "l8s.labels" . | nindent 4 }}
     {{- with $lemonade.host }}
-    l8s.io/host: {{ . }}
+    l8s.lemonade-server.ai/host: {{ . }}
     {{- end }}
 spec:
   {{- /* With models, Helm leaves the count to the Jobs that stop and start Lemonade around a download, and a first install
@@ -48,18 +69,19 @@ spec:
   {{- end }}
   strategy:
     type: Recreate
+  # Kubernetes can't change a Deployment's selector, so an upgrade needs these labels unchanged.
   selector:
     matchLabels:
       {{- include "l8s.selectorLabels" . | nindent 6 }}
       {{- with $lemonade.host }}
-      l8s.io/host: {{ . }}
+      l8s.lemonade-server.ai/host: {{ . }}
       {{- end }}
   template:
     metadata:
       labels:
         {{- include "l8s.selectorLabels" . | nindent 8 }}
         {{- with $lemonade.host }}
-        l8s.io/host: {{ . }}
+        l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}
       annotations:
         {{- if $lemonade.host }}
@@ -135,11 +157,18 @@ spec:
               value: /etc/lemonade/defaults.json
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- /* The same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
-          {{- if and (eq $lemonade.backend "rocm") $lemonade.devices }}
+          {{- /* On ROCm, the same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
+          {{- $importLimits := ternary $limits ((.Values.resources).limits | default dict) (eq $lemonade.backend "rocm") }}
+          {{- if or (.Values.resources).requests $importLimits }}
           resources:
+            {{- with (.Values.resources).requests }}
+            requests:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+            {{- with $importLimits }}
             limits:
-              {{- toYaml $lemonade.devices | nindent 14 }}
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
@@ -169,6 +198,10 @@ spec:
               value: /etc/lemonade/defaults.json
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
       {{- end }}
@@ -186,7 +219,7 @@ spec:
               if [ ! -e "$scope" ]; then
                 echo "l8s: the host's kernel has no Yama, so nothing stops one engine from reading another's memory through ptrace"
               elif [ "$(cat "$scope")" = 0 ]; then
-                echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, as the README says; at 0, one engine can read another's memory through ptrace"
+                echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
               {{- include "l8s.offline" . | nindent 14 }}
@@ -204,12 +237,14 @@ spec:
           ports:
             - name: http
               containerPort: 13305
-          # Every second, so new requests leave an engine that stops answering within a few.
+          # Every second, so new requests leave an engine that stops answering within a few; an answer
+          # slowed by a busy CPU still counts.
           readinessProbe:
             httpGet:
               path: /live
               port: http
             periodSeconds: 1
+            timeoutSeconds: 3
           # lemond answers /live on a thread of its own while a model loads, so five minutes unanswered is a hung server.
           livenessProbe:
             httpGet:

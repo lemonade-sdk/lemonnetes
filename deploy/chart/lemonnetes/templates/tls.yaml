@@ -88,9 +88,9 @@ spec:
 {{- $names := dict "dnsNames" $dnsNames "ipAddresses" $ipAddresses | toJson | sha256sum }}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-gateway-tls" .Release.Name) }}
 {{- $now := now | unixEpoch | atoi }}
-{{- $renewAfter := dig "metadata" "annotations" "l8s.io/renew-after" "0" $existing | atoi }}
+{{- $renewAfter := dig "metadata" "annotations" "l8s.lemonade-server.ai/renew-after" "0" $existing | atoi }}
 {{- $data := dict }}
-{{- if and (eq (dig "metadata" "annotations" "l8s.io/names" "" $existing) $names) (lt $now $renewAfter) }}
+{{- if and (eq (dig "metadata" "annotations" "l8s.lemonade-server.ai/names" "" $existing) $names) (lt $now $renewAfter) }}
 {{- $data = $existing.data }}
 {{- else }}
 {{- $certificate := genSelfSignedCertWithKey $service $ipAddresses $dnsNames 825 (genPrivateKey "ecdsa") }}
@@ -106,8 +106,8 @@ metadata:
   annotations:
     # Apps trust this certificate itself, so an uninstall keeps it for the next install.
     helm.sh/resource-policy: keep
-    l8s.io/names: {{ $names }}
-    l8s.io/renew-after: {{ $renewAfter | quote }}
+    l8s.lemonade-server.ai/names: {{ $names }}
+    l8s.lemonade-server.ai/renew-after: {{ $renewAfter | quote }}
 type: kubernetes.io/tls
 data:
   tls.crt: {{ index $data "tls.crt" }}

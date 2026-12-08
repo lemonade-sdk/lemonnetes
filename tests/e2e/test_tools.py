@@ -10,14 +10,14 @@ import time
 import urllib.parse
 
 import pytest
-from conftest import Lemonade, kubectl
+from conftest import Lemonade, kubectl, pinned
 from test_gateway import gateway_metrics, masked
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
 RUN = "code-runner_run"
 FETCH = "docs-fetch_fetch"
 PROXY = "http://lemonade-docs-fetch-proxy.lemonade.svc:3128"
-CURL = "docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40"
+CURL = pinned("docker.io/curlimages/curl")
 
 SANDBOXES = "lemonade-sandboxes"
 
@@ -62,8 +62,10 @@ class Mcp:
                 for line in text.splitlines()
                 if line.startswith("data:") and line[5:].strip()
             ]
-        else:
+        elif headers.get("Content-Type", "").startswith("application/json"):
             messages = [json.loads(text)] if text.strip() else []
+        else:
+            messages = []
         return status, dict(headers), messages
 
     def call(self, method: str, params: dict | None = None) -> dict:
@@ -133,6 +135,7 @@ def ran(response: dict) -> dict:
     return response["result"]["structuredContent"]
 
 
+@pytest.mark.smoke
 def test_a_key_runs_python_and_shell_through_mcp_with_its_label(gateway, keys):
     mcp = Mcp(gateway, keys["finance"]).start()
     assert RUN in mcp.tools()
@@ -258,9 +261,11 @@ def claimed_sandboxes() -> dict[str, str]:
     no kind."""
     pods = json.loads(kubectl("-n", SANDBOXES, "get", "pods", "-o", "json"))["items"]
     return {
-        pod["metadata"]["name"]: pod["metadata"]["labels"]["l8s.io/caller-kind"]
+        pod["metadata"]["name"]: pod["metadata"]["labels"][
+            "l8s.lemonade-server.ai/caller-kind"
+        ]
         for pod in pods
-        if "l8s.io/caller-kind" in pod["metadata"].get("labels", {})
+        if "l8s.lemonade-server.ai/caller-kind" in pod["metadata"].get("labels", {})
     }
 
 
@@ -475,9 +480,46 @@ def listed(gateway: Lemonade, key: str) -> list[str]:
     )
     if initialized.get("error", {}).get("message", "").startswith("no_tools"):
         return []
-    return mcp.tools()
+    status, _, messages = mcp.post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    # agentgateway can reload between the session's two requests: once its route is gone, it
+    # answers 404, which ends the session, with no tool to list.
+    if status == 404:
+        return []
+    assert status == 200 and messages and "result" in messages[0], (status, messages)
+    return sorted(t["name"] for t in messages[0]["result"]["tools"])
 
 
+def project_now(runner_listed: bool) -> None:
+    """Waits for control to write agentgateway's ConfigMap, then has kubelet project it at once.
+
+    kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the
+    pod's annotations syncs it; otherwise it waits for its sync period, 1 minute by default.
+
+    Args:
+        runner_listed: Whether the ConfigMap is to list the code runner.
+    """
+    deadline = time.monotonic() + 60
+    while (
+        "lemonade-code-runner."
+        in kubectl(
+            "get", "configmap", "lemonade-agentgateway", "-o", "jsonpath={.data}"
+        )
+    ) != runner_listed:
+        assert time.monotonic() < deadline, (
+            "control never rewrote agentgateway's config"
+        )
+        time.sleep(0.5)
+    kubectl(
+        "annotate",
+        "pods",
+        "-l",
+        "app.kubernetes.io/component=agentgateway",
+        "--overwrite",
+        f"e2e.l8s.lemonade-server.ai/synced={time.time_ns()}",
+    )
+
+
+@pytest.mark.alone
 def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway_reloads(
     gateway, keys
 ):
@@ -487,11 +529,12 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
     try:
         refused = mcp.run("python", "print(1)")
         assert refused["error"]["message"].startswith("unknown_tool"), refused
-        # kubelet updates a mounted ConfigMap within about a minute, then agentgateway reloads.
+        project_now(runner_listed=False)
+        # Three times kubelet's sync period, for a slow VM, in case the annotation didn't sync the pod.
         deadline = time.monotonic() + 180
         while RUN in listed(gateway, keys["finance"]):
             assert time.monotonic() < deadline, "agentgateway never dropped the tool"
-            time.sleep(5)
+            time.sleep(1)
     finally:
         for field in [
             "resourceVersion",
@@ -509,10 +552,11 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
             capture_output=True,
             text=True,
         )
+    project_now(runner_listed=True)
     deadline = time.monotonic() + 180
     while RUN not in listed(gateway, keys["finance"]):
         assert time.monotonic() < deadline, "agentgateway never brought the tool back"
-        time.sleep(5)
+        time.sleep(1)
 
 
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:

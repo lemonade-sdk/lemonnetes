@@ -19,7 +19,7 @@
       "rules": [
         {
           "apiGroups": [
-            "l8s.io"
+            "l8s.lemonade-server.ai"
           ],
           "resources": [
             "users",
@@ -34,7 +34,7 @@
         },
         {
           "apiGroups": [
-            "l8s.io"
+            "l8s.lemonade-server.ai"
           ],
           "resources": [
             "sessions"
@@ -47,7 +47,7 @@
         },
         {
           "apiGroups": [
-            "l8s.io"
+            "l8s.lemonade-server.ai"
           ],
           "resources": [
             "modeldeployments/status",
@@ -115,7 +115,7 @@
       "rules": [
         {
           "apiGroups": [
-            "l8s.io"
+            "l8s.lemonade-server.ai"
           ],
           "resources": [
             "sessions"
@@ -129,7 +129,7 @@
         },
         {
           "apiGroups": [
-            "l8s.io"
+            "l8s.lemonade-server.ai"
           ],
           "resources": [
             "users"

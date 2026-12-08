@@ -1,0 +1,42 @@
+# The sources of the docs fetcher's image's copyleft code, which each release attaches as sources-<version>.tar: each
+# file's SHA-256 and URL. The Release workflow fails while the image's lxml or Debian packages differ from these.
+# lxml's wheels link GNU libiconv, under the LGPL, statically: lxml's sdist, and what its wheels are built from, by the
+# versions in its pyproject.toml and the SHA-256s in its buildlibxml.py.
+6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6  https://files.pythonhosted.org/packages/7c/b6/bf9f4746ced527642368ca56a9afe7f8c640fbf672c0f3d64d90f3d4a11f/lxml-6.2.1.tar.gz
+3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8  https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz
+7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a  https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz
+b26c6dbd7eae62b62e701a4ed47ed17d5f5aebe56035126bed4fbcc347caa484  https://raw.githubusercontent.com/lxml/lxml/lxml-6.2.1/libxml2-2.14.6-backport1.patch
+5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a  https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz
+02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  https://zlib.net/fossils/zlib-1.4.tar.gz
+# The Debian source packages, at the image's versions, of its packages with code under the GPL, the LGPL, the MPL, or
+# Sleepycat's license, from snapshot.debian.org: /mr/package/<source>/<version>/srcfiles?fileinfo=1 names each file.
+034d399f488ceb536a407fd1138eb6b564ec709be4c19f636ff9166bb7295472  https://snapshot.debian.org/archive/debian/20261116T143410Z/pool/main/b/base-files/base-files_13.8+deb13u8.dsc
+a86beb649384499dfa575d52dca5cc8418a51b60b4ea081dd00a68c1abd792c2  https://snapshot.debian.org/archive/debian/20261116T143410Z/pool/main/b/base-files/base-files_13.8+deb13u8.tar.xz
+347487e99c0b9f09150c8d78ad03e3552545c3904d5e0d7f731ef2ef79d484d4  https://snapshot.debian.org/archive/debian/20261022T203737Z/pool/main/c/ca-certificates/ca-certificates_20250419+deb13u1.dsc
+1b2e3d0b90cfc62ac8033d64e18ea4649fbb2a01c937c9ac9d36e762da6b9446  https://snapshot.debian.org/archive/debian/20261022T203737Z/pool/main/c/ca-certificates/ca-certificates_20250419+deb13u1.tar.xz
+21fe6ee0491c83d0c34fe52e0e0e423946172eff68262584a0cc8ef880c36b74  https://snapshot.debian.org/archive/debian/20241015T144446Z/pool/main/d/db5.3/db5.3_5.3.28+dfsg2-9.debian.tar.xz
+045f392c75dffc9d4f3bd44978b90ca8d45b935cf0ae4202bf79a760f2ce07b1  https://snapshot.debian.org/archive/debian/20241015T144446Z/pool/main/d/db5.3/db5.3_5.3.28+dfsg2-9.dsc
+ad41b507415dec8316e828b2230242af2251d2c86eefa3c7aa9ef47c5239ef33  https://snapshot.debian.org/archive/debian/20230117T215416Z/pool/main/d/db5.3/db5.3_5.3.28+dfsg2.orig.tar.xz
+31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781  https://snapshot.debian.org/archive/debian/20250315T094245Z/pool/main/g/gcc-14/gcc-14_14.2.0-19.debian.tar.xz
+7db1e202cce66617e9134a662c877a3a773de5b612fd52179815877e0ecfb847  https://snapshot.debian.org/archive/debian/20250315T094245Z/pool/main/g/gcc-14/gcc-14_14.2.0-19.dsc
+e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29  https://snapshot.debian.org/archive/debian/20240801T204303Z/pool/main/g/gcc-14/gcc-14_14.2.0.orig.tar.gz
+9f2cc9eaafec40954c7120e593376d6c964f531d596005529409dbaffdba16a6  https://snapshot.debian.org/archive/debian/20261114T144101Z/pool/main/g/glibc/glibc_2.41-12+deb13u5.debian.tar.xz
+eba607a62d96947f8b7dbef8606d2e0c87f115393105bcf0f5bc1cee882a1e63  https://snapshot.debian.org/archive/debian/20261114T144101Z/pool/main/g/glibc/glibc_2.41-12+deb13u5.dsc
+f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998  https://snapshot.debian.org/archive/debian/20250131T023820Z/pool/main/g/glibc/glibc_2.41.orig.tar.xz
+6fc3c1217b8e92df9dff73e4919c45dff4ada5fd414ab57329af487f4476466a  https://snapshot.debian.org/archive/debian/20250413T150122Z/pool/main/k/keyutils/keyutils_1.6.3-6.debian.tar.xz
+e63869474c390d5d5bdee8492f7b2f4d6034ff10d8190da18593620c0f35fbf8  https://snapshot.debian.org/archive/debian/20250413T150122Z/pool/main/k/keyutils/keyutils_1.6.3-6.dsc
+a61d5706136ae4c05bd48f86186bcfdbd88dd8bd5107e3e195c924cfc1b39bb4  https://snapshot.debian.org/archive/debian/20220621T031809Z/pool/main/k/keyutils/keyutils_1.6.3.orig.tar.gz
+a9172c5b27236cae278effdbe74447bdb2536afea8ad4c2a44d9661e02ae2d89  https://snapshot.debian.org/archive/debian/20231029T043103Z/pool/main/libn/libnsl/libnsl_1.3.0-3.debian.tar.xz
+32ef29339eb7aa7aa8a150d4c71592475fdefc0cc45509b517f470dbdd88b371  https://snapshot.debian.org/archive/debian/20231029T043103Z/pool/main/libn/libnsl/libnsl_1.3.0-3.dsc
+eac3062957fa302c62eff4aed718a07bacbf9ceb0a058289f12a19bfdda3c8e2  https://snapshot.debian.org/archive/debian/20201008T030904Z/pool/main/libn/libnsl/libnsl_1.3.0.orig.tar.xz
+3aecc6669961a233b6adda8a1d2136777b68dcf64c61dd6986262199b2e5b95b  https://snapshot.debian.org/archive/debian/20250318T024424Z/pool/main/libt/libtirpc/libtirpc_1.3.6+ds-1.debian.tar.xz
+737f9f15b21f8ea4226a2aa8c18c956e69e6eb3546c4c8ec9f5194380e2cd4e6  https://snapshot.debian.org/archive/debian/20250318T024424Z/pool/main/libt/libtirpc/libtirpc_1.3.6+ds-1.dsc
+f9eeeb368d733e11f18ddb750a41bdf9089ba5f9476404da848c2cd295624f0d  https://snapshot.debian.org/archive/debian/20250318T024424Z/pool/main/libt/libtirpc/libtirpc_1.3.6+ds.orig.tar.gz
+6b87bcb5325e417ab3f4c01c364233444b4c9008a69ec1d6fababb3f6e693a5e  https://snapshot.debian.org/archive/debian/20250117T031715Z/pool/main/libx/libxcrypt/libxcrypt_4.4.38-1.debian.tar.xz
+feba1874a84616791c1c17f9a290c9e97562b2904b3b0200edc82a2db54f3f07  https://snapshot.debian.org/archive/debian/20250117T031715Z/pool/main/libx/libxcrypt/libxcrypt_4.4.38-1.dsc
+6a275a356622c64ba9f693892215dbb399c003a7a4afeed9c4c74070eaab20f4  https://snapshot.debian.org/archive/debian/20250117T031715Z/pool/main/libx/libxcrypt/libxcrypt_4.4.38.orig.tar.xz
+e8691899f57c06fcc383b0f2214b662137df539227d9d7811dc8223f32ebe4c7  https://snapshot.debian.org/archive/debian/20250316T025729Z/pool/main/n/netbase/netbase_6.5.dsc
+9116047aebbaa1698934052d01c6e09b4c3aed643e93df63d2ddcbec243c26d1  https://snapshot.debian.org/archive/debian/20250316T025729Z/pool/main/n/netbase/netbase_6.5.tar.xz
+d1cf806644dbce298cf929f1cc9b3af5a50cd7db97b6f69db280c1eb2f544376  https://snapshot.debian.org/archive/debian/20241213T144419Z/pool/main/r/readline/readline_8.2-6.debian.tar.xz
+6f94c7144d6b6b1ff88aaebd81480e87f8773b7638031782aac12ef93ffd2e71  https://snapshot.debian.org/archive/debian/20241213T144419Z/pool/main/r/readline/readline_8.2-6.dsc
+3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35  https://snapshot.debian.org/archive/debian/20220928T212344Z/pool/main/r/readline/readline_8.2.orig.tar.gz

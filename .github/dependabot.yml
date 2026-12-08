@@ -48,13 +48,50 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      chart-images:
+        patterns: ["*"]
 
   - package-ecosystem: docker
     directories:
+      - /crates
       - /deploy/coder
       - /deploy/coder/claude-code
       - /deploy/docs-fetch
       - /tests/e2e/workspace
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        patterns: ["*"]
+    # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
+    ignore:
+      - dependency-name: library/postgres
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker
+    directory: /.github/pins
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      pins:
+        patterns: ["*"]
+    # kind stays on the oldest Kubernetes the chart supports, and K3s and k0s on the minor version the
+    # CLI installs; a K3s patch bump goes into the CLI's K3S_VERSION and the playbooks too, by hand.
+    ignore:
+      - dependency-name: kindest/node
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: rancher/k3s
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: k0sproject/k0s
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: rust-toolchain
+    directory: /crates
     schedule:
       interval: weekly
     cooldown:

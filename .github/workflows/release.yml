@@ -20,9 +20,6 @@ concurrency:
 env:
   HELM_VERSION: v4.3.2
   HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
-  BUILDKIT: docker.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
-  SYFT: docker.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
-  REGISTRY: docker.io/library/registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
   IMAGE: ghcr.io/lemonade-sdk/l8s-gateway
   FETCH_IMAGE: ghcr.io/lemonade-sdk/l8s-docs-fetch
 
@@ -48,7 +45,7 @@ jobs:
 
       - &buildkit
         name: BuildKit
-        run: docker buildx create --use --driver docker-container --driver-opt "image=$BUILDKIT" --bootstrap
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - name: Build the image for amd64 and arm64
         run: |
@@ -66,18 +63,30 @@ jobs:
       - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
         if: ${{ !matrix.again }}
         run: |
-          docker run -d -p 127.0.0.1:5000:5000 "$REGISTRY"
+          docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
           skopeo copy --all --preserve-digests --dest-tls-verify=false \
             "oci-archive:$RUNNER_TEMP/image/gateway.tar" docker://localhost:5000/l8s-gateway:dry-run
           pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-gateway:dry-run | sha256sum | cut -d' ' -f1)
           [ "$pushed" = "$(cat "$RUNNER_TEMP/image/digest")" ]
 
+      - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
+        # At the tag, matching the draft byte for byte shows these files passed; a newer database could only strand a published release.
+        if: ${{ !matrix.again && github.event_name != 'release' }}
+        run: |
+          mkdir "$RUNNER_TEMP/oci"
+          tar -xf "$RUNNER_TEMP/image/gateway.tar" -C "$RUNNER_TEMP/oci"
+          for arch in amd64 arm64; do
+            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+              "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+          done
+
       - name: An SBOM for each architecture, from the crates cargo-auditable recorded
         if: ${{ !matrix.again }}
         run: |
           for arch in amd64 arm64; do
-            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$SYFT" \
+            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
               scan oci-archive:gateway.tar --platform "linux/$arch" -o "spdx-json=gateway-$arch.spdx.json" -q
             # Each binary's crates, as cargo-auditable recorded them: kube-client once in each.
             jq -e '[.packages[] | select(any(.externalRefs[]?; .referenceLocator | startswith("pkg:cargo/kube-client@")))
@@ -119,7 +128,7 @@ jobs:
       - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
         if: ${{ !matrix.again }}
         run: |
-          docker run -d -p 127.0.0.1:5000:5000 "$REGISTRY"
+          docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
           skopeo copy --all --preserve-digests --dest-tls-verify=false \
             "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" docker://localhost:5000/l8s-docs-fetch:dry-run
@@ -127,14 +136,14 @@ jobs:
           [ "$pushed" = "$(cat "$RUNNER_TEMP/image/docs-fetch-digest")" ]
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
-        if: ${{ !matrix.again }}
+        if: ${{ !matrix.again && github.event_name != 'release' }}
         run: |
           mkdir "$RUNNER_TEMP/oci"
           tar -xf "$RUNNER_TEMP/image/docs-fetch.tar" -C "$RUNNER_TEMP/oci"
           for arch in amd64 arm64; do
             # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
             docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
-              docker.io/aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
               image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
           done
 
@@ -142,11 +151,52 @@ jobs:
         if: ${{ !matrix.again }}
         run: |
           for arch in amd64 arm64; do
-            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$SYFT" \
+            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
               scan oci-archive:docs-fetch.tar --platform "linux/$arch" -o "spdx-json=docs-fetch-$arch.spdx.json" -q
             jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:pypi/mcp-server-fetch@"))] | length == 1' \
               "$RUNNER_TEMP/image/docs-fetch-$arch.spdx.json" >/dev/null
           done
+
+      - name: The sources of the image's copyleft code, which sources.txt lists at the versions in the image
+        if: ${{ !matrix.again }}
+        run: |
+          list=deploy/docs-fetch/sources.txt
+          # The Debian source packages in the image with no GPL, LGPL, MPL, or Sleepycat code in it.
+          permissive=" bzip2 e2fsprogs expat krb5 libffi libzstd media-types ncurses openssl python3.13 sqlite3 tzdata util-linux xz-utils zlib "
+          for arch in amd64 arm64; do
+            sbom=$RUNNER_TEMP/image/docs-fetch-$arch.spdx.json
+            lxml=$(jq -r '.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:pypi/lxml@")) | sub(".*@"; "")' "$sbom")
+            if ! grep -q "/lxml-$lxml\.tar\.gz$" "$list"; then
+              echo "::error::The image holds lxml $lxml: list its sdist, and what its wheels are built from, in $list"
+              exit 1
+            fi
+            # Each package's source and version, from its purl: upstream=<source>[%40<version>], else its own.
+            jq -r '.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:deb/"))' "$sbom" |
+              sed -E -e 's/%2B/+/g; s/%3A/:/g; s/%40/@/g' \
+                -e 's/^pkg:deb\/debian\/[^@]+@[^?]+\?(.*&)?upstream=([^&@]+)@([^&]+).*/\2 \3/' \
+                -e 's/^pkg:deb\/debian\/[^@]+@([^?]+)\?(.*&)?upstream=([^&]+).*/\3 \1/' \
+                -e 's/^pkg:deb\/debian\/([^@]+)@([^?]+).*/\1 \2/' -e 's/ [0-9]+:/ /' |
+              sort -u | while read -r source version; do
+                [[ $permissive == *" $source "* ]] || echo "$source $version"
+              done > "$RUNNER_TEMP/image-sources"
+            if ! diff <(sed -nE 's/.*\/([^/_]+)_([^/]+)\.dsc$/\1 \2/p' "$list" | sort) "$RUNNER_TEMP/image-sources"; then
+              echo "::error::$list must list the Debian source packages of the image's $arch packages above, after >, in place of those after <"
+              exit 1
+            fi
+          done
+          mkdir "$RUNNER_TEMP/sources"
+          grep -v '^#' "$list" > "$RUNNER_TEMP/sources.txt"
+          while read -r sum url; do
+            file=$RUNNER_TEMP/sources/${url##*/}
+            curl -fsSL --retry 5 --retry-all-errors -o "$file" "$url"
+            echo "$sum  $file" | sha256sum -c --quiet -
+          done < "$RUNNER_TEMP/sources.txt"
+          options=(--format=gnu --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner "--mode=a=rX,u+w")
+          tar "${options[@]}" -cf "$RUNNER_TEMP/image/sources.tar" -C "$RUNNER_TEMP" sources
+          # Files downloaded at another time make the same archive, as the tag's run must.
+          touch "$RUNNER_TEMP/sources" "$RUNNER_TEMP"/sources/*
+          tar "${options[@]}" -cf "$RUNNER_TEMP/sources-again.tar" -C "$RUNNER_TEMP" sources
+          cmp "$RUNNER_TEMP/sources-again.tar" "$RUNNER_TEMP/image/sources.tar"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -180,7 +230,9 @@ jobs:
           PLATFORM: ${{ matrix.build.platform }}
           TARGET: ${{ matrix.build.target }}
         run: |
-          docker buildx build --platform "$PLATFORM" --target "$TARGET" --output "type=local,dest=$RUNNER_TEMP/build" crates
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          docker buildx build --platform "$PLATFORM" --target "$TARGET" --build-arg "L8S_VERSION=$version" \
+            --output "type=local,dest=$RUNNER_TEMP/build" crates
           mkdir "$RUNNER_TEMP/cli"
           mv "$RUNNER_TEMP"/build/l8s* "$RUNNER_TEMP/cli/$FILE"
           file "$RUNNER_TEMP/cli/$FILE" | tee "$RUNNER_TEMP/file"
@@ -218,7 +270,14 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release --locked -p cli --target aarch64-apple-darwin --target x86_64-apple-darwin
+          auditable=$(sed -n 's/.*cargo-auditable@\([0-9.]*\).*/\1/p' Dockerfile)
+          [ -n "$auditable" ]
+          cargo install --locked "cargo-auditable@$auditable"
+          L8S_VERSION=$(sed -n 's/^version: //p' ../deploy/chart/lemonnetes/Chart.yaml)
+          export L8S_VERSION
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo auditable build --release --locked -p cli --target "$target"
+          done
           mkdir "$RUNNER_TEMP/cli"
           cp target/aarch64-apple-darwin/release/l8s "$RUNNER_TEMP/cli/l8s-macos-arm64"
           cp target/x86_64-apple-darwin/release/l8s "$RUNNER_TEMP/cli/l8s-macos-amd64"
@@ -257,13 +316,14 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/cli
 
-      - name: It prints the chart's custom resource definitions
+      - name: Its install defaults to this release's chart
         env:
           FILE: ${{ matrix.file }}
         run: |
           chmod +x "$RUNNER_TEMP/cli/$FILE"
-          # Windows checks the chart out with CRLF.
-          diff <("$RUNNER_TEMP/cli/$FILE" crds) <(tr -d '\r' < deploy/chart/lemonnetes/crds/l8s.yaml)
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          "$RUNNER_TEMP/cli/$FILE" install --dry-run --no-k3s --cpu | tee "$RUNNER_TEMP/plan"
+          grep -qF "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version " "$RUNNER_TEMP/plan"
 
   package:
     name: Package the chart, and check the release's files
@@ -291,6 +351,18 @@ jobs:
           echo "$HELM_SHA256  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Licenses, advisories, and sources of the crates, by cargo-deny, as Checks runs it
+        if: github.event_name != 'release'
+        working-directory: crates
+        run: |
+          rustup toolchain install
+          curl -fsSL -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+            https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz
+          echo "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
+            cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny
+          cargo deny --log-level error check --show-stats
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -323,6 +395,26 @@ jobs:
             cmp "$file" "$RUNNER_TEMP/release/$(basename "$file")"
           done
 
+      - name: An SBOM for each CLI, from the crates cargo-auditable recorded
+        run: |
+          mkdir "$RUNNER_TEMP/sbom"
+          for file in "$RUNNER_TEMP"/release/l8s-*; do
+            name=$(basename "$file")
+            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp \
+              -v "$RUNNER_TEMP/release:/release:ro" -v "$RUNNER_TEMP/sbom:/sbom" "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
+              scan "file:/release/$name" -o "spdx-json=/sbom/$name.spdx.json" -q
+            jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:cargo/kube-client@"))] | length == 1' \
+              "$RUNNER_TEMP/sbom/$name.spdx.json" >/dev/null
+          done
+          [ "$(find "$RUNNER_TEMP/sbom" -name '*.spdx.json' | wc -l)" = 6 ]
+
+      - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in any CLI
+        if: github.event_name != 'release'
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/release:/release:ro" \
+            "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+            rootfs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /release
+
       - name: Package the chart, with the gateway's and the docs fetcher's images pinned by digest, add the notices, and write the checksums
         id: package
         run: |
@@ -336,14 +428,21 @@ jobs:
           fetch=$(cat "$RUNNER_TEMP/docs-fetch-image/docs-fetch-digest")
           [ "$(grep -c '^    image: ""$' "$values")" = 1 ]
           sed -i "s|^    image: \"\"$|    image: $FETCH_IMAGE:$version@$fetch|" "$values"
+          cp LICENSE deploy/chart/lemonnetes/
           SOURCE_DATE_EPOCH=$epoch helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP/release"
+          # A checkout at another time packages the same archive, as the tag's run must.
+          find deploy/chart/lemonnetes -exec touch {} +
+          SOURCE_DATE_EPOCH=$epoch helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP/again-chart"
+          cmp "$RUNNER_TEMP/again-chart/lemonnetes-$version.tgz" "$RUNNER_TEMP/release/lemonnetes-$version.tgz"
           helm show chart "$RUNNER_TEMP/release/lemonnetes-$version.tgz"
+          tar -xOzf "$RUNNER_TEMP/release/lemonnetes-$version.tgz" lemonnetes/LICENSE | cmp - LICENSE
           helm show values "$RUNNER_TEMP/release/lemonnetes-$version.tgz" | grep -xF "  image: $IMAGE:$version@$digest"
           helm show values "$RUNNER_TEMP/release/lemonnetes-$version.tgz" | grep -xF "    image: $FETCH_IMAGE:$version@$fetch"
           cp "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP/release/"
+          cp "$RUNNER_TEMP/docs-fetch-image/sources.tar" "$RUNNER_TEMP/release/sources-$version.tar"
           cd "$RUNNER_TEMP/release"
-          LC_ALL=C sha256sum "lemonnetes-$version.tgz" l8s-* NOTICES.html | tee SHA256SUMS
-          [ "$(wc -l < SHA256SUMS)" = 8 ]
+          LC_ALL=C sha256sum "lemonnetes-$version.tgz" l8s-* NOTICES.html "sources-$version.tar" | tee SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" = 9 ]
           {
             echo "version=$version"
             echo "epoch=$epoch"
@@ -384,7 +483,7 @@ jobs:
           > [!WARNING]
           > **Alpha.** Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on it.
 
-          Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/.github/RELEASING.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
+          Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
           \`\`\`bash
           helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION
@@ -392,11 +491,11 @@ jobs:
             --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v$VERSION
           \`\`\`
 
-          Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/README.md#try-it) steps, with \`lemonnetes-$VERSION.tgz\` in place of \`oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION\`.
+          Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/README.md#try-it) steps, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
 
           With \`gateway.enabled\`, the chart runs the gateway's image by its digest, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, with every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart.
 
-          \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/THIRD-PARTY.md) sums them up.
+          \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/THIRD-PARTY.md) sums them up. \`sources-$VERSION.tar\` holds the source of the docs fetcher's image's code under the LGPL, the GPL, the MPL, and Sleepycat's license.
           EOF
           cat "$RUNNER_TEMP/notes/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -441,6 +540,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release/
             ${{ runner.temp }}/notes/
+            ${{ runner.temp }}/sbom/
 
   draft:
     name: Draft the release
@@ -451,14 +551,14 @@ jobs:
     concurrency:
       group: release-draft
     permissions:
-      contents: write
+      contents: write # to create the draft release and attach its files
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: ${{ runner.temp }}
 
-      - name: Draft a pre-release of this commit, with the chart, the CLI, the notices, the checksums, and generated notes
+      - name: Draft a pre-release of this commit, with the chart, the CLI, the notices, the sources, the checksums, and notes generated since the last release
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -469,9 +569,10 @@ jobs:
             exit 1
           fi
           previous=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          # The first release would list every pull request ever merged, so its publisher writes a summary instead.
           gh release create "v$VERSION" "$RUNNER_TEMP"/release/* --draft --prerelease \
             --target "$GITHUB_SHA" --title "Lemonnetes $VERSION" --notes-file "$RUNNER_TEMP/notes/notes.md" \
-            --generate-notes ${previous:+--notes-start-tag "$previous"}
+            ${previous:+--generate-notes --notes-start-tag "$previous"}
 
   publish:
     name: Push the chart and the images to ghcr.io, and attest every file
@@ -481,9 +582,9 @@ jobs:
     timeout-minutes: 15
     environment: release
     permissions:
-      attestations: write
-      id-token: write
-      packages: write
+      attestations: write # to store the attestations in GitHub
+      id-token: write # for the Sigstore certificate that signs the attestations
+      packages: write # to push the chart, the images, and their attestations to ghcr.io
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -562,34 +663,83 @@ jobs:
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-      - name: Attest the chart's archive, the CLI, and the notices
+      - name: Sign in to ghcr.io for docker, where actions/attest reads its credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+
+      - name: Attest the chart's archive, the CLI, the notices, and the sources
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
+
+      - name: Attest the CLI's SBOM for Linux on amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/l8s-linux-amd64
+          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-amd64.spdx.json
+
+      - name: Attest the CLI's SBOM for Linux on arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/l8s-linux-arm64
+          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-arm64.spdx.json
+
+      - name: Attest the CLI's SBOM for macOS on amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/l8s-macos-amd64
+          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-amd64.spdx.json
+
+      - name: Attest the CLI's SBOM for macOS on arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/l8s-macos-arm64
+          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-arm64.spdx.json
+
+      - name: Attest the CLI's SBOM for Windows on amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/l8s-windows-amd64.exe
+          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-amd64.exe.spdx.json
+
+      - name: Attest the CLI's SBOM for Windows on arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/l8s-windows-arm64.exe
+          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-arm64.exe.spdx.json
 
       - name: Attest the chart on ghcr.io
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/lemonade-sdk/charts/lemonnetes
           subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the gateway's image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ needs.package.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the image for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.amd64 }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the image for arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.arm64 }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the image's SBOM for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -597,6 +747,8 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.amd64 }}
           sbom-path: ${{ runner.temp }}/image/gateway-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the image's SBOM for arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -604,24 +756,32 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.arm64 }}
           sbom-path: ${{ runner.temp }}/image/gateway-arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the docs fetcher's image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.FETCH_IMAGE }}
           subject-digest: ${{ needs.package.outputs.fetch-digest }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the docs fetcher's image for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.FETCH_IMAGE }}
           subject-digest: ${{ steps.fetch.outputs.amd64 }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the docs fetcher's image for arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.FETCH_IMAGE }}
           subject-digest: ${{ steps.fetch.outputs.arm64 }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the docs fetcher's image's SBOM for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -629,6 +789,8 @@ jobs:
           subject-name: ${{ env.FETCH_IMAGE }}
           subject-digest: ${{ steps.fetch.outputs.amd64 }}
           sbom-path: ${{ runner.temp }}/docs-fetch-image/docs-fetch-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest the docs fetcher's image's SBOM for arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -636,3 +798,5 @@ jobs:
           subject-name: ${{ env.FETCH_IMAGE }}
           subject-digest: ${{ steps.fetch.outputs.arm64 }}
           sbom-path: ${{ runner.temp }}/docs-fetch-image/docs-fetch-arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false

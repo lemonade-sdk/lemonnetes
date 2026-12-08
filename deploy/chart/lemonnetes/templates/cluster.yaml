@@ -37,7 +37,7 @@ metadata:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
 rules:
-  - apiGroups: ["l8s.io"]
+  - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["users", "sessions", "models", "modeldeployments", "modeldeployments/status", "tools", "tools/status"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
 ---
@@ -52,7 +52,7 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-      - apiGroups: ["l8s.io"]
+      - apiGroups: ["l8s.lemonade-server.ai"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["sessions"]
@@ -60,7 +60,7 @@ spec:
     - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups"
       message: only l8s:operators create sessions
       reason: Forbidden
-    - expression: "request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'User' && object.metadata.ownerReferences[0].apiVersion.startsWith('l8s.io/'))"
+    - expression: "request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'User' && object.metadata.ownerReferences[0].apiVersion.startsWith('l8s.lemonade-server.ai/'))"
       message: a session has exactly one owner, its User
       reason: Forbidden
     - expression: "request.operation != 'UPDATE' || !has(object.metadata.ownerReferences) || object.metadata.ownerReferences.all(o, has(oldObject.metadata.ownerReferences) && o in oldObject.metadata.ownerReferences)"
@@ -157,6 +157,17 @@ spec:
       {{- with $sandbox.runtimeClassName }}
       runtimeClassName: {{ . }}
       {{- end }}
+      {{- if .Values.hosts }}
+      # On the server, beside the code runner, so model-written code never runs on a workstation.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchFields:
+                  - key: metadata.name
+                    operator: In
+                    values: [{{ .Values.node | quote }}]
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
@@ -174,7 +185,8 @@ spec:
           # A network plugin may apply NetworkPolicy to a new pod only after its network is up, so a
           # sandbox is ready, and takes a program, once it reaches neither cluster DNS's Service, which
           # leads to pods, nor the internet. Not the API server, nor a node-local DNS cache, which may
-          # run on the node: some plugins always admit a pod's traffic to its node.
+          # run on the node: some plugins always admit a pod's traffic to its node. Each try waits 2 s, so
+          # a slow path doesn't read as cut off.
           readinessProbe:
             exec:
               command:
@@ -184,12 +196,12 @@ spec:
                   import socket, sys
                   for target in [({{ include "l8s.clusterDNSAddress" . | quote }}, 53), ("1.1.1.1", 443)]:
                       try:
-                          socket.create_connection(target, timeout=0.3).close()
+                          socket.create_connection(target, timeout=2).close()
                       except OSError:
                           continue
                       sys.exit(1)
             periodSeconds: 1
-            timeoutSeconds: 3
+            timeoutSeconds: 6
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- with $sandbox.resources }}

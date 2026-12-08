@@ -4,16 +4,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use control::{KeyHash, Name, TAGS_HEADER};
-use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE};
+use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
-use http_body::Frame;
 use http_body_util::{BodyExt, Full};
 use parking_lot::Mutex;
 use policy::{CallerKind, Label, TOOL_ANSWER_TIMEOUT};
@@ -21,9 +18,10 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, Sleep};
+use tokio::time::Instant;
 
-use super::{BoxError, Gateway, full};
+use super::{BoxError, Gateway, Passed, full};
+use crate::fields;
 use crate::refusal::Refusal;
 
 /// The largest message: a tool call's arguments, such as code to run, are well below it.
@@ -104,6 +102,7 @@ fn invalid(message: &str) -> Refusal {
 /// top-level fields and a call's tool name are read, so a body takes no more memory than itself.
 /// A refusal comes with the message's id, if it had one.
 fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
+    fields::within_depth(body).map_err(|refusal| (refusal, Value::Null))?;
     if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') {
         let refusal = Refusal::new(
             StatusCode::BAD_REQUEST,
@@ -187,6 +186,16 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<super:
     let message = format!("{}: {}", refusal.code, refusal.message);
     let body = json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}});
     let mut response = full(status, "application/json", body.to_string());
+    // A JSON-RPC error sent as a 200 carries no Retry-After: only the 429s and 503s do.
+    if matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+    ) && let Some(seconds) = refusal.retry_after()
+    {
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    }
     response.extensions_mut().insert(Refused(refusal.code));
     response
 }
@@ -346,8 +355,15 @@ impl Gateway {
                 upstream = upstream.header(name, value);
             }
         }
-        let tags =
-            HeaderValue::from_str(&label.to_string()).unwrap_or(HeaderValue::from_static(""));
+        // An empty value would read as public, so tags that can't be sent refuse the request.
+        let Ok(tags) = HeaderValue::from_str(&label.to_string()) else {
+            let refusal = Refusal::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the key's tags can't be sent to the tools",
+            );
+            return refused(refusal.status, &refusal, &Value::Null);
+        };
         upstream = upstream.header(TAGS_HEADER, tags);
         // Sessions don't record their caller's kind yet.
         upstream = upstream.header(CallerKind::HEADER, CallerKind::Unknown.as_str());
@@ -400,7 +416,7 @@ impl Gateway {
             }
             _ => {}
         }
-        let mut out = Response::new(Passed::new(incoming, TOOL_ANSWER_TIMEOUT, held).boxed());
+        let mut out = Response::new(Passed::new(incoming, TOOL_ANSWER_TIMEOUT, held, None).boxed());
         *out.status_mut() = parts.status;
         for name in [CONTENT_TYPE, CACHE_CONTROL, SESSION] {
             if let Some(value) = parts.headers.get(&name) {
@@ -423,7 +439,7 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let received = self
-            .read(request, MAX_MESSAGE)
+            .read(key, request, MAX_MESSAGE)
             .await
             .map_err(|refusal| Box::new(refused(refusal.status, &refusal, &Value::Null)))?;
         let message = check(&received.body)
@@ -483,64 +499,17 @@ impl Gateway {
     }
 }
 
-/// An answer passed on as it comes, ended with an error after `timeout` of silence.
-struct Passed<B> {
-    inner: B,
-    timeout: Duration,
-    silence: Pin<Box<Sleep>>,
-    /// A tool call's admission, given back when its answer ends.
-    _held: Option<OwnedSemaphorePermit>,
-}
-
-impl<B> Passed<B> {
-    fn new(inner: B, timeout: Duration, held: Option<OwnedSemaphorePermit>) -> Self {
-        Self {
-            inner,
-            timeout,
-            silence: Box::pin(tokio::time::sleep(timeout)),
-            _held: held,
-        }
-    }
-}
-
-impl<B> http_body::Body for Passed<B>
-where
-    B: http_body::Body<Data = Bytes> + Unpin,
-    B::Error: Into<BoxError>,
-{
-    type Data = Bytes;
-    type Error = BoxError;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
-        match Pin::new(&mut self.inner).poll_frame(cx) {
-            Poll::Ready(frame) => {
-                let deadline = Instant::now() + self.timeout;
-                self.silence.as_mut().reset(deadline);
-                Poll::Ready(frame.map(|f| f.map_err(Into::into)))
-            }
-            Poll::Pending if self.silence.as_mut().poll(cx).is_ready() => {
-                Poll::Ready(Some(Err("the tools went silent".into())))
-            }
-            Poll::Pending => Poll::Pending,
-        }
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.inner.is_end_stream()
-    }
-}
-
 #[cfg(all(test, not(feature = "shuttle")))]
 mod tests {
     use std::convert::Infallible;
+    use std::pin::Pin;
     use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll};
 
     use control::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User, UserSpec};
     use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, Stores};
     use http::header::AUTHORIZATION;
+    use http_body::Frame;
     use http_body_util::Empty;
     use hyper::server::conn::http1;
     use hyper::service::service_fn;
@@ -552,16 +521,17 @@ mod tests {
     use kube::Resource;
     use kube::runtime::reflector;
     use kube::runtime::watcher;
+    use tokio::time::Sleep;
 
     use super::*;
     use crate::label;
 
     const KEY: &str = "l8s-finance";
     const OTHER_KEY: &str = "l8s-finance-other";
-    /// A key at `{finance, legal}`, above ana's clearance since it narrowed to finance.
+    /// A key at `{finance, legal}`, above alice's clearance since it narrowed to finance.
     const NARROWED_KEY: &str = "l8s-finance-legal";
 
-    /// Control with every cache listed; ana, cleared for finance, holding `KEY` and `OTHER_KEY` at
+    /// Control with every cache listed; alice, cleared for finance, holding `KEY` and `OTHER_KEY` at
     /// `{finance}`, and `NARROWED_KEY` at `{finance, legal}`;
     /// tool `runner`, approved for finance, and `search`, which reaches the internet.
     fn control() -> Control {
@@ -591,8 +561,8 @@ mod tests {
             "lemonade",
             DEFAULT_MAX_SESSION_LIFETIME,
         );
-        let ana = User {
-            metadata: meta("ana"),
+        let alice = User {
+            metadata: meta("alice"),
             spec: UserSpec {
                 clearance: vec!["finance".to_owned()],
             },
@@ -605,7 +575,7 @@ mod tests {
             sessions_writer.apply_watcher_event(&watcher::Event::Apply(Session {
                 metadata: ObjectMeta {
                     creation_timestamp: Some(Time(Timestamp::now())),
-                    owner_references: ana.owner_ref(&()).map(|owner| vec![owner]),
+                    owner_references: alice.owner_ref(&()).map(|owner| vec![owner]),
                     ..meta(&String::from(KeyHash::of(key)))
                 },
                 spec: SessionSpec {
@@ -614,7 +584,7 @@ mod tests {
                 },
             }));
         }
-        users_writer.apply_watcher_event(&watcher::Event::Apply(ana));
+        users_writer.apply_watcher_event(&watcher::Event::Apply(alice));
         for (name, internet) in [("runner", false), ("search", true)] {
             let tool: Tool = serde_json::from_value(json!({
                 "metadata": meta(name),
@@ -719,6 +689,23 @@ mod tests {
         (status, serde_json::from_slice(&body).unwrap())
     }
 
+    #[tokio::test]
+    async fn tags_that_are_no_header_value_are_refused_not_sent_as_public() {
+        let (gateway, received) = gateway(StatusCode::OK).await;
+        let response = gateway
+            .call_tools(
+                KeyHash::of(KEY),
+                &Label::new(["fin\nance"]),
+                post(KEY, None, INITIALIZE),
+            )
+            .await;
+        let (status, refused) = answer(response).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.starts_with("internal_error: "), "{message}");
+        assert!(received.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn one_message_of_the_methods_tools_need_passes_and_a_call_names_its_tool() {
         let passes = [
@@ -791,6 +778,15 @@ mod tests {
         for (body, code) in refused {
             assert_eq!(check(body.as_bytes()).unwrap_err().0.code, code, "{body}");
         }
+        let deep = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"runner_run","arguments":{{"code":{}{}}}}}}}"#,
+            "[".repeat(65),
+            "]".repeat(65)
+        );
+        assert_eq!(
+            check(deep.as_bytes()).unwrap_err().0.code,
+            "nesting_too_deep"
+        );
         let unserved = br#"{"jsonrpc":"2.0","id":"r1","method":"prompts/get"}"#;
         assert_eq!(check(unserved).unwrap_err().1, json!("r1"));
         let zeros = format!("[{}0]", "0,".repeat(100_000));
@@ -859,8 +855,9 @@ mod tests {
                 "unknown_tool",
             ),
         ] {
-            let (status, error) =
-                answer(gateway.clone().handle(post(KEY, None, body)).await.unwrap()).await;
+            let response = gateway.clone().handle(post(KEY, None, body)).await.unwrap();
+            assert!(response.headers().get(RETRY_AFTER).is_none(), "{code}");
+            let (status, error) = answer(response).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(error["id"], 7);
             assert_eq!(error["error"]["code"], -32602);
@@ -1165,14 +1162,17 @@ mod tests {
     #[tokio::test]
     async fn no_route_yet_is_no_tool() {
         let (gateway, _) = gateway(StatusCode::NOT_FOUND).await;
-        let (status, error) = answer(
-            gateway
-                .clone()
-                .handle(post(KEY, None, INITIALIZE))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let response = gateway
+            .clone()
+            .handle(post(KEY, None, INITIALIZE))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers().get(RETRY_AFTER).unwrap(),
+            "5",
+            "a no_tools refusal is one a client should retry"
+        );
+        let (status, error) = answer(response).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(
             error["error"]["message"]

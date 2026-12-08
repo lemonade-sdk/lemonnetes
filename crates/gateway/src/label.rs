@@ -12,17 +12,14 @@ pub const HEADER: &str = "l8s-label";
 /// The label's tags, joined by commas, as the gateway's metrics name them.
 pub fn tags(label: &Label) -> String {
     label
-        .compartments()
-        .map(policy::Compartment::as_str)
+        .tags()
+        .map(policy::Tag::as_str)
         .collect::<Vec<_>>()
         .join(",")
 }
 
 pub fn header_value(label: &Label) -> String {
-    let tags: Vec<&str> = label
-        .compartments()
-        .map(policy::Compartment::as_str)
-        .collect();
+    let tags: Vec<&str> = label.tags().map(policy::Tag::as_str).collect();
     json!({"version": 1, "confidentiality": tags, "integrity": "untrusted"}).to_string()
 }
 

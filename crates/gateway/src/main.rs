@@ -44,7 +44,7 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
 
-use crate::server::Gateway;
+use crate::server::{Gateway, HEADERS_TIMEOUT, SLOT_WAIT};
 use crate::sources::Sources;
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
@@ -116,15 +116,16 @@ fn run_to_end<T>(runtime: Runtime, flush: WorkerGuard, work: impl Future<Output 
     ended
 }
 
-/// A setting the chart passes in the environment, or `default` without one.
+/// A setting the chart passes in the environment, or `default` without one or with an empty one, as
+/// a chart renders a value missing from an upgrade's `--reuse-values`.
 fn setting<T>(name: &str, default: Option<T>) -> Result<T, String>
 where
     T: std::str::FromStr,
     T::Err: std::fmt::Display,
 {
     match std::env::var(name) {
-        Ok(text) => text.parse().map_err(|e| format!("{name}: {e}")),
-        Err(_) => default.ok_or_else(|| format!("{name} is unset")),
+        Ok(text) if !text.is_empty() => text.parse().map_err(|e| format!("{name}: {e}")),
+        _ => default.ok_or_else(|| format!("{name} is unset")),
     }
 }
 
@@ -134,6 +135,11 @@ async fn run() -> Result<(), String> {
     let idle_seconds: u64 = setting("L8S_IDLE_TIMEOUT_SECONDS", Some(IDLE_TIMEOUT_SECONDS))?;
     let per_source: usize = setting("L8S_CONNECTIONS_PER_SOURCE", Some(CONNECTIONS_PER_SOURCE))?;
     let engine_parallel: usize = setting("L8S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?;
+    let headers: u64 = setting(
+        "L8S_HEADERS_TIMEOUT_SECONDS",
+        Some(HEADERS_TIMEOUT.as_secs()),
+    )?;
+    let slot_wait: u64 = setting("L8S_SLOT_WAIT_SECONDS", Some(SLOT_WAIT.as_secs()))?;
     let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
@@ -153,9 +159,11 @@ async fn run() -> Result<(), String> {
             Duration::from_secs(idle_seconds),
             engine_parallel,
         )
+        .with_waits(Duration::from_secs(headers), Duration::from_secs(slot_wait))
         .with_tools(std::env::var("L8S_AGENTGATEWAY_URL").ok()),
     );
     tokio::spawn(certificate.clone().watch());
+    tokio::spawn(gateway.clone().preload());
     let listener = TcpListener::bind(LISTEN)
         .await
         .map_err(|e| format!("{LISTEN}: {e}"))?;

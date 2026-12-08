@@ -481,10 +481,10 @@ mod tests {
             "lemonade_server_up 1\n",
             "# HELP lemonade_wait_seconds A histogram a later Lemonade might add.\n",
             "# TYPE lemonade_wait_seconds histogram\n",
-            "lemonade_wait_seconds_bucket{model_name=\"a \\\"b\\\" {c}\",le=\"0.5\",user=\"ana\"} 2\n",
-            "lemonade_wait_seconds_bucket{model_name=\"a \\\"b\\\" {c}\",le=\"+Inf\",user=\"ana\"} 3\n",
-            "lemonade_wait_seconds_sum{model_name=\"a \\\"b\\\" {c}\",user=\"ana\"} 1.5\n",
-            "lemonade_wait_seconds_count{model_name=\"a \\\"b\\\" {c}\",user=\"ana\"} 3\n",
+            "lemonade_wait_seconds_bucket{model_name=\"a \\\"b\\\" {c}\",le=\"0.5\",user=\"alice\"} 2\n",
+            "lemonade_wait_seconds_bucket{model_name=\"a \\\"b\\\" {c}\",le=\"+Inf\",user=\"alice\"} 3\n",
+            "lemonade_wait_seconds_sum{model_name=\"a \\\"b\\\" {c}\",user=\"alice\"} 1.5\n",
+            "lemonade_wait_seconds_count{model_name=\"a \\\"b\\\" {c}\",user=\"alice\"} 3\n",
             "lemonade_broken{model_name=\"unclosed} 1\n",
         );
         let relayed = relay(&[("lemonade-a", lemonade), ("lemonade-b", other)]);
@@ -493,7 +493,7 @@ mod tests {
             ("a model's source", "checkpoint"),
             ("a model's repository", "unsloth"),
             ("an unknown label", "user="),
-            ("a person's name", "ana"),
+            ("a person's name", "alice"),
             ("a line that doesn't parse", "lemonade_broken"),
         ] {
             let found = relayed.lines().position(|line| line.contains(value));

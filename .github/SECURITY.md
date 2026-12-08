@@ -1,6 +1,6 @@
 # Security policy
 
-Lemonnetes aims to keep each conversation private to the people, agents, and hosts allowed to see it. Today it protects what the playbook's [How safe is it?](../docs/playbooks/lemonade-on-kubernetes.md#questions) describes, and any way around that is a vulnerability we want to hear about.
+Lemonnetes aims to keep each conversation private to the people, agents, and hosts allowed to see it. Today it protects what [security.md](../docs/security.md) describes, and any way around that is a vulnerability we want to hear about.
 
 ## Report a vulnerability
 
@@ -20,7 +20,7 @@ We'll acknowledge your report as soon as we can and keep you updated while we fi
 
 ## Supported versions
 
-Lemonnetes is a prototype and has no releases yet. Only the `main` branch is supported: fixes land there, and earlier commits aren't patched.
+Lemonnetes is an alpha prototype, and every release is published on [GitHub Releases](https://github.com/lemonade-sdk/lemonnetes/releases), with its chart and its images on ghcr.io. Only the latest release and `main` are supported: fixes land on `main` and in the next release, and earlier releases aren't patched. Before installing a release, [verify it](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release).
 
 ## Out of scope
 

@@ -41,6 +41,17 @@ data:
   htpasswd: {{ printf "%s\n" $htpasswd | b64enc }}
 ---
 {{- end }}
+# zot's own chart can't turn off its ServiceAccount's token, so this one, which zot uses, does.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: l8s-registry
+  labels:
+    app.kubernetes.io/name: zot
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -1,131 +1,109 @@
 # Proposal: several hosts
 
-Status: partly built. The chart's `hosts` serves from several hosts in one K3s cluster behind one gateway: each host runs a Lemonade of its own, gets its models and llama.cpp build as images from a registry on the server and from other hosts, and the gateway connects to the endpoint control verified and keeps each key on its engine ([design.md](../design.md#the-host-and-the-cluster), and the playbook's [Run it on several hosts](../playbooks/lemonade-on-kubernetes.md#run-it-on-several-hosts)). The rest, below, is on the [roadmap](../../ROADMAP.md#several-hosts): joining and leaving with one command, labels only an admin can set, the owner's clearance, conformance, and pausing.
+Status: partly built, as [design.md](../design.md#several-hosts) describes and the [several-hosts playbook](../playbooks/several-hosts.md) sets up. The rest is on the [roadmap](../../ROADMAP.md#several-hosts), discussed in [issue 34](https://github.com/lemonade-sdk/lemonnetes/issues/34).
 
 ## The problem
 
-The first release runs on one host ([design.md](../design.md#the-host-and-the-cluster)). That host is a single point of failure, and its GPU's memory caps the team: a Strix Halo's 62.5 GiB of GTT, for example, fits three Qwen3-30B-A3B engines, each taking 4 requests of 8,192 tokens: on the prototype, one such engine took 19.4 GiB of GTT (in Docker, one run). A team that grows brings more hosts, of whatever kinds it has: servers nobody uses day to day, and workstations whose owners do.
-
-Several hosts raise questions one host doesn't:
+One host is a single point of failure, and its GPU memory caps the team: a Strix Halo's 62.5 GiB of GTT fits three Qwen3-30B-A3B engines taking 4 requests of 8,192 tokens each, since one took 19.4 GiB of GTT on the prototype (in Docker, one run). The chart's `hosts` serves more hosts behind one gateway, but leaves two questions:
 
 - Which hosts may serve which tags? A workstation's owner is root on it, and could read what it serves.
-- How does a host join and leave without an operator editing values on every change?
-- How does a host get its models without each host downloading every model?
+- How does a host join and leave without an operator editing values?
 
 ## The design
 
-Several hosts form one Kubernetes cluster behind one gateway. Each host joins and leaves with one command, run on the host, and the cluster reacts on its own, with no `helm upgrade`.
+Each host joins and leaves with one command on the host, with no `helm upgrade`.
 
 ### Labels only an admin can set
 
-Kubernetes' NodeRestriction admission stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so only an admin can. Lemonnetes keeps its placement facts there:
+NodeRestriction stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so Lemonnetes keeps its placement facts there:
 
 | Label | Meaning |
 | --- | --- |
 | `node-restriction.kubernetes.io/l8s-admitted` | The host is admitted |
 | `node-restriction.kubernetes.io/l8s-tag-<tag>` | The host may serve `<tag>`; an engine needs every tag of its label |
-| `node-restriction.kubernetes.io/l8s-trust-group` | The host's trust group, the set of hosts that may serve the same tags |
+| `node-restriction.kubernetes.io/l8s-trust-group` | The host's trust group, the hosts that may serve the same tags |
 | `node-restriction.kubernetes.io/l8s-owner` | The workstation's owner, a User |
 | `node-restriction.kubernetes.io/l8s-always-on` | A server: may run agents, and may serve tagged work with no owner |
 
-ModelDeployments place engines with a `nodeSelector` over these labels only; a rule on the CRD requires every key to start with `node-restriction.kubernetes.io/`.
+ModelDeployments place engines with a `nodeSelector` over these labels only; a CRD rule enforces the prefix.
 
 ### The owner's clearance
 
-Each workstation has an owner label naming a User. An admission policy, with Users as its parameters, refuses a tag label the owner isn't cleared for, and control checks again at every decision. A host with no owner serves only public work, unless it's an always-on server.
+An admission policy refuses a tag label the workstation's owner isn't cleared for, checking a Node only when its tag or owner labels change, so a narrowed clearance doesn't block a cordon; control checks again at every decision. An owner label naming no User is cleared for nothing, and a host with no owner serves only public work unless it's always-on.
 
-The policy checks a Node only when its tag or owner labels change, since checking every update would refuse a cordon or any other change once the owner's clearance narrows. An owner label that names no User is cleared for nothing.
-
-Engines with no tags need no tag label, so they'd land on hosts trusted for tags and share that trust group's Lemonade and key. A host trusted for tags therefore carries a taint that only its trust group's engines tolerate.
-
-The first release's [CPU weight for the owner](../design.md#the-owners-desktop-on-a-workstation-planned) is written at join and removed at leave.
+A host trusted for tags carries a taint only its trust group's engines tolerate, so untagged engines, which need no tag label, don't share that group's Lemonade and key. The owner's [CPU weight](../../ROADMAP.md#operations) is written at join and removed at leave.
 
 ### Joining
 
-- **`l8s node token`**, run by an admin from any computer with kubectl, creates a bootstrap token that expires in 30 minutes. Its output bundles the registry's CA.
+- **`l8s node token`**, run by an admin with kubectl, creates a bootstrap token that expires in 30 minutes, bundled with the registry's CA.
 - **`l8s join`**, on the host:
   1. reads the token from standard input or a file, never the command line;
-  2. lists the privileged components that will run on the host, which make cluster admins root there, and names the escape risk: an escape from an engine or agent on the host could reach the owner's home directory, SSH keys, and VPN credentials. The owner accepts, or the join stops;
+  2. lists the privileged components, which make cluster admins root on the host, and warns that an engine or agent escape could reach the owner's home directory, SSH keys, and VPN credentials; the owner accepts, or the join stops;
   3. writes the conformance facts (below) and sysctl drop-ins (`kernel.yama.ptrace_scope` of 1 or more, and KSM off), and refuses a clock offset over 1 s;
   4. writes containerd's registry configuration;
-  5. runs K3s's install script, pinned by SHA-256, at the cluster's exact version, with `--with-node-id` and the taint `l8s.io/unadmitted:NoSchedule`;
-  6. leaves the token file in place, readable only by root. K3s's agent reads it at every start and waits if it's gone, and the token expires harmlessly, since after the join the agent uses its own credentials.
+  5. runs K3s's install script, pinned by SHA-256, at the cluster's exact version, with `--with-node-id` and the taint `l8s.lemonade-server.ai/unadmitted:NoSchedule`;
+  6. leaves the token file, readable only by root, since K3s's agent waits for it at every start; the token expires harmlessly.
 
-An admission policy requires that taint on every new Node, so nothing lands on a host until an admin admits it. Another refuses pods created by nodes themselves (static pods) in every Lemonnetes namespace, with a test that fails when a Lemonnetes namespace is missing from the list; it isn't cluster-wide, which would refuse kubeadm's and RKE2's own control-plane static pods.
+An admission policy requires that taint on every new Node, so nothing lands until an admin admits the host. Another refuses static pods in every Lemonnetes namespace, with a test that its list is complete; cluster-wide, it would refuse kubeadm's and RKE2's control-plane static pods.
 
 ### Conformance
 
-Node Feature Discovery's built-in sources (kernel, kconfig, swap, SMT, RDT, and the OS release), plus a feature file the join writes (ptrace scope, KSM, time sync, and GPU memory), become labels, and NodeFeatureRules taint a host until it conforms. `k3s check-config` covers the kernel's configuration. Each kind of host has its own expected values. Lemonnetes writes no pass-or-fail code of its own.
+Node Feature Discovery's built-in sources (kernel, kconfig, swap, SMT, RDT, and the OS release) and a feature file the join writes (ptrace scope, KSM, time sync, and GPU memory) become labels, and NodeFeatureRules taint a host until it meets its kind's expected values; `k3s check-config` covers the kernel's configuration.
 
-nfd-worker's ServiceAccount can write any node's NodeFeature, so root on one host could clear another host's conformance taint. So either each node writes its own facts with its kubelet credential, or an admission policy binds each NodeFeature to the writer's node name.
+nfd-worker's ServiceAccount can write any node's NodeFeature, so root on one host could clear another's taint: each node writes its own facts with its kubelet credential, or an admission policy binds each NodeFeature to the writer's node.
 
 For a Strix Halo, the expected values start from AMD's ROCm 7.2 documentation: kernel 6.18.4 or later, and a BIOS carve-out of 0.5 GB, with GTT raised through `amd-ttm` or `pages_limit`.
 
 ### Pausing and leaving
 
-- **Pause:** the owner says "not now". The host is cordoned and its engine pods drained, freeing GPU memory; if a node's own credential can't do that, the owner sets an `l8s.io/paused` label, and a privileged controller drains that host's engine pods. Engines' affinity requires the label absent, but that only keeps new engine pods off: Kubernetes doesn't evict running pods when a node label changes (`IgnoredDuringExecution`).
-- **Sleep:** the kubelet's graceful shutdown doesn't cover sleep, so the host holds a logind sleep delay lock and pauses before it sleeps. `shutdownGracePeriod` stays at 5 s or less, since above logind's 5 s delay the kubelet raises it and delays the owner's sleep. Pausing also matters beyond the host: in a small cluster, the node lifecycle controller stops evicting once more than 2 nodes and 55% of them are NotReady, so sleeping workstations, or departed Nodes nobody deleted, can stop evictions everywhere.
-- **`l8s leave`:** refuses while local volumes are bound; deletes its own Node with its own credential (an admission policy limits that right to the node's own object); runs K3s's uninstall script; wipes pod logs, containerd's state, core dumps, and swap; and rotates its trust group's Lemonade key, since the departed host knew it. It reboots to clear GPU memory only once a test shows that a reboot clears it on a Strix Halo.
+- **Pause:** the host is cordoned and its engine pods drained; if a node's own credential can't, the owner sets `l8s.lemonade-server.ai/paused` and a privileged controller drains them (engines' affinity on the label only keeps new pods off).
+- **Sleep:** the kubelet's graceful shutdown doesn't cover sleep, so the host takes a logind sleep delay lock and pauses first, with `shutdownGracePeriod` at 5 s or less, since above logind's 5 s delay the kubelet raises it. The node lifecycle controller stops evicting once more than 2 nodes and 55% of them are NotReady, so sleeping workstations or stale Nodes can stop evictions everywhere.
+- **`l8s leave`:** refuses while local volumes are bound; deletes its own Node with its own credential, a right an admission policy limits to that object; runs K3s's uninstall script; wipes pod logs, containerd's state, core dumps, and swap; and rotates its trust group's Lemonade key.
 
 ### Where everything runs
 
-- **The gateway, the registry, and the control plane** run on one always-on host, with a stable name through DNS or kube-vip.
-- **Engines** run on any admitted host trusted for every tag of their label. One Lemonade runs per GPU; [engine pods](engine-pods.md) covers how engines share it.
-- **Agents and the download Job** run only on always-on hosts, never on a workstation, and off the control-plane host once there are two always-on hosts.
+- **The gateway, the registry, and the control plane** stay on the server, with a stable name through DNS or kube-vip.
+- **Engines** run on any admitted host trusted for every tag of their label; [engine pods](engine-pods.md) covers how they share a GPU.
+- **Coder, its workspaces, and agentgateway** run only on always-on hosts, and off the control-plane host once there are two.
 - **A Lemonade key per trust group,** in its own Secret, rotated when a host leaves the group.
 
-A stream to a host that slept ends through the stream's read deadline: on chat completions and the Responses API, Lemonade sends a comment every second while a response is open, so 10 seconds with no bytes ends the stream as truncated, and on the Messages API, which Lemonade leaves silent while the engine reads the prompt, 10 minutes do ([live cuts](live-cuts.md#honest-endings)). The gateway opens a new connection for each request, so no idle connection waits on a host that slept, and `TCP_USER_TIMEOUT` bounds a request whose bytes the host never acknowledges. The gateway answers a label with no ready engine with a 503 that says why: every trusted host asleep, a host still pulling, or none trusted.
+The gateway notices a lost host with its own check, as the prototype's did ([the evidence](#the-evidence)), before NotReady; [live cuts](live-cuts.md#honest-endings) end a sleeping host's streams, and `TCP_USER_TIMEOUT` bounds a request the host never acknowledges. A label with no ready engine gets a 503 that says why (every trusted host asleep, a host still pulling, or none trusted), not today's `not_ready`.
 
 ### The front door on a LAN
 
-K3s's ServiceLB publishes node addresses, so the front door's address vanishes when its host sleeps. The front door is pinned to wired, always-on hosts, with ServiceLB's `enablelb` and `lbpool` node labels, MetalLB in L2 mode, or kube-vip; MetalLB documents ARP failures over Wi-Fi. The stable name comes from DNS, since corporate networks often filter mDNS.
+ServiceLB publishes node addresses, so the playbook keeps the front door on the server with the `enablelb` label. With more always-on hosts, it's pinned to wired ones with the `lbpool` label, MetalLB in L2 mode, or kube-vip (MetalLB documents ARP failures over Wi-Fi), and its name comes from DNS, since corporate networks often filter mDNS.
 
-The ports to open between hosts: TCP 6443, 10250, 2379–2380, and 5001 (Spegel), and UDP 8472 and 51820–51821.
+Beyond the [playbook's](../playbooks/several-hosts.md#set-up-the-hosts) ports, several K3s servers need TCP 2379–2380 for etcd, and WireGuard over IPv6 needs UDP 51821.
 
 ### Models as images
 
-Built: the download Job packs each file as one uncompressed, reproducible layer at Hugging Face's cache layout and pushes it to zot on the server, ahead of the pod templates that name it, and hosts mount models and llama.cpp builds as read-only image volumes, from other hosts through Spegel, then from zot ([design.md](../design.md#the-host-and-the-cluster)). The layer is uncompressed because gzip cost more to decompress than it saved on a 1 GbE LAN ([the evidence](#the-evidence)), and ModelPack and KitOps artifacts don't fit: containerd mounts a pure OCI artifact, the kind an ORAS push makes by default, empty ([containerd issue 11381](https://github.com/containerd/containerd/issues/11381), open).
-
-Still planned: the registry's egress capped with the `kubernetes.io/egress-bandwidth` annotation, so a late joiner's pull doesn't crowd prompts off the control-plane host's network link, and Dragonfly near 30 hosts.
+Models reach hosts as images ([design.md](../design.md#several-hosts)); each host's Lemonade mounts the images of its own engines' models, so adding a model restarts the Lemonade of each host that serves it. Still to come: the registry's egress capped with the `kubernetes.io/egress-bandwidth` annotation, so a late joiner's pull doesn't crowd prompts off the server's link, and Dragonfly near 30 hosts.
 
 ### The control-plane host
 
-One K3s server, with `--cluster-init`, `--embedded-registry`, `--flannel-backend=wireguard-native` so prompts cross the LAN encrypted, off-host etcd snapshots (`--etcd-s3`), and `--secrets-encryption`. Root on that host reads etcd (every key's hash and every Secret), the CA, and the gateway's memory (every label's conversations in flight), so its owner, if it has one, is a cluster admin in effect. Teams that want the trust assumptions to hold as written put the control plane on a server, or on an admin's own workstation.
+The K3s server adds `--cluster-init`, off-host etcd snapshots (`--etcd-s3`), and `--secrets-encryption` to the [playbook's](../playbooks/several-hosts.md#set-up-the-hosts) flags; until then, its SQLite datastore holds every Secret unencrypted, with no off-host snapshot. Root there reads every key's hash, every Secret, the CA, and the gateway's memory, so the host is a server or an admin's own workstation.
 
-When that host is down, so is the front door. If only K3s stops, the gateway serves from its caches until control fails closed at 80 s. Meanwhile KEDA can't scale engines, nothing enforces [agent runs' 8-hour bound](firecracker-agents.md#the-supervisor-and-the-runs-bounds), nothing is evicted, and hosts pull only what Spegel peers hold. Recovery and restore times aren't measured.
+When it's down, so is the front door. If only K3s stops, the gateway serves from its caches until control fails closed at 80 s; meanwhile KEDA can't scale, nothing enforces [agent runs' 8-hour bound](firecracker-agents.md#the-supervisor-and-the-runs-bounds) or evicts, and hosts pull only from Spegel peers. Recovery and restore times aren't measured.
 
 ### Upgrades and credentials
 
-K3s rotates its own token, certificates, and encryption keys with `k3s token rotate`, `k3s certificate`, and `k3s secrets-encrypt`; none was run on the prototype. Nothing yet rotates `HF_TOKEN`, zot's password, the gateway's CA, or WireGuard keys.
-
-K3s upgrades through system-upgrade-controller: the server first, then agents one at a time, cordoned, not drained. AMD's device-plugin DaemonSet tolerates only `CriticalAddonsOnly`, so it doesn't run on a host that still carries the admission or conformance taints.
-
-### Distribution-neutral first
-
-The join, `k3s check-config`, and the server's flags are K3s's. The pieces that work on any distribution come first: zot or a standalone Spegel, NetworkPolicy, and the network plugin's own encryption.
-
-### Checked instead
-
-- **Superfluid v0.2.2** replaces Lemonade as the engine front, shares one fleet token with no TLS by default, and shares caches across keys.
-- **Lemonade Nexus** ([Lemonade PR 3930](https://github.com/lemonade-sdk/lemonade/pull/3930)) routes by model only, with no labels, and its hosts aren't Kubernetes nodes.
-- **GPUStack** lists no gfx1151, and needs privileged mode and the Docker socket for GGUF.
-- **A cluster per host, federated through SPIRE,** built on the prototype: deleting the federation relationship left the peer trusted (169 of 169 handshakes over 70 s), and open connections survived removing the bundle.
+`k3s token rotate`, `k3s certificate`, and `k3s secrets-encrypt` rotate K3s's own secrets, untested. Nothing rotates `HF_TOKEN`, zot's password, the gateway's CA, or WireGuard keys. K3s upgrades through system-upgrade-controller: the server, then agents one at a time, cordoned, not drained. AMD's device plugin tolerates only `CriticalAddonsOnly`, so it skips hosts still carrying the admission or conformance taints.
 
 ## Tests
 
-A CI job runs a K3s server and two K3s agents in containers, joined with a real token:
+In CI, a K3s server and two K3s agents in containers, joined with a real token:
 
 - each host pulls only its trust group's images;
-- keys reach engines on both hosts; a host that labels itself gets no engine; a tag label its owner isn't cleared for is refused;
-- the Job reaches the internet on 443, and Lemonade doesn't; a pod other than the gateway can't reach Lemonade on another host;
-- pausing one host keeps a label served on two hosts working, and a label on one host gets the descriptive 503, then recovers;
+- a self-labeled host gets no engine; a tag label beyond its owner's clearance is refused;
+- the Job reaches the internet on 443, and Lemonade doesn't; only the gateway reaches Lemonade on another host;
+- pausing one host keeps a two-host label working, and a one-host label gets the descriptive 503, then recovers;
 - a host deletes its own Node, its streams end, and it can't delete another;
 - a host restarts after its join token expires;
-- `helm upgrade --wait` finishes with a host paused, and a request to a paused host ends within its deadline;
-- a third host joins during a replayed trace, with no errors, and serves within a set time;
+- `helm upgrade --wait` finishes with a host paused, and a request to it ends within its deadline;
+- a third host joins during a replayed trace without errors, and serves within a set time;
 - the restore drill passes.
 
-On hardware: two Strix Halos, and a discrete-GPU host for its own conformance values.
+Hardware: two Strix Halos, and a discrete-GPU host for its conformance values.
 
 ## The evidence
 
@@ -140,30 +118,29 @@ On a prototype, with K3s v1.37.2 on two Strix Halos over 1 GbE (single runs unle
 | A stopped host restarted, to Node Ready | 4.5 s (two runs) |
 | A stopped host restarted, to its first answer | 23.7–23.9 s (two runs) |
 
-When a host was stopped under load with `k3s-killall.sh` (two runs), the prototype gateway's own check, a TCP connect to the engine's port plus Lemonade's `/live` every 500 ms, ended that host's 3 streams as truncated 0.9 s after the stop, and every queued and new request ran on the other host. The Node went NotReady 46–48 s after the stop, as kube-controller-manager's 50 s grace period predicts, and a deleted Node's endpoints stayed ready for 1 minute or more, so the gateway keeps its own check and read deadline.
+A host stopped under load with `k3s-killall.sh` (two runs): the prototype gateway's own check, a TCP connect to the engine's port plus Lemonade's `/live` every 500 ms, ended its 3 streams as truncated 0.9 s after the stop, and every queued and new request ran on the other host. The Node went NotReady 46–48 s after the stop, as kube-controller-manager's 50 s grace period predicts, and a deleted Node's endpoints stayed ready for 1 minute or more.
 
-On restart, the host rejoined with its join token expired. On K3s v1.37.2, an agent whose token file was deleted waited for it at start ("Waiting for file ... to be created"), so the join leaves the file. The kubelet admitted the old engine pod before the GPU device plugin had registered again, and failed it with `UnexpectedAdmissionError`; the ReplicaSet's replacement served, but a bare pod stays Failed.
+A restarted host rejoined with its join token expired. On K3s v1.37.2, an agent whose token file was deleted waited for it at start ("Waiting for file ... to be created"). The kubelet admitted the old engine pod before the GPU device plugin registered again, and failed it with `UnexpectedAdmissionError`; the ReplicaSet's replacement served, but a bare pod stays Failed.
 
 Over 1 GbE, a Docker-built 16.6 GB gzip image of the model took 191 s to pull, about 55 s of it decompressing, against 158 s for the 17.4 GB uncompressed pack (one run each).
 
-A second host gave 2.08× and 2.11× the agent throughput (two runs each), under an agent load with no pauses that saturated the engine. Both are above 2×, which suggests the one-engine runs were also bound by their slots, 16 sessions on 4 slots against 8; and the two hosts ran different kernels.
+A second host gave 2.08× and 2.11× the agent throughput (two runs each) under a saturating agent load with no pauses; above 2× suggests the one-engine runs were also slot-bound (16 sessions on 4 slots, against 8), and the hosts ran different kernels.
 
-Spegel didn't advertise images imported before a host joined, so a late joiner got 404 from it for more than 11 minutes. That's why zot holds every image.
+Spegel didn't advertise images imported before a host joined: a late joiner got 404 from it for more than 11 minutes.
 
 ## Open questions
 
-- How a host's trust-group label stays consistent with its tag labels; one option makes the group's name its sorted tag set, checked by the Node policy.
-- Nothing refuses `l8s-always-on` on a Node that has an owner, which would put agents under that owner's root; one option splits the label.
-- Conformance is what a host reports about itself; attesting it with a TPM is deferred.
+- Keeping a host's trust-group label consistent with its tag labels, perhaps by naming the group after its sorted tag set.
+- Nothing refuses `l8s-always-on` on a Node with an owner, which would put agents under that owner's root.
+- Conformance is what a host reports about itself; TPM attestation is deferred.
 - How the join asks the owner's consent again when an upgrade adds a privileged component.
-- Spegel "assumes an equal level of privilege and trust between all cluster members": an image one host pulled is readable from every host, and every host learns which images each host holds. That conflicts with each host pulling only its trust group's images.
-- How to catch a clock corrected after join: WireGuard drops handshakes whose timestamp isn't newer than the last, so a host whose clock ran ahead stalls for up to that offset while its kubelet stays Ready.
-- Whether zot accepts mTLS reads and password writes in one configuration, and whether its images are signed.
+- Spegel "assumes an equal level of privilege and trust between all cluster members": any host can read an image another pulled and learn which images each holds, against pulling only a trust group's images.
+- How to catch a clock corrected after join: WireGuard drops handshakes not newer than the last, so a host whose clock ran ahead stalls for that offset while its kubelet stays Ready.
+- Whether zot takes mTLS reads and password writes in one configuration, and whether its images are signed.
 - Whether a node's own credential may cordon its Node and evict its pods; NodeRestriction already refuses a node changing its own taints.
 - Whether image volumes work on Rancher Desktop's containerd.
-- How fast Node Feature Discovery restores an extended resource that the kubelet zeroed.
-- Whether a reboot clears GPU memory on a Strix Halo: a test writes a nonce to GPU memory, reboots, and searches for it.
+- Whether a reboot clears GPU memory on a Strix Halo, so `l8s leave` can reboot to clear it: a test writes a nonce to GPU memory, reboots, and searches for it.
 
 ## What brings it in
 
-A second host joining.
+A host joining without an operator at the server, or a workstation's owner joining.

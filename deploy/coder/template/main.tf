@@ -29,8 +29,8 @@ variable "context_tokens" {
 
 variable "max_output_tokens" {
   type        = number
-  description = "The most tokens Claude Code asks for in one answer, which it keeps room for inside context_tokens."
-  default     = 4096
+  description = "The most tokens Claude Code asks for in one answer, which it keeps room for inside context_tokens: an eighth of it, at most 8,192."
+  default     = 8192
 }
 
 variable "gateway" {
@@ -76,6 +76,8 @@ locals {
     CLAUDE_CODE_SUBAGENT_MODEL               = var.model
     CLAUDE_CODE_MAX_CONTEXT_TOKENS           = tostring(var.context_tokens)
     CLAUDE_CODE_MAX_OUTPUT_TOKENS            = tostring(var.max_output_tokens)
+    # A tool's answer, such as the code runner's up to 128 KiB, would otherwise fill a 32K context.
+    MAX_MCP_OUTPUT_TOKENS                    = "4000"
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
     CLAUDE_CODE_ATTRIBUTION_HEADER           = "0"
     DISABLE_AUTOUPDATER                      = "1"
@@ -173,6 +175,16 @@ resource "kubernetes_deployment_v1" "main" {
           }
           env {
             name = "ANTHROPIC_AUTH_TOKEN"
+            value_from {
+              secret_key_ref {
+                name = "l8s-key-${data.coder_workspace_owner.me.id}"
+                key  = "key"
+              }
+            }
+          }
+          # Claude Code leaves ANTHROPIC_AUTH_TOKEN empty in an MCP server's headers, so /mcp takes the key by this name.
+          env {
+            name = "L8S_KEY"
             value_from {
               secret_key_ref {
                 name = "l8s-key-${data.coder_workspace_owner.me.id}"

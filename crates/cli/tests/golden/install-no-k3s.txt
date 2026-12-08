@@ -2,10 +2,14 @@ Steps that need root (each runs through sudo):
   none
 
 Plan:
-  [write] /home/ana/.config/l8s/config.json: {"kubeconfig":"/home/ana/kind.yaml","namespace":"ai","release":"lemonade","chart":"deploy/chart/lemonnetes","as":"ana","asGroups":["l8s:operators"]}
+  [write] /home/alice/.config/l8s/config.json: {"kubeconfig":"/home/alice/kind.yaml","namespace":"ai","release":"lemonade","chart":"deploy/chart/lemonnetes","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
-  [helm]  helm upgrade --install amd-gpu amd-gpu --repo https://rocm.github.io/k8s-device-plugin --version 0.22.0 --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5 --namespace kube-system --kubeconfig /home/ana/kind.yaml
+  [you]   curl -fsSL --create-dirs -o /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-0.22.0/amd-gpu-0.22.0.tgz
+  [check] sha256 /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz == 791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695
+  [helm]  helm upgrade --install amd-gpu /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5 --namespace kube-system --kubeconfig /home/alice/kind.yaml
+  [helm]  (umask 077; helm show crds deploy/chart/lemonnetes --namespace ai --kubeconfig /home/alice/kind.yaml > /home/alice/.cache/l8s/crds.yaml)
+  [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [kube]  apply Namespace ai, labeled pod-security.kubernetes.io/enforce=restricted
-  [helm]  helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --set-json 'devices={"amd.com/gpu":1}' --set-json 'backend="auto"' --namespace ai --kubeconfig /home/ana/kind.yaml
-  [kube]  wait for Deployment ai/lemonade to roll out, for at most 15 min
+  [helm]  helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --set-json 'backend="auto"' --namespace ai --kubeconfig /home/alice/kind.yaml
+  [kube]  wait for each host's Lemonade Deployment in ai to roll out, for at most 15 min
   [kube]  wait for Deployment ai/lemonade-gateway to roll out, for at most 15 min

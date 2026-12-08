@@ -107,6 +107,8 @@ prometheus:
       sha: 9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba
     scrapeInterval: 15s
     retention: 7d
+    # On the node's own disk, which the pod's emptyDir shares; the oldest data goes first past it.
+    retentionSize: 2GB
 prometheus-node-exporter:
   # CPU and memory, each AMD GPU's busy % and memory, and the sensors' temperatures and power, from
   # the host's /proc and /sys alone.
@@ -144,7 +146,7 @@ kube-state-metrics:
   namespaces: lemonade,lemonade-sandboxes,monitoring
   # For the recording rules that tell Lemonade from the gateway, and a sandbox's caller.
   metricLabelsAllowlist:
-    - pods=[app.kubernetes.io/name,app.kubernetes.io/component,l8s.io/caller-kind]
+    - pods=[app.kubernetes.io/name,app.kubernetes.io/component,l8s.lemonade-server.ai/caller-kind]
   collectors:
     - nodes
     - pods
@@ -170,7 +172,7 @@ kube-state-metrics:
             action: labeldrop
   rbac:
     extraRules:
-      - apiGroups: [l8s.io]
+      - apiGroups: [l8s.lemonade-server.ai]
         resources: [models, modeldeployments]
         verbs: [list, watch]
   customResourceState:
@@ -180,7 +182,7 @@ kube-state-metrics:
       spec:
         resources:
           - groupVersionKind:
-              group: l8s.io
+              group: l8s.lemonade-server.ai
               version: v1alpha1
               kind: Model
             metricNamePrefix: l8s_model
@@ -209,7 +211,7 @@ kube-state-metrics:
                     labelsFromPath:
                       reason: [reason]
           - groupVersionKind:
-              group: l8s.io
+              group: l8s.lemonade-server.ai
               version: v1alpha1
               kind: ModelDeployment
             metricNamePrefix: l8s_modeldeployment
@@ -272,10 +274,10 @@ additionalPrometheusRulesMap:
             # Pods cAdvisor's relabeling didn't classify by namespace: a tool sandbox by its caller's kind, Lemonade and its engines as serving, and the rest as system.
             - record: l8s:pod_scope
               expr: |
-                label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind="person"}), "scope", "people", "", "")
-                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind="agent-supervised"}), "scope", "agents-supervised", "", "")
-                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind="agent-unattended"}), "scope", "agents-unattended", "", "")
-                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind!=""}), "scope", "unattributed", "", "")
+                label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind="person"}), "scope", "people", "", "")
+                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind="agent-supervised"}), "scope", "agents-supervised", "", "")
+                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind="agent-unattended"}), "scope", "agents-unattended", "", "")
+                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind!=""}), "scope", "unattributed", "", "")
                 or on (uid) label_replace(max by (uid) (kube_pod_labels{label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="lemonade"}), "scope", "serving", "", "")
                 or on (uid) label_replace(max by (uid) (kube_pod_labels), "scope", "system", "", "")
             # Every scope on every host, at 0 where nothing runs, beside the host's own.

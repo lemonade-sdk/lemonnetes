@@ -73,7 +73,7 @@ spec:
                 {{- if eq $replicas 0 }}
                 until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
                   exit !($d->{kind} eq "Deployment" && $s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
-                  call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }},l8s.io/host=${target##*:}" \
+                  call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }},l8s.lemonade-server.ai/host=${target##*:}" \
                     "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
                   perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
                   sleep 1
@@ -98,6 +98,12 @@ spec:
               {{- else }}
               echo "l8s: Lemonade started again"
               {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
 {{- end }}

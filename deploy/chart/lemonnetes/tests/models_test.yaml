@@ -141,7 +141,8 @@ tests:
               "recipe": "llamacpp",
               "recipe_options": {
                 "auto_update": false,
-                "ctx_size": 8192
+                "ctx_size": 8192,
+                "llamacpp_args": "--cache-ram 0"
               }
             }
       - matchRegex:

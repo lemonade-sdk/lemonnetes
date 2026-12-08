@@ -19,6 +19,7 @@ tests:
 
   - it: scrapes /metrics on the pod's port with the api-key, never the admin key
     set:
+      gateway.enabled: false
       metrics.podMonitor.enabled: true
     asserts:
       - isKind:
@@ -42,6 +43,7 @@ tests:
 
   - it: reads the api-key from a Secret of your own
     set:
+      gateway.enabled: false
       metrics.podMonitor.enabled: true
       apiKey.existingSecret: team-keys
     asserts:
@@ -53,6 +55,7 @@ tests:
 
   - it: carries the labels a Prometheus selects monitors by, beside its own
     set:
+      gateway.enabled: false
       metrics.podMonitor.enabled: true
       metrics.podMonitor.labels:
         release: kube-prometheus-stack
@@ -66,6 +69,7 @@ tests:
 
   - it: renders a label it already sets once, with your value
     set:
+      gateway.enabled: false
       metrics.podMonitor.enabled: true
       metrics.podMonitor.labels:
         app.kubernetes.io/managed-by: argocd
@@ -76,6 +80,13 @@ tests:
       - equal:
           path: metadata.labels["app.kubernetes.io/name"]
           value: l8s
+
+  - it: refuses Lemonade's PodMonitor with the gateway, which alone reaches Lemonade, so Prometheus never holds its key
+    set:
+      metrics.podMonitor.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "with the gateway, set metrics.gatewayPodMonitor=true, which reads Lemonade's metrics through it with no key, and metrics.podMonitor.enabled=false"
 
   - it: makes no PodMonitor for the gateway without the gateway
     set:

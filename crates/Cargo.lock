@@ -296,10 +296,14 @@ dependencies = [
  "hex",
  "k8s-openapi",
  "kube",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
  "serde",
  "serde-saphyr",
  "serde_json",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

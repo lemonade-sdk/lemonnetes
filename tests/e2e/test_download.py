@@ -1,5 +1,6 @@
 """The download Job: Lemonade takes turns with it, reaches nothing itself, can't change its engine builds or models, stays offline whatever its saved settings say, stays stopped when the Job fails, and doesn't start on a file changed since."""
 
+import concurrent.futures
 import copy
 import datetime
 import json
@@ -10,6 +11,8 @@ import time
 
 import pytest
 from conftest import kubectl
+
+pytestmark = pytest.mark.upgrades
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
@@ -22,12 +25,6 @@ SAVE_OFFLINE = (
     ' $c->{offline} = $ARGV[0] eq "true" ? JSON::PP::true : JSON::PP::false;'
     ' open my $f, ">", $p or die $!; print $f encode_json($c)'
 )
-
-
-@pytest.fixture(scope="module", autouse=True)
-def upgrades(pytestconfig: pytest.Config) -> None:
-    if not pytestconfig.getoption("--upgrades"):
-        pytest.skip("run with --upgrades, which upgrades the install and rolls it back")
 
 
 def helm(*args: str) -> subprocess.CompletedProcess:
@@ -199,19 +196,23 @@ def test_lemonade_started_after_the_download_job():
 
 def test_lemonade_reaches_nothing_outside_the_cluster():
     address = socket.gethostbyname("huggingface.co")
-    for target in [
+    targets = [
         ["https://huggingface.co"],
         ["--resolve", f"huggingface.co:443:{address}", "https://huggingface.co"],
-    ]:
-        reached = subprocess.run(
-            ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
-            + ["--", "curl", "-sS", "-m", "10", "-o", "/dev/null", *target],
-            check=False,
-            capture_output=True,
-            text=True,
+    ]
+    curl = ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
+    curl += ["--", "curl", "-sS", "-m", "10", "-o", "/dev/null"]
+    # Both at once, since each blocked attempt waits out curl's 10 s.
+    with concurrent.futures.ThreadPoolExecutor(len(targets)) as pool:
+        tries = pool.map(
+            lambda target: subprocess.run(
+                curl + target, check=False, capture_output=True, text=True
+            ),
+            targets,
         )
-        # curl's codes for a name it couldn't resolve, a refused connection, and a timeout.
-        assert reached.returncode in (6, 7, 28), (target, reached)
+        for target, reached in zip(targets, tries, strict=True):
+            # curl's codes for a name it couldn't resolve, a refused connection, and a timeout.
+            assert reached.returncode in (6, 7, 28), (target, reached)
 
 
 def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgrade_without_it(
@@ -253,32 +254,74 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgra
 
 
 def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
+    # The pod after the latest download, alone, so the files below are the ones it runs.
+    started_after_download()
+    # Found rather than globbed, since an unmatched glob would try a path that doesn't exist and prove nothing.
+    found = kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'find "$HOME/.cache/lemonade/bin" -name llama-server;'
+        ' find "$HOME/.cache/huggingface/hub" -path "*/snapshots/*" -name "*.gguf"',
+    ).split()
+    servers = [path for path in found if path.endswith("/llama-server")]
+    models = [path for path in found if path.endswith(".gguf")]
+    assert servers and models, found
     # Renaming a directory and making another in its place is how a writable parent would get around a read-only child.
+    # A new file beside each llama-server shows its mount is read-only even while it runs: Linux refuses to open a
+    # running program for writing with "Text file busy" before it checks the mount.
     write = (
-        'for file in "$HOME"/.cache/lemonade/bin/llamacpp/*/llama-server'
-        ' "$HOME"/.cache/huggingface/hub/models--*/snapshots/*/*.gguf'
-        ' "$HOME"/l8s/models; do'
+        'for file in "$@" "$HOME"/l8s/models; do'
         ' if true >>"$file"; then echo "wrote $file"; fi; done;'
+        ' for file in "$@"; do case $file in */llama-server) probe="${file%/*}/l8s-probe";'
+        ' if true >"$probe"; then echo "wrote $probe"; fi;; esac; done;'
         ' mv "$HOME/.cache" "$HOME/x" && echo "moved .cache";'
         ' mkdir "$HOME/.cache2" && echo "made .cache2";'
         ' echo probe >"$HOME/.config/probe" && rm "$HOME/.config/probe" && echo "wrote .config"'
     )
     tried = subprocess.run(
         ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
-        + ["--", "sh", "-c", write],
+        + ["--", "sh", "-c", write, "sh", *servers, *models],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert tried.stdout.splitlines() == ["wrote .config"], tried
+    # What protects each llama-server: its owner and mode, the volume's mounts, and whether it runs.
+    look = (
+        'for file in "$@"; do stat -c "%U %a %n" "$file"; done;'
+        ' grep " /var/lib/lemonade" /proc/self/mountinfo;'
+        ' for exe in /proc/[0-9]*/exe; do case $(readlink "$exe") in'
+        ' */llama-server) echo "running: $(readlink "$exe")";; esac; done'
+    )
+    looked = subprocess.run(
+        ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
+        + ["--", "sh", "-c", look, "sh", *servers],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    evidence = f"stdout:\n{tried.stdout}\nstderr:\n{tried.stderr}\nin the pod:\n{looked.stdout}"
+    assert tried.stdout.splitlines() == ["wrote .config"], evidence
     refusals = [
         line for line in tried.stderr.splitlines() if "Read-only file system" in line
     ]
-    assert any("/llama-server:" in line for line in refusals), tried
-    assert any(".gguf:" in line for line in refusals), tried
-    assert any("/l8s/models:" in line for line in refusals), tried
-    assert any("/.cache" in line and "mv" in line for line in refusals), tried
-    assert any("/.cache2" in line for line in refusals), tried
+    assert any("/l8s-probe:" in line for line in refusals), evidence
+    servers_refused = [
+        line for line in tried.stderr.splitlines() if "/llama-server:" in line
+    ]
+    assert servers_refused, evidence
+    assert all(
+        "Read-only file system" in line or "Text file busy" in line
+        for line in servers_refused
+    ), evidence
+    assert any(".gguf:" in line for line in refusals), evidence
+    assert any("/l8s/models:" in line for line in refusals), evidence
+    assert any("/.cache" in line and "mv" in line for line in refusals), evidence
+    assert any("/.cache2" in line for line in refusals), evidence
 
 
 def test_a_file_changed_after_the_download_keeps_lemonade_from_starting_until_an_upgrade(

@@ -5,9 +5,14 @@
 # wrong. No query may fail.
 set -euo pipefail
 
+version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
 tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
-  grep '^helm ' > "$RUNNER_TEMP/dashboards.sh"
-[ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 3 ]
+  awk '/^```$/{code = 0} code{print} /^```bash$/{code = 1}' > "$RUNNER_TEMP/dashboards.sh"
+[ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 7 ]
+# This pull request's chart, in place of the release's, for the playbook's upgrade.
+grep -qF "$released " "$RUNNER_TEMP/dashboards.sh"
+sed -i "s#$released #deploy/chart/lemonnetes #" "$RUNNER_TEMP/dashboards.sh"
 bash -e "$RUNNER_TEMP/dashboards.sh"
 # The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
 # completion on each engine fills them, as a person's first request would.
@@ -130,7 +135,7 @@ for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:p
 done
 # In the namespaces whose names can name a person, every stored series carries only these labels: no pod, owner, or
 # Job name.
-allowed='__name__ namespace uid scope node job instance endpoint service container label_app_kubernetes_io_name label_app_kubernetes_io_component label_l8s_io_caller_kind'
+allowed='__name__ namespace uid scope node job instance endpoint service container label_app_kubernetes_io_name label_app_kubernetes_io_component label_l8s_lemonade_server_ai_caller_kind'
 names=$(curl -fsS -G --data-urlencode 'match[]={namespace=~"agents|lemonade-sandboxes|open-webui.*"}' \
   --data-urlencode "start=$(($(date +%s) - 3600))" "$prometheus/series" | jq -r '[.data[] | keys[]] | unique | .[]' | tr -d '\r')
 for name in $names; do

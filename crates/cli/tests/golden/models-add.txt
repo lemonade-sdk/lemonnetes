@@ -3,4 +3,4 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [helm]  helm upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507",{"name":"Qwen3-0.6B","recipe":"llamacpp"},"Qwen3-30B-A3B-Instruct-2507"]' --namespace lemonade
-  [kube]  wait for Deployment lemonade/lemonade to roll out, for at most 15 min
+  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min

@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Compartment(String);
+pub struct Tag(String);
 
-impl Compartment {
+impl Tag {
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -12,7 +12,7 @@ impl Compartment {
 
 /// A set of tags. The empty label is public data.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Label(BTreeSet<Compartment>);
+pub struct Label(BTreeSet<Tag>);
 
 impl Label {
     pub fn public() -> Self {
@@ -20,7 +20,7 @@ impl Label {
     }
 
     pub fn new(tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self(tags.into_iter().map(|t| Compartment(t.into())).collect())
+        Self(tags.into_iter().map(|t| Tag(t.into())).collect())
     }
 
     pub fn is_subset(&self, other: &Label) -> bool {
@@ -28,7 +28,7 @@ impl Label {
     }
 
     /// Tags in ascending order.
-    pub fn compartments(&self) -> impl Iterator<Item = &Compartment> {
+    pub fn tags(&self) -> impl Iterator<Item = &Tag> {
         self.0.iter()
     }
 
@@ -41,7 +41,7 @@ impl Label {
 /// The tags in ascending order, comma-separated.
 impl fmt::Display for Label {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tags: Vec<&str> = self.0.iter().map(Compartment::as_str).collect();
+        let tags: Vec<&str> = self.0.iter().map(Tag::as_str).collect();
         f.write_str(&tags.join(","))
     }
 }

@@ -141,6 +141,27 @@ tests:
       - failedTemplate:
           errorPattern: "with hosts, set zot.enabled=true"
 
+  - it: refuses zot with no node of its own, since its volume and port must stay on the node registry.address names
+    template: deployment.yaml
+    set:
+      zot.nodeSelector: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "with hosts, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: server-a,"
+
+  - it: takes zot's affinity in place of its nodeSelector
+    template: deployment.yaml
+    set:
+      zot.nodeSelector: null
+      zot.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/hostname, operator: In, values: [server-a]}
+    asserts:
+      - notFailedTemplate: {}
+
   - it: refuses a ROCm host without its GPU's family
     set:
       hosts:
@@ -228,7 +249,7 @@ tests:
       - failedTemplate:
           errorPattern: "settings.llamacpp.vulkan_bin is latest, but with hosts each build's image is tagged by the version it holds"
 
-  - it: refuses a llama.cpp build at a path on one machine
+  - it: refuses a llama.cpp build at a path on one host
     set:
       settings: {llamacpp: {cpu_bin: /opt/llama.cpp/build/bin}}
     asserts:

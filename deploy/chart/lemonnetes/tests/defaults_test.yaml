@@ -66,11 +66,36 @@ tests:
           value: Qwen3-0.6B
         documentIndex: 0
 
-  - it: gives a default engine a context of 4096 for each of its slots
+  - it: gives a default engine on the CPU a context of 4096 for each of its slots
     template: configmap.yaml
     set:
       node: node-a
       engines: null
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+
+  - it: gives a default engine on a device a context of 16384 for each of its slots, which holds an agent's first request
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines: null
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
+
+  - it: gives a default engine on the CPU backend 4096, even with a device
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines: null
+      backend: cpu
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
@@ -96,7 +121,7 @@ tests:
     asserts:
       # The SHA-256 of {"dnsNames":["lemonade","lemonade.lemonade","lemonade.lemonade.svc","localhost"],"ipAddresses":["127.0.0.1","192.0.2.7"]}.
       - equal:
-          path: metadata.annotations["l8s.io/names"]
+          path: metadata.annotations["l8s.lemonade-server.ai/names"]
           value: 771f4ff04cdb5130907d3b5be22121d955894a0c731eef365ba69ef659f07d85
 
   - it: names the node's ExternalIP too, which K3s's ServiceLB serves at when the node has one
@@ -120,7 +145,7 @@ tests:
     asserts:
       # The SHA-256 of {"dnsNames":["lemonade","lemonade.lemonade","lemonade.lemonade.svc","localhost"],"ipAddresses":["127.0.0.1","192.0.2.7","198.51.100.7"]}.
       - equal:
-          path: metadata.annotations["l8s.io/names"]
+          path: metadata.annotations["l8s.lemonade-server.ai/names"]
           value: e24166386c624cea8a363bdc3f4d295b13f9f1589f27ccae275a03e99f6b1b9b
 
   - it: names default engines apart when their models' names differ only in characters an engine name can't hold

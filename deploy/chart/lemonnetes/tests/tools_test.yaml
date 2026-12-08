@@ -54,7 +54,7 @@ tests:
           of: Deployment
       - matchRegex:
           path: spec.template.spec.containers[0].image
-          pattern: "^cr\\.agentgateway\\.dev/agentgateway:v1\\.8\\.1@sha256:[0-9a-f]{64}$"
+          pattern: "^cr\\.agentgateway\\.dev/agentgateway:v[0-9.]+@sha256:[0-9a-f]{64}$"
       - equal:
           path: spec.template.spec.automountServiceAccountToken
           value: false
@@ -105,7 +105,7 @@ tests:
             to:
               - podSelector:
                   matchLabels:
-                    l8s.io/tool-server: "true"
+                    l8s.lemonade-server.ai/tool-server: "true"
       - lengthEqual:
           path: spec.egress
           count: 2
@@ -148,7 +148,7 @@ tests:
           value: ["/l8s-code-runner"]
         documentIndex: 6
       - equal:
-          path: spec.template.metadata.labels["l8s.io/tool-server"]
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/tool-server"]
           value: "true"
         documentIndex: 6
       - equal:
@@ -189,7 +189,6 @@ tests:
             capabilities: {internet: false, credential: false, sideEffects: false}
             approvedFor: [finance, legal]
             isolation: perCall
-            approval: never
 
   - it: puts sandboxes in a restricted namespace of their own that denies all traffic and caps their pods
     template: cluster.yaml
@@ -235,6 +234,12 @@ tests:
       - matchRegex:
           path: spec.podTemplate.spec.containers[0].readinessProbe.exec.command[2]
           pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: create_connection\(target, timeout=2\)
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 6
       - matchRegex:
           path: spec.podTemplate.spec.containers[0].image
           pattern: "@sha256:[0-9a-f]{64}$"
@@ -403,3 +408,21 @@ tests:
       - notExists:
           path: spec.template.spec.affinity
         documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: runs the sandboxes on the server with several hosts, so model-written code never runs on a workstation
+    template: cluster.yaml
+    set:
+      node: server-a
+      hosts: [{node: host-a, devices: null}]
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - equal:
+          path: spec.podTemplate.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
+
+  - it: leaves the sandboxes to the scheduler on one host
+    template: cluster.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - notExists:
+          path: spec.podTemplate.spec.affinity

@@ -1,4 +1,7 @@
 {{- if ((.Values.metrics).podMonitor).enabled }}
+{{- if .Values.gateway.enabled }}
+{{- fail "metrics.podMonitor.enabled scrapes Lemonade's pod with its api-key, which only the gateway reaches: with the gateway, set metrics.gatewayPodMonitor=true, which reads Lemonade's metrics through it with no key, and metrics.podMonitor.enabled=false" }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:

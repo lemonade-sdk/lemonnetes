@@ -122,6 +122,14 @@ tests:
       - failedTemplate:
           errorPattern: "with zot, set registry.clients"
 
+  - it: refuses a client address without its prefix length
+    template: registry.yaml
+    set:
+      registry.clients: [192.0.2.0]
+    asserts:
+      - failedTemplate:
+          errorPattern: "registry.clients.0.*does not match pattern"
+
   - it: refuses zot without hosts
     template: registry.yaml
     set:
@@ -175,13 +183,24 @@ tests:
           value: push
       - matchRegex:
           path: spec.template.spec.containers[0].image
-          pattern: '^ghcr.io/oras-project/oras:v1.4.0@sha256:'
+          pattern: '^ghcr\.io/oras-project/oras:v[0-9.]+@sha256:[0-9a-f]{64}$'
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'org.opencontainers.image.created=1970-01-01T00:00:00Z'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'case " l8s/builds/llamacpp/cpu:[0-9a-f]{64} .* l8s/models/unsloth/qwen3-0.6b-gguf:[0-9a-f]{64} " in'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "ref names an image this release doesn't expect, so nothing more is pushed\"; exit 1"
       - contains:
           path: spec.template.spec.volumes
           content:
@@ -198,6 +217,16 @@ tests:
               secretName: l8s-registry-tls
               items:
                 - {key: ca.crt, path: ca.crt}
+
+  - it: pushes nothing from a pack holding a link or a special file, checked before any ref is read
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?s)^set -eu\nodd=\$\(find /pack \\\( -type l -o ! -type f ! -type d \\\) \| head -n1\)\n\[ -z "\$odd" \] \|\| \{ echo "l8s: \$odd in the pack is a link or a special file, so nothing is pushed"; exit 1; \}\nfor image in /pack/\*/; do\n.*path=\$\(cat ref\)'
 
   - it: tags a build by the llama.cpp release settings name, as well as by Lemonade's image
     template: download.yaml
@@ -267,10 +296,22 @@ tests:
       - equal:
           path: rules
           value:
-            - apiGroups: [l8s.io]
+            - apiGroups: [l8s.lemonade-server.ai]
               resources: [models/status]
               resourceNames: [lemonade-gemma-3-4b-eebda62e, lemonade-qwen3-0.6b-884e502f]
               verbs: [get, patch]
+
+  - it: gives the status Job small, fixed resources
+    template: status.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
 
   - it: lets the status Job reach only DNS, zot, and the API server
     template: status.yaml
@@ -310,7 +351,10 @@ tests:
       registry.existingSecret: my-push
     asserts:
       - hasDocuments:
-          count: 1
+          count: 2
+        template: registry.yaml
+      - notExists:
+          path: data
         template: registry.yaml
       - contains:
           path: spec.template.spec.volumes
@@ -324,3 +368,25 @@ tests:
         documentSelector:
           path: kind
           value: Job
+
+  - it: gives zot a ServiceAccount of its own with no token
+    template: registry.yaml
+    documentSelector: {path: kind, value: ServiceAccount}
+    asserts:
+      - equal:
+          path: metadata.name
+          value: l8s-registry
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+
+  - it: makes nothing of the registry on one host
+    template: registry.yaml
+    set:
+      hosts: null
+      engines: null
+      deviceGroups: [992]
+      zot.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

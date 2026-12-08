@@ -39,22 +39,29 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
         .open_request(&key_hash("key-b"), None)
         .unwrap()
         .request;
+    world
+        .control
+        .dispatch(&key_hash("key-b"), bobs, &name(DEPLOYMENT))
+        .unwrap();
     let bob = user("bob", &["finance"]);
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));
-    assert_eq!(world.control.recheck().len(), 1);
-    let after_cut = captured.audit();
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::SessionClosed
+    );
+    let after_end = captured.audit();
 
     let counts = [
         &after_open,
         &after_dispatch,
         &after_complete,
         &after_refusal,
-        &after_cut,
+        &after_end,
     ]
     .map(Vec::len);
     assert_eq!(
         counts,
-        [1, 2, 3, 4, 6],
+        [1, 2, 3, 4, 7],
         "each line is written before its reply"
     );
     let granted = &after_complete[1];
@@ -80,16 +87,17 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     ));
     assert_eq!(after_refusal[3]["l8s.decision"], "forbid");
     assert_eq!(after_refusal[3]["l8s.reason"], "no_deployment_for_label");
-    let cut = &after_cut[5];
+    let ended = &after_end[6];
     for (field, value) in [
-        ("l8s.action", "request_cut"),
+        ("l8s.action", "request_completed"),
+        ("l8s.decision", "forbid"),
         ("l8s.reason", "session_closed"),
         ("user.id", bob.uid().unwrap().as_str()),
         ("gen_ai.conversation.id", "session-key-b"),
     ] {
-        assert_eq!(cut[field], value, "{field} in {cut}");
+        assert_eq!(ended[field], value, "{field} in {ended}");
     }
-    assert_eq!(cut["l8s.request"], bobs);
+    assert_eq!(ended["l8s.request"], bobs);
 
     for who in ["alice", "bob"] {
         assert!(!captured.text().contains(who), "{}", captured.text());

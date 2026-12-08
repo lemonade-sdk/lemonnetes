@@ -319,7 +319,7 @@ tests:
       - notExists:
           path: data["defaults.json"]
 
-  - it: reaches only cluster DNS, and HTTPS anywhere
+  - it: reaches only cluster DNS, and HTTPS outside the LAN and the cluster, since the Jobs run code their downloads bring
     template: download.yaml
     documentIndex: 1
     asserts:
@@ -347,10 +347,56 @@ tests:
           path: spec.egress[1]
           value:
             to:
-              - ipBlock: {cidr: 0.0.0.0/0}
-              - ipBlock: {cidr: "::/0"}
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 240.0.0.0/4]
+              - ipBlock:
+                  cidr: "::/0"
+                  except: ["::1/128", "64:ff9b::/96", "64:ff9b:1::/48", "fc00::/7", "fe80::/10"]
             ports:
               - {port: 443, protocol: TCP}
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: reaches a mirror on the LAN, on port 443 only, once egress.mirrorCIDRs lists it
+    template: download.yaml
+    documentIndex: 1
+    set:
+      egress.mirrorCIDRs: [192.168.1.20/32, "fd00::20/128"]
+    asserts:
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - ipBlock: {cidr: 192.168.1.20/32}
+              - ipBlock: {cidr: "fd00::20/128"}
+            ports:
+              - {port: 443, protocol: TCP}
+
+  - it: adds an operator's ranges to those the Jobs and the docs fetcher's proxy never reach, keeping the defaults
+    template: download.yaml
+    documentIndex: 1
+    set:
+      egress.extraExcludedCIDRs: [10.0.0.0/8, 203.0.113.0/24, "2001:db8::/32"]
+    asserts:
+      - equal:
+          path: spec.egress[1].to
+          value:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 240.0.0.0/4, 203.0.113.0/24]
+            - ipBlock:
+                cidr: "::/0"
+                except: ["::1/128", "64:ff9b::/96", "64:ff9b:1::/48", "fc00::/7", "fe80::/10", "2001:db8::/32"]
+
+  - it: has no value that removes the default ranges
+    template: download.yaml
+    set:
+      egress.excludedCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'excludedCIDRs' not allowed"
 
   - it: stops Lemonade before an upgrade or rollback, and waits for its pod to go
     template: scale.yaml
@@ -402,6 +448,22 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: /pods
+
+  - it: gives the stop and start Jobs small, fixed resources
+    template: scale.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+        documentIndex: 4
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+        documentIndex: 5
 
   - it: may only scale Lemonade's own Deployment, read it, and list pods
     template: scale.yaml
@@ -547,7 +609,7 @@ tests:
               if [ ! -e "$scope" ]; then
                 echo "l8s: the host's kernel has no Yama, so nothing stops one engine from reading another's memory through ptrace"
               elif [ "$(cat "$scope")" = 0 ]; then
-                echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, as the README says; at 0, one engine can read another's memory through ptrace"
+                echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
               config=$HOME/.config/lemonade/config.json

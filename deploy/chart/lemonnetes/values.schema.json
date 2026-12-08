@@ -47,6 +47,14 @@
               "source": {
                 "type": "string"
               },
+              "weightsMiB": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kvCacheKiBPerToken": {
+                "type": "integer",
+                "minimum": 0
+              },
               "approvedFor": {
                 "type": "array",
                 "items": {
@@ -165,11 +173,18 @@
         "clients": {
           "type": ["array", "null"],
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$"
           }
         },
-        "orasImage": {
-          "type": "string"
+        "oras": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string"
+            }
+          }
         },
         "existingSecret": {
           "type": "string"
@@ -215,6 +230,14 @@
           "type": "integer",
           "minimum": 1
         },
+        "slotWaitSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "headersTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
         "connectionsPerSource": {
           "type": "integer",
           "minimum": 1,
@@ -227,7 +250,8 @@
             "cidrs": {
               "type": ["array", "null"],
               "items": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$"
               }
             },
             "ports": {
@@ -363,7 +387,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "excludedCIDRs": {
+        "extraExcludedCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$"
+          }
+        },
+        "mirrorCIDRs": {
           "type": "array",
           "items": {
             "type": "string",
@@ -391,7 +422,8 @@
         "ipAddresses": {
           "type": ["array", "null"],
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^([0-9.]+|[0-9a-fA-F:]+)$"
           }
         }
       }

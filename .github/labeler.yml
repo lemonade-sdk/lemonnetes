@@ -1,6 +1,6 @@
 area::chart:
   - changed-files:
-      - any-glob-to-any-file: deploy/chart/**
+      - any-glob-to-any-file: [deploy/chart/**, deploy/monitoring/**, deploy/open-webui/**]
 area::gateway:
   - changed-files:
       - any-glob-to-any-file: crates/gateway/**
@@ -10,6 +10,13 @@ area::control:
 area::cli:
   - changed-files:
       - any-glob-to-any-file: crates/cli/**
+area::tools:
+  - changed-files:
+      - any-glob-to-any-file:
+          - crates/runner/**
+          - deploy/docs-fetch/**
+          - deploy/chart/lemonnetes/templates/tools.yaml
+          - deploy/chart/lemonnetes/templates/docs-fetch.yaml
 area::agents:
   - changed-files:
       - any-glob-to-any-file: [deploy/coder/**, docs/playbooks/agents-with-coder.md]

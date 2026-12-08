@@ -94,14 +94,3 @@ pub struct ListedModel {
     /// When its `Model` was created.
     pub created: Option<Timestamp>,
 }
-
-/// An open request that no longer passes its checks, ended by control: the gateway cuts its
-/// stream and erases what it cached for the session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[must_use = "control has ended the request: cut its stream"]
-pub struct Cut {
-    pub request: u64,
-    /// The `Session`'s UID.
-    pub session: String,
-    pub denial: Denial,
-}

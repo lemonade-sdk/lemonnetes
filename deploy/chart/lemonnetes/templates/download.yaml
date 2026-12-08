@@ -1,5 +1,5 @@
 {{- if .Values.models }}
-{{- $files := include "l8s.files" (dict "root" . "engines" (ternary (list) (include "l8s.engines" . | fromJsonArray) (not (empty .Values.hosts))) "only" nil "backend" .Values.backend) | fromJson }}
+{{- $files := include "l8s.files" (dict "root" . "engines" (ternary (list) (first (include "l8s.lemonades" . | fromJsonArray)).engines (not (empty .Values.hosts))) "only" nil "backend" .Values.backend) | fromJson }}
 {{- /* With hosts, the Job runs beside the registry, with no devices, and installs each host's build. */}}
 {{- $devices := ternary (dict) (include "l8s.devices" . | fromJson) (not (empty .Values.hosts)) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
@@ -83,8 +83,9 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-  # Cluster DNS, and HTTPS anywhere, where Hugging Face and GitHub serve models and engine builds,
-  # and with zot, zot.
+  # Cluster DNS; HTTPS outside the LAN and the cluster, where Hugging Face and GitHub serve models
+  # and engine builds, since the Jobs run code those downloads bring; any mirror listed; and with
+  # zot, zot.
   egress:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     {{- if .Values.zot.enabled }}
@@ -97,14 +98,17 @@ spec:
         - port: 5000
           protocol: TCP
     {{- end }}
+    {{- include "l8s.httpsOutsideExcluded" . | nindent 4 }}
+    {{- with .Values.egress.mirrorCIDRs }}
     - to:
+        {{- range . }}
         - ipBlock:
-            cidr: 0.0.0.0/0
-        - ipBlock:
-            cidr: ::/0
+            cidr: {{ . }}
+        {{- end }}
       ports:
         - port: 443
           protocol: TCP
+    {{- end }}
 ---
 apiVersion: batch/v1
 kind: Job

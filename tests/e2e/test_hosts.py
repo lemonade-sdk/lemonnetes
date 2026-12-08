@@ -9,7 +9,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, kubectl
+from conftest import Lemonade, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -80,7 +80,12 @@ def scale(node: str, replicas: int) -> None:
         kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
     else:
         kubectl(
-            "wait", "--for=delete", "pod", "-l", f"l8s.io/host={node}", "--timeout=5m"
+            "wait",
+            "--for=delete",
+            "pod",
+            "-l",
+            f"l8s.lemonade-server.ai/host={node}",
+            "--timeout=5m",
         )
 
 
@@ -139,6 +144,7 @@ def zot_gets(digest: str, client: str) -> int:
     return count
 
 
+@pytest.mark.smoke
 def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_own(
     gateway, keys
 ):
@@ -211,6 +217,7 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
         scale(second_on, 1)
 
 
+@pytest.mark.smoke
 def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_the_other_host(
     gateway,
 ):
@@ -247,7 +254,14 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
         while terminated is None and time.monotonic() < deadline:
             time.sleep(2)
             for pod in json.loads(
-                kubectl("get", "pods", "-l", f"l8s.io/host={node}", "-o", "json")
+                kubectl(
+                    "get",
+                    "pods",
+                    "-l",
+                    f"l8s.lemonade-server.ai/host={node}",
+                    "-o",
+                    "json",
+                )
             )["items"]:
                 for state in pod["status"].get("initContainerStatuses", []):
                     ended = (state.get("lastState") or {}).get("terminated") or (
@@ -314,7 +328,7 @@ def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
             "--rm",
             "-i",
             "--restart=Never",
-            "--image=docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
+            f"--image={pinned('docker.io/library/busybox')}",
             "--",
             "sh",
             "-c",

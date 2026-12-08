@@ -1,8 +1,12 @@
 changelog:
+  exclude:
+    labels: [duplicate, invalid, wontfix]
   categories:
     - title: Breaking changes
       labels: [breaking]
+    - title: Security
+      labels: [security]
     - title: Fixes
-      labels: [fix]
+      labels: [bug]
     - title: Other changes
       labels: ["*"]

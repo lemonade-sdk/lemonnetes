@@ -5,14 +5,29 @@ on:
     - cron: "43 4 * * 3"
   push:
     branches: [main]
-    paths: [deploy/chart/lemonnetes/values.yaml]
+    paths: &images
+      - deploy/chart/lemonnetes/values.yaml
+      - deploy/chart/lemonnetes/tests/all-values.yaml
+      - deploy/chart/lemonnetes/tests/hosts-values.yaml
+      - .github/trivyignore.yaml
+  # A gate: fails on what the weekly scan would report, and uploads nothing.
+  pull_request:
+    paths: *images
   workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     shell: bash
+
+env:
+  HELM_VERSION: v4.3.2
+  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
 
 jobs:
   images:
@@ -22,39 +37,78 @@ jobs:
     permissions:
       contents: read
     outputs:
-      images: ${{ steps.pinned.outputs.images }}
+      images: ${{ steps.rendered.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Every image values.yaml pins by digest
-        id: pinned
+      - name: Helm
         run: |
-          images=$(grep -oE '[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' deploy/chart/lemonnetes/values.yaml) ||
-            { echo "values.yaml pins no image by digest" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          echo "$HELM_SHA256  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Every image the chart runs, with every value and with several hosts, and the latest release's own images
+        id: rendered
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chart=deploy/chart/lemonnetes
+          {
+            helm template lemonade "$chart" -f "$chart/tests/all-values.yaml"
+            echo ---
+            # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
+            helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set tools.enabled=true \
+              --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
+              --set clusterDNS.serviceIP=10.43.0.10
+          } > "$RUNNER_TEMP/rendered.yaml"
+          yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
+          # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
+          images=$(docker run --rm -i "$yq" \
+            -N '.. | select(has("containers")) | (.containers[], .initContainers[]?) | .image' < "$RUNNER_TEMP/rendered.yaml" |
+            grep -vE '/l8s-(gateway|docs-fetch):' | sort -u)
+          latest=
+          [ "$EVENT" = pull_request ] || latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          if [ -n "$latest" ]; then
+            values=$(helm show values oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "${latest#v}")
+            released=$(grep -oE 'ghcr\.io/lemonade-sdk/l8s-(gateway|docs-fetch):[^ ]+' <<< "$values")
+            [ "$(wc -l <<< "$released")" = 2 ]
+            # Every image the release pins too, which main may have moved past: an image by digest, or a repository and tag.
+            pinned=$(docker run --rm -i "$yq" -N '(.. | select(tag == "!!str" and test("/") and test("@sha256:[0-9a-f]{64}$"))),
+              (.. | select(tag == "!!map" and has("repository") and has("tag")) | .repository + ":" + .tag)' <<< "$values")
+            images=$(printf '%s\n%s\n%s\n' "$images" "$released" "$pinned" | sort -u)
+          fi
+          echo "$images"
           echo "images=$(jq -Rnc '[inputs]' <<< "$images")" >> "$GITHUB_OUTPUT"
 
   scan:
     name: Scan ${{ matrix.image }}
     needs: images
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      security-events: write
+      security-events: write # to upload the results to the Security tab
     strategy:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.images.outputs.images) }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: HIGH and CRITICAL vulnerabilities with a fix, by Trivy
         id: trivy
         env:
           IMAGE: ${{ matrix.image }}
         run: |
-          # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
-          docker run --rm -v "$RUNNER_TEMP:/out" \
-            docker.io/aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+          docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
           # One category per image, so each image's results replace only its own.
           repository=${IMAGE%%:*}
@@ -64,3 +118,27 @@ jobs:
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
           category: ${{ steps.trivy.outputs.category }}
+
+  gate:
+    name: No HIGH or CRITICAL vulnerability with a fix in ${{ matrix.image }}
+    needs: images
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trivy, skipping what trivyignore.yaml lists until it expires
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 "$IMAGE"

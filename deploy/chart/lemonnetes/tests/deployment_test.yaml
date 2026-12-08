@@ -2,6 +2,7 @@ suite: the Lemonade pod
 templates:
   - deployment.yaml
   - configmap.yaml
+  - download.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -60,12 +61,39 @@ tests:
     template: deployment.yaml
     set:
       devices:
+        amd.com/gpu: 1
         example.com/npu: null
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.limits
           value:
             amd.com/gpu: 1
+
+  - it: requests only the devices set, in place of the default GPU, as under the device plugin's product naming
+    template: deployment.yaml
+    set:
+      devices:
+        amd.com/gpu-pro-w7900: 1
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            amd.com/gpu-pro-w7900: 1
+
+  - it: requests the download Job's devices in place of the default GPU too
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    set:
+      models: [Qwen3-0.6B]
+      devices:
+        amd.com/gpu-pro-w7900: 1
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            amd.com/gpu-pro-w7900: 1
 
   - it: refuses a negative device count
     template: deployment.yaml
@@ -207,12 +235,33 @@ tests:
               cpu: "8"
               amd.com/gpu: 1
 
+  - it: gives the pin check before Lemonade starts Lemonade's CPU and memory, without its devices
+    template: deployment.yaml
+    set:
+      models: [Qwen3-0.6B]
+      resources:
+        requests:
+          cpu: "2"
+        limits:
+          memory: 8Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: download
+      - equal:
+          path: spec.template.spec.initContainers[0].resources
+          value:
+            requests:
+              cpu: "2"
+            limits:
+              memory: 8Gi
+
   - it: is ready while Lemonade answers, and restarted only once it hasn't for five minutes, longer than any model load
     template: deployment.yaml
     asserts:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe
-          value: {httpGet: {path: /live, port: http}, periodSeconds: 1}
+          value: {httpGet: {path: /live, port: http}, periodSeconds: 1, timeoutSeconds: 3}
       - equal:
           path: spec.template.spec.containers[0].livenessProbe
           value:
@@ -339,6 +388,41 @@ tests:
           path: spec.template.spec.priorityClassName
           value: l8s-lemonade-lemonade-100000
 
+  - it: on the CPU, also requests each catalog model's weights once, and each engine's KV cache for its slots
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models: [Qwen3-0.6B, Qwen3-4B-Instruct-2507]
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: small-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
+        - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 + 3 × 1,024, plus weights 365 + 2,382, plus KV 112 KiB × (4,096 + 8,192) × 4 and 144 KiB × 4,096 × 4.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 14011Mi
+
+  - it: on a device, requests no weights or KV cache, which the device's memory holds
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      models: [Qwen3-4B-Instruct-2507]
+      engines:
+        - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 1536Mi
+
   - it: requests no memory of its own without the gateway, as before it
     template: deployment.yaml
     set:
@@ -348,7 +432,7 @@ tests:
       - notExists:
           path: spec.template.spec.containers[0].resources
 
-  - it: with the gateway, leaves a memory limit alone to set the request, as Kubernetes defaults it
+  - it: with the gateway, leaves a memory or CPU limit alone to set the request, as Kubernetes defaults it
     template: deployment.yaml
     set:
       devices: null
@@ -356,15 +440,17 @@ tests:
       gateway.image: l8s-gateway:test
       resources:
         limits:
+          cpu: "2"
           memory: 256Mi
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources
           value:
             limits:
+              cpu: "2"
               memory: 256Mi
 
-  - it: with the gateway, keeps a memory request that's set, with or without a limit
+  - it: with the gateway, keeps a memory or CPU request that's set, with or without a limit
     template: deployment.yaml
     set:
       devices: null
@@ -372,12 +458,14 @@ tests:
       gateway.image: l8s-gateway:test
       resources:
         requests:
+          cpu: "4"
           memory: 3Gi
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources
           value:
             requests:
+              cpu: "4"
               memory: 3Gi
 
   - it: with the gateway, keeps both a memory request and limit that are set
@@ -396,6 +484,7 @@ tests:
           path: spec.template.spec.containers[0].resources
           value:
             requests:
+              cpu: 500m
               memory: 3Gi
             limits:
               memory: 4Gi
@@ -404,6 +493,7 @@ tests:
     template: deployment.yaml
     set:
       devices: null
+      gateway.enabled: false
       resources:
         limits:
           memory: 256Mi
@@ -414,7 +504,7 @@ tests:
             limits:
               memory: 256Mi
 
-  - it: with the gateway and neither set, requests 512 MiB for Lemonade itself
+  - it: with the gateway and neither set, requests 512 MiB for Lemonade itself, and half a CPU, off the lowest CPU weight
     template: deployment.yaml
     set:
       devices: null
@@ -425,4 +515,5 @@ tests:
           path: spec.template.spec.containers[0].resources
           value:
             requests:
+              cpu: 500m
               memory: 512Mi

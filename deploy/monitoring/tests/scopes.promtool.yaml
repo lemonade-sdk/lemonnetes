@@ -44,13 +44,13 @@ tests:
         values: 0+7.5x20
       - series: container_memory_working_set_bytes{namespace="lemonade", pod="sandbox-a", uid="u5", node="node-a"}
         values: 40000000x20
-      - series: kube_pod_labels{namespace="lemonade", pod="sandbox-a", uid="u5", label_l8s_io_caller_kind="agent-unattended"}
+      - series: kube_pod_labels{namespace="lemonade", pod="sandbox-a", uid="u5", label_l8s_lemonade_server_ai_caller_kind="agent-unattended"}
         values: 1x20
       - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="sandbox-b", uid="u6", node="node-a"}
         values: 0+3.75x20
       - series: container_memory_working_set_bytes{namespace="lemonade", pod="sandbox-b", uid="u6", node="node-a"}
         values: 50000000x20
-      - series: kube_pod_labels{namespace="lemonade", pod="sandbox-b", uid="u6", label_l8s_io_caller_kind="unknown"}
+      - series: kube_pod_labels{namespace="lemonade", pod="sandbox-b", uid="u6", label_l8s_lemonade_server_ai_caller_kind="unknown"}
         values: 1x20
       # A component no rule names.
       - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="lemonade-registry-a", uid="u7", node="node-a"}

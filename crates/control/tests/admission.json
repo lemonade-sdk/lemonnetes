@@ -13,7 +13,7 @@
           "resourceRules": [
             {
               "apiGroups": [
-                "l8s.io"
+                "l8s.lemonade-server.ai"
               ],
               "apiVersions": [
                 "*"
@@ -35,7 +35,7 @@
             "reason": "Forbidden"
           },
           {
-            "expression": "request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'User' && object.metadata.ownerReferences[0].apiVersion.startsWith('l8s.io/'))",
+            "expression": "request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'User' && object.metadata.ownerReferences[0].apiVersion.startsWith('l8s.lemonade-server.ai/'))",
             "message": "a session has exactly one owner, its User",
             "reason": "Forbidden"
           },

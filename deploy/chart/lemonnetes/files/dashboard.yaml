@@ -521,7 +521,7 @@ spec:
       spec:
         display:
           name: Tokens per second
-          description: "Through the gateway: tokens each engine generated, and prompt tokens it read, per second, as its answers report them; 0 while idle."
+          description: "Lemonade's count: tokens each llama.cpp engine generated, and prompt tokens it read outside its cache, per second, on every route; 0 while idle."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -538,15 +538,15 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "sum by (engine) (rate(l8s_gateway_tokens_total{kind=\"completion\"}[$__rate_interval]))"
-                  seriesNameFormat: "{{engine}} generated"
+                  query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[$__rate_interval]))"
+                  seriesNameFormat: "{{model_name}} generated"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "sum by (engine) (rate(l8s_gateway_tokens_total{kind=\"prompt\"}[$__rate_interval]))"
-                  seriesNameFormat: "{{engine}} prompt"
+                  query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[$__rate_interval]))"
+                  seriesNameFormat: "{{model_name}} prompt"
     engine-requests:
       kind: Panel
       spec:
