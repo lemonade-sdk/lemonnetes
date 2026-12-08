@@ -380,7 +380,6 @@ jobs:
           awk '/^## /{on = $0 == "## Open WebUI"} on && /^   ```$/{code = 0} on && code{print substr($0, 4)} on && /^   ```bash$/{code = 1}' docs/playbooks/connect-apps.md > "$script"
           grep -qF 'helm install open-webui ' "$script" ||
             { echo "::error::Connect apps no longer installs Open WebUI as this job expects; update the job with it"; exit 1; }
-          cp "$RUNNER_TEMP/bin/l8s" .
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
           bash -euo pipefail "$script"
           # Open WebUI's model connections (aiohttp) and its MCP client (httpx2) each trust only the gateway's CA, and the MCP client verifies the gateway.
