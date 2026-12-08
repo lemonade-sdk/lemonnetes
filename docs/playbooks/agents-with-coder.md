@@ -121,7 +121,8 @@ When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap agai
 - **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo`, then `claude`. For one answer: `coder ssh demo -- 'claude -p "<question>"'`.
 - **The first time,** Claude Code asks for a text style and whether you trust the folder. It keeps the answer for a project's folder, but for the home folder only that session.
 - **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml).
-- **Tools:** the image carries Claude Code on a minimal Debian. It has `git`, `curl`, and `python3` with `pytest` but no `pip`, plus Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
+- **Permissions:** the `permissions` parameter is `ask`, where Claude Code asks first, or `agentic`, where the **Claude Code** button runs edits, Git, Helm, Python, typos, and `/mcp` tools unasked, and refuses anything else. Auto mode needs Claude models, so it's off.
+- **Tools:** the image has Claude Code on a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, and Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
 
 ## Work on a repository
 
@@ -141,7 +142,7 @@ Git over `coder ssh` brings a repository in from your clone, and the agent's com
    coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com
    ```
 
-   Pass both values. Without `--always-prompt`, Coder's CLI 2.40.0 keeps the last start's values. With it, the CLI asks for any left out.
+   Pass both values. Without `--always-prompt`, Coder's CLI 2.40.0 keeps the last start's; with it, it asks for any left out. `--parameter permissions=agentic` sets the mode.
 3. Open Claude Code in the repository:
 
    ```bash

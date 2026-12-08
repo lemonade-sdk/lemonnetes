@@ -60,6 +60,25 @@ data "coder_parameter" "git_email" {
   default      = data.coder_workspace_owner.me.email
 }
 
+data "coder_parameter" "permissions" {
+  name         = "permissions"
+  display_name = "Claude Code's permissions"
+  description  = "Whether a person approves the agent's commands, or the agent works alone."
+  type         = "string"
+  mutable      = true
+  default      = "ask"
+  option {
+    name        = "Ask a person"
+    value       = "ask"
+    description = "Claude Code asks before each command it isn't sure of."
+  }
+  option {
+    name        = "Agentic"
+    value       = "agentic"
+    description = "Edits, Git, Helm, Python, typos, and the gateway's tools run without asking; anything else is refused, not waited on."
+  }
+}
+
 locals {
   name = "coder-${data.coder_workspace.me.id}"
   labels = {
@@ -67,15 +86,15 @@ locals {
     "app.kubernetes.io/instance" = local.name
   }
   claude_code = {
-    ANTHROPIC_BASE_URL                       = var.gateway
-    NODE_EXTRA_CA_CERTS                      = "/etc/l8s/ca.crt"
-    ANTHROPIC_MODEL                          = var.model
-    ANTHROPIC_DEFAULT_OPUS_MODEL             = var.model
-    ANTHROPIC_DEFAULT_SONNET_MODEL           = var.model
-    ANTHROPIC_DEFAULT_HAIKU_MODEL            = var.model
-    CLAUDE_CODE_SUBAGENT_MODEL               = var.model
-    CLAUDE_CODE_MAX_CONTEXT_TOKENS           = tostring(var.context_tokens)
-    CLAUDE_CODE_MAX_OUTPUT_TOKENS            = tostring(var.max_output_tokens)
+    ANTHROPIC_BASE_URL             = var.gateway
+    NODE_EXTRA_CA_CERTS            = "/etc/l8s/ca.crt"
+    ANTHROPIC_MODEL                = var.model
+    ANTHROPIC_DEFAULT_OPUS_MODEL   = var.model
+    ANTHROPIC_DEFAULT_SONNET_MODEL = var.model
+    ANTHROPIC_DEFAULT_HAIKU_MODEL  = var.model
+    CLAUDE_CODE_SUBAGENT_MODEL     = var.model
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS = tostring(var.context_tokens)
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS  = tostring(var.max_output_tokens)
     # A tool's answer, such as the code runner's up to 128 KiB, would otherwise fill a 32K context.
     MAX_MCP_OUTPUT_TOKENS                    = "4000"
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
@@ -103,7 +122,7 @@ resource "coder_app" "claude" {
   slug         = "claude"
   display_name = "Claude Code"
   icon         = "/icon/claude.svg"
-  command      = "claude"
+  command      = data.coder_parameter.permissions.value == "agentic" ? "claude --settings /etc/claude-code/agentic.json" : "claude"
 }
 
 resource "kubernetes_persistent_volume_claim_v1" "home" {
