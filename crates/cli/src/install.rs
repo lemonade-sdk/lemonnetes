@@ -300,7 +300,7 @@ pub fn plan(
 
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
-/// the release's `devices` stay, such as a GPU named by product, else the chart's.
+/// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
 fn chart_steps(
     installed: &Settings,
     chart: String,
@@ -374,7 +374,6 @@ fn chart_steps(
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
         }
-        set("backend", json!("auto"));
     } else {
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
@@ -826,8 +825,9 @@ mod tests {
     }
 
     #[test]
-    fn a_gpu_install_leaves_the_release_s_devices_as_they_are() {
-        // With devices: {amd.com/gpu-pro-w7900: 1} kept by Helm, the upgrade must set no devices.
+    fn a_gpu_install_leaves_the_release_s_devices_and_backend_as_they_are() {
+        // With devices: {amd.com/gpu-pro-w7900: 1} and backend: rocm kept by Helm, or an earlier
+        // --cpu install's, a rerun without --cpu must set neither; a values file can.
         let gpu = plan(
             &linux(),
             &Options::default(),
@@ -838,6 +838,7 @@ mod tests {
         .0
         .to_string();
         assert!(!gpu.contains("devices"), "{gpu}");
+        assert!(!gpu.contains("backend"), "{gpu}");
         let cpu = Options {
             cpu: true,
             ..Options::default()
