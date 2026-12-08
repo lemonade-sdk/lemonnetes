@@ -443,9 +443,16 @@ runs:
       if: failure()
       shell: bash
       run: |
-        # On Windows, Kubernetes runs in K3s's WSL VM, whose memory the runner's free doesn't show.
+        # On Windows, Kubernetes runs in K3s's WSL VM, whose memory the runner's free doesn't show; whether K3s still
+        # runs there, how often it started, its log's end, and the kernel's OOM kills go on the run's page too.
         if [ "$RUNNER_OS" = Windows ]; then
-          timeout 60 wsl.exe -d l8s -u root -e free -m || true
+          vm=$(timeout 60 wsl.exe -d l8s -u root -e sh -c 'free -m; echo "k3s server processes: $(pgrep -c -f "k3s[ ]server")";
+            echo "k3s starts in its log: $(grep -c "Starting k3s" /var/log/k3s.log)"; dmesg | grep -iE "out of memory|killed process" | tail -n 5;
+            tail -n 12 /var/log/k3s.log | cut -c 1-300' 2>&1 || true)
+          echo "$vm"
+          vm=${vm//%/%25}
+          vm=${vm//$'\r'/}
+          echo "::warning title=K3s's WSL VM after the failure::${vm//$'\n'/%0A}"
         else
           timeout 60 free -m || true
         fi
