@@ -77,7 +77,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'path=l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816\n'
+          pattern: 'path=l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: 'for family in \$\{families:-none\}; do\n *\[ "\$family" = gfx1100 \] \|\| \{'
@@ -106,7 +106,7 @@ tests:
       - equal:
           path: data["build-rocm-gfx1100.txt"]
           value: |
-            build l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 llamacpp,therock
+            build l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e llamacpp,therock
       - notMatchRegex:
           path: data["images.txt"]
           pattern: rocm
@@ -120,7 +120,7 @@ tests:
           content:
             name: build
             image:
-              reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816
+              reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
@@ -231,7 +231,7 @@ tests:
                 volumes:
                   - name: build
                     image:
-                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816
+                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
           status: {observedGeneration: 2.0, readyReplicas: 1.0}
     asserts:
       - hasDocuments:
@@ -311,7 +311,7 @@ tests:
                 volumes:
                   - name: build
                     image:
-                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816
+                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
           status: {observedGeneration: 1.0, readyReplicas: 0.0}
     asserts:
       - hasDocuments:

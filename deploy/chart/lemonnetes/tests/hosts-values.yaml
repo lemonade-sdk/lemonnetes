@@ -1,3 +1,4 @@
+image: example.com/lemonade-server:test
 node: server-a
 backend: vulkan
 gateway:

@@ -190,7 +190,7 @@ tests:
           content:
             name: build
             image:
-              reference: registry.example:30500/l8s/builds/llamacpp/vulkan:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816
+              reference: registry.example:30500/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
