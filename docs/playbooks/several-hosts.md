@@ -186,7 +186,12 @@ Install and upgrade several hosts with the Helm CLI. It lets the chart read two 
 The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. To move from one host:
 
 1. Uninstall with `helm -n lemonade uninstall lemonade`. It keeps the custom resource definitions and the models' volume, `lemonade-models`, for reuse.
-2. Apply this chart's definitions, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 2 does. A Model's `Available` condition needs them.
+2. Apply this chart's definitions. A Model's `Available` condition needs them, and Helm installs them only on a first install:
+
+   ```bash
+   helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
+   ```
+
 3. Install as above.
 
 A host's Lemonade starts from values at every pod start, so a setting changed through Lemonade lasts until its pod restarts. Set settings in values instead ([Change a setting](lemonade-on-kubernetes.md#change-a-setting)).
