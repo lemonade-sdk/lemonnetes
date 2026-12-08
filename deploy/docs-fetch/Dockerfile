@@ -3,7 +3,7 @@
 # requirements.txt comes from: echo mcp-server-fetch==VERSION | uv pip compile - --universal --python-version 3.13
 #   --generate-hashes --no-header --no-annotate -o requirements.txt
 # Wheels only, chosen for the target's platform, so --platform linux/amd64,linux/arm64 builds both on either.
-FROM --platform=$BUILDPLATFORM docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 ARG TARGETARCH
 COPY requirements.txt /
 RUN case $TARGETARCH in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; esac; \
@@ -28,7 +28,7 @@ RUN set -eu; \
     dpkg-deb -f "/$deb" > /libssl/var/lib/dpkg/status.d/libssl3t64; \
     dpkg-deb --ctrl-tarfile "/$deb" | tar -xO ./md5sums > /libssl/var/lib/dpkg/status.d/libssl3t64.md5sums
 
-FROM gcr.io/distroless/python3-debian13:nonroot@sha256:72de1dda9d4c52c370e2ef2d93c28e3e1a8193c92058b7dfa42bace38a83d114
+FROM gcr.io/distroless/python3-debian13:nonroot@sha256:a776eb5b6be753e3b29c1c45ddb7c4f1c1f813c35089f9598686d2b3b2e984ec
 COPY --from=build /app /app
 COPY --from=build /libssl /
 ENV PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
