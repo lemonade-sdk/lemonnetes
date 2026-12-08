@@ -445,7 +445,7 @@ async fn gateway_secret(
     let secret = Api::<Secret>::namespaced(client, namespace)
         .get(&secret_name)
         .await
-        .map_err(|e| format!("reading the gateway's certificate from Secret {secret_name}: {e}; ask your admin for it, and pass it with --ca"))?;
+        .map_err(|e| format!("reading the gateway's certificate from Secret {secret_name}: {e}"))?;
     Ok(Some((secret_name, secret)))
 }
 
@@ -508,7 +508,9 @@ fn certificate_line(tls: &[u8], annotations: &BTreeMap<String, String>) -> Resul
 /// The certificate apps trust, the gateway's `ca.crt`, saved in l8s's directory unless
 /// `dry_run`.
 async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<PathBuf, String> {
-    let (ca, _) = gateway_certificates(client, settings).await?;
+    let (ca, _) = gateway_certificates(client, settings)
+        .await
+        .map_err(|e| format!("{e}; ask your admin for it, and pass it with --ca"))?;
     let path = settings.dirs.config.join(format!(
         "ca-{}-{}.pem",
         settings.namespace, settings.release
@@ -573,9 +575,10 @@ pub async fn env(
     };
     let ca = ca.display().to_string();
     let mut out = shell.set("OPENAI_BASE_URL", &url);
+    let base = url.trim_end_matches('/');
     out.push_str(&shell.set(
         "L8S_MCP_URL",
-        &format!("{}/mcp", url.strip_suffix("/v1").unwrap_or(&url)),
+        &format!("{}/mcp", base.strip_suffix("/v1").unwrap_or(base)),
     ));
     match key {
         Some(key) => out.push_str(&shell.set("OPENAI_API_KEY", &key)),
