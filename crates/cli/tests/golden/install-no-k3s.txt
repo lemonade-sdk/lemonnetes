@@ -12,4 +12,4 @@ Plan:
   [kube]  apply Namespace ai, labeled pod-security.kubernetes.io/enforce=restricted
   [helm]  helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --namespace ai --kubeconfig /home/alice/kind.yaml
   [kube]  wait for each host's Lemonade Deployment in ai to roll out, for at most 15 min
-  [kube]  wait for Deployment ai/lemonade-gateway to roll out, for at most 15 min
+  [kube]  wait for Deployment ai/lemonade-gateway to roll out, if the release has it, for at most 15 min

@@ -34,10 +34,7 @@ use crate::status::{Part, Shell};
 #[derive(Parser)]
 #[command(
     name = "l8s",
-    version = match config::RELEASE_VERSION {
-        Some(version) => version,
-        None => env!("CARGO_PKG_VERSION"),
-    },
+    version = config::RELEASE_VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "Install Lemonnetes, and manage its models, people, and keys",
     after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
 )]
@@ -309,7 +306,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 device_groups,
                 values,
             };
-            let upgrade = !options.values.is_empty() && install::installed(&settings);
+            let upgrade = install::upgrades(&options, &settings);
             let (plan, installed) = if upgrade {
                 (
                     install::upgrade(&options, &settings, config::RELEASE_VERSION)?,

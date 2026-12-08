@@ -489,6 +489,7 @@ jobs:
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           # The release's files, built as the Release workflow builds them: the CLI where the download leaves it, and the chart with the gateway's image pinned.
           docker build --target cli --build-arg "L8S_VERSION=$version" --output . crates
+          [ "$(./l8s --version)" = "l8s $version" ]
           docker build -t l8s-gateway:ci crates
           docker save l8s-gateway:ci -o gateway.tar
           values=deploy/chart/lemonnetes/values.yaml

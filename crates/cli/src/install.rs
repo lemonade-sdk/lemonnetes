@@ -378,21 +378,33 @@ fn chart_steps(
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
-    chart_args.extend(values_args(&options.values));
+    chart_args.extend(
+        options
+            .values
+            .iter()
+            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+    );
     steps.push(Step::Helm(helm(
         installed,
         chart_args,
         &installed.namespace,
     )));
-    steps.push(Step::Kube(Kube::Lemonades {
-        namespace: installed.namespace.clone(),
-        selector: installed.selector("lemonade"),
-    }));
-    steps.push(Step::Kube(Kube::Rollout {
-        namespace: installed.namespace.clone(),
-        deployment: format!("{}-gateway", installed.release),
-    }));
+    steps.extend(rollout_steps(installed));
     steps
+}
+
+/// Waits for each Lemonade, then the gateway, if the release has one.
+fn rollout_steps(installed: &Settings) -> [Step; 2] {
+    [
+        Step::Kube(Kube::Lemonades {
+            namespace: installed.namespace.clone(),
+            selector: installed.selector("lemonade"),
+        }),
+        Step::Kube(Kube::Rollout {
+            namespace: installed.namespace.clone(),
+            deployment: format!("{}-gateway", installed.release),
+        }),
+    ]
 }
 
 /// The chart's custom resource definitions, applied before an install or upgrade, since Helm
@@ -408,20 +420,13 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
     [Step::Helm(show), Step::Kube(Kube::Crds(crds))]
 }
 
-/// Helm's `-f` for each values file, by its full path.
-fn values_args(values: &[PathBuf]) -> Vec<String> {
-    values
-        .iter()
-        .flat_map(|file| {
-            [
-                "-f".to_owned(),
-                std::path::absolute(file)
-                    .unwrap_or_else(|_| file.clone())
-                    .display()
-                    .to_string(),
-            ]
-        })
-        .collect()
+/// Whether `l8s install --values` upgrades the release in place: it exists on the cluster l8s
+/// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
+/// the kubeconfig's cluster isn't the one the install would make.
+pub fn upgrades(options: &Options, settings: &Settings) -> bool {
+    !options.values.is_empty()
+        && (options.no_k3s || settings.dirs.file().exists())
+        && installed(settings)
 }
 
 /// Upgrades the existing release with `options.values` alone, from the chart and version it
@@ -463,12 +468,14 @@ pub fn upgrade(
             .into_iter()
             .map(str::to_owned),
     );
-    args.extend(values_args(&options.values));
+    args.extend(
+        options
+            .values
+            .iter()
+            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+    );
     steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
-    steps.push(Step::Kube(Kube::Lemonades {
-        namespace: settings.namespace.clone(),
-        selector: settings.selector("lemonade"),
-    }));
+    steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
 }
 
@@ -665,6 +672,17 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn values_files_on_a_first_run_install_rather_than_upgrade_the_kubeconfig_s_cluster() {
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            ..Options::default()
+        };
+        let first = linux_settings(released());
+        assert!(!first.dirs.file().exists());
+        assert!(!upgrades(&options, &first));
+    }
+
     #[test]
     fn values_files_upgrade_an_existing_release_from_its_own_chart_and_nothing_else() {
         let options = Options {

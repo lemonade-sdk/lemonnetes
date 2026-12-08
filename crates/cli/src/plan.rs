@@ -248,6 +248,8 @@ pub enum Kube {
     WaitNode,
     /// Creates or updates the namespace, enforcing the restricted Pod Security Standard.
     Namespace(String),
+    /// Waits for the Deployment to roll out, if the release has it, as one without its gateway
+    /// doesn't.
     Rollout {
         namespace: String,
         deployment: String,
@@ -279,7 +281,7 @@ impl fmt::Display for Kube {
                 deployment,
             } => write!(
                 f,
-                "wait for Deployment {namespace}/{deployment} to roll out, for at most {}",
+                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Lemonades { namespace, .. } => write!(
@@ -465,7 +467,11 @@ impl Kube {
                 deployment,
             } => {
                 let api: Api<Deployment> = Api::namespaced(client, namespace);
-                rollout(&api, std::slice::from_ref(deployment)).await
+                match api.get_opt(deployment).await.map(|d| d.is_some()) {
+                    Ok(false) => Ok(()),
+                    Ok(true) => rollout(&api, std::slice::from_ref(deployment)).await,
+                    Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
+                }
             }
             Kube::Crds(path) => {
                 let text =

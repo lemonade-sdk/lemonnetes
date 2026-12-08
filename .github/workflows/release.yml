@@ -316,12 +316,13 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/cli
 
-      - name: Its install defaults to this release's chart
+      - name: It gives this release's version, and its install defaults to this release's chart
         env:
           FILE: ${{ matrix.file }}
         run: |
           chmod +x "$RUNNER_TEMP/cli/$FILE"
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          [ "$("$RUNNER_TEMP/cli/$FILE" --version | tr -d '\r')" = "l8s $version" ]
           "$RUNNER_TEMP/cli/$FILE" install --dry-run --no-k3s --cpu | tee "$RUNNER_TEMP/plan"
           grep -qF "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version " "$RUNNER_TEMP/plan"
 
