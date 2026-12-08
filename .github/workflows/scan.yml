@@ -59,10 +59,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           chart=deploy/chart/lemonnetes
-          for values in all-values hosts-values; do
-            helm template lemonade "$chart" -f "$chart/tests/$values.yaml"
+          {
+            helm template lemonade "$chart" -f "$chart/tests/all-values.yaml"
             echo ---
-          done > "$RUNNER_TEMP/rendered.yaml"
+            # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
+            helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set tools.enabled=true \
+              --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
+              --set clusterDNS.serviceIP=10.43.0.10
+          } > "$RUNNER_TEMP/rendered.yaml"
           yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
           # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
           images=$(docker run --rm -i "$yq" \
