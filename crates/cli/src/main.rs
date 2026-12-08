@@ -112,6 +112,10 @@ enum Command {
         /// [default: this host's render group, when l8s installs K3s here].
         #[arg(long = "device-group", value_name = "GID")]
         device_groups: Vec<u32>,
+        /// A values file for the chart, as Helm's -f; give it again for more. On an existing
+        /// release, l8s only upgrades it with these files, keeping its other settings.
+        #[arg(long = "values", value_name = "FILE")]
+        values: Vec<PathBuf>,
     },
     /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
     /// ready; exits 1 unless all are.
@@ -290,6 +294,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             gateway_image,
             image_archive,
             device_groups,
+            values,
             ..
         } => {
             let options = Options {
@@ -299,21 +304,34 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 gateway_image,
                 image_archive,
                 device_groups,
+                values,
             };
-            let (plan, installed) = install::plan(
-                &Host::this(&options)?,
-                &options,
-                &settings,
-                config::RELEASE_VERSION,
-            )?;
+            let upgrade = !options.values.is_empty() && install::installed(&settings);
+            let (plan, installed) = if upgrade {
+                (
+                    install::upgrade(&options, &settings, config::RELEASE_VERSION)?,
+                    settings.clone(),
+                )
+            } else {
+                install::plan(
+                    &Host::this(&options)?,
+                    &options,
+                    &settings,
+                    config::RELEASE_VERSION,
+                )?
+            };
             if dry_run {
                 print!("{plan}");
             } else {
                 install::check_helm(&installed.helm)?;
                 plan.run(&installed).await?;
-                eprintln!(
-                    "l8s: installed. Add a person with l8s user add <name>, give them a key with l8s key create --user <name>, and connect apps with l8s env."
-                );
+                if upgrade {
+                    eprintln!("l8s: upgraded {} with the values given.", installed.release);
+                } else {
+                    eprintln!(
+                        "l8s: installed. Add a person with l8s user add <name>, give them a key with l8s key create --user <name>, and connect apps with l8s env."
+                    );
+                }
             }
         }
         Command::Status => {

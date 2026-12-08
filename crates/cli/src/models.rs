@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
 use crate::config::{RELEASE_VERSION, Settings};
-use crate::install::{helm, is_local};
+use crate::install::{helm, helm_output, is_local};
 use crate::people::table;
 use crate::plan::{Kube, Plan, Step};
 use crate::status::list_kind;
@@ -27,24 +27,6 @@ struct Catalog {
 #[derive(Deserialize)]
 struct Named {
     name: String,
-}
-
-/// Runs helm and returns what it printed.
-fn helm_output(settings: &Settings, args: &[&str]) -> Result<String, String> {
-    let run = helm(settings, args.iter().copied(), &settings.namespace);
-    let (program, rest) = run.argv.split_first().ok_or("no helm")?;
-    let output = Command::new(program)
-        .args(rest)
-        .output()
-        .map_err(|e| format!("{program}: {e}; install Helm, or set L8S_HELM"))?;
-    if output.status.success() {
-        String::from_utf8(output.stdout).map_err(|e| e.to_string())
-    } else {
-        Err(format!(
-            "{run} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
 }
 
 /// The names in the chart's catalog.

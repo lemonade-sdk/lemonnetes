@@ -70,6 +70,8 @@ pub struct Options {
     pub image_archive: Option<PathBuf>,
     /// The groups that may open the GPU's device files on the cluster's node.
     pub device_groups: Vec<u32>,
+    /// Values files for the chart, in Helm's order.
+    pub values: Vec<PathBuf>,
 }
 
 impl Host {
@@ -339,15 +341,11 @@ fn chart_steps(
             "kube-system",
         )));
     }
-    let crds = installed.dirs.cache.join("crds.yaml");
-    let mut show = vec!["show".to_owned(), "crds".to_owned(), chart.clone()];
-    if let Some(version) = &installed.chart_version {
-        show.extend(["--version".to_owned(), version.clone()]);
-    }
-    let mut show = helm(installed, show, &installed.namespace);
-    show.stdout = Some(crds.clone());
-    steps.push(Step::Helm(show));
-    steps.push(Step::Kube(Kube::Crds(crds)));
+    steps.extend(crd_steps(
+        installed,
+        &chart,
+        installed.chart_version.as_ref(),
+    ));
     steps.push(Step::Kube(Kube::Namespace(installed.namespace.clone())));
     let mut chart_args = vec![
         "upgrade".to_owned(),
@@ -381,6 +379,7 @@ fn chart_steps(
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
+    chart_args.extend(values_args(&options.values));
     steps.push(Step::Helm(helm(
         installed,
         chart_args,
@@ -395,6 +394,107 @@ fn chart_steps(
         deployment: format!("{}-gateway", installed.release),
     }));
     steps
+}
+
+/// The chart's custom resource definitions, applied before an install or upgrade, since Helm
+/// installs them only on a first install.
+fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 2] {
+    let crds = installed.dirs.cache.join("crds.yaml");
+    let mut show = vec!["show".to_owned(), "crds".to_owned(), chart.to_owned()];
+    if let Some(version) = version {
+        show.extend(["--version".to_owned(), version.clone()]);
+    }
+    let mut show = helm(installed, show, &installed.namespace);
+    show.stdout = Some(crds.clone());
+    [Step::Helm(show), Step::Kube(Kube::Crds(crds))]
+}
+
+/// Helm's `-f` for each values file, by its full path.
+fn values_args(values: &[PathBuf]) -> Vec<String> {
+    values
+        .iter()
+        .flat_map(|file| {
+            [
+                "-f".to_owned(),
+                std::path::absolute(file)
+                    .unwrap_or_else(|_| file.clone())
+                    .display()
+                    .to_string(),
+            ]
+        })
+        .collect()
+}
+
+/// Upgrades the existing release with `options.values` alone, from the chart and version it
+/// already uses, keeping its other settings.
+pub fn upgrade(
+    options: &Options,
+    settings: &Settings,
+    version: Option<&str>,
+) -> Result<Plan, String> {
+    if !options.models.is_empty()
+        || options.cpu
+        || options.gateway_image.is_some()
+        || options.image_archive.is_some()
+        || !options.device_groups.is_empty()
+    {
+        return Err(format!(
+            "release {} exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values",
+            settings.release
+        ));
+    }
+    let mut chart = settings.chart(version)?;
+    if Path::new(&chart.reference).exists() {
+        chart.reference = std::path::absolute(&chart.reference)
+            .map_err(|e| format!("{}: {e}", chart.reference))?
+            .display()
+            .to_string();
+    }
+    let mut steps = crd_steps(settings, &chart.reference, chart.version.as_ref()).to_vec();
+    let mut args = vec![
+        "upgrade".to_owned(),
+        settings.release.clone(),
+        chart.reference,
+    ];
+    if let Some(version) = &chart.version {
+        args.extend(["--version".to_owned(), version.clone()]);
+    }
+    args.extend(
+        ["--reset-then-reuse-values", "--timeout", "30m"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    args.extend(values_args(&options.values));
+    steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
+    steps.push(Step::Kube(Kube::Lemonades {
+        namespace: settings.namespace.clone(),
+        selector: settings.selector("lemonade"),
+    }));
+    Ok(Plan(steps))
+}
+
+/// Whether the release exists where `settings` point, as Helm sees it; false when Helm can't
+/// reach a cluster yet, as before l8s installs one.
+pub fn installed(settings: &Settings) -> bool {
+    helm_output(settings, &["status", &settings.release]).is_ok()
+}
+
+/// Runs helm and returns what it printed.
+pub fn helm_output(settings: &Settings, args: &[&str]) -> Result<String, String> {
+    let run = helm(settings, args.iter().copied(), &settings.namespace);
+    let (program, rest) = run.argv.split_first().ok_or("no helm")?;
+    let output = Command::new(program)
+        .args(rest)
+        .output()
+        .map_err(|e| format!("{program}: {e}; install Helm, or set L8S_HELM"))?;
+    if output.status.success() {
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    } else {
+        Err(format!(
+            "{run} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
 }
 
 /// Rancher Desktop's settings checked, then its Kubernetes started, with rdctl's output in a log in
@@ -535,6 +635,57 @@ mod tests {
             &plan(&linux(), &options, &linux_settings(local_chart()), None)
                 .unwrap()
                 .0,
+        );
+    }
+
+    fn released() -> Flags {
+        Flags {
+            chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+            chart_version: Some("0.1.0-alpha".to_owned()),
+            ..Flags::default()
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn values_files_go_to_a_fresh_install_after_its_own_settings() {
+        let options = Options {
+            cpu: true,
+            values: vec![
+                PathBuf::from("/home/alice/tools.yaml"),
+                PathBuf::from("/home/alice/docs-fetch.yaml"),
+            ],
+            ..Options::default()
+        };
+        golden(
+            "install-values",
+            &plan(&linux(), &options, &linux_settings(released()), None)
+                .unwrap()
+                .0,
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn values_files_upgrade_an_existing_release_from_its_own_chart_and_nothing_else() {
+        let options = Options {
+            values: vec![
+                PathBuf::from("/home/alice/tools.yaml"),
+                PathBuf::from("/home/alice/docs-fetch.yaml"),
+            ],
+            ..Options::default()
+        };
+        golden(
+            "install-values-upgrade",
+            &upgrade(&options, &linux_settings(released()), None).unwrap(),
+        );
+        let with_model = Options {
+            models: vec!["Qwen3-0.6B".to_owned()],
+            ..options
+        };
+        assert_eq!(
+            upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
     }
 
