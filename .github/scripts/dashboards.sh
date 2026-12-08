@@ -5,14 +5,13 @@
 # wrong. No query may fail.
 set -euo pipefail
 
-version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
 tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
   awk '/^```$/{code = 0} code{print} /^```bash$/{code = 1}' > "$RUNNER_TEMP/dashboards.sh"
 [ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 7 ]
-# This pull request's chart, in place of the release's, for the playbook's upgrade.
-grep -qF "$released " "$RUNNER_TEMP/dashboards.sh"
-sed -i "s#$released #deploy/chart/lemonnetes #" "$RUNNER_TEMP/dashboards.sh"
+# The playbook's upgrade as the Helm upgrade l8s install --values runs, from this pull request's chart in place of the
+# release's, since CI installed the release with Helm.
+grep -qx 'l8s install --values deploy/monitoring/lemonnetes.yaml' "$RUNNER_TEMP/dashboards.sh"
+sed -i 's#^l8s install --values #helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values -f #' "$RUNNER_TEMP/dashboards.sh"
 bash -e "$RUNNER_TEMP/dashboards.sh"
 # The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
 # completion on each engine fills them, as a person's first request would.

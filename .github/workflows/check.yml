@@ -986,7 +986,7 @@ jobs:
           } > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
-          install="./l8s install --model Qwen3.6-35B-A3B"
+          install="l8s install --model Qwen3.6-35B-A3B"
           agents='deploy/coder/demo.sh --distribution k3s --release lemonade'
           for line in "$install" "$agents"; do
             grep -qxF "$line" "$script" || { echo "::error::The demo's steps no longer run \"$line\" as this job expects; update the job with them"; exit 1; }
@@ -996,7 +996,7 @@ jobs:
           done
           # On the CPU, as the playbook's On the CPU says, with this pull request's chart and the build job's gateway image and CLI in place of the release's.
           awk -v install="$install" -v agents="$agents" '
-            $0 == install {$0 = "./l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B --no-k3s --gateway-image l8s-gateway:dev"}
+            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B --no-k3s --gateway-image l8s-gateway:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
