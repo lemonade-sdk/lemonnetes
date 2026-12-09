@@ -1044,10 +1044,40 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
+  claude-code:
+    name: Claude Code's permissions in the agents' workspace image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Qwen3-0.6B skipped the requested tool call in 1 of 5 runs.
+      MODEL: Qwen3-4B-Instruct-2507-GGUF
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The workspace image, and Lemonade on the CPU with the test model
+        timeout-minutes: 15
+        run: |
+          docker build -t l8s-claude-code deploy/coder/claude-code
+          docker network create l8s-claude-code
+          docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
+            "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13305/live
+          docker exec lemonade lemonade config set ctx_size=32768
+          docker exec lemonade lemonade backends install llamacpp:cpu
+          docker exec lemonade lemonade pull "$MODEL"
+
+      - name: Managed settings and agentic.json
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh
+          bash .github/scripts/claude-code-permissions.sh l8s-claude-code l8s-claude-code http://lemonade:13305 l8s-ci "$MODEL"
+
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, helm3, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo]
+    needs: [lint, rust, cli-windows, helm3, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
