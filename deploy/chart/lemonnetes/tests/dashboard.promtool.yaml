@@ -162,28 +162,30 @@ tests:
   - name: refusals are listed by code and tags, without successes or failures, then None, then No data when the gateway stops answering
     interval: 1m
     input_series:
-      - series: l8s_gateway_control_current
+      - series: kube_pod_container_state_started{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
+        values: 0x29 _x15
+      - series: l8s_gateway_control_current{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
         values: 1x29 _x15
-      - series: l8s_gateway_requests_total{route="mcp", tags="", outcome="internet_tool_public_only"}
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="mcp", tags="", outcome="internet_tool_public_only"}
         values: 0 0 0 1 1 1 2x24 _x15
-      - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="ok"}
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="ok"}
         values: 0+5x29 _x15
-      - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="engine_unreachable"}
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="engine_unreachable"}
         values: 0+1x29 _x15
-      - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="internal_error"}
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="internal_error"}
         values: 0+1x29 _x15
     promql_expr_test:
-      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 10m
         exp_samples:
           - labels: '{outcome="internet_tool_public_only"}'
             value: 2
-      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 28m
         exp_samples:
           - labels: '{outcome="None in the last 15 minutes"}'
             value: 0
-      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 42m
         exp_samples:
           - labels: '{outcome="No data from the gateway"}'
@@ -191,23 +193,25 @@ tests:
   - name: a refusal whose counter first appears at 1 is listed, once even as it grows, and none from before the 15 minutes
     interval: 1m
     input_series:
-      - series: l8s_gateway_control_current
-        values: 1x30
-      - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="ok"}
+      - series: kube_pod_container_state_started{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
         values: 0x30
-      - series: l8s_gateway_requests_total{route="chat_completions", tags="finance", outcome="no_deployment_for_label"}
+      - series: l8s_gateway_control_current{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
+        values: 1x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="ok"}
+        values: 0x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="no_deployment_for_label"}
         values: _x5 1x25
-      - series: l8s_gateway_requests_total{route="chat_completions", tags="", outcome="invalid_api_key"}
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="", outcome="invalid_api_key"}
         values: _x7 1 1 3x21
     promql_expr_test:
-      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 10m
         exp_samples:
           - labels: '{outcome="no_deployment_for_label", tags="finance"}'
             value: 1
           - labels: '{outcome="invalid_api_key"}'
             value: 3
-      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 25m
         exp_samples:
           - labels: '{outcome="None in the last 15 minutes"}'
@@ -215,11 +219,38 @@ tests:
   - name: a gateway without engines or requests yet, so without request counters, reads None, not No data
     interval: 1m
     input_series:
-      - series: l8s_gateway_control_current
+      - series: l8s_gateway_control_current{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
         values: 0x2 1x10
     promql_expr_test:
-      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
         eval_time: 10m
+        exp_samples:
+          - labels: '{outcome="None in the last 15 minutes"}'
+            value: 0
+  - name: refusals an already-running gateway made before Prometheus first scraped it aren't listed, those after are
+    interval: 1m
+    input_series:
+      - series: kube_pod_container_state_started{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
+        values: -3600x30
+      - series: l8s_gateway_control_current{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
+        values: 1x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="ok"}
+        values: 50x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="", outcome="invalid_api_key"}
+        values: 10x5 12x25
+    promql_expr_test:
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+        eval_time: 4m
+        exp_samples:
+          - labels: '{outcome="None in the last 15 minutes"}'
+            value: 0
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{outcome="invalid_api_key"}'
+            value: 2
+      - expr: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+        eval_time: 25m
         exp_samples:
           - labels: '{outcome="None in the last 15 minutes"}'
             value: 0
