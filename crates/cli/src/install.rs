@@ -455,12 +455,21 @@ pub fn upgrade(
             .to_string();
     }
     let mut steps = crd_steps(settings, &chart.reference, chart.version.as_ref()).to_vec();
-    // An explicit --chart, named here or already in config.json, and an explicit --version,
-    // which pins one on the released chart alone too, stay set after this upgrade, so a later
-    // l8s install --values uses them too, instead of a saved older chart.
+    // The cluster, namespace, and release upgraded, an explicit --chart, named here or already in
+    // config.json, and an explicit --version stay set after this upgrade, as after an install, so
+    // later commands reach the same release with the same chart, not a saved or default one.
     steps.push(Step::Write {
         path: settings.dirs.file(),
         file: Box::new(File {
+            kubeconfig: settings
+                .kubeconfig
+                .as_ref()
+                .map(std::path::absolute)
+                .transpose()
+                .map_err(|e| format!("the kubeconfig's path: {e}"))?,
+            context: settings.context.clone(),
+            namespace: Some(settings.namespace.clone()),
+            release: Some(settings.release.clone()),
             chart: chart.named.then(|| chart.reference.clone()),
             chart_version: settings.chart_version.clone(),
             ..settings.file.clone()
@@ -734,8 +743,8 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(named.contains(
-            r#"config.json: {"chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}"#
-        ));
+            r#"config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}"#
+        ), "{named}");
         let unnamed = upgrade(
             &options,
             &linux_settings(Flags::default()),
@@ -743,7 +752,34 @@ mod tests {
         )
         .unwrap()
         .to_string();
-        assert!(unnamed.contains("config.json: {}"), "{unnamed}");
+        assert!(
+            unnamed.contains(r#"config.json: {"namespace":"lemonade","release":"lemonade"}"#),
+            "{unnamed}"
+        );
+    }
+
+    #[test]
+    fn an_upgrade_persists_the_cluster_namespace_and_release_it_upgraded() {
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            no_k3s: true,
+            ..Options::default()
+        };
+        let elsewhere = Flags {
+            kubeconfig: Some(PathBuf::from("cluster.yaml")),
+            namespace: Some("ai".to_owned()),
+            release: Some("custom".to_owned()),
+            ..released()
+        };
+        let plan = upgrade(&options, &linux_settings(elsewhere), None)
+            .unwrap()
+            .to_string();
+        assert!(
+            plan.contains(r#""namespace":"ai","release":"custom""#),
+            "{plan}"
+        );
+        assert!(plan.contains(r#"cluster.yaml","namespace""#), "{plan}");
+        assert!(!plan.contains(r#""kubeconfig":"cluster.yaml""#), "{plan}");
     }
 
     /// A scratch directory under the system's temp directory, for a test that runs a real script
