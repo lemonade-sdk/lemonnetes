@@ -66,6 +66,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    mkdir -p -m 700 ~/.config/l8s
    sudo cat /etc/rancher/k3s/k3s.yaml | install -m 600 /dev/stdin ~/.config/l8s/kubeconfig
    export KUBECONFIG=~/.config/l8s/kubeconfig
+   kubectl wait --for=create node/"$node" --timeout=2m
    kubectl label node "$node" svccontroller.k3s.cattle.io/enablelb=true
    tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5
    helm upgrade --install amd-gpu amd-gpu-0.22.0.tgz --namespace kube-system --set dp.image.tag=$tag
