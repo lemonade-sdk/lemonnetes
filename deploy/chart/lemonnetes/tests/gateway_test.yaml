@@ -937,6 +937,38 @@ tests:
           pattern: "'l8s:operators' in request.userInfo.groups"
         documentIndex: 3
 
+  - it: gives each new pod in a namespace labeled for it the CA bundle, in its containers and init containers
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/gateway-ca: "true"}
+        documentSelector: {path: kind, value: MutatingAdmissionPolicyBinding}
+      - equal:
+          path: spec.policyName
+          value: l8s-lemonade-lemonade-gateway-ca
+        documentSelector: {path: kind, value: MutatingAdmissionPolicyBinding}
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}]
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+      - equal:
+          path: spec.variables[0].expression
+          value: "['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS']"
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'configMap: Object\.spec\.volumes\.configMap\{name: "l8s-ca-bundle"\}(.|\n)*mountPath: "/etc/l8s-ca-bundle", readOnly: true(.|\n)*!c\.env\.exists\(e, e\.name == n\)'
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+      - matchRegex:
+          path: spec.mutations[1].applyConfiguration.expression
+          pattern: 'object\.spec\.initContainers\.map(.|\n)*mountPath: "/etc/l8s-ca-bundle", readOnly: true(.|\n)*!c\.env\.exists\(e, e\.name == n\)'
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+
   - it: lets namespace admins manage Lemonnetes's objects, as they do Kubernetes' own
     template: cluster.yaml
     documentIndex: 2

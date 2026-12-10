@@ -296,6 +296,7 @@ dependencies = [
  "hex",
  "k8s-openapi",
  "kube",
+ "pem",
  "rustls",
  "rustls-pki-types",
  "rustls-webpki",
@@ -304,6 +305,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-rustls",
+ "webpki-root-certs",
  "x509-cert",
 ]
 
