@@ -91,7 +91,7 @@ jobs:
           # The PodMonitor's schema comes from the CRDs catalog, pinned to a commit. Lemonnetes's own kinds and
           # agent-sandbox's have none there; the API server validates them in the end-to-end jobs.
           crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-          for kubernetes in 1.35.0 1.36.0 "$k3s"; do
+          for kubernetes in 1.36.0 "$k3s"; do
             docker run --rm -i "$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)" \
               -strict -summary -kubernetes-version "${kubernetes#v}" -schema-location default -schema-location "$crds" \
               -skip Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
@@ -157,6 +157,27 @@ jobs:
         run: |
           rustup toolchain install
           cargo test -p cli --locked
+
+  coder-template:
+    name: The Coder workspace template
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.9
+          terraform_wrapper: false
+
+      - name: Format and validate
+        working-directory: deploy/coder/template
+        run: |
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false
+          terraform validate
 
   helm3:
     name: Chart on Helm 3
@@ -1077,7 +1098,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, helm3, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

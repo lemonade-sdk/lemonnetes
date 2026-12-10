@@ -130,9 +130,6 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if not .Values.node }}
 {{- fail "with hosts, set node to the server's Node, where the download Job and the registry run" }}
 {{- end }}
-{{- if semverCompare "<1.36.0-0" .Capabilities.KubeVersion.Version }}
-{{- fail (printf "hosts mount models as image volumes, which need Kubernetes 1.36 or later; this cluster runs %s" .Capabilities.KubeVersion.Version) }}
-{{- end }}
 {{- if not .Values.registry.address }}
 {{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
 {{- end }}

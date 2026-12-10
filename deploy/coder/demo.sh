@@ -166,6 +166,13 @@ if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
     stringData: {password: ., url: "postgres://coder:\(.)@postgres:5432/coder?sslmode=disable"}}' | kubectl -n coder create -f -
 fi
 kubectl apply -f deploy/coder/postgres.yaml
+# kind's and minikube's nodes cover sysfs files, so runc can't mount sysfs in a workspace's user namespace
+# until the node has a whole sysfs mounted elsewhere (kubernetes-sigs/kind issue 3436).
+whole_sysfs='mountpoint -q /mnt/sysfs || { mkdir -p /mnt/sysfs && mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /mnt/sysfs; }'
+case $distribution in
+  kind) for node in $(kind get nodes); do docker exec "$node" sh -c "$whole_sysfs"; done ;;
+  minikube) for node in $(minikube node list | cut -f1); do minikube ssh -n "$node" -- "sudo sh -c '$whole_sysfs'"; done ;;
+esac
 kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
   jq -b --arg namespace "$namespace" --arg release "$release" '(.spec.egress[]?.to[] |
     select(.podSelector.matchLabels["app.kubernetes.io/component"] == "gateway")) |=
