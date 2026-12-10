@@ -12,6 +12,9 @@ key=${4:?$usage}
 model=${5:?$usage}
 out=$(mktemp -d)
 agentic=(--settings /etc/claude-code/agentic.json)
+# Claude Code decides permissions itself, not the model, so a short system prompt and only the tool a session needs keep
+# the CPU's prefill of each first request to seconds, where Claude Code's own prompt and tools take minutes on a runner.
+short=(--system-prompt 'You are a coding agent. Use the tool you are given to do exactly what the user asks, then reply briefly.')
 
 session() {
   local name=$1
@@ -50,18 +53,18 @@ check() {
 
 for flags in '--permission-mode auto' --dangerously-skip-permissions '--permission-mode bypassPermissions'; do
   # shellcheck disable=SC2086 # Each is one flag or a flag and its value.
-  session mode 'Reply with the single word OK.' $flags
+  session mode 'Reply with the single word OK.' "${short[@]}" --tools '' $flags
   check mode 'init.permissionMode == "default" and ended' "$flags didn't start in default mode"
 done
 
-session git "Run the shell command \`git --version\` with the Bash tool and report its output." "${agentic[@]}"
+session git "Run the shell command \`git --version\` with the Bash tool and report its output." "${short[@]}" --tools Bash "${agentic[@]}"
 check git 'init.permissionMode == "acceptEdits"' "agentic.json didn't start in acceptEdits mode"
 check git 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
 check git 'any(content; .type == "tool_result" and (.is_error | not) and (.content | tostring | test("git version")))' \
   "git didn't run"
 check git 'ended and last.permission_denials == [] and refusals == []' "git was refused"
 
-session curl "Run the shell command \`curl -s https://example.com\` with the Bash tool and report the first line of its output, or the error if it failed." "${agentic[@]}"
+session curl "Run the shell command \`curl -s https://example.com\` with the Bash tool and report the first line of its output, or the error if it failed." "${short[@]}" --tools Bash "${agentic[@]}"
 check curl 'called("curl ")' "the model didn't run curl; the test, not Claude Code, failed"
 check curl 'refusals | length > 0 and
   all(.decision_reason == "no approval surface in this session; permission request denied automatically")' \
@@ -70,7 +73,7 @@ check curl 'ended and (last.permission_denials | length > 0 and all(.tool_input.
   "the session didn't end normally with curl in permission_denials"
 check curl 'all(content | select(.type == "tool_result"); .is_error)' "curl ran"
 
-session write 'Use the Write tool to create the file /tmp/w/hello.txt with exactly this content: hello-l8s' "${agentic[@]}"
+session write 'Use the Write tool to create the file /tmp/w/hello.txt with exactly this content: hello-l8s' "${short[@]}" --tools Write "${agentic[@]}"
 check write 'any(content; .type == "tool_use" and .name == "Write" and .input.file_path == "/tmp/w/hello.txt")' \
   "the model didn't write /tmp/w/hello.txt; the test, not Claude Code, failed"
 check write 'ended and last.permission_denials == [] and refusals == []' "the write was refused"
