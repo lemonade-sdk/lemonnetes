@@ -99,7 +99,7 @@ Engines on `llamacpp` and `llamacpp-hrx` run with `--cache-ram 0`, which also tu
 
 ### Flash attention, and a mixture-of-experts model's batch size
 
-Every `llamacpp` and `llamacpp-hrx` engine also runs with `-fa on`, unless the model sets flash attention itself: off, decode and prefill were both slower on a Strix Halo's GPU ([findings](findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)). A model the catalog or values marks `moe: true` also gets `-b 2048 -ub 2048` in place of no batch flag, which raised a mixture-of-experts model's prefill 25% in the same findings; an embeddings or reranking model keeps its own batch of its `ctxSize`, and a model that sets a batch keeps its own.
+Every `llamacpp` and `llamacpp-hrx` engine also runs with `-fa on`, unless the model sets flash attention itself: off, decode and prefill were both slower on a Strix Halo's GPU ([findings](findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)). A model the catalog or values marks `moe: true` also gets `-b 2048 -ub 2048`, which raised a mixture-of-experts model's prefill 25% in the same findings; an embeddings or reranking model keeps its own batch of its `ctxSize`, and a model that sets a batch keeps its own.
 
 ### The back end, and GPU local memory cleared
 
