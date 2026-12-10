@@ -1188,12 +1188,17 @@ jobs:
         run: bash .github/scripts/cluster-state.sh "$FLAVOR"
 
   e2e-hosts:
-    name: End-to-end across hosts, on k3d
+    name: End-to-end across hosts, on k3d (${{ matrix.shard }})
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The full suite, and beside it the playbook's check of zot and the demo.
+        shard: [tests, apps]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1230,11 +1235,12 @@ jobs:
         with:
           flavor: k3d
           hosts: "true"
-          suites: ${{ inputs.full && 'all' || 'smoke' }}
+          suites: ${{ matrix.shard == 'apps' && 'none' || 'all' }}
           # K3s's built-in ServiceLB serves the gateway at its node's address.
           load-balancer: "true"
 
       - name: Set up the hosts' check of zot as written, with each model's images in it
+        if: matrix.shard == 'apps'
         timeout-minutes: 6
         run: |
           source .github/scripts/annotate-failures.sh
@@ -1246,6 +1252,7 @@ jobs:
           [ "$reasons" = InRegistry ]
 
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, its engine on one of the hosts
+        if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh 'demo'
