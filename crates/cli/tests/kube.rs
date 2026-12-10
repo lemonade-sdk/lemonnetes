@@ -277,3 +277,45 @@ async fn env_reaches_rancher_desktop_s_load_balancer_at_localhost_and_others_at_
         "{stderr}"
     );
 }
+
+#[test]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+fn values_go_to_a_fresh_install_where_helm_finds_no_release() {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let namespace = format!("l8s-cli-absent-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&namespace);
+    fs::create_dir_all(&dir).unwrap();
+    let values = dir.join("values.yaml");
+    fs::write(&values, "{}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args([
+            "install",
+            "--no-k3s",
+            "--cpu",
+            "--dry-run",
+            "-n",
+            &namespace,
+        ])
+        .args(["--chart", "deploy/chart/lemonnetes", "--values"])
+        .arg(&values)
+        .env("L8S_KUBECONFIG", &path)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("USER", "alice")
+        .env_remove("L8S_CONTEXT")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("helm upgrade --install lemonade deploy/chart/lemonnetes "),
+        "{stdout}"
+    );
+}

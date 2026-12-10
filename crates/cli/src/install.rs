@@ -835,68 +835,6 @@ mod tests {
         assert!(!plan.contains(r#""kubeconfig":"cluster.yaml""#), "{plan}");
     }
 
-    /// A scratch directory under the system's temp directory, for a test that runs a real script
-    /// as `helm`; removed on drop, so a failed assertion still cleans it up.
-    #[cfg(unix)]
-    struct FakeHelm(PathBuf);
-
-    #[cfg(unix)]
-    impl FakeHelm {
-        /// A `helm` that ignores its arguments and gives `output` on `stderr`, with `code`.
-        fn new(name: &str, code: i32, output: &str) -> Self {
-            use std::os::unix::fs::PermissionsExt;
-            let dir =
-                std::env::temp_dir().join(format!("l8s-install-{name}-{}", std::process::id()));
-            if dir.exists() {
-                fs::remove_dir_all(&dir).unwrap();
-            }
-            fs::create_dir_all(&dir).unwrap();
-            let script = dir.join("helm");
-            {
-                // ETXTBSY: see `test_support`. The script is only open for writing inside this guard.
-                let _fork = FORK.lock().unwrap();
-                fs::write(
-                    &script,
-                    format!("#!/bin/sh\necho '{output}' >&2\nexit {code}\n"),
-                )
-                .unwrap();
-                fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-            }
-            Self(script)
-        }
-
-        fn settings(&self) -> Settings {
-            settings(
-                Flags {
-                    helm: Some(self.0.clone()),
-                    ..Flags::default()
-                },
-                "/home/alice/.config/l8s",
-                "/home/alice/.cache/l8s",
-            )
-        }
-    }
-
-    #[cfg(unix)]
-    impl Drop for FakeHelm {
-        fn drop(&mut self) {
-            if let Some(dir) = self.0.parent() {
-                let _ = fs::remove_dir_all(dir);
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_release_helm_reports_not_found_is_absent() {
-        let helm = FakeHelm::new("absent", 1, "Error: release: not found");
-        let result = {
-            let _fork = FORK.lock().unwrap();
-            installed(&helm.settings())
-        };
-        assert_eq!(result, Ok(false));
-    }
-
     /// A kubeconfig pointing at a closed local port, so Helm's real client genuinely cannot reach
     /// it; removed on drop, so a failed assertion still cleans it up.
     #[cfg(unix)]
