@@ -191,7 +191,7 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README'
 
 ## The demo's settings
 
-- **Model:** Qwen3.6-35B-A3B, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
+- **Model:** `Qwen3.6-35B-A3B-GGUF`, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
 - **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags, each with a `ctxSize` of 131,072 and `engineParallel` 2.
 - **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins. The template's `max_output_tokens` caps its answers at 8,192 tokens, and `context_tokens` sets its context to the engine's `ctxSize`.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
