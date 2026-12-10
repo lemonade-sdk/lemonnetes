@@ -411,7 +411,7 @@ jobs:
           from open_webui import env
           from open_webui.utils.mcp.client import create_httpx_client
 
-          gateway = ssl.create_default_context(cafile="/etc/l8s/ca.crt").get_ca_certs()
+          gateway = ssl.create_default_context(cafile="/etc/l8s-ca-bundle/ca.crt").get_ca_certs()
 
 
           async def mcp():
@@ -440,11 +440,21 @@ jobs:
           reach() {
             kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true
           }
-          gateway=$(reach --cacert /etc/l8s/ca.crt https://lemonade.lemonade.svc:13308/readyz)
+          gateway=$(reach --cacert /etc/l8s-ca-bundle/ca.crt https://lemonade.lemonade.svc:13308/readyz)
           internet=$(reach https://github.com)
           direct=$(reach "http://$lemonade:13305/live")
           echo "From Open WebUI's pod, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
           [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
+          old=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
+          l8s key rotate --secret open-webui/l8s-key
+          new=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
+          models() {
+            kubectl -n open-webui exec -i open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' -H @- \
+              https://lemonade.lemonade.svc:13308/v1/models <<< "Authorization: Bearer $1"
+          }
+          refused=$(models "$old") accepted=$(models "$new")
+          echo "After l8s key rotate, the gateway answers the old key $refused and the new one $accepted."
+          [ "$refused" = 401 ] && [ "$accepted" = 200 ]
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'

@@ -140,7 +140,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 
    Run it again to change alice's clearance. `l8s user list` lists Users, and `l8s user remove alice` removes alice and closes every key alice holds.
 
-4. Issue a key. `l8s key create` prints it once, and Lemonnetes keeps only its SHA-256:
+4. Issue a key. `l8s key create` prints it once, or with `--secret <namespace>/<name>` writes it into a Secret, and Lemonnetes keeps only its SHA-256:
 
    ```bash
    l8s key create --user alice --label finance --expires 30d
@@ -168,7 +168,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 
    `l8s env` sets `OPENAI_BASE_URL`, `L8S_MCP_URL`, the gateway's `/mcp`, `OPENAI_API_KEY` from `L8S_KEY`, and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide.
 
-   - **Python's OpenAI SDK** reads the URL and key from the same variables. Give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
+   - **Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
 
      ```python
      import os
@@ -182,7 +182,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
      ```
 
    - **Node.js:** `l8s env` sets `NODE_EXTRA_CA_CERTS`, which Node adds to its own CAs.
-   - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows Open WebUI, Continue, and n8n.
+   - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
 
    Apps name a model as `models` does. They can use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes. `/v1/models` lists the models the key's tags reach, and `/mcp` serves [shared tools](shared-tools.md). Every route takes the key as `Authorization: Bearer` or `x-api-key`, which Anthropic's SDKs send. Every answer names the model as the app asked.
 

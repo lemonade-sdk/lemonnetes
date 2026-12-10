@@ -271,4 +271,60 @@ subjects:
     name: {{ .Release.Name }}-code-runner
     namespace: {{ .Release.Namespace }}
 {{- end }}
+---
+# Pods in a namespace l8s connect labels trust the public CAs and the gateway's, from its l8s-ca-bundle
+# ConfigMap, through the variables common TLS clients read; a variable a container sets stays its own.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-gateway-ca
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  variables:
+    - name: names
+      expression: "['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS']"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{
+            volumes: [Object.spec.volumes{name: "l8s-ca-bundle", configMap: Object.spec.volumes.configMap{name: "l8s-ca-bundle"}}],
+            containers: object.spec.containers.map(c, Object.spec.containers{
+              name: c.name,
+              volumeMounts: [Object.spec.containers.volumeMounts{name: "l8s-ca-bundle", mountPath: "/etc/l8s-ca-bundle", readOnly: true}],
+              env: variables.names.filter(n, !has(c.env) || !c.env.exists(e, e.name == n)).map(n, Object.spec.containers.env{name: n, value: "/etc/l8s-ca-bundle/ca-certificates.crt"})
+            })
+          }}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          !has(object.spec.initContainers) ? Object{} : Object{spec: Object.spec{
+            initContainers: object.spec.initContainers.map(c, Object.spec.initContainers{
+              name: c.name,
+              volumeMounts: [Object.spec.initContainers.volumeMounts{name: "l8s-ca-bundle", mountPath: "/etc/l8s-ca-bundle", readOnly: true}],
+              env: variables.names.filter(n, !has(c.env) || !c.env.exists(e, e.name == n)).map(n, Object.spec.initContainers.env{name: n, value: "/etc/l8s-ca-bundle/ca-certificates.crt"})
+            })
+          }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-gateway-ca
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-gateway-ca
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        l8s.lemonade-server.ai/gateway-ca: "true"
 {{- end }}

@@ -450,7 +450,7 @@ async fn gateway_secret(
 }
 
 /// The gateway's Secret's `ca.crt`, the certificate apps trust, and `tls.crt`, the gateway's own.
-async fn gateway_certificates(
+pub async fn gateway_certificates(
     client: Client,
     settings: &Settings,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
