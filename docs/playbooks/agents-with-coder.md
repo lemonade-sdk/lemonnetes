@@ -215,7 +215,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 
 **Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent), and restart the workspace.
 
-**Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: this key may not use that model".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
+**Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: no engine serves that model at this key's tags: …".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
 
 **`claude -p` prints `[claude-code:unrecognized_model]` on stderr.** Claude Code doesn't know the model. Its fixes, `modelOverrides` and `behavesAs`, would give it a Claude model's context, 200,000 tokens or more, over `context_tokens`.
 
