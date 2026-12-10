@@ -1,11 +1,37 @@
 # Connect apps to the gateway
 
-Every app needs four things, and `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
+Every app needs four things. For an app in the cluster, `l8s connect` sets them up ([below](#apps-in-the-cluster)); for one elsewhere, `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
 
 - **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it. Yours must too.
 - **A key,** `OPENAI_API_KEY`. Everyone who uses the app acts as the key's person, at its tags.
 - **A model name** from the install's [`models`](models.md#declare-models). An app's model list shows only those the key's tags may use.
-- **The certificate,** at the path in `L8S_CA`. Trust it for this URL only, never system-wide.
+- **The certificate,** at the path in `L8S_CA`. Outside the cluster, trust it for this URL only, never system-wide.
+
+## Apps in the cluster
+
+`l8s connect` sets up a namespace, making it if it's missing, for apps that call the gateway, in bash or PowerShell:
+
+```bash
+l8s connect demo-app --user alice --label finance
+```
+
+Each run sets:
+
+- **Pod Security:** restricted. If someone else set another level, it stops and says so.
+- **The certificate:** the `l8s-ca-bundle` ConfigMap holds `ca-certificates.crt`, the gateway's CA and Mozilla's public CAs, and `ca.crt`, the gateway's CA alone. The chart's admission policy mounts it at `/etc/l8s-ca-bundle` in every container of each new pod, and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, and `NODE_EXTRA_CA_CERTS` at `ca-certificates.crt` unless the container sets them. Python, requests, curl, and Node then verify the gateway and public sites. Restart pods that started before.
+- **The network:** the `l8s-gateway` NetworkPolicy lets the namespace's pods reach only cluster DNS, the gateway, and each other. `--internet` adds HTTPS outside private addresses. Policies add up, so add your own for anything else.
+- **The key:** alice's, at `finance`, in the `l8s-key` Secret's `key`, never printed. A run keeps a live key there, and replaces one that closed or expired.
+
+It prints the `env` for the app's containers: `OPENAI_BASE_URL`, at the gateway's name in the cluster, `L8S_MCP_URL`, and `OPENAI_API_KEY` from the Secret.
+
+A key lasts at most `sessions.maxLifetimeDays`, 30 days by default, and the Secret's `l8s.lemonade-server.ai/expires-at` annotation says when it ends. Before then, replace it, and restart the app, which read the old key as it started:
+
+```bash
+l8s key rotate --secret demo-app/l8s-key
+kubectl -n demo-app rollout restart deployment
+```
+
+`l8s key rotate` writes the same person a key at the same label into the Secret, then closes the old key, so pods still running with it get 401 until they restart. When the gateway's certificate changes, run `l8s connect` again, and restart the app.
 
 ## Open WebUI
 
@@ -13,26 +39,12 @@ Every app needs four things, and `l8s env` prints all but the model name. [Give 
 
 Its server sends one key for all its users, so install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
 
-Run these with `kubectl` and Helm, in a clone of the repository at the release's tag, for its `deploy/open-webui/values.yaml`. [Run the demo](agents-with-coder.md#run-the-demo) makes one.
+Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the release's tag, for its `deploy/open-webui/values.yaml`. [Run the demo](agents-with-coder.md#run-the-demo) makes one.
 
-1. Make a namespace for alice's Open WebUI, with the gateway's certificate and a key that goes straight into a Secret:
+1. Connect a namespace for alice's Open WebUI, as [Apps in the cluster](#apps-in-the-cluster) says, in either shell:
 
    ```bash
-   export L8S_KEY=$(l8s key create --user alice --expires 30d)
-   eval "$(l8s env)"
-   kubectl create namespace open-webui
-   kubectl label namespace open-webui pod-security.kubernetes.io/enforce=restricted
-   kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt="$L8S_CA"
-   printf '%s' "$L8S_KEY" | kubectl -n open-webui create secret generic l8s-key --from-file=key=/dev/stdin
-   ```
-
-   ```powershell
-   $env:L8S_KEY = l8s key create --user alice --expires 30d
-   l8s env | Invoke-Expression
-   kubectl create namespace open-webui
-   kubectl label namespace open-webui pod-security.kubernetes.io/enforce=restricted
-   kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt="$env:L8S_CA"
-   @{apiVersion = "v1"; kind = "Secret"; metadata = @{name = "l8s-key"}; stringData = @{key = $env:L8S_KEY}} | ConvertTo-Json | kubectl -n open-webui create -f -
+   l8s connect open-webui --user alice
    ```
 
 2. Download Open WebUI's chart, and check its SHA-256. bash prints `open-webui-18.5.0.tgz: OK`:
@@ -62,51 +74,17 @@ Run these with `kubectl` and Helm, in a clone of the repository at the release's
 
 [values.yaml](../../deploy/open-webui/values.yaml) sets:
 
-- **The URL and the key:** `openaiBaseApiUrl` is the gateway's address in the cluster, and the key comes from the `l8s-key` Secret. With `ENABLE_PERSISTENT_CONFIG` off, Open WebUI rereads both at each start, so a change in **Admin Settings** lasts until a restart. After each answer, it also asks the model, with the key, for the chat's title, tags, and follow-up questions.
-- **The certificate:** `AIOHTTP_CLIENT_SSL_CERT_FILE` names the CA file, with verification on. Open WebUI's aiohttp connections, such as to models, sign-in providers, and webhooks, then trust that file in place of the public CAs. So do its MCP and other tool-server clients. Its other HTTP clients keep the public CAs, such as the requests library some web loaders use. Without the setting, the model menu is empty, and `kubectl -n open-webui logs statefulset/open-webui` shows `CERTIFICATE_VERIFY_FAILED`.
+- **The URL and the key:** `openaiBaseApiUrl` is the `lemonade` install's address in the cluster, as `l8s connect` prints it, and the key comes from the `l8s-key` Secret. With `ENABLE_PERSISTENT_CONFIG` off, Open WebUI rereads both at each start, so a change in **Admin Settings** lasts until a restart. After each answer, it also asks the model, with the key, for the chat's title, tags, and follow-up questions.
+- **The certificate:** `AIOHTTP_CLIENT_SSL_CERT_FILE` names `ca.crt`, the gateway's CA alone, with verification on. Open WebUI's aiohttp connections, such as to models, sign-in providers, and webhooks, then trust only it. So do its MCP and other tool-server clients. Its other HTTP clients, such as the requests library some web loaders use, trust the bundle the policy names.
 - **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads. The image turns off telemetry, and `OLLAMA_BASE_URL` stops the search for Ollama. On kind, through startup, sign-in, and a chat, the pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Features that call outside services, such as web search, image generation, and outside sign-in, are off. The NetworkPolicy blocks them even if an admin turns them on.
-- **The network:** a NetworkPolicy lets the pod reach only cluster DNS and the gateway, and lets nothing reach the pod. A port-forward bypasses it. It names the gateway's namespace and release, `lemonade`: change them for another install.
-- **The pod:** restricted Pod Security, no root, and a 2 GiB volume for its accounts and chats.
+- **The network:** beside `l8s connect`'s NetworkPolicy, one that lets nothing reach the pod. A port-forward bypasses it.
+- **The pod:** no root, and a 2 GiB volume for its accounts and chats.
 
 To serve Open WebUI to others, give it its own HTTPS address, such as through its chart's `ingress` values. Add an `ingress` rule to the NetworkPolicy for your ingress controller's pods on port 8080. Make the first account before anyone else can reach it.
 
-A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To replace it, close the old key, in bash or PowerShell:
+To replace its key, or after the gateway's certificate changes, follow [Apps in the cluster](#apps-in-the-cluster), and restart with `kubectl -n open-webui rollout restart statefulset/open-webui`.
 
-```bash
-kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}' | l8s key close
-```
-
-Then issue a new key into the Secret, and restart:
-
-```bash
-kubectl -n open-webui delete secret l8s-key
-export L8S_KEY=$(l8s key create --user alice --expires 30d)
-printf '%s' "$L8S_KEY" | kubectl -n open-webui create secret generic l8s-key --from-file=key=/dev/stdin
-kubectl -n open-webui rollout restart statefulset/open-webui
-```
-
-```powershell
-kubectl -n open-webui delete secret l8s-key
-$env:L8S_KEY = l8s key create --user alice --expires 30d
-@{apiVersion = "v1"; kind = "Secret"; metadata = @{name = "l8s-key"}; stringData = @{key = $env:L8S_KEY}} | ConvertTo-Json | kubectl -n open-webui create -f -
-kubectl -n open-webui rollout restart statefulset/open-webui
-```
-
-When the gateway's certificate changes, rerun step 1's `l8s env` line. Then replace the ConfigMap, and restart Open WebUI:
-
-```bash
-kubectl -n open-webui delete configmap l8s-ca
-kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt="$L8S_CA"
-kubectl -n open-webui rollout restart statefulset/open-webui
-```
-
-```powershell
-kubectl -n open-webui delete configmap l8s-ca
-kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt="$env:L8S_CA"
-kubectl -n open-webui rollout restart statefulset/open-webui
-```
-
-To remove Open WebUI with its volume, accounts, and chats, close its key as above. Then run `helm -n open-webui uninstall open-webui` and `kubectl delete namespace open-webui`.
+To remove Open WebUI with its volume, accounts, and chats, close its key with `l8s key close`, giving it the key from `kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'` on standard input. Then run `helm -n open-webui uninstall open-webui` and `kubectl delete namespace open-webui`.
 
 ## Continue
 

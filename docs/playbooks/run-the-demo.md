@@ -52,7 +52,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    ```
 
 4. Turn on the docs fetcher with its example's sites, from [Give keys shared tools](shared-tools.md#turn-tools-on) step 4.
-5. Install Open WebUI for alice, and make its first account, with [Connect apps](connect-apps.md#open-webui) steps 1 to 3. Then add the shared tools at `https://lemonade.lemonade.svc:13308/mcp`, with the key Connect apps step 1 left in `L8S_KEY`, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says.
+5. Install Open WebUI for alice, and make its first account, with [Connect apps](connect-apps.md#open-webui) steps 1 to 3. Then add the shared tools at `https://lemonade.lemonade.svc:13308/mcp`, with the key in its `l8s-key` Secret, as the Open WebUI line of [Give keys shared tools](shared-tools.md#turn-tools-on) step 3 says.
 6. Install Prometheus and Perses, with the gateway's metrics and the dashboard, from [Install Prometheus and Perses](dashboards.md#install-prometheus-and-perses). Open the dashboard with [Open it](dashboards.md#open-it).
 7. Set up the CLIs `demo.sh` left in `.demo`, with the `export` lines in [Give a person an agent](agents-with-coder.md#give-a-person-an-agent). Bring this repository in, and set the agent's commit name and email, with [Work on a repository](agents-with-coder.md#work-on-a-repository) steps 1 and 2. Then connect Claude Code to the [shared tools](shared-tools.md#turn-tools-on), and check that the chart's tests pass before the task:
 
