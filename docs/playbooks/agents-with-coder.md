@@ -17,7 +17,7 @@ Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It 
 
 ## Run the demo
 
-[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on a distribution that [Run it on other distributions](other-distributions.md) lists, K3s in Docker with k3d, or Windows with Rancher Desktop. CI runs it on every distribution and Windows, with a small workspace of its own in place of Claude Code's.
+[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on a distribution that [Run it on other distributions](other-distributions.md) lists, K3s in Docker with k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace in place of Claude Code's, everywhere but Rancher Desktop, and on Windows in WSL2.
 
 You need:
 
@@ -194,9 +194,10 @@ Remove Coder, its database, and every workspace, with their volumes, keys, and C
 ```bash
 helm -n coder uninstall coder
 kubectl delete namespace coder agents
+kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding agents-user-namespace
 ```
 
-The keys work at the gateway until you close them or delete their Users. End the port-forwards whose process IDs are in `.demo/port-forward.pid`, checking first that each is still `kubectl`, since an ended one's ID may now be another program's. Then remove `.demo`. [Uninstall](lemonade-on-kubernetes.md#uninstall) removes Lemonnetes.
+The keys work at the gateway until you close them or delete their Users. End the port-forwards whose process IDs are in `.demo/port-forward.pid`, checking first that each is still `kubectl`, since IDs get reused. Then remove `.demo`. [Uninstall](lemonade-on-kubernetes.md#uninstall) removes Lemonnetes.
 
 ## Troubleshooting
 

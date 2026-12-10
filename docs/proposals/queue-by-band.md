@@ -4,7 +4,7 @@ Status: on the [roadmap](../../ROADMAP.md#the-gateway), discussed in [issue 30](
 
 ## The problem
 
-Each engine admits 4 running requests and 32 waiting, each for up to 30 s, first come, first served, and a key waits on the engine it last used even while another engine of its label is idle ([design.md](../design.md#bounds-before-and-after-the-key)). So an agent burst fills an engine while a person waits, one key can hold all 4 slots, and a request whose engine isn't ready gets a 503 at once.
+Each engine admits 4 running requests and 32 waiting, each for up to 300 s, first come, first served, and a waiting request stays on its engine even when another of its label frees first ([design.md](../design.md#bounds-before-and-after-the-key)). So an agent burst fills an engine while a person waits, one key can hold all 4 slots, and a request whose engine isn't ready gets a 503 at once.
 
 ## The design
 
@@ -29,7 +29,7 @@ Every default is a chart value. Once engines have a per-Session cache, requests 
 
 ### Why Lemonnetes's own
 
-Nothing upstream waits for a slot among exactly a subset of trusted engines. tokio's `Semaphore` and tower's `ConcurrencyLimit` limit one pool; the Gateway API Inference Extension returned 503 with the trusted engine full and another idle, and llm-d deprecated endpoint subsetting ([issue 3077](https://github.com/llm-d/llm-d-router/issues/3077)); llama-gate v0.2.0 counts tokens with llama-server's tokenizer, which Lemonade in front breaks; Superfluid replaces Lemonade and shares caches across keys. The queue ports a prototype's dispatcher (563 lines), which has bands, a kept slot, bounded queues, and expiry, and adds about 500 lines of code and 350 of tests.
+Nothing upstream waits for a slot among exactly a subset of trusted engines. tokio's `Semaphore` and tower's `ConcurrencyLimit` limit one pool; the Gateway API Inference Extension returned 503 with the trusted engine full and another idle, and llm-d deprecated endpoint subsetting ([issue 3077](https://github.com/llm-d/llm-d-router/issues/3077)); llama-gate v0.2.0 counts tokens through llama-server's `/apply-template`, which Lemonade doesn't serve; Superfluid replaces Lemonade and shares caches across keys. The queue ports a prototype's dispatcher (563 lines), which has bands, a kept slot, bounded queues, and expiry, and adds about 500 lines of code and 350 of tests.
 
 ### Changes to the resources
 

@@ -23,7 +23,7 @@ l8s keeps its settings in `%APPDATA%\l8s\config.json`, such as the namespace and
 
 ## Install as a namespace admin
 
-**Without the gateway,** a namespace admin installs with `--skip-crds --set gateway.enabled=false`. The chart then makes nothing cluster-scoped. An upgrade of an install made before the gateway needs nothing more, since Helm installs `crds/` only on a first install. With models, also set `gateway.apiServer` for the Jobs that stop and start Lemonade.
+**Without the gateway,** a namespace admin installs with `--skip-crds --set gateway.enabled=false`. The chart then makes nothing cluster-scoped. An upgrade needs no `--skip-crds`, since Helm installs `crds/` only on a first install. With models, also set `gateway.apiServer` for the Jobs that stop and start Lemonade.
 
 **With the gateway,** a cluster admin first applies the custom resource definitions and the chart's cluster-scoped objects:
 
