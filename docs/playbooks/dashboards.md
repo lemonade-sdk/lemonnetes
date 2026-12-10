@@ -72,7 +72,7 @@ kube-prometheus-stack installs the Prometheus Operator and one Prometheus. Prome
 
 [Perses's values](../../deploy/monitoring/perses.yaml) make it read-only, with Prometheus as its data source and the dashboard from Lemonnetes's chart.
 
-Prometheus keeps 7 days of data, at most 2 GB, and drops the oldest first. It keeps them in its pod, on the node's disk, so a pod restart starts the graphs over. A few hosts' metrics take far less. At 1 to 2 bytes a sample, 5,000 series scraped every 15 s fill about 0.2 to 0.4 GB in 7 days (derived).
+Prometheus keeps 7 days of data, at most 2 GB, and drops the oldest first. It keeps them in its pod, on the node's disk, so a pod restart starts the graphs over. At 1 to 2 bytes a sample, 5,000 series scraped every 15 s fill about 0.2 to 0.4 GB in 7 days (derived).
 
 Measured:
 
@@ -180,7 +180,7 @@ Set `metrics.namespace` to your Prometheus's namespace. If its pods' labels aren
 
 The dashboard's ConfigMap, `<release>-dashboard`, goes in `metrics.namespace` too, so put your Perses there. Mount the ConfigMap in a provisioning folder, as [perses.yaml](../../deploy/monitoring/perses.yaml) does for a release named `lemonade`. Or let the Perses chart's sidecar find it by its label, `perses.dev/resource: "true"`.
 
-The dashboard doesn't need the PodMonitor from [Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics), which hands Prometheus Lemonade's `api-key`. Turn it off, with its NetworkPolicy, unless something else reads it.
+The dashboard doesn't need [Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics), which hands Prometheus Lemonade's `api-key`. Remove its NetworkPolicy unless something else reads it.
 
 ## Remove it
 

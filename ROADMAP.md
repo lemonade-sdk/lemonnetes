@@ -61,7 +61,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Operations
 
-- **More levers against contention:** a CPU request for Lemonade, a workspace quota, the static CPU manager, and caps on agents' cores; when agent load slows first tokens.
+- **More levers against contention:** more CPU weight for Lemonade, a workspace quota, the static CPU manager, and caps on agents' cores; when agent load slows first tokens.
 - **The eviction ladder:** at the first OOM kill or eviction ([proposal](docs/proposals/gpu-memory-ledger.md#the-eviction-ladder)).
 - **The owner's desktop and sleep guard:** `CPUWeight=10000` on `user.slice`, then lending a workstation only while its owner is idle; when the owner's desktop stutters while engines run.
 - **GPU regression tests and alerts:** nightly, on a dedicated Strix Halo; when CI misses a GPU regression.

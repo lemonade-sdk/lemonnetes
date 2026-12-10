@@ -4,7 +4,7 @@ Status: on the [roadmap](../../ROADMAP.md#the-gateway), discussed in [issue 30](
 
 ## The problem
 
-Each engine admits 4 running requests and 32 waiting, each for up to 30 s, first come, first served, and a key waits on the engine it last used even while another engine of its label is idle ([design.md](../design.md#bounds-before-and-after-the-key)). So an agent burst fills an engine while a person waits, one key can hold all 4 slots, and a request whose engine isn't ready gets a 503 at once.
+Each engine admits 4 running requests and 32 waiting, each for up to 300 s, first come, first served, and a waiting request stays on its engine even when another of its label frees first ([design.md](../design.md#bounds-before-and-after-the-key)). So an agent burst fills an engine while a person waits, one key can hold all 4 slots, and a request whose engine isn't ready gets a 503 at once.
 
 ## The design
 

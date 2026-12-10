@@ -2,7 +2,7 @@
 
 ## Declare models
 
-Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only models you declare in a values file. Name a model from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins about a dozen:
+Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only models you declare in a values file. Name a model from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins 12:
 
 ```yaml
 models: [Qwen3-4B-Instruct-2507, Llama-3.2-3B-Instruct]
@@ -28,7 +28,7 @@ Upgrade with the file:
 l8s install --values models.yaml
 ```
 
-Through Helm's hooks, a download Job takes turns with Lemonade. Only it and the ROCm build Jobs on several hosts reach the internet:
+Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet:
 
 1. Before every upgrade or rollback, even one that changes no model, a Job stops Lemonade, ending what it serves, and waits for its pod to go. A first install creates Lemonade stopped.
 2. The download Job takes Lemonade's devices and volume, runs Lemonade to download the models the volume lacks and their engine builds, and checks that each pinned model has exactly the pinned files, each matching its pin.
@@ -37,7 +37,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it and the 
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **Adding a model:** `l8s models list` shows the catalog, and which models the install declares and serves. `l8s models add Llama-3.2-3B-Instruct` declares one and upgrades, with a 30-minute timeout.
 - **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU ([Size engines](#size-engines)). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
-- **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works, for now.
+- **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
   - Speech to text: `whispercpp`.

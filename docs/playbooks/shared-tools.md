@@ -7,7 +7,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
 
 ## Turn tools on
 
-1. Install agent-sandbox v1.0.12 once, as a cluster admin. Download its release manifest and check it:
+1. Install agent-sandbox v1.0.12 once, as a cluster admin, in Git Bash on Windows. Download and check its release manifest:
 
    ```bash
    curl -fsSL -O https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
@@ -25,7 +25,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, no sandbox starts. Each call fails after a minute with agent-sandbox's reason.
+   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
 
 2. Turn tools on, with the tags whose data the code runner may receive. Without tags, it serves only keys with no tags. Save this as `tools.yaml`:
 
@@ -78,7 +78,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
        hosts: [kubernetes.io, helm.sh, docs.github.com]
    ```
 
-   `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher, and nothing reaches the internet for it. Install with it. The released chart pins the docs fetcher's image on ghcr.io by its digest:
+   `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher, and nothing reaches the internet for it. Install with it. The released chart pins the docs fetcher's image on ghcr.io by digest:
 
    ```bash
    l8s install --no-k3s --values docs-fetch.yaml
