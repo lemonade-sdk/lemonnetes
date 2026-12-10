@@ -11,7 +11,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it). [des
 
 ## Requirements
 
-- **Linux:** an AMD GPU, `curl`, and Helm. `l8s install` installs K3s and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
+- **Linux:** `curl`, Helm, and an AMD GPU, or `--cpu`. `l8s install` installs K3s and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
 - **Windows:** an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which comes with Helm. Rancher Desktop needs Windows 11 or Windows Server 2025, with WSL installed first. WSL gives its VM half the computer's memory. The README's install needs an estimated 7 GB of it: the model's 2.5 GB, 2.25 GiB of KV cache for four requests of 4,096 tokens at once, the gateway's 1 GiB, and K3s.
   - Install WSL with `wsl --install` in a PowerShell opened as administrator, and restart. Then install Rancher Desktop, and open a new PowerShell to find its `rdctl`, `kubectl`, and `helm`.
   - Rancher Desktop runs on x64 only. On Arm, the Windows CLI, `l8s-windows-arm64.exe`, manages a cluster elsewhere: install with `--no-k3s` on the cluster its kubeconfig reaches.
@@ -28,7 +28,7 @@ helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha
 gh attestation verify lemonnetes-0.1.0-alpha.tgz --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
 ```
 
-Then follow the README's [Try it](../../README.md#try-it), and add `--chart lemonnetes-0.1.0-alpha.tgz` to `l8s install`. Helm then installs the file you verified, not `l8s install`'s default, the release's chart on ghcr.io. The chart's values pin the gateway's and the docs fetcher's images by digest, so it runs only the images the release built.
+Then follow the README's [Try it](../../README.md#try-it), and add `--chart lemonnetes-0.1.0-alpha.tgz` to `l8s install`. Helm then installs the file you verified. The chart's values pin the gateway's and the docs fetcher's images by digest, so it runs only the images the release built.
 
 Verify the CLI the same way. Use the file for your computer, such as `l8s-linux-amd64`, `l8s-macos-arm64`, or `l8s-windows-amd64.exe`:
 
@@ -96,7 +96,7 @@ An upgrade can't change the volume's size or storage class. Set them at install.
 
 ## Give each person a key
 
-The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384 on a device and 4,096 on the CPU, as for any engine that sets none.
+The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384, or 4,096 on the CPU, as for any engine that sets none.
 
 1. Declare engines in a values file. Each serves one [declared model](models.md#declare-models) to one set of tags, in place of the default engines. Save as `engines.yaml`:
 
@@ -122,7 +122,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
    ```
 
    - **Placement:** Lemonade and its engines run on the cluster's only Node, or on `node` when there are more. One gateway runs per namespace, since control, the policy inside the gateway, reads every engine there. A second release refuses to install.
-   - **Priority:** the gateway and Lemonade share the chart's PriorityClass, `priority`. It keeps them on a node short of memory, and never preempts other pods. The gateway requests 100m of CPU and 128 MiB, within limits of 1 CPU and 1 GiB. To make it Guaranteed, set `gateway.resources.requests` to its limits. Lemonade requests [memory per engine](../design.md#lemonades-share-of-the-host), unless `resources` sets a memory request or limit. To make Lemonade Guaranteed, set `resources.requests` and `resources.limits` to the same CPU and memory, and set `settings.ctx_size`.
+   - **Priority:** the gateway and Lemonade share the chart's PriorityClass, of value `priority`. It keeps them on a node short of memory, and never preempts other pods. The gateway requests 100m of CPU and 128 MiB, within limits of 1 CPU and 1 GiB. To make it Guaranteed, set `gateway.resources.requests` to its limits. Lemonade requests [memory per engine](../design.md#lemonades-share-of-the-host), unless `resources` sets a memory request or limit. To make Lemonade Guaranteed, set `resources.requests` and `resources.limits` to the same CPU and memory, and set `settings.ctx_size`.
    - **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). The certificate names `localhost`, plus `tls.ipAddresses` and `tls.dnsNames`. With neither of those set, it names the node's InternalIP and ExternalIP instead, where K3s's ServiceLB serves it.
 
    The certificate comes from cert-manager if it's installed, otherwise from the chart. Set `tls.source` to `cert-manager` or `chart` to fix the choice. `tls.existingSecret` takes your own `kubernetes.io/tls` Secret with `ca.crt`. When the certificate's names or addresses change, apps must trust the new CA or certificate.
@@ -205,6 +205,14 @@ export OPENAI_BASE_URL=http://localhost:13308/v1
 export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o go-template='{{index .data "api-key" | base64decode}}')
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+Start-Job { kubectl -n lemonade port-forward svc/lemonade 13308 } | Out-Null
+$env:OPENAI_BASE_URL = 'http://localhost:13308/v1'
+$env:OPENAI_API_KEY = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}')))
+```
+
 The port-forward follows one pod, so start it again after an upgrade or restart.
 
 ## Issue new keys
@@ -255,6 +263,8 @@ spec:
 EOF
 ```
 
+In PowerShell, pipe the YAML as a here-string to `kubectl -n lemonade apply -f -`.
+
 With the Prometheus Operator, the chart can then make a PodMonitor that sends the key. By default, kube-prometheus-stack picks up only monitors labeled `release=<its release name>`. For a release named kube-prometheus-stack, save as `podmonitor.yaml`:
 
 ```yaml
@@ -273,7 +283,7 @@ Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and
 
 Before you remove the Prometheus Operator's CRDs, turn the monitor off with `metrics: {podMonitor: {enabled: false}}` in an upgrade. Otherwise every later upgrade and rollback fails. If the CRDs are already gone, apply the PodMonitor CRD again, then upgrade with the monitor off.
 
-Without the Prometheus Operator, admit your scraper the same way. Scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token. With the gateway, which takes that Service, scrape `lemonade-lemonade.lemonade.svc:13305`.
+Without the Prometheus Operator, admit your scraper the same way. Scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token.
 
 ## Uninstall
 

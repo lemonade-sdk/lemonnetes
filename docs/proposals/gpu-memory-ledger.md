@@ -20,7 +20,7 @@ Later, `fdinfo` gives per-engine GPU memory metrics, and Dynamic Resource Alloca
 Checked instead:
 
 - **Lemonade's own accounting:** it never refuses a load over its estimate, and `auto_evict` gives no lead time.
-- **A DRA driver today:** HAMi's amd-dra-driver hooks HIP allocations, which Vulkan bypasses, and limits VRAM, not GTT; dra-driver-dri only accounts; AMD's sets no per-pod memory limit on a shared GPU.
+- **A DRA driver today:** HAMi's amd-dra-driver caps `hipMalloc` in GTT too, but not Vulkan's GTT or `hipHostMalloc`; dra-driver-dri only accounts; AMD's sets no per-pod memory limit on a shared GPU.
 
 ## The eviction ladder
 

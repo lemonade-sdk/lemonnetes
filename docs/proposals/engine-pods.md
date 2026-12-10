@@ -12,7 +12,7 @@ One Lemonade pod holds the GPU, and every engine runs in it as a process ([desig
 
 ## The design
 
-Each engine, a label and a model, becomes its own pod, which Kubernetes places by its GPU-memory request ([the ledger](gpu-memory-ledger.md)). The pods must share the GPU, and the device plugin used on the Strix Halo, AMD's, gives the GPU to one pod only, so a test decides between two designs: two Vulkan engines in separate restricted pods sharing the gfx1151 GPU through squat/generic-device-plugin, built from source, with a clean Trivy scan of the build by digest. The same test runs the two engine pods with `hostUsers: false`, and a ROCm pair, as separate results that don't decide it.
+Each engine, a label and a model, becomes its own pod, which Kubernetes places by its GPU-memory request ([the ledger](gpu-memory-ledger.md)). The pods must share the GPU, and the device plugin used on the Strix Halo, AMD's, gives the GPU to one pod only, so a test decides between two designs: two Vulkan engines in separate restricted pods sharing the gfx1151 GPU through squat/generic-device-plugin, built from source, with a clean Trivy scan of the build by digest. The same test runs the two engine pods with `hostUsers: false`, and a ROCm pair, as separate results that don't decide it. HAMi's amd-dra-driver is a second arm: it shared a Radeon 860M between two pods, but runs privileged and caps neither Vulkan's GTT nor `hipHostMalloc`.
 
 ### If the GPU can be shared across pods: a Lemonade per engine pod
 

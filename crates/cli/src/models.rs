@@ -814,6 +814,7 @@ mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
     use crate::plan::golden;
+    use crate::test_support::FORK;
 
     fn released() -> Settings {
         Settings::resolve(
@@ -1202,13 +1203,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("l8s-models-archive-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let archive = dir.join("lemonnetes-0.1.0-alpha.tgz");
-        let packaged = Command::new("tar")
-            .args(["-czf", "-", "-C"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart"))
-            .arg("lemonnetes")
-            .stdout(fs::File::create(&archive).unwrap())
-            .status()
-            .unwrap();
+        let packaged = {
+            // ETXTBSY: see `test_support`. tar's own fork must not land while another test's
+            // script is mid-write.
+            let _fork = FORK.lock().unwrap();
+            Command::new("tar")
+                .args(["-czf", "-", "-C"])
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart"))
+                .arg("lemonnetes")
+                .stdout(fs::File::create(&archive).unwrap())
+                .status()
+                .unwrap()
+        };
         assert!(packaged.success());
         let settings = Settings::resolve(
             Flags {

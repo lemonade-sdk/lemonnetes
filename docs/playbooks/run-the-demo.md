@@ -43,7 +43,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    deploy/coder/demo.sh --distribution k3s --release lemonade --host host-2
    ```
 
-   It installs Coder, gives alice a Coder account, a Lemonnetes User, and a key, and creates alice's workspace, `demo`.
+   It installs Coder, and gives alice a Coder account, a Lemonnetes User, a key, and the workspace `demo`. Its last lines name each sign-in. `deploy/coder/demo.sh --sign-ins` prints them again, with Open WebUI's and Perses's after steps 5 and 6. At a new release's tag, running it again updates `demo`.
 
 3. Turn on the code runner. Install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1. Then turn tools on without tags, so they serve keys with no tags, such as alice's:
 
@@ -170,7 +170,7 @@ Do these steps in order:
 
 ## On one host
 
-In place of step 1, get the CLI from the README's [Try it](../../README.md#try-it), and install with the demo's model. In place of step 2, put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml's `models` and `engines`. Then run the script without `--host`. Steps 3 to 7 are the same.
+In place of step 1, get the CLI from the README's [Try it](../../README.md#try-it), and install with the demo's model. In place of step 2, put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml's `models`, `engines`, and `engineParallel`. Then run the script without `--host`. Steps 3 to 7 are the same.
 
 ```bash
 l8s install --model Qwen3.6-35B-A3B-GGUF
@@ -179,7 +179,7 @@ l8s status
 deploy/coder/demo.sh --distribution k3s --release lemonade
 ```
 
-Ask Open WebUI's question first. The one engine has one slot, so a chat waits while Claude Code takes a turn.
+Ask Open WebUI's question first. With one engine, a chat may wait while Claude Code takes a turn.
 
 ## On the CPU
 
@@ -187,7 +187,7 @@ Follow [On one host](#on-one-host), with `--cpu --model Qwen3-0.6B-GGUF` in plac
 
 ## On Windows
 
-Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README's [Try it](../../README.md#try-it). The install and step 5 have PowerShell commands. Run `demo.sh` in Git Bash, with `--distribution rancher-desktop`, and steps 3, 4, 6, and 7 there too. CI runs the README's Windows steps, `demo.sh`, and the code runner's tests in Rancher Desktop, but not these steps as written. The GPU graphs stay empty. A Windows host can't join GPU hosts, since WSL2 gives pods no GPU.
+Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README's [Try it](../../README.md#try-it). The install and step 5 have PowerShell commands. Run `demo.sh` in Git Bash, with `--distribution rancher-desktop`, and steps 3, 4, 6, and 7 there too. CI runs the README's Windows steps in Rancher Desktop, and `demo.sh` on K3s in WSL2, but not these steps. The GPU graphs stay empty. A Windows host can't join GPU hosts, since WSL2 gives pods no GPU.
 
 ## The demo's settings
 
