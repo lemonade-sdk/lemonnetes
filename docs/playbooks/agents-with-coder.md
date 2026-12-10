@@ -119,8 +119,8 @@ When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap agai
 
 - **In the browser:** the workspace's **Claude Code** button opens it in a browser terminal. **Terminal** opens a shell.
 - **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo`, then `claude`. For one answer: `coder ssh demo -- 'claude -p "<question>"'`.
-- **The first time,** Claude Code asks for a text style and whether you trust the folder. It keeps the answer for a project's folder, but for the home folder only that session.
-- **The screen:** the image keeps Claude Code on its classic renderer, where a permission prompt always shows at the bottom. In the fullscreen renderer, a prompt that comes while you've scrolled up shows only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
+- **The first time,** Claude Code opens ready, trusting the home folder, in the dark style `/theme` changes. It asks once to trust a repository's folder.
+- **The screen:** the image keeps Claude Code's classic renderer, which always shows a permission prompt at the bottom; fullscreen shows one that comes while you've scrolled up only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
 - **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml).
 - **Permissions:** the `permissions` parameter is `ask`, where Claude Code asks first, or `agentic`, where the **Claude Code** button runs edits, Git, Helm, Python, typos, and `/mcp` tools unasked, and refuses anything else. Auto mode needs Claude models, so it's off.
 - **Tools:** the image has Claude Code on a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, and Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
@@ -214,5 +214,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 **Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent), and restart the workspace.
 
 **Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: this key may not use that model".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
+
+**`claude -p` prints `[claude-code:unrecognized_model]` on stderr.** Claude Code doesn't know the model. Its fixes, `modelOverrides` and `behavesAs`, would give it a Claude model's context, 200,000 tokens or more, over `context_tokens`.
 
 **Claude Code reports another API error.** The gateway refused the request. [Troubleshooting](troubleshooting.md#errors-from-the-gateway) explains the error's code.
