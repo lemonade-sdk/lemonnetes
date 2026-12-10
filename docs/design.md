@@ -121,7 +121,7 @@ Each llama.cpp engine gets `--parallel N` and a fixed `ctx_size` of N times one 
 
 ### Models pinned file by file
 
-Operators declare models with the SHA-256 of every file ([how](playbooks/models.md#declare-models)), hidden ones included. The download Job checks each file, and Lemonade's pod checks them again at every start, before Lemonade runs. Lemonade alone checks only against Hugging Face's listing, with no fixed revision ([its source](https://github.com/lemonade-sdk/lemonade/blob/v2026.48.3/src/cpp/server/model_registry.cpp#L379-L441)). Lemonade's unsigned image and unpinned engine builds are a risk [security.md](security.md) states.
+Operators declare models with the SHA-256 of every file ([how](playbooks/models.md#declare-models)), hidden ones included. The download Job checks each file, and Lemonade's pod checks them again at every start, before Lemonade runs. Lemonade alone checks only against Hugging Face's listing, with no fixed revision ([its source](https://github.com/lemonade-sdk/lemonade/blob/v2026.50.10/src/cpp/server/model_registry.cpp#L408-L470)). Lemonade's unsigned image and unpinned engine builds are a risk [security.md](security.md) states.
 
 ### Lemonade's keys, and no internet
 

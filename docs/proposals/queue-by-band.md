@@ -29,7 +29,7 @@ Every default is a chart value. Once engines have a per-Session cache, requests 
 
 ### Why Lemonnetes's own
 
-Nothing upstream waits for a slot among exactly a subset of trusted engines. tokio's `Semaphore` and tower's `ConcurrencyLimit` limit one pool; the Gateway API Inference Extension returned 503 with the trusted engine full and another idle, and llm-d deprecated endpoint subsetting ([issue 3077](https://github.com/llm-d/llm-d-router/issues/3077)); llama-gate v0.2.0 counts tokens with llama-server's tokenizer, which Lemonade in front breaks; Superfluid replaces Lemonade and shares caches across keys. The queue ports a prototype's dispatcher (563 lines), which has bands, a kept slot, bounded queues, and expiry, and adds about 500 lines of code and 350 of tests.
+Nothing upstream waits for a slot among exactly a subset of trusted engines. tokio's `Semaphore` and tower's `ConcurrencyLimit` limit one pool; the Gateway API Inference Extension returned 503 with the trusted engine full and another idle, and llm-d deprecated endpoint subsetting ([issue 3077](https://github.com/llm-d/llm-d-router/issues/3077)); llama-gate v0.2.0 counts tokens through llama-server's `/apply-template`, which Lemonade doesn't serve; Superfluid replaces Lemonade and shares caches across keys. The queue ports a prototype's dispatcher (563 lines), which has bands, a kept slot, bounded queues, and expiry, and adds about 500 lines of code and 350 of tests.
 
 ### Changes to the resources
 
