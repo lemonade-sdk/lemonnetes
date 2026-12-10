@@ -21,6 +21,8 @@ mod models;
 mod people;
 mod plan;
 mod status;
+#[cfg(test)]
+mod test_support;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
