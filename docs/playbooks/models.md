@@ -10,7 +10,7 @@ l8s models show Llama-3.2-3B-Instruct-GGUF
 l8s models add Llama-3.2-3B-Instruct-GGUF
 ```
 
-`add` keeps the install's other models and settings, and upgrades it as `l8s install --values` does. With the chart's default engines, each chat model gets one, for keys with no tags. With `engines` declared, or with `--label`, `add` declares one for each new model, for keys with `--label`'s tags, or none. `--label` first writes the default engines into the install's values, so a model added later gets an engine only from `add` or `engines`. `l8s models list` shows the install's models and engines.
+`add` keeps the install's other models and settings, and upgrades it as `l8s install --values` does. With the chart's default engines, each chat model gets one, for keys with no tags. With `engines` declared, or with `--label`, `add` declares one for each new model, for keys with `--label`'s tags, or none. `--label` first writes the default engines into the install's values, so a model added later gets an engine only from `add` or `engines`. On [several hosts](several-hosts.md), an engine needs its host: `add` puts it on the only host, and with more, refuses, so declare it in values. `l8s models list` shows the install's models and engines.
 
 A values file names catalog models too:
 

@@ -390,8 +390,9 @@ fn engine_name(model: &str, tags: &[String]) -> String {
 
 /// Adds `names` to the release's `values`, keeping the models and engines it has, and upgrades
 /// it as l8s install --values does: a Job downloads the new ones while Lemonade is stopped. With
-/// engines in `values`, each new model gets an engine for `tags`, as one already served gets one
-/// for new tags; without, the chart's default engines serve each chat model, for no tags.
+/// engines in `values`, or `tags`, each new model gets an engine for `tags`, as one already served
+/// gets one for new tags, on the release's host if `hosts` lists one, and refused if it lists
+/// several; otherwise the chart's default engines serve each chat model, for no tags.
 pub fn add(
     settings: &Settings,
     version: Option<&str>,
@@ -426,7 +427,8 @@ pub fn add(
         "--set-json".to_owned(),
         format!("models={}", Value::Array(models)),
     ];
-    if !engines.is_empty() {
+    if !engines.is_empty() || !tags.is_empty() {
+        let hosts = array(values, "hosts");
         let mut tags = tags.to_vec();
         tags.sort();
         tags.dedup();
@@ -452,7 +454,21 @@ pub fn add(
                     settings.release
                 ));
             }
-            engines.push(json!({"name": engine, "model": name, "tags": tags}));
+            let host = match hosts.as_slice() {
+                [] => None,
+                [host] => host.get("node").cloned(),
+                _ => {
+                    return Err(format!(
+                        "release {} runs on several hosts, so an engine for {name} must name one; add the model and its engines, each with its host, to the release's values file, and upgrade with helm upgrade -f, as docs/playbooks/several-hosts.md shows",
+                        settings.release
+                    ));
+                }
+            };
+            let mut engine = json!({"name": engine, "model": name, "tags": tags});
+            if let (Some(host), Some(fields)) = (host, engine.as_object_mut()) {
+                fields.insert("host".to_owned(), host);
+            }
+            engines.push(engine);
         }
         set.extend([
             "--set-json".to_owned(),
@@ -931,6 +947,58 @@ mod tests {
             )
             .unwrap_err(),
             "release lemonade runs without the gateway, so no engine serves keys of finance"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_with_tags_and_no_chat_model_still_declares_the_engine() {
+        let values = json!({"models": ["Qwen3-Embedding-0.6B-GGUF", "kokoro-v1"]});
+        let plan = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &["Qwen3-0.6B-GGUF".to_owned()],
+            &["finance".to_owned()],
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            plan.contains(r#"engines=[{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#),
+            "{plan}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_puts_a_new_engine_on_the_only_host_and_refuses_with_several() {
+        let engine = json!({"name": "qwen-1", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 8192, "host": "host-2"});
+        let one = json!({
+            "hosts": [{"node": "host-2", "backend": "vulkan"}],
+            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
+            "engines": [engine]
+        });
+        let names = ["Qwen3-0.6B-GGUF".to_owned()];
+        let plan = add(&released(), None, &one, &repository_s(), &names, &[])
+            .unwrap()
+            .0
+            .to_string();
+        assert!(
+            plan.contains(
+                r#"{"host":"host-2","model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf","tags":[]}]"#
+            ),
+            "{plan}"
+        );
+        let several = json!({
+            "hosts": [{"node": "host-2"}, {"node": "host-3"}],
+            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
+            "engines": [engine]
+        });
+        assert_eq!(
+            add(&released(), None, &several, &repository_s(), &names, &[]).unwrap_err(),
+            "release lemonade runs on several hosts, so an engine for Qwen3-0.6B-GGUF must name one; add the model and its engines, each with its host, to the release's values file, and upgrade with helm upgrade -f, as docs/playbooks/several-hosts.md shows"
         );
     }
 

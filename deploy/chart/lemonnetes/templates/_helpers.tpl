@@ -21,9 +21,20 @@
 {{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
 chat, for the public label. An engine of a recipe that takes a context, and sets none, gets one that
 holds an agent's first request on a device, 16,384, whose four slots take at most 9 GiB of KV cache
-for most catalog models; on the CPU, where that cache takes host memory, 4,096. */}}
+for most catalog models; on the CPU, where that cache takes host memory, 4,096. An engine on one of
+hosts takes its host's backend and devices. */}}
 {{- define "l8s.engines" -}}
 {{- $ctxSize := ternary 4096 16384 (or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson))) }}
+{{- $hostCtxSizes := dict }}
+{{- range .Values.hosts }}
+{{- $devices := list }}
+{{- range $name, $count := .devices }}
+{{- if $count }}
+{{- $devices = append $devices $name }}
+{{- end }}
+{{- end }}
+{{- $_ := set $hostCtxSizes .node (ternary 4096 16384 (or (eq (.backend | default $.Values.backend) "cpu") (empty $devices))) }}
+{{- end }}
 {{- $recipes := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $recipes .name .recipe }}
@@ -31,7 +42,7 @@ for most catalog models; on the CPU, where that cache takes host memory, 4,096. 
 {{- $engines := list }}
 {{- range .Values.engines }}
 {{- if and (not (hasKey . "ctxSize")) (has (get $recipes .model) (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
-{{- $engines = append $engines (merge (dict "ctxSize" $ctxSize) .) }}
+{{- $engines = append $engines (merge (dict "ctxSize" (get $hostCtxSizes (.host | default "") | default $ctxSize)) .) }}
 {{- else }}
 {{- $engines = append $engines . }}
 {{- end }}
