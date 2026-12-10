@@ -81,7 +81,7 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | `/v1/embeddings` and `/v1/rerank` | With a `llamacpp` model labeled `embeddings` or `reranking`, on one host or several | Yes |
 | Ollama's `/api/chat` and others | No | From an app that sends the key |
 | Lemonade's `/mcp` | No: the gateway's `/mcp` serves [shared tools](shared-tools.md) | Yes |
-| `lemonade load` and unload | No: an engine loads at its first request | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
+| `lemonade load` and unload | No: the gateway asks Lemonade to load each engine once it's ready | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
 | `lemonade pull` and update | No | No: [declare models](#declare-models) instead |
 | `lemonade delete` | No | No: the pod can't write the volume, so remove the model from `models` and upgrade |
 | `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` | With a `whispercpp`, `kokoro`, or `sd-cpp` model, on one host for now, uploads only, with bounds on each request's work | Yes |
