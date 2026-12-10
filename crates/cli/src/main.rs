@@ -1,5 +1,5 @@
-//! `l8s`: install Lemonnetes, and manage its models, people, and keys, over K3s's installer,
-//! Helm, and the Kubernetes API.
+//! `l8s`: install Lemonnetes, join hosts, and manage its models, people, and keys, over K3s's
+//! installer, Helm, and the Kubernetes API.
 
 #![cfg_attr(
     not(test),
@@ -16,6 +16,7 @@
 
 mod config;
 mod install;
+mod join;
 mod models;
 mod people;
 mod plan;
@@ -35,7 +36,7 @@ use crate::status::{Part, Shell};
 #[command(
     name = "l8s",
     version = config::RELEASE_VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
-    about = "Install Lemonnetes, and manage its models, people, and keys",
+    about = "Install Lemonnetes, join hosts, and manage its models, people, and keys",
     after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
 )]
 struct Cli {
@@ -117,6 +118,12 @@ enum Command {
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
     },
+    /// On the K3s server, make join tokens for new hosts.
+    #[command(subcommand)]
+    Node(NodeCommand),
+    /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
+    /// node token.
+    Join(Join),
     /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
     /// ready, and when the gateway's certificate expires; exits 1 unless all are ready.
     Status,
@@ -165,6 +172,30 @@ enum Command {
         /// With several hosts, the Node whose pod's log to print.
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct Join {
+    /// The host's Node name, such as host-2, which can't change once it joins.
+    #[arg(long)]
+    name: String,
+    /// A file holding the join token [default: standard input].
+    #[arg(long, value_name = "FILE")]
+    token_file: Option<PathBuf>,
+    /// A time server for this host's timesyncd, such as one on the K3s server.
+    #[arg(long, value_name = "HOST")]
+    time_server: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum NodeCommand {
+    /// Print a join token for l8s join: K3s's own, bundled with this K3s server's registry, the
+    /// registry's CA, and the K3s version the server runs.
+    Token {
+        /// How long the token works.
+        #[arg(long, default_value = "30m", value_parser = join::ttl)]
+        ttl: SignedDuration,
     },
 }
 
@@ -334,6 +365,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 }
             }
         }
+        Command::Node(command) => command.run(&settings, dry_run).await?,
+        Command::Join(args) => args.run(&settings, dry_run).await?,
         Command::Status => {
             let (text, ready) = status::status(settings.client(false).await?, &settings).await?;
             print!("{text}");
@@ -392,6 +425,21 @@ impl Command {
             _ => {}
         }
         flags
+    }
+}
+
+impl NodeCommand {
+    async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        match self {
+            NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
+        }
+    }
+}
+
+impl Join {
+    async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        let time_server = self.time_server.as_deref();
+        join::join(settings, &self.name, self.token_file, time_server, dry_run).await
     }
 }
 

@@ -27,15 +27,33 @@ pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
 
+/// What a command reads on standard input.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Input {
+    /// A file l8s opens as you.
+    File(PathBuf),
+    /// Bytes l8s holds, such as a token, which the plan names as `shown` and never prints.
+    Bytes { bytes: Vec<u8>, shown: String },
+}
+
+impl fmt::Debug for Input {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Input::File(path) => write!(f, "File({path:?})"),
+            Input::Bytes { shown, .. } => write!(f, "Bytes({shown:?})"),
+        }
+    }
+}
+
 /// A command, run as you or, with `root`, through sudo. Root reads `stdin` from l8s and writes
 /// `stdout` to l8s, so it never opens a file in your directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub root: bool,
     pub argv: Vec<String>,
-    pub stdin: Option<PathBuf>,
-    /// The SHA-256 `stdin` must have: l8s reads it once, checks it, and passes on the bytes it
-    /// checked.
+    pub stdin: Option<Input>,
+    /// The SHA-256 a `stdin` file must have: l8s reads it once, checks it, and passes on the
+    /// bytes it checked.
     pub stdin_sha256: Option<&'static str>,
     /// Replaced only once the command succeeds, by a file only you may read.
     pub stdout: Option<PathBuf>,
@@ -74,15 +92,18 @@ impl Run {
         };
         let mut command = Command::new(program);
         command.args(args);
-        let mut checked = None;
-        if let Some(path) = &self.stdin {
-            if let Some(sha256) = self.stdin_sha256 {
-                checked = Some(checked_read(path, sha256)?);
-                command.stdin(Stdio::piped());
-            } else {
+        let checked = match (&self.stdin, self.stdin_sha256) {
+            (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
+            (Some(Input::File(path)), None) => {
                 let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 command.stdin(Stdio::from(file));
+                None
             }
+            (Some(Input::Bytes { bytes, .. }), _) => Some(bytes.clone()),
+            (None, _) => None,
+        };
+        if checked.is_some() {
+            command.stdin(Stdio::piped());
         }
         if let Some(path) = &self.log {
             let dir = path.parent().unwrap_or(Path::new("."));
@@ -212,8 +233,10 @@ impl fmt::Display for Run {
         if self.root {
             line = format!("sudo {line}");
         }
-        if let Some(path) = &self.stdin {
-            write!(line, " < {}", quote(&path.display().to_string()))?;
+        match &self.stdin {
+            Some(Input::File(path)) => write!(line, " < {}", quote(&path.display().to_string()))?,
+            Some(Input::Bytes { shown, .. }) => write!(line, " < [{shown}]")?,
+            None => {}
         }
         if let Some(path) = &self.log {
             write!(line, " > {} 2>&1", quote(&path.display().to_string()))?;
@@ -379,7 +402,7 @@ impl fmt::Display for Plan {
         writeln!(f, "\nPlan:")?;
         for step in &self.0 {
             if let Step::Run(run) | Step::Helm(run) = step
-                && let (Some(path), Some(sha256)) = (&run.stdin, run.stdin_sha256)
+                && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
                 writeln!(
                     f,
@@ -614,7 +637,7 @@ mod tests {
         fs::write(&out, "old").unwrap();
         fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
         let mut cat = Run::new(["cat"]);
-        cat.stdin = Some(script.clone());
+        cat.stdin = Some(Input::File(script.clone()));
         cat.stdout = Some(out.clone());
         cat.stdin_sha256 = Some("0000000000000000000000000000000000000000000000000000000000000000");
         assert!(cat.run().unwrap_err().contains("not the pinned"));
