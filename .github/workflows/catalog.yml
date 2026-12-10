@@ -1,0 +1,63 @@
+name: Catalog
+
+# On Dependabot's pull requests that bump Lemonade's image, writes the model catalog again from the new Lemonade
+# and pushes it to the pull request, so the bump's review shows the catalog's changes. A push with GITHUB_TOKEN
+# would start no checks, so a fine-grained token limited to this repository's contents pushes.
+on:
+  pull_request:
+    paths: [deploy/chart/lemonnetes/values.yaml]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  regenerate:
+    name: Write the catalog for Lemonade's new image, and push it to the pull request
+    # Dependabot's own pull requests from this repository's branches; GitHub gives Dependabot's secrets to no fork's.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the catalog again, if the pull request changes Lemonade's image
+        id: write
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff "$BASE_SHA...HEAD" -- deploy/chart/lemonnetes/values.yaml | grep -q '^[-+]image: '; then
+            echo "The pull request leaves Lemonade's image as it is."
+            exit 0
+          fi
+          python3 -I .github/scripts/catalog.py
+          if git diff --quiet deploy/chart/lemonnetes/catalog.yaml .github/scripts/catalog-inputs.json; then
+            echo "The catalog and its record are already this Lemonade's."
+            exit 0
+          fi
+          git diff --stat
+          echo changed=true >> "$GITHUB_OUTPUT"
+
+      # Only this step holds the token, and it runs git alone, never the script that parses what Lemonade and
+      # Hugging Face sent.
+      - name: Push the catalog to the pull request's branch
+        if: steps.write.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.CATALOG_PUSH_TOKEN }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::Dependabot's secret CATALOG_PUSH_TOKEN isn't set, as CONTRIBUTING.md says"; exit 1; }
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Write the model catalog for Lemonade's new image" -- deploy/chart/lemonnetes/catalog.yaml .github/scripts/catalog-inputs.json
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push "https://github.com/$REPOSITORY.git" "HEAD:refs/heads/$BRANCH"

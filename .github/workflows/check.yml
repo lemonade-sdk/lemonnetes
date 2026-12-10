@@ -147,9 +147,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: catalog.yaml is what catalog.py writes from the Lemonade that values.yaml pins, and Hugging Face today
+      - name: catalog.yaml is what catalog.py writes from its recorded inputs, offline
         run: |
-          python3 -I .github/scripts/catalog.py
+          python3 -I .github/scripts/catalog.py --offline
           git diff --exit-code deploy/chart/lemonnetes/catalog.yaml
 
       - name: Each model the base branch's catalog names keeps its recipe, source, and checkpoints, which Lemonade can't change under one name
@@ -165,6 +165,32 @@ jobs:
           changed=$(jq -r --slurpfile head "$RUNNER_TEMP/head.json" 'to_entries[] | select(.value != $head[0][.key]) | .key' "$RUNNER_TEMP/base.json")
           if [ -n "$changed" ]; then
             echo "::error::An install that declares these can't upgrade, since Lemonade refuses a changed checkpoint under a name it has registered: $changed. Keep each in catalog.py's KEPT, or NAMES for a renamed one."
+            exit 1
+          fi
+
+      # Live, since Lemonade's list and Hugging Face change on their own: nightly, by hand, and on a pull request that
+      # changes Lemonade's image, the script, or its record, so no other pull request fails from upstream drift.
+      - name: Live, catalog.py writes the same catalog from Lemonade and Hugging Face today
+        env:
+          FULL: ${{ inputs.full }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch --no-tags origin "$BASE_REF"
+            if git diff --quiet "origin/$BASE_REF...HEAD" -- .github/scripts/catalog.py .github/scripts/catalog-inputs.json &&
+              ! git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml | grep -q '^[-+]image: '; then
+              echo "This pull request changes neither Lemonade's image nor the catalog's script or record."
+              exit 0
+            fi
+          elif [ "$FULL" != true ] && [ "$EVENT" != workflow_dispatch ]; then
+            exit 0
+          fi
+          python3 -I .github/scripts/catalog.py
+          git diff --quiet .github/scripts/catalog-inputs.json ||
+            echo "::warning::The record changed upstream, though not the catalog: $(git diff --stat .github/scripts/catalog-inputs.json | tail -n 1)"
+          if ! git diff --exit-code deploy/chart/lemonnetes/catalog.yaml; then
+            echo "::error::Lemonade or Hugging Face changed the catalog. Run python3 .github/scripts/catalog.py, and commit catalog.yaml and catalog-inputs.json."
             exit 1
           fi
 

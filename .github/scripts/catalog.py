@@ -3,7 +3,8 @@
 Each model Lemonade suggests on a recipe Lemonnetes checks gets every file's pin and size from Hugging
 Face's listing, and a GGUF model its expert count and KV cache per token from its header, which is what
 llama.cpp reads. Files resolve as Lemonade resolves them, and the download Job checks each against its
-pin, so a file this gets wrong fails the download rather than serving unpinned.
+pin, so a file this gets wrong fails the download rather than serving unpinned. A run records what
+it read in catalog-inputs.json, and --offline writes the catalog from that record alone.
 """
 
 import argparse
@@ -107,41 +108,127 @@ def fetch(url: str, headers: dict[str, str] | None = None) -> tuple[bytes, str]:
     raise AssertionError("the last try raises")
 
 
-class Repositories:
-    """Each Hugging Face repository's files, listed once."""
+class Inputs:
+    """What the catalog is written from: Lemonade's list, and each repository's files and GGUF
+    headers, fetched and recorded, or with `recorded`, read back from a record."""
 
-    def __init__(self) -> None:
-        self.listed: dict[str, dict[str, dict]] = {}
+    def __init__(self, recorded: dict | None) -> None:
+        self.live = recorded is None
+        self.recorded = recorded or {
+            "lemonade": "",
+            "models": {},
+            "repositories": {},
+            "headers": {},
+            "texts": {},
+        }
+        self.listed: dict[str, dict[str, list] | None] = {}
+        self.used: set[tuple[str, str]] = set()
 
-    def files(self, repo: str) -> dict[str, dict]:
+    def read(self, section: str, key: str):
+        if key not in self.recorded[section]:
+            sys.exit(
+                f"the recorded inputs lack {section} {key}: run catalog.py without --offline"
+            )
+        return self.recorded[section][key]
+
+    def models(self, tag: str) -> dict:
+        if self.live:
+            self.recorded["lemonade"] = tag
+            self.recorded["models"] = json.loads(fetch(LEMONADE.format(tag=tag))[0])
+        return self.recorded["models"]
+
+    def files(self, repo: str) -> dict[str, list]:
+        """Each file's size and, where Hugging Face lists it, SHA-256, by path."""
         if repo not in self.listed:
-            url = TREE.format(repo=repo)
-            files: dict[str, dict] = {}
-            while url:
-                try:
-                    page, link = fetch(url)
-                except urllib.error.HTTPError as error:
-                    if error.code in (401, 403, 404):
-                        raise Skip(
-                            f"Hugging Face doesn't list {repo} without an account"
-                        ) from error
-                    raise
-                files.update(
-                    {e["path"]: e for e in json.loads(page) if e["type"] == "file"}
-                )
-                following = re.search(r'<([^>]+)>;\s*rel="next"', link)
-                url = following.group(1) if following else ""
-            self.listed[repo] = files
+            if not self.live:
+                self.listed[repo] = self.read("repositories", repo)
+            else:
+                url = TREE.format(repo=repo)
+                files: dict[str, list] | None = {}
+                while url and files is not None:
+                    try:
+                        page, link = fetch(url)
+                    except urllib.error.HTTPError as error:
+                        if error.code not in (401, 403, 404):
+                            raise
+                        files = None
+                        break
+                    for e in json.loads(page):
+                        if e["type"] == "file":
+                            lfs = e.get("lfs", {})
+                            files[e["path"]] = [
+                                lfs.get("size", e["size"]),
+                                lfs.get("oid"),
+                            ]
+                    following = re.search(r'<([^>]+)>;\s*rel="next"', link)
+                    url = following.group(1) if following else ""
+                self.listed[repo] = files
+        if self.listed[repo] is None:
+            raise Skip(f"Hugging Face doesn't list {repo} without an account")
         return self.listed[repo]
 
     def pin(self, repo: str, path: str) -> tuple[str, int]:
-        entry = self.files(repo)[path]
-        if "lfs" in entry:
-            return entry["lfs"]["oid"], entry["lfs"]["size"]
-        if entry["size"] > 1 << 20:
+        size, sha256 = self.files(repo)[path]
+        if sha256 is None and self.live and size <= 1 << 20:
+            body, _ = fetch(FILE.format(repo=repo, path=urllib.parse.quote(path)))
+            sha256 = self.files(repo)[path][1] = hashlib.sha256(body).hexdigest()
+        if sha256 is None:
             raise Skip(f"{repo}'s {path} has no SHA-256 in Hugging Face's listing")
-        body, _ = fetch(FILE.format(repo=repo, path=urllib.parse.quote(path)))
-        return hashlib.sha256(body).hexdigest(), entry["size"]
+        self.used.add((repo, path))
+        return sha256, size
+
+    def text(self, repo: str, path: str) -> str:
+        key = f"{repo}:{path}"
+        if self.live:
+            self.recorded["texts"][key] = fetch(
+                FILE.format(repo=repo, path=urllib.parse.quote(path))
+            )[0].decode()
+        return self.read("texts", key)
+
+    def header(self, repo: str, path: str) -> dict:
+        """A GGUF's architecture and the metadata under its name."""
+        key = f"{repo}:{path}"
+        if self.live:
+            metadata = Header(
+                FILE.format(repo=repo, path=urllib.parse.quote(path))
+            ).read()
+            arch = metadata["general.architecture"]
+            self.recorded["headers"][key] = {
+                k: v
+                for k, v in metadata.items()
+                if v is not None
+                and (k == "general.architecture" or k.startswith(f"{arch}."))
+            }
+        return self.read("headers", key)
+
+    def write(self, path: pathlib.Path) -> None:
+        """The record, one entry a line: each repository's pinned files with their size and pin,
+        and its other GGUF files, which Lemonade chooses a variant among, by name alone."""
+        self.recorded["repositories"] = {
+            repo: None
+            if files is None
+            else {
+                p: v if (repo, p) in self.used else None
+                for p, v in sorted(files.items())
+                if p.lower().endswith(".gguf") or (repo, p) in self.used
+            }
+            for repo, files in sorted(self.listed.items())
+        }
+        lines = ["{", f'  "lemonade": {json.dumps(self.recorded["lemonade"])},']
+        for section in ("models", "repositories", "headers", "texts"):
+            items = self.recorded[section].items()
+            if section != "models":
+                items = sorted(items)
+            entries = [
+                f"    {json.dumps(k)}: {json.dumps(v, sort_keys=section != 'models')}"
+                for k, v in items
+            ]
+            lines += [
+                f'  "{section}": {{',
+                ",\n".join(entries),
+                "  }" + ("" if section == "texts" else ","),
+            ]
+        path.write_text("\n".join(lines) + "\n}\n")
 
 
 def quant(text: str) -> str:
@@ -195,13 +282,13 @@ def variants(paths: list[str]) -> dict[str, list[list[str]]]:
     return found
 
 
-def resolve(recipe: str, checkpoint: str, repositories: Repositories) -> list[str]:
+def resolve(recipe: str, checkpoint: str, inputs: Inputs) -> list[str]:
     """The files Lemonade downloads and lists for one checkpoint, as src/cpp/server/registry_files.cpp selects them."""
     repo, _, variant = checkpoint.partition(":")
-    listed = repositories.files(repo)
+    listed = inputs.files(repo)
     paths = list(listed)
     if recipe == "kokoro" and not variant:
-        index = json.loads(fetch(FILE.format(repo=repo, path="index.json"))[0])
+        index = json.loads(inputs.text(repo, "index.json"))
         return ["index.json", index["model"], index["voices"]]
     if not variant:
         candidates = [
@@ -362,7 +449,7 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
     return total
 
 
-def entry(name: str, model: dict, repositories: Repositories) -> tuple[dict, str]:
+def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
     """A catalog entry for Lemonade's `model`, and a note on any value left out."""
     recipe = model["recipe"]
     checkpoints = dict(model.get("checkpoints") or {"main": model["checkpoint"]})
@@ -378,8 +465,8 @@ def entry(name: str, model: dict, repositories: Repositories) -> tuple[dict, str
     for role, checkpoint in checkpoints.items():
         repo = checkpoint.split(":", 1)[0]
         files = {}
-        for path in resolve(recipe, checkpoint, repositories):
-            sha256, length = repositories.pin(repo, path)
+        for path in resolve(recipe, checkpoint, inputs):
+            sha256, length = inputs.pin(repo, path)
             files[path] = sha256
             size += length
         pinned[role] = {"checkpoint": checkpoint, "files": files}
@@ -397,9 +484,7 @@ def entry(name: str, model: dict, repositories: Repositories) -> tuple[dict, str
                 continue
             repo = pinned[role]["checkpoint"].split(":", 1)[0]
             first = next(iter(pinned[role]["files"]))
-            metadata = Header(
-                FILE.format(repo=repo, path=urllib.parse.quote(first))
-            ).read()
+            metadata = inputs.header(repo, first)
             arch = metadata["general.architecture"]
             moe = moe or bool(metadata.get(f"{arch}.expert_count"))
             try:
@@ -471,16 +556,31 @@ def main() -> None:
         "--tag", help="Lemonade's release [default: the image values.yaml pins]"
     )
     parser.add_argument("--output", type=pathlib.Path, default=CHART / "catalog.yaml")
+    parser.add_argument(
+        "--inputs",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).with_name("catalog-inputs.json"),
+        help="the record of what the catalog is written from, which a live run writes",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="write the catalog from the recorded inputs, fetching nothing",
+    )
     args = parser.parse_args()
-    tag = args.tag
-    if not tag:
-        values = (CHART / "values.yaml").read_text()
-        tag = re.search(
-            r"^image: ghcr\.io/lemonade-sdk/lemonade-server:(v[^@\s]+)@",
-            values,
-            re.MULTILINE,
-        ).group(1)
-    listed = json.loads(fetch(LEMONADE.format(tag=tag))[0])
+    values = (CHART / "values.yaml").read_text()
+    pinned = re.search(
+        r"^image: ghcr\.io/lemonade-sdk/lemonade-server:(v[^@\s]+)@",
+        values,
+        re.MULTILINE,
+    ).group(1)
+    tag = args.tag or pinned
+    inputs = Inputs(json.loads(args.inputs.read_text()) if args.offline else None)
+    if args.offline and inputs.recorded["lemonade"] != tag:
+        sys.exit(
+            f"the catalog is for Lemonade {tag}, but the recorded inputs are Lemonade {inputs.recorded['lemonade']}'s: run catalog.py without --offline"
+        )
+    listed = inputs.models(tag)
     left_out: dict[str, list[str]] = {}
     chosen: dict[str, tuple[str, dict]] = {}
     for lemonade_name, model in listed.items():
@@ -506,10 +606,9 @@ def main() -> None:
         sys.exit(
             f"two models share a name: {sorted({n for n in names if names.count(n) > 1})}"
         )
-    repositories = Repositories()
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         futures = {
-            n: pool.submit(entry, name, model, repositories)
+            n: pool.submit(entry, name, model, inputs)
             for n, (name, model) in chosen.items()
         }
     models: list[tuple[dict, str]] = []
@@ -522,6 +621,8 @@ def main() -> None:
     if gone:
         sys.exit(f"KEPT names {sorted(gone)}, which the catalog no longer has")
     args.output.write_text(render(models, tag))
+    if inputs.live:
+        inputs.write(args.inputs)
     print(
         f"{len(models)} models from Lemonade {tag}, {sum(1 for _, note in models if note)} with a value not derived. Left out:",
         file=sys.stderr,

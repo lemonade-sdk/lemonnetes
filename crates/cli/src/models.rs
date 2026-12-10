@@ -188,7 +188,7 @@ fn thousands(n: u64) -> String {
     out
 }
 
-/// The catalog's models with `recipe`, if given, and every one of `labels`, with their size and
+/// The catalog's models with `recipe`, if given, and every one of Lemonade's `labels`, with their size and
 /// the memory one engine of each takes.
 pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String]) -> String {
     let mut rows = vec![
@@ -198,7 +198,7 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
             "FILES",
             "ON THE CPU",
             "ON A GPU",
-            "LABELS",
+            "LEMONADE LABELS",
         ]
         .map(str::to_owned),
     ];
@@ -248,7 +248,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
         })?;
     let mut text = format!("{}\n  Recipe: {}\n", model.name, model.recipe);
     if !model.labels.is_empty() {
-        let _ = writeln!(text, "  Labels: {}", model.labels.join(", "));
+        let _ = writeln!(text, "  Lemonade labels: {}", model.labels.join(", "));
     }
     if model.moe {
         let _ = writeln!(
@@ -396,9 +396,26 @@ pub fn add(
     settings: &Settings,
     version: Option<&str>,
     values: &Value,
+    catalog: &Catalog,
     names: &[String],
     tags: &[String],
-) -> Result<Plan, String> {
+) -> Result<(Plan, Option<String>), String> {
+    let mut engines = array(values, "engines");
+    let mut note = None;
+    if engines.is_empty() && !tags.is_empty() {
+        if values.pointer("/gateway/enabled") == Some(&Value::Bool(false)) {
+            return Err(format!(
+                "release {} runs without the gateway, so no engine serves keys of {}",
+                settings.release,
+                tags.join(", ")
+            ));
+        }
+        engines = default_engines(&array(values, "models"), catalog);
+        note = Some(format!(
+            "release {} served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values",
+            settings.release
+        ));
+    }
     let mut models = array(values, "models");
     for name in names {
         if !models.iter().any(|m| name_of(m) == Some(name)) {
@@ -409,16 +426,7 @@ pub fn add(
         "--set-json".to_owned(),
         format!("models={}", Value::Array(models)),
     ];
-    let mut engines = array(values, "engines");
-    if engines.is_empty() {
-        if !tags.is_empty() {
-            return Err(format!(
-                "release {} serves the chart's default engines, one per chat model for keys with no tags, and an engine for {} would replace them: declare its engines in a values file, as Give each person a key in the playbook shows",
-                settings.release,
-                tags.join(", ")
-            ));
-        }
-    } else {
+    if !engines.is_empty() {
         let mut tags = tags.to_vec();
         tags.sort();
         tags.dedup();
@@ -451,11 +459,79 @@ pub fn add(
             format!("engines={}", Value::Array(engines)),
         ]);
     }
-    install::upgrade_with(settings, version, set)
+    Ok((install::upgrade_with(settings, version, set)?, note))
+}
+
+/// The engines the chart gives `models` when values list none: one per chat model, for keys with
+/// no tags, named as templates/_helpers.tpl's l8s.engines names them.
+fn default_engines(models: &[Value], catalog: &Catalog) -> Vec<Value> {
+    let mut engines = Vec::new();
+    for model in models {
+        let (name, recipe, labels): (&str, &str, Vec<&str>) = match model.as_str() {
+            Some(name) => match catalog.models.iter().find(|m| m.name == name) {
+                Some(entry) => (
+                    name,
+                    &entry.recipe,
+                    entry.labels.iter().map(String::as_str).collect(),
+                ),
+                None => continue,
+            },
+            None => (
+                model
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                model
+                    .get("recipe")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                model
+                    .get("labels")
+                    .and_then(Value::as_array)
+                    .map_or_else(Vec::new, |l| l.iter().filter_map(Value::as_str).collect()),
+            ),
+        };
+        if !CONTEXT_RECIPES.contains(&recipe)
+            || labels
+                .iter()
+                .any(|l| ["embeddings", "embedding", "reranking"].contains(l))
+        {
+            continue;
+        }
+        let mut engine = String::new();
+        for c in name.to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                engine.push(c);
+            } else if !engine.ends_with('-') {
+                engine.push('-');
+            }
+        }
+        let mut engine = engine.trim_matches('-').to_owned();
+        let hex_tail = engine.rsplit_once('-').is_some_and(|(_, tail)| {
+            tail.len() == 6
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        if engine != name || engine.len() > 40 || hex_tail {
+            let hash = hex::encode(digest(&SHA256, name.as_bytes()));
+            engine = format!(
+                "{}-{}",
+                engine.get(..33).unwrap_or(&engine).trim_end_matches('-'),
+                hash.get(..6).unwrap_or_default()
+            );
+        }
+        engines.push(json!({"name": engine, "model": name, "tags": []}));
+    }
+    engines
 }
 
 /// `add` for the release, refusing a name that's neither in the chart's catalog nor declared.
-pub fn add_plan(settings: &Settings, names: &[String], tags: &[String]) -> Result<Plan, String> {
+pub fn add_plan(
+    settings: &Settings,
+    names: &[String],
+    tags: &[String],
+) -> Result<(Plan, Option<String>), String> {
     let values = release_values(settings)?;
     let declared = array(&values, "models");
     let catalog = catalog(settings)?;
@@ -468,7 +544,7 @@ pub fn add_plan(settings: &Settings, names: &[String], tags: &[String]) -> Resul
             ));
         }
     }
-    add(settings, RELEASE_VERSION, &values, names, tags)
+    add(settings, RELEASE_VERSION, &values, &catalog, names, tags)
 }
 
 /// The Lemonade pods to run `lemonade` in, with their nodes: the one on `host`, else those on
@@ -780,7 +856,9 @@ mod tests {
         let names = ["Qwen3-0.6B", "Qwen3-30B-A3B-Instruct-2507"].map(str::to_owned);
         golden(
             "models-add",
-            &add(&released(), None, &values, &names, &[]).unwrap(),
+            &add(&released(), None, &values, &repository_s(), &names, &[])
+                .unwrap()
+                .0,
         );
     }
 
@@ -795,30 +873,90 @@ mod tests {
         let tags = ["legal", "finance", "legal"].map(str::to_owned);
         golden(
             "models-add-engines",
-            &add(&released(), None, &values, &names, &tags).unwrap(),
+            &add(&released(), None, &values, &repository_s(), &names, &tags)
+                .unwrap()
+                .0,
         );
-        let served = add(&released(), None, &values, &names[..1], &tags[1..2])
-            .unwrap()
-            .to_string();
+        let served = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names[..1],
+            &tags[1..2],
+        )
+        .unwrap()
+        .0
+        .to_string();
         assert!(
             served.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507","name":"qwen-finance","tags":["finance"]}]"#),
             "{served}"
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn add_refuses_tags_where_the_chart_s_default_engines_serve_the_release() {
-        let values = json!({"models": ["Qwen3-4B-Instruct-2507"]});
+    fn add_with_tags_lists_the_chart_s_default_engines_first() {
+        let values = json!({"models": [
+            "Qwen3-4B-Instruct-2507",
+            "Qwen3-Embedding-0.6B",
+            "kokoro-v1",
+            {"name": "qwen.q4", "recipe": "llamacpp"}
+        ]});
+        let names = ["Qwen3-0.6B".to_owned()];
+        let (plan, note) = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names,
+            &["finance".to_owned()],
+        )
+        .unwrap();
+        golden("models-add-default-engines", &plan);
+        assert_eq!(
+            note.unwrap(),
+            "release lemonade served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values"
+        );
+        let off = json!({"models": ["Qwen3-4B-Instruct-2507"], "gateway": {"enabled": false}});
         assert_eq!(
             add(
                 &released(),
                 None,
-                &values,
-                &["Qwen3-0.6B".to_owned()],
+                &off,
+                &repository_s(),
+                &names,
                 &["finance".to_owned()]
             )
             .unwrap_err(),
-            "release lemonade serves the chart's default engines, one per chat model for keys with no tags, and an engine for finance would replace them: declare its engines in a values file, as Give each person a key in the playbook shows"
+            "release lemonade runs without the gateway, so no engine serves keys of finance"
+        );
+    }
+
+    #[test]
+    fn default_engines_are_named_as_the_chart_s_tests_name_them() {
+        let models = json!([
+            {"name": "qwen.q4", "recipe": "llamacpp"},
+            {"name": "qwen-q4", "recipe": "llamacpp"},
+            {"name": "qwen-q4-8651ef", "recipe": "llamacpp"},
+            {"name": "a-very-long-model-name-that-goes-on-and-on-v1", "recipe": "llamacpp"},
+            {"name": "a-very-long-model-name-that-goes-on-and-on-v2", "recipe": "llamacpp"},
+            {"name": "speech", "recipe": "whispercpp"},
+            {"name": "vectors", "recipe": "llamacpp", "labels": ["embeddings"]}
+        ]);
+        let names: Vec<Value> = default_engines(models.as_array().unwrap(), &repository_s())
+            .into_iter()
+            .map(|e| e["name"].clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "qwen-q4-8651ef",
+                "qwen-q4",
+                "qwen-q4-8651ef-9da469",
+                "a-very-long-model-name-that-goes-95f24b",
+                "a-very-long-model-name-that-goes-a16757"
+            ]
         );
     }
 

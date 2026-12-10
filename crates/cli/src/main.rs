@@ -178,10 +178,10 @@ enum ModelsCommand {
         /// Only models of this Lemonade recipe, such as llamacpp or whispercpp.
         #[arg(long)]
         recipe: Option<String>,
-        /// Only models with each of these Lemonade labels, comma-separated, such as vision or
-        /// embeddings.
+        /// Only models with this label, one of Lemonade's model labels, such as vision,
+        /// tool-calling, or embeddings; comma-separated for several, which models must all have.
         #[arg(long, value_delimiter = ',')]
-        label: Vec<String>,
+        lemonade_label: Vec<String>,
     },
     /// Show a catalog model's files and pins, and the memory an engine of it takes on the CPU
     /// and on a GPU.
@@ -427,16 +427,27 @@ impl Command {
 impl ModelsCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
-            ModelsCommand::Catalog { recipe, label, .. } => print!(
+            ModelsCommand::Catalog {
+                recipe,
+                lemonade_label,
+                ..
+            } => print!(
                 "{}",
-                models::catalog_table(&models::catalog(settings)?, recipe.as_deref(), &label)
+                models::catalog_table(
+                    &models::catalog(settings)?,
+                    recipe.as_deref(),
+                    &lemonade_label
+                )
             ),
             ModelsCommand::Show { name, .. } => {
                 print!("{}", models::show(&models::catalog(settings)?, &name)?);
             }
             ModelsCommand::List { .. } => print!("{}", models::list(settings).await?),
             ModelsCommand::Add { names, label, .. } => {
-                let plan = models::add_plan(settings, &names, &label)?;
+                let (plan, note) = models::add_plan(settings, &names, &label)?;
+                if let Some(note) = note {
+                    eprintln!("l8s: {note}");
+                }
                 if dry_run {
                     print!("{plan}");
                 } else {
