@@ -394,18 +394,19 @@ tests:
       node: node-a
       devices: null
       backend: cpu
-      models: [Qwen3-0.6B, Qwen3-4B-Instruct-2507]
+      models: [Qwen3-0.6B, Qwen3-4B-Instruct-2507, kokoro-v1]
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
         - {name: small-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
         - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+        - {name: speech, model: kokoro-v1, tags: []}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512 + 3 × 1,024, plus weights 365 + 2,382, plus KV 112 KiB × (4,096 + 8,192) × 4 and 144 KiB × 4,096 × 4.
+      # 512 + 4 × 1,024, plus weights 365 + 2,382 + 338, plus KV 112 KiB × (4,096 + 8,192) × 4 and 144 KiB × 4,096 × 4.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 14011Mi
+          value: 15373Mi
 
   - it: on a device, requests no weights or KV cache, which the device's memory holds
     template: deployment.yaml
