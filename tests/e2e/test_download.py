@@ -1,4 +1,4 @@
-"""The download Job: Lemonade takes turns with it, reaches nothing itself, can't change its engine builds or models, stays offline whatever its saved settings say, stays stopped when the Job fails, and doesn't start on a file changed since."""
+"""The download Job: Lemonade takes turns with it only to change builds, reaches nothing itself, can't change its engine builds or models, keeps serving when the Job fails, and doesn't start on a file changed since."""
 
 import concurrent.futures
 import copy
@@ -18,13 +18,6 @@ CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
-# Saves offline as true or false in Lemonade's config.json, as a setting changed through Lemonade is.
-SAVE_OFFLINE = (
-    'my $p = "$ENV{HOME}/.config/lemonade/config.json"; my $c = {};'
-    ' if (open my $f, "<", $p) { local $/; $c = decode_json(<$f>) }'
-    ' $c->{offline} = $ARGV[0] eq "true" ? JSON::PP::true : JSON::PP::false;'
-    ' open my $f, ">", $p or die $!; print $f encode_json($c)'
-)
 
 
 def helm(*args: str) -> subprocess.CompletedProcess:
@@ -215,10 +208,20 @@ def test_lemonade_reaches_nothing_outside_the_cluster():
             assert reached.returncode in (6, 7, 28), (target, reached)
 
 
-def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgrade_without_it(
-    tmp_path, declared
-):
+def lemonade_pod() -> dict:
+    """Lemonade's one pod, once it's ready.
+
+    Returns:
+        The pod.
+    """
+    kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+    (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
+    return pod
+
+
+def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(tmp_path, declared):
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    before = lemonade_pod()["metadata"]["uid"]
     pinned = declared[0]["checkpoints"]["main"]["files"]
     wrong = copy.deepcopy(declared)
     wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
@@ -237,25 +240,19 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgra
         log = kubectl("logs", "job/lemonade-download")
         assert f"{next(iter(pinned))}: FAILED" in log, log
         assert f"l8s: user.{declared[0]['name']} differs from its pins" in log, log
-        replicas = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.spec.replicas}")
-        assert replicas == "0", replicas
-        assert kubectl("get", "pods", "-l", LEMONADE, "-o", "name") == ""
-        # With no models, no hook runs, so the upgrade itself starts Lemonade again.
-        emptied = upgrade_models(tmp_path, [], engines=[])
-        assert emptied.returncode == 0, emptied.stderr
-        kubectl("rollout", "status", "deploy/lemonade", "--timeout=5m")
-        ready = kubectl(
-            "get", "deploy/lemonade", "-o", "jsonpath={.status.readyReplicas}"
+        pod = lemonade_pod()
+        assert pod["metadata"]["uid"] == before, (
+            "the failed download restarted Lemonade"
         )
-        assert ready == "1", ready
+        assert downloaded(declared[0]["name"])
     finally:
         roll_back(revision)
-    started_after_download()
+    assert lemonade_pod()["metadata"]["uid"] == before
 
 
-def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
-    # The pod after the latest download, alone, so the files below are the ones it runs.
-    started_after_download()
+def test_lemonade_can_change_nothing_on_its_volume():
+    # Lemonade's one pod, so the files below are the ones it runs.
+    lemonade_pod()
     # Found rather than globbed, since an unmatched glob would try a path that doesn't exist and prove nothing.
     found = kubectl(
         "exec",
@@ -281,7 +278,7 @@ def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
         ' if true >"$probe"; then echo "wrote $probe"; fi;; esac; done;'
         ' mv "$HOME/.cache" "$HOME/x" && echo "moved .cache";'
         ' mkdir "$HOME/.cache2" && echo "made .cache2";'
-        ' echo probe >"$HOME/.config/probe" && rm "$HOME/.config/probe" && echo "wrote .config"'
+        ' echo probe >"$HOME/.config/probe" && echo "wrote .config"'
     )
     tried = subprocess.run(
         ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
@@ -305,7 +302,7 @@ def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
         text=True,
     )
     evidence = f"stdout:\n{tried.stdout}\nstderr:\n{tried.stderr}\nin the pod:\n{looked.stdout}"
-    assert tried.stdout.splitlines() == ["wrote .config"], evidence
+    assert tried.stdout == "", evidence
     refusals = [
         line for line in tried.stderr.splitlines() if "Read-only file system" in line
     ]
@@ -322,6 +319,7 @@ def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
     assert any("/l8s/models:" in line for line in refusals), evidence
     assert any("/.cache" in line and "mv" in line for line in refusals), evidence
     assert any("/.cache2" in line for line in refusals), evidence
+    assert any("/.config/probe" in line for line in refusals), evidence
 
 
 def test_a_file_changed_after_the_download_keeps_lemonade_from_starting_until_an_upgrade(
@@ -382,7 +380,6 @@ def test_a_file_changed_after_the_download_keeps_lemonade_from_starting_until_an
         upgraded = upgrade_models(tmp_path, declared)
         assert upgraded.returncode == 0, upgraded.stderr
         kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
-    started_after_download()
     checked = kubectl(
         "exec", "deploy/lemonade", "-c", "lemonade", "--", "sha256sum", path
     )
@@ -391,7 +388,7 @@ def test_a_file_changed_after_the_download_keeps_lemonade_from_starting_until_an
     )
 
 
-def test_adding_a_model_downloads_it_before_lemonade_serves_it_and_removing_it_deletes_it(
+def test_adding_a_model_downloads_it_before_lemonade_serves_it_and_removing_it_unregisters_it(
     tmp_path, declared
 ):
     again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
@@ -417,31 +414,3 @@ def test_adding_a_model_downloads_it_before_lemonade_serves_it_and_removing_it_d
     assert asked == "404", asked
     # The two names shared their files, so the declared one's came back with the rollback's download.
     assert downloaded(declared[0]["name"])
-
-
-def test_an_offline_saved_in_lemonades_settings_changes_neither_lemonade_nor_the_download(
-    tmp_path, declared
-):
-    name = declared[0]["name"]
-    save = ["exec", "deploy/lemonade", "-c", "lemonade", "--", "perl", "-MJSON::PP"]
-    kubectl(*save, "-e", SAVE_OFFLINE, "false")
-    kubectl("delete", "pods", "-l", LEMONADE)
-    kubectl("rollout", "status", "deploy/lemonade", "--timeout=5m")
-    pulled = subprocess.run(
-        ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
-        + ["--", "lemonade", "pull", f"user.{name}"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert pulled.returncode != 0, pulled
-    assert "Lemond is in offline mode" in pulled.stdout + pulled.stderr, pulled
-    kubectl(*save, "-e", SAVE_OFFLINE, "true")
-    saved = {**declared[0], "name": f"{name}-Saved"}
-    upgraded = upgrade_models(tmp_path, [*declared, saved])
-    try:
-        assert upgraded.returncode == 0, upgraded.stderr
-        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
-        assert downloaded(saved["name"])
-    finally:
-        roll_back()

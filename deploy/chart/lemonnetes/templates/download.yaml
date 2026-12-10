@@ -1,23 +1,12 @@
 {{- if .Values.models }}
 {{- $files := include "l8s.files" (dict "root" . "engines" (ternary (list) (first (include "l8s.lemonades" . | fromJsonArray)).engines (not (empty .Values.hosts))) "only" nil "backend" .Values.backend) | fromJson }}
-{{- /* With hosts, the Job runs beside the registry, with no devices, and installs each host's build. */}}
-{{- $devices := ternary (dict) (include "l8s.devices" . | fromJson) (not (empty .Values.hosts)) }}
+{{- $builds := include "l8s.builds" . | fromJson }}
+{{- /* With hosts, the Job runs beside the registry, with no devices, and installs each host's build; on one host, it
+holds Lemonade's devices only to change the builds, while Lemonade is stopped. */}}
+{{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hosts) $builds.changed) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
 {{- $requests := (.Values.resources).requests | default dict }}
-{{- /* Each recipe and the backend a model sets in its recipeOptions, or none for the recipe's default. */}}
-{{- $builds := list }}
-{{- range include "l8s.models" . | fromJsonArray }}
-{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString }}
-{{- $builds = append $builds (printf "%s:%s" .recipe (ternary "" $backend (eq $backend "auto"))) }}
-{{- end }}
-{{- if .Values.hosts }}
-{{- $builds = list }}
-{{- range include "l8s.lemonades" . | fromJsonArray }}
-{{- if ne .backend "rocm" }}
-{{- $builds = append $builds (printf "llamacpp:%s" .backend) }}
-{{- end }}
-{{- end }}
-{{- end }}
+{{- $_ := set $files "builds.txt" $builds.key }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -140,7 +129,7 @@ spec:
       enableServiceLinks: false
       securityContext:
         {{- include "l8s.podSecurityContext" . | nindent 8 }}
-        {{- if not .Values.hosts }}
+        {{- if $devices }}
         {{- with include "l8s.deviceGroups" . }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -161,16 +150,13 @@ spec:
             - |
               set -eu
               rm -f /var/lib/lemonade/l8s-download
-              {{- /* Settings saved through Lemonade's pod, which can write them, stay out of this Job, which reaches the internet. */}}
-              config=$HOME/.config/lemonade/config.json
-              [ ! -e "$config" ] || mv "$config" "$config.serving"
-              trap '[ ! -e "$config.serving" ] || mv "$config.serving" "$config"' EXIT
               trap 'exit 1' TERM INT
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
+              {{- if or .Values.hosts $builds.changed }}
               {{- /* Before the imports: importing an flm model runs FastFlowLM's own download, from its build. */}}
-              for build in {{ $builds | uniq | sortAlpha | join " " }}; do
+              for build in {{ $builds.list | join " " }}; do
                 recipe=${build%%:*}
                 backend=${build#*:}
                 [ -n "$backend" ] || backend=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
@@ -180,15 +166,19 @@ spec:
                   exit 1
                 }
               done
-              {{- /* Only this Job can delete from the volume, so it deletes the models and engines it recorded at its last success that values no longer declare. */}}
+              {{- end }}
+              {{- /* Only this Job can delete from the volume. It deletes what its last success found undeclared, if still
+              undeclared, a revision late, since Lemonade unloads an undeclared engine only once its answers end. */}}
               declared=$(cat /etc/lemonade/model-*.json /etc/lemonade/engine-*.json 2>/dev/null | sed -n 's/.*"model_name": "\(.*\)".*/\1/p')
-              [ ! -e /var/lib/lemonade/l8s/models ] || while read -r id; do
-                printf '%s\n' "$declared" | grep -qxF "$id" || lemonade delete "$id" ||
-                  echo "l8s: $id stays on the volume, for the reason Lemonade gives above"
-              done < /var/lib/lemonade/l8s/models
-              {{- /* Until this run succeeds, the record also names what it may register, so a later run can still delete those. */}}
+              printf '%s\n' "$declared" > /tmp/declared
               mkdir -p /var/lib/lemonade/l8s
-              { [ ! -e /var/lib/lemonade/l8s/models ] || cat /var/lib/lemonade/l8s/models; printf '%s\n' "$declared"; } |
+              touch /var/lib/lemonade/l8s/models /var/lib/lemonade/l8s/undeclared
+              while read -r id; do
+                grep -qxF "$id" /tmp/declared || lemonade delete "$id" ||
+                  echo "l8s: $id stays on the volume, for the reason Lemonade gives above"
+              done < /var/lib/lemonade/l8s/undeclared
+              {{- /* Until this run succeeds, the record also names what it may register, so a later run can still delete those. */}}
+              { grep -vxFf /var/lib/lemonade/l8s/undeclared /var/lib/lemonade/l8s/models || true; grep -xFf /tmp/declared /var/lib/lemonade/l8s/undeclared || true; cat /tmp/declared; } |
                 sort -u > /var/lib/lemonade/l8s/models.new
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
               {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin goes here instead, and the import downloads it again. */}}
@@ -212,8 +202,8 @@ spec:
                   exit 1
                 }
               done
-              printf '%s\n' "$declared" > /var/lib/lemonade/l8s/models.new
-              mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
+              { grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models || true; } > /var/lib/lemonade/l8s/undeclared.new
+              mv /var/lib/lemonade/l8s/undeclared.new /var/lib/lemonade/l8s/undeclared
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
               {{- if .Values.hosts }}
               {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}

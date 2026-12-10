@@ -29,7 +29,7 @@ tests:
               }
         template: configmap.yaml
 
-  - it: waits in an init container for its revision's download, then checks the pins offline, with the volume read-only but .config, as Lemonade has it
+  - it: waits in an init container for its revision's download, then registers the models and checks the pins offline, with the volume read-only and fresh settings, as Lemonade has them
     template: deployment.yaml
     release:
       revision: 3
@@ -73,6 +73,8 @@ tests:
           value:
             - name: HOME
               value: /var/lib/lemonade
+            - name: XDG_CONFIG_HOME
+              value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
       - equal:
@@ -81,9 +83,8 @@ tests:
             - name: data
               mountPath: /var/lib/lemonade
               readOnly: true
-            - name: data
-              mountPath: /var/lib/lemonade/.config
-              subPath: .config
+            - name: config
+              mountPath: /var/lib/lemonade-config
             - name: defaults
               mountPath: /etc/lemonade
               readOnly: true
@@ -97,9 +98,8 @@ tests:
             - name: data
               mountPath: /var/lib/lemonade
               readOnly: true
-            - name: data
-              mountPath: /var/lib/lemonade/.config
-              subPath: .config
+            - name: config
+              mountPath: /var/lib/lemonade-config
             - name: defaults
               mountPath: /etc/lemonade
               readOnly: true
@@ -109,16 +109,19 @@ tests:
               mountPath: /tmp
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete @\$c\{qw\(offline model_catalogs telemetry cloud_providers\)\};[^\n]*\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n'
+          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n(.*\n){2}for model in /etc/lemonade/model-\*\.json /etc/lemonade/engine-\*\.json; do\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\n$'
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: lemonade (import|backends)
+          pattern: lemonade backends
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: 'curl -[^q]'
+      - equal:
+          path: spec.template.spec.volumes[2]
+          value: {name: config, emptyDir: {}}
 
   - it: writes each model in Lemonade's own JSON, as a user model that never updates itself
     template: download.yaml

@@ -56,7 +56,7 @@ kubectl -n kube-system get pods
 kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 ```
 
-**An install, upgrade, or rollback fails on a hook, and Lemonade stays stopped.** `l8s logs download` says why. [Declare models](models.md#declare-models) covers each failure. A model also fails to import if its recipe needs a device the Job lacks, such as `flm` without an NPU. The Job retries failures twice, within Helm's `--timeout`, except a pin's. Fix the values and upgrade again. Or roll back, which downloads the previous models and starts Lemonade:
+**An install, upgrade, or rollback fails on a hook.** `l8s logs download` says why. Lemonade keeps serving the previous models, unless the upgrade changed the engine builds, which stopped it. [Declare models](models.md#declare-models) covers each failure. A model also fails to import if its recipe needs a device the Job lacks, such as `flm` without an NPU. The Job retries failures twice, within Helm's `--timeout`, except a pin's. Fix the values and upgrade again. Or roll back, which downloads the previous models and starts Lemonade:
 
 ```bash
 helm -n lemonade rollback lemonade

@@ -1,4 +1,4 @@
-{{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
+{{- /* Lemonade and a download that changes its builds take turns: these Jobs stop Lemonade before it, so the
 download's pod can hold its devices, and start it again after. With hosts, the download needs no
 host's devices, so only a host that builds for its GPU family stops. */}}
 {{- define "l8s.scaleJob" -}}
@@ -116,8 +116,8 @@ spec:
 {{- end }}
 {{- /* Every revision starts every host, so a rollback to one that built nothing brings back a host that a
 later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it,
-which runs its build Job again. */}}
-{{- $stop := $lemonades }}
+which runs its build Job again. On one host, Lemonade stops only when the builds change. */}}
+{{- $stop := ternary $lemonades (list) (include "l8s.builds" . | fromJson).changed }}
 {{- if .Values.hosts }}
 {{- $stop = list }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}

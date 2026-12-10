@@ -28,11 +28,11 @@ Upgrade with the file:
 l8s install --values models.yaml
 ```
 
-Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet:
+Through Helm's hooks, a download Job runs at every install, upgrade, and rollback. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet:
 
-1. Before every upgrade or rollback, even one that changes no model, a Job stops Lemonade, ending what it serves, and waits for its pod to go. A first install creates Lemonade stopped.
-2. The download Job takes Lemonade's devices and volume, runs Lemonade to download the models the volume lacks and their engine builds, and checks that each pinned model has exactly the pinned files, each matching its pin.
-3. Helm applies the release, and a last Job starts Lemonade, whose pod checks the pins again before serving each model.
+1. When the engine builds change, as with a new `image`, `backend`, or `*_bin` setting, a Job first stops Lemonade, which drains its open answers, and waits for its pod to go, so the download Job can take Lemonade's devices. A first install creates Lemonade stopped. Otherwise Lemonade keeps serving.
+2. The download Job runs Lemonade on the volume to download the models the volume lacks, and with the devices, their engine builds, and checks that each pinned model has exactly the pinned files, each matching its pin. It deletes a model values no longer declare at the next upgrade, once its engines have stopped.
+3. Helm applies the release, and a last Job starts Lemonade if it stopped, whose pod checks the pins again before serving each model.
 
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **Adding a model:** `l8s models list` shows the catalog, and which models the install declares and serves. `l8s models add Llama-3.2-3B-Instruct` declares one and upgrades, with a 30-minute timeout.
@@ -46,7 +46,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 
   On the CPU, Lemonade picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds. Set `settings.whispercpp.backend: cpu`, which covers catalog models too, or a model's `whispercpp_backend: cpu` or `sd-cpp_backend: cpu` in `recipeOptions`.
 - **`vllm` and `flm` models have no `files`:** Lemonade lists a vLLM model as one snapshot directory, and FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
-- **Engine builds:** the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
+- **Engine builds:** when they change, the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
 - **Pins:** name each file by its path in the repository. Pin every file a role loads, each shard of a split GGUF included. A `kokoro` model pins its `index.json`, and the `model` and `voices` files it names. Quote each pin, so YAML reads it as text.
   - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`:
 

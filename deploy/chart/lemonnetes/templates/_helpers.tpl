@@ -364,6 +364,8 @@ namespace's kubernetes EndpointSlice. */}}
 {{- define "l8s.env" -}}
 - name: HOME
   value: /var/lib/lemonade
+- name: XDG_CONFIG_HOME
+  value: /var/lib/lemonade-config
 - name: LEMONADE_DEFAULTS_PATH
   value: /etc/lemonade/defaults.json
 - name: LEMONADE_API_KEY
@@ -386,15 +388,13 @@ namespace's kubernetes EndpointSlice. */}}
 {{- end }}
 
 {{- /* Lemonade's pod reads the volume, which only the download Job writes, so an engine it runs can't
-change the builds, models, or record the next Job and the next start use; it writes only its
-settings and model definitions, under .config. */}}
+change the builds, models, or record the next Job and the next start use. */}}
 {{- define "l8s.servingVolumeMounts" -}}
 - name: data
   mountPath: /var/lib/lemonade
   readOnly: true
-- name: data
-  mountPath: /var/lib/lemonade/.config
-  subPath: .config
+- name: config
+  mountPath: /var/lib/lemonade-config
 - name: defaults
   mountPath: /etc/lemonade
   readOnly: true
@@ -640,13 +640,56 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- toJson $files }}
 {{- end }}
 
-{{- /* Lemonade's saved settings override its defaults, so before Lemonade's pod starts it, a saved
-offline goes, leaving the one its defaults file sets, and so do the catalog URLs, telemetry, and
-cloud providers, which reach the network whatever offline says. A file that isn't a JSON object
-stays for Lemonade, which sets it aside and starts from its defaults. */}}
-{{- define "l8s.offline" -}}
-config=$HOME/.config/lemonade/config.json
-[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
+{{- /* The engine builds the download Job installs, as JSON: list, each recipe and the backend a model sets in its
+recipeOptions, or none for the recipe's default, or with hosts, each host's llama.cpp build; key, those and everything
+else that picks a build; and changed, unless the last download Job succeeded with the same key. */}}
+{{- define "l8s.builds" -}}
+{{- $builds := list }}
+{{- if .Values.hosts }}
+{{- range include "l8s.lemonades" . | fromJsonArray }}
+{{- if ne .backend "rocm" }}
+{{- $builds = append $builds (printf "llamacpp:%s" .backend) }}
+{{- end }}
+{{- end }}
+{{- else }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString }}
+{{- $builds = append $builds (printf "%s:%s" .recipe (ternary "" $backend (eq $backend "auto"))) }}
+{{- end }}
+{{- end }}
+{{- $builds = $builds | uniq | sortAlpha }}
+{{- $picks := list (printf "image=%s" .Values.image) (printf "backend=%s" .Values.backend) (printf "devices=%s" (include "l8s.devices" .)) }}
+{{- range $name, $value := .Values.settings | default dict }}
+{{- if kindIs "map" $value }}
+{{- range $option, $setting := $value }}
+{{- if or (hasSuffix "_bin" $option) (eq $option "backend") }}
+{{- $picks = append $picks (printf "%s.%s=%s" $name $option (toString $setting)) }}
+{{- end }}
+{{- end }}
+{{- else if has $name (list "rocm_channel" "rocm_install_method" "no_fetch_executables") }}
+{{- $picks = append $picks (printf "%s=%s" $name (toString $value)) }}
+{{- end }}
+{{- end }}
+{{- $key := printf "%s\n" (join "\n" (concat $builds ($picks | sortAlpha))) }}
+{{- $name := printf "%s-download" .Release.Name }}
+{{- $last := dig "data" "builds.txt" "" (lookup "v1" "ConfigMap" .Release.Namespace $name | default dict) }}
+{{- $succeeded := gt (int (dig "status" "succeeded" 0 (lookup "batch/v1" "Job" .Release.Namespace $name | default dict))) 0 }}
+{{- toJson (dict "list" $builds "key" $key "changed" (not (and $succeeded (eq $last $key)))) }}
+{{- end }}
+
+{{- /* Registers each model and engine of the ConfigMap in the Lemonade on 127.0.0.1:13305. Offline, Lemonade
+registers a model whose files are already there, then exits 1 saying it can't download them; the pins check them. */}}
+{{- define "l8s.import" -}}
+for model in /etc/lemonade/model-*.json /etc/lemonade/engine-*.json; do
+  {{- /* A host with no engines has neither. */}}
+  [ -e "$model" ] || continue
+  lemonade import "$model" > /tmp/import 2>&1 ||
+    grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
+    cat /tmp/import
+    echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above"
+    exit 1
+  }
+done
 {{- end }}
 
 {{- /* Checks each pinned role's files, as the Lemonade on 127.0.0.1:13305 resolves them, against

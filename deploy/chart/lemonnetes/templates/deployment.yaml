@@ -122,7 +122,6 @@ spec:
             - -c
             - |
               set -eu
-              {{- include "l8s.offline" . | nindent 14 }}
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
@@ -139,23 +138,15 @@ spec:
                 }
               done
               {{- end }}
-              {{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them; the pins below check them. */}}
-              for model in /etc/lemonade/model-*.json /etc/lemonade/engine-*.json; do
-                {{- /* A host with no engines has neither. */}}
-                [ -e "$model" ] || continue
-                lemonade import "$model" > /tmp/import 2>&1 ||
-                  grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
-                  cat /tmp/import
-                  echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above"
-                  exit 1
-                }
-              done
+              {{- include "l8s.import" . | nindent 14 }}
               {{- include "l8s.checkPins" . | nindent 14 }}
           {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
           env:
             - name: HOME
               value: /var/lib/lemonade
+            - name: XDG_CONFIG_HOME
+              value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
           securityContext:
@@ -175,6 +166,8 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
+            - name: config
+              mountPath: /var/lib/lemonade-config
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
       {{- else if .Values.models }}
       initContainers:
@@ -188,15 +181,17 @@ spec:
               trap 'exit 0' TERM
               echo "l8s: waiting for revision {{ .Release.Revision }}'s download; kubectl -n {{ .Release.Namespace }} logs job/{{ .Release.Name }}-download shows it"
               until [ "$(cat /var/lib/lemonade/l8s-download 2>/dev/null)" = {{ .Release.Revision }} ]; do sleep 2; done
-              {{- include "l8s.offline" . | nindent 14 }}
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
+              {{- include "l8s.import" . | nindent 14 }}
               {{- include "l8s.checkPins" . | nindent 14 }}
           terminationMessagePolicy: FallbackToLogsOnError
           env:
             - name: HOME
               value: /var/lib/lemonade
+            - name: XDG_CONFIG_HOME
+              value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
           securityContext:
@@ -225,7 +220,6 @@ spec:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              {{- include "l8s.offline" . | nindent 14 }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:
             {{- include "l8s.env" . | nindent 12 }}
@@ -287,13 +281,15 @@ spec:
           volumeMounts:
             {{- if $lemonade.host }}
             {{- include "l8s.volumeMounts" . | nindent 12 }}
+            - name: config
+              mountPath: /var/lib/lemonade-config
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
             {{- else }}
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
             {{- end }}
       volumes:
         {{- if $lemonade.host }}
-        {{- /* Lemonade's settings and registrations start fresh each time, from values; models and builds come read-only from the registry. */}}
+        {{- /* Models and builds come read-only from the registry. */}}
         - name: data
           emptyDir: {}
         {{- range $j, $repo := keys $repos | sortAlpha }}
@@ -314,6 +310,9 @@ spec:
         - name: defaults
           configMap:
             name: {{ $lemonade.config }}
+        {{- /* Lemonade's settings and registrations, made at each start from values. */}}
+        - name: config
+          emptyDir: {}
         - name: run
           emptyDir: {}
         - name: tmp
