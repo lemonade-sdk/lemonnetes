@@ -318,13 +318,13 @@ End the port-forward and delete the cluster with `kind delete cluster --name l8s
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
 image=$(pin docker.io/library/rust: crates/Dockerfile)
 rust() {
-  docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
+  docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -v "$(command -v helm):/usr/local/bin/helm:ro" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
 }
 rust cargo fmt --all --check
 rust cargo clippy --workspace --all-targets --locked -- -D warnings

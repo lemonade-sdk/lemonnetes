@@ -41,6 +41,8 @@ helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes -
 
 Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
+**An app in a namespace `l8s connect` set up fails to verify the gateway's certificate.** The certificate reaches only pods made after `l8s connect`, in containers that don't set `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, or `NODE_EXTRA_CA_CERTS` themselves. Restart the app's pods, and after the gateway's certificate changes, run `l8s connect` again first. An app that reads none of them needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
+
 **Every request gets 503 `unavailable` after the API server's address changed.** DHCP can change a host's. The chart reads that address at each install and upgrade, for its NetworkPolicies, and with its own certificate, the node's addresses too. Upgrade:
 
 ```bash

@@ -24,6 +24,7 @@ You need:
 - `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`.
 - Docker on Linux, or Rancher Desktop's `nerdctl` on Windows, where the script runs in Git Bash.
 - The `l8s` CLI on your PATH, from the README's [Try it](../../README.md#try-it).
+- Nodes on Linux 6.3 or later, with containerd 2.0 or later, and volumes whose filesystem supports idmap mounts, for each workspace's own [user namespace](../design.md#the-hardened-workspace-pod).
 
 On kind, minikube, and k3d, their own CLI loads the images. On K3s, RKE2, kubeadm, and k0s, `sudo` does. Run the script from a clone at the release's tag, so it installs the release's chart:
 
