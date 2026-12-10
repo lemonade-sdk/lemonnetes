@@ -55,6 +55,9 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "moe": {
+                "type": "boolean"
+              },
               "approvedFor": {
                 "type": "array",
                 "items": {

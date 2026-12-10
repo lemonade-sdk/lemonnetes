@@ -23,6 +23,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17698
     kvCacheKiBPerToken: 96
+    moe: true
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf
@@ -32,6 +33,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17698
     kvCacheKiBPerToken: 96
+    moe: true
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
@@ -41,6 +43,7 @@ models:
     recipe: llamacpp
     weightsMiB: 22183
     kvCacheKiBPerToken: 20
+    moe: true
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
@@ -54,6 +57,7 @@ models:
     recipe: llamacpp
     weightsMiB: 11549
     kvCacheKiBPerToken: 24
+    moe: true
     checkpoints:
       main:
         checkpoint: ggml-org/gpt-oss-20b-GGUF:gpt-oss-20b-MXFP4.gguf
@@ -63,6 +67,7 @@ models:
     recipe: llamacpp
     weightsMiB: 60451
     kvCacheKiBPerToken: 36
+    moe: true
     checkpoints:
       main:
         checkpoint: ggml-org/gpt-oss-120b-GGUF:gpt-oss-120b-MXFP4.gguf

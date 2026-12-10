@@ -44,7 +44,6 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Engines and hardware
 
-- **Engine flags:** `-fa on` on every engine, and `-b 2048 -ub 2048` on mixture-of-experts models; next release.
 - **Engines as their own pods:** scaled to zero by KEDA; when a host's engines don't fit its GPU's memory, or labels mustn't trust each other's engines ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32), [proposal](docs/proposals/engine-pods.md)).
 - **GPU memory that Kubernetes counts:** when Kubernetes places an engine, or a host spills ([proposal](docs/proposals/gpu-memory-ledger.md)).
 - **A prompt cache per Session:** when an engine takes a per-request cache key (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
