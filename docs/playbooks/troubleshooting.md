@@ -76,7 +76,7 @@ On K3s's and kind's default storage, a volume binds when a pod first uses it: th
 
 **`helm install` stops with "Set deviceGroups".** Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
-**`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.35 or newer (`kubectl version`). Upgrade the cluster one minor version at a time. For K3s, rerun its install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
+**`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time. For K3s, rerun its install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
 
 **The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check:
 

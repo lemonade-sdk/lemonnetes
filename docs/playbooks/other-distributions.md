@@ -1,6 +1,6 @@
 # Run it on other distributions and Windows
 
-The chart supports Kubernetes 1.35 to 1.37, on any distribution with a default storage class. CI tests [these](../../.github/CONTRIBUTING.md#the-end-to-end-tests-on-the-cpu) on the CPU. A GPU needs its vendor's device plugin. Keeping other pods out needs a network plugin that enforces NetworkPolicy. With Cilium, set `policyCIDRMatchMode` to `nodes`, so the gateway's NetworkPolicy can let it reach the API server.
+The chart supports Kubernetes 1.36 to 1.37, on any distribution with a default storage class. CI tests [these](../../.github/CONTRIBUTING.md#the-end-to-end-tests-on-the-cpu) on the CPU. A GPU needs its vendor's device plugin. Keeping other pods out needs a network plugin that enforces NetworkPolicy. With Cilium, set `policyCIDRMatchMode` to `nodes`, so the gateway's NetworkPolicy can let it reach the API server.
 
 ## A LoadBalancer
 

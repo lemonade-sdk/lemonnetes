@@ -205,6 +205,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 - `CreateContainerConfigError`, with `secret "l8s-key-<id>" not found` among its events: the Coder user with that ID has no key yet. Issue one, as in [Give a person an agent](#give-a-person-an-agent).
 - `ErrImagePull` or `ImagePullBackOff`: the image isn't on the node. Run `demo.sh` again with your distribution.
 - `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`: the node has no room left. `kubectl describe node` shows what its pods request.
+- `FailedCreatePodSandBox`, with `mounting "sysfs"`, on kind or minikube: the node restarted since `demo.sh` gave it the sysfs a workspace's user namespace needs. Run `demo.sh` again.
 
 **`demo.sh` stops.** The lines before say which step failed. Fix it, and run the script again.
 
