@@ -65,7 +65,7 @@ pub struct Request {
     #[arg(long, default_value = "l8s-key")]
     pub secret: String,
     /// Also let the namespace's pods reach HTTPS sites: port 443 outside private and cluster
-    /// addresses.
+    /// addresses. Public keys only.
     #[arg(long)]
     pub internet: bool,
 }
@@ -73,6 +73,12 @@ pub struct Request {
 impl Request {
     /// Connects the namespace, and returns the variables its apps set, as a container's `env`.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<String, String> {
+        if self.internet && !self.label.is_empty() {
+            return Err(format!(
+                "--internet would let data at {} leave for the internet, so it takes no --label: connect tagged apps without --internet, and apps that need the internet in another namespace, with a public key",
+                tags(&self.label)
+            ));
+        }
         let own = settings.client(false).await?;
         let issuer = Issuer {
             operator: settings.client(true).await?,
@@ -150,7 +156,8 @@ impl Request {
     }
 
     /// Applies the namespace's CA bundle and network policy, and puts a live key in `secret`: the
-    /// one there if it's the User's at the label asked for, or else a new one.
+    /// one there if it's the User's at the label asked for, or else a new one. Another live key
+    /// there stops it before it applies anything, so `--internet` never opens a tagged key's pods.
     async fn fill(
         &self,
         issuer: &Issuer,
@@ -160,6 +167,21 @@ impl Request {
         apply: PatchParams,
     ) -> Result<(), String> {
         let namespace = &self.namespace;
+        let held = issuer.held(secret).await?;
+        if let Some(session) = &held.live {
+            let mut kept = session.spec.label.clone();
+            kept.sort();
+            let mut asked = self.label.clone();
+            asked.sort();
+            if holder(session) != self.user || kept != asked {
+                return Err(format!(
+                    "Secret {secret} holds {}'s live key at {}: l8s key close {} closes it, or pass --secret with another name",
+                    holder(session),
+                    tags(&kept),
+                    session.name_any()
+                ));
+            }
+        }
         let verb = if issuer.dry_run {
             "Would apply"
         } else {
@@ -206,7 +228,6 @@ impl Request {
                 ""
             }
         );
-        let held = issuer.held(secret).await?;
         let Some(session) = held.live else {
             return issuer
                 .write(
@@ -219,18 +240,6 @@ impl Request {
                 .await
                 .map(drop);
         };
-        let mut kept = session.spec.label.clone();
-        kept.sort();
-        let mut asked = self.label.clone();
-        asked.sort();
-        if holder(&session) != self.user || kept != asked {
-            return Err(format!(
-                "Secret {secret} holds {}'s live key at {}: l8s key close {} closes it, or pass --secret with another name",
-                holder(&session),
-                tags(&kept),
-                session.name_any()
-            ));
-        }
         eprintln!(
             "Secret {secret} keeps its live key, expiring at {}; l8s key rotate --secret {secret} replaces it.",
             session.spec.expires_at.0
@@ -387,5 +396,30 @@ mod tests {
         assert_eq!(https["ports"], json!([{"port": 443, "protocol": "TCP"}]));
         assert_eq!(https["to"][0]["ipBlock"]["except"][1], "10.0.0.0/8");
         assert_eq!(https["to"][1]["ipBlock"]["cidr"], "::/0");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_internet_is_refused_to_a_tagged_key_before_anything_is_applied() {
+        let settings = Settings::resolve(
+            Flags::default(),
+            File::default(),
+            Dirs {
+                config: "config".into(),
+                cache: "cache".into(),
+            },
+        );
+        let request = Request {
+            namespace: "demo-app".to_owned(),
+            user: "alice".to_owned(),
+            label: vec!["finance".to_owned(), "legal".to_owned()],
+            expires: SignedDuration::from_hours(24),
+            secret: "l8s-key".to_owned(),
+            internet: true,
+        };
+        let refused = request.run(&settings, false).await.unwrap_err();
+        assert!(
+            refused.starts_with("--internet would let data at finance,legal leave"),
+            "{refused}"
+        );
     }
 }
