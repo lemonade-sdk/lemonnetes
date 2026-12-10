@@ -356,7 +356,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 | Updated by | Pins |
 | --- | --- |
-| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's token](#the-catalogs-token) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
+| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's App](#the-catalogs-app) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
@@ -369,9 +369,15 @@ A pin by hand changes with its checksum or digest. A new Rust or zig, or a new M
 
 Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is an alpha, and that the README and the playbooks use it everywhere, such as in the chart's `--version`, the CLI's downloads, and the tag the agents demo clones.
 
-#### The catalog's token
+#### The catalog's App
 
-The Catalog workflow pushes a Lemonade bump's catalog and record to Dependabot's pull request with `CATALOG_PUSH_TOKEN`, since a push with `GITHUB_TOKEN` starts no checks. An admin creates a fine-grained token for this repository alone, with read and write access to Contents and nothing else, and stores it as a Dependabot secret, under Settings, Secrets and variables. Only Dependabot's pull requests from this repository's branches get it, never a fork's, and only the step that pushes holds it. Renew it before it expires: the step fails and names the secret. Once the workflow pushes, Dependabot stops rebasing that pull request; comment `@dependabot recreate` to start it over. To write the catalog yourself, run `python3 .github/scripts/catalog.py`, and commit catalog.yaml and catalog-inputs.json.
+The Catalog workflow pushes a Lemonade bump's catalog and record to Dependabot's pull request with a GitHub App's token, since a push with `GITHUB_TOKEN` starts no checks. A token of the App's starts them, lasts one job, and reaches only this repository's contents. Unlike a person's token, it bypasses no ruleset, so it can't push to `main`. The workflow also refuses a branch outside `dependabot/`.
+
+1. An organization owner creates a GitHub App with no webhook, read and write access to Contents, and nothing else, then installs it on this repository alone.
+2. Leave the App out of every ruleset's bypass list.
+3. Store its client ID as the Dependabot secret `CATALOG_APP_CLIENT_ID` and a private key as `CATALOG_APP_PRIVATE_KEY`, under Settings, Secrets and variables.
+
+Only Dependabot's pull requests from this repository's branches get the secrets, never a fork's, and only the two steps that push hold the key or the token. Without the secrets, the workflow fails and names them. Once the workflow pushes, Dependabot stops rebasing that pull request; comment `@dependabot recreate` to start it over. To write the catalog yourself, run `python3 .github/scripts/catalog.py`, and commit catalog.yaml and catalog-inputs.json.
 
 ## AI tools
 

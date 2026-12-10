@@ -2,7 +2,8 @@ name: Catalog
 
 # On Dependabot's pull requests that bump Lemonade's image, writes the model catalog again from the new Lemonade
 # and pushes it to the pull request, so the bump's review shows the catalog's changes. A push with GITHUB_TOKEN
-# would start no checks, so a fine-grained token limited to this repository's contents pushes.
+# would start no checks, so a GitHub App's token, limited to this repository's contents, pushes. The App bypasses
+# no ruleset, so it can't push to main.
 on:
   pull_request:
     paths: [deploy/chart/lemonnetes/values.yaml]
@@ -17,6 +18,7 @@ jobs:
   regenerate:
     name: Write the catalog for Lemonade's new image, and push it to the pull request
     # Dependabot's own pull requests from this repository's branches; GitHub gives Dependabot's secrets to no fork's.
+    # After the App's push, the catalog matches, so that run pushes nothing.
     if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -46,16 +48,37 @@ jobs:
           git diff --stat
           echo changed=true >> "$GITHUB_OUTPUT"
 
-      # Only this step holds the token, and it runs git alone, never the script that parses what Lemonade and
-      # Hugging Face sent.
+      - name: Refuse a branch that isn't Dependabot's
+        if: steps.write.outputs.changed == 'true'
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          APP_SET: ${{ secrets.CATALOG_APP_CLIENT_ID != '' && secrets.CATALOG_APP_PRIVATE_KEY != '' }}
+        run: |
+          [ "$APP_SET" = true ] || { echo "::error::Dependabot's secrets CATALOG_APP_CLIENT_ID and CATALOG_APP_PRIVATE_KEY aren't set, as CONTRIBUTING.md says"; exit 1; }
+          case "$BRANCH" in
+            dependabot/*) ;;
+            *) echo "::error::The catalog goes only to Dependabot's branches, not $BRANCH"; exit 1 ;;
+          esac
+
+      - name: Get the App's token, for this repository's contents only
+        id: app
+        if: steps.write.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.CATALOG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # Only this step and the one before hold the App's key or token, and this one runs git alone, never the
+      # script that parses what Lemonade and Hugging Face sent. A push that isn't a fast-forward fails.
       - name: Push the catalog to the pull request's branch
         if: steps.write.outputs.changed == 'true'
         env:
-          TOKEN: ${{ secrets.CATALOG_PUSH_TOKEN }}
+          TOKEN: ${{ steps.app.outputs.token }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          [ -n "$TOKEN" ] || { echo "::error::Dependabot's secret CATALOG_PUSH_TOKEN isn't set, as CONTRIBUTING.md says"; exit 1; }
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Write the model catalog for Lemonade's new image" -- deploy/chart/lemonnetes/catalog.yaml .github/scripts/catalog-inputs.json
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
