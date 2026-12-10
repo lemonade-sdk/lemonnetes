@@ -18,8 +18,8 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Tools and agents
 
-- **More for tools:** per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret per tool server that only it mounts, plus a short-lived token per call from the gateway naming the person and the Session. When a team asks ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53), [proposal](docs/proposals/tools.md)).
-- **More for tools:** web search for public sessions; pinned tool definitions and idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages. With the first tool that has side effects, or when a team asks.
+- **Tools at a label:** per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret per tool server that only it mounts, plus a short-lived token per call from the gateway naming the person and the Session. When a team asks ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53), [proposal](docs/proposals/tools.md)).
+- **Tools with side effects:** web search for public sessions; pinned tool definitions and idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages. With the first tool that has side effects, or when a team asks.
 - **The code runner's sandboxes in VMs:** with agents in microVMs, or code from untrusted sources.
 - **Agents in Firecracker microVMs:** no network device or key in the VM; when a review requires it, or an escape is published ([proposal](docs/proposals/firecracker-agents.md)).
 - **A key-holding sidecar:** the key out of the agent's container; when a review requires it.
@@ -60,7 +60,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Operations
 
-- **More levers against contention:** a CPU request for Lemonade, a workspace quota, the static CPU manager, and caps on agents' cores; when agent load slows first tokens.
+- **More levers against contention:** more CPU weight for Lemonade, a workspace quota, the static CPU manager, and caps on agents' cores; when agent load slows first tokens.
 - **The eviction ladder:** at the first OOM kill or eviction ([proposal](docs/proposals/gpu-memory-ledger.md#the-eviction-ladder)).
 - **The owner's desktop and sleep guard:** `CPUWeight=10000` on `user.slice`, then lending a workstation only while its owner is idle; when the owner's desktop stutters while engines run.
 - **GPU regression tests and alerts:** nightly, on a dedicated Strix Halo; when CI misses a GPU regression.

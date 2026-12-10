@@ -1,13 +1,18 @@
 //! `l8s user` and `l8s key`: people, each person's clearance, and keys.
 
+use std::fmt;
+use std::str::FromStr;
+
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::KeyHash;
 use control::crd::{Session, SessionSpec, User, UserSpec};
+use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp};
 use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams, PostParams};
-use kube::{Api, Client, Resource};
+use kube::{Api, Client, Resource, ResourceExt};
 
 use crate::config::OPERATORS;
 use crate::plan::FIELD_MANAGER;
@@ -15,6 +20,11 @@ use crate::plan::FIELD_MANAGER;
 /// Taken off each requested lifetime, so a key the API server's clock sees as slightly longer
 /// still fits the install's maximum.
 const CLOCK_SKEW_MARGIN: SignedDuration = SignedDuration::from_mins(5);
+/// The field of a key Secret that holds the key, and its annotations: the install that issued
+/// the key, and when it expires.
+const SECRET_KEY: &str = "key";
+const ISSUER: &str = "l8s.lemonade-server.ai/namespace";
+const EXPIRES: &str = "l8s.lemonade-server.ai/expires-at";
 /// The gateway's setting for the longest a key works, which the chart sets from
 /// `sessions.maxLifetimeDays`.
 const MAX_DAYS: &str = "L8S_MAX_SESSION_DAYS";
@@ -105,7 +115,13 @@ async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("the gateway in {namespace} doesn't set {MAX_DAYS}"))
 }
 
-/// Issues a key to `user` and returns it; Lemonnetes keeps only its SHA-256.
+/// A key just issued, and when it stops working.
+pub struct Issued {
+    pub key: String,
+    pub expires_at: Timestamp,
+}
+
+/// Issues a key to `user` at `label`; Lemonnetes keeps only its SHA-256.
 pub async fn create_key(
     client: Client,
     namespace: &str,
@@ -113,7 +129,7 @@ pub async fn create_key(
     label: Vec<String>,
     expires: SignedDuration,
     dry_run: bool,
-) -> Result<String, String> {
+) -> Result<Issued, String> {
     let max_days = max_days(client.clone(), namespace).await?;
     if expires > SignedDuration::from_hours(max_days.saturating_mul(24)) {
         return Err(format!(
@@ -134,8 +150,10 @@ pub async fn create_key(
         return Err(format!("{user} isn't cleared for {tag}"));
     }
     let key = new_key()?;
+    // In whole seconds, as the Session keeps it.
     let expires_at = Timestamp::now()
         .checked_add(expires - CLOCK_SKEW_MARGIN)
+        .and_then(|t| Timestamp::from_second(t.as_second()))
         .map_err(|e| e.to_string())?;
     let session = Session {
         metadata: ObjectMeta {
@@ -156,14 +174,217 @@ pub async fn create_key(
         .create(&params, &session)
         .await
         .map_err(|e| refusal(&e, "issuing the key"))?;
-    if dry_run {
-        eprintln!(
-            "Would issue a key to {user}, expiring at {expires_at}; the dry run issued none."
-        );
-    } else {
-        eprintln!("Issued a key to {user}, expiring at {expires_at}. It's shown only once:");
+    Ok(Issued { key, expires_at })
+}
+
+/// The Secret an app reads its key from, as `<namespace>/<name>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeySecret {
+    pub namespace: String,
+    pub name: String,
+}
+
+impl FromStr for KeySecret {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.split_once('/') {
+            Some((namespace, name))
+                if !namespace.is_empty() && !name.is_empty() && !name.contains('/') =>
+            {
+                Ok(Self {
+                    namespace: namespace.to_owned(),
+                    name: name.to_owned(),
+                })
+            }
+            _ => Err(format!("{text}: give the Secret as <namespace>/<name>")),
+        }
     }
-    Ok(key)
+}
+
+impl fmt::Display for KeySecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.name)
+    }
+}
+
+/// What a key Secret holds: the Secret, if it exists, and its key's Session, if the key works.
+pub struct Held {
+    pub secret: Option<Secret>,
+    pub live: Option<Session>,
+}
+
+/// The User a Session's key belongs to.
+pub fn holder(session: &Session) -> &str {
+    session
+        .metadata
+        .owner_references
+        .iter()
+        .flatten()
+        .find(|o| o.kind == "User")
+        .map_or("", |o| o.name.as_str())
+}
+
+/// Keys in Secrets: issued as an operator, in the install's `namespace`, and written with the
+/// person's own credentials, which `own` holds.
+pub struct Issuer {
+    pub operator: Client,
+    pub own: Client,
+    pub namespace: String,
+    pub dry_run: bool,
+}
+
+impl Issuer {
+    /// What `secret` holds, by its key's Session.
+    pub async fn held(&self, secret: &KeySecret) -> Result<Held, String> {
+        let found = Api::<Secret>::namespaced(self.own.clone(), &secret.namespace)
+            .get_opt(&secret.name)
+            .await
+            .map_err(|e| format!("reading Secret {secret}: {e}"))?;
+        let key = found
+            .as_ref()
+            .and_then(|s| s.data.as_ref()?.get(SECRET_KEY))
+            .and_then(|k| std::str::from_utf8(&k.0).ok());
+        let sessions = Api::<Session>::namespaced(self.operator.clone(), &self.namespace);
+        let live = match key {
+            Some(key) => sessions
+                .get_opt(&String::from(KeyHash::of(key.trim())))
+                .await
+                .map_err(|e| refusal(&e, &format!("reading the Session of {secret}'s key")))?
+                .filter(|s| {
+                    s.metadata.deletion_timestamp.is_none()
+                        && s.spec.expires_at.0 > Timestamp::now()
+                }),
+            None => None,
+        };
+        Ok(Held {
+            secret: found,
+            live,
+        })
+    }
+
+    /// Issues a key to `user` at `label` into `secret`, which holds no live key: `replacing` is
+    /// the Secret as read, kept but for its key and annotations, so a change since the read fails.
+    /// If the Secret can't be written, the new key closes again.
+    pub async fn write(
+        &self,
+        secret: &KeySecret,
+        replacing: Option<Secret>,
+        user: &str,
+        label: Vec<String>,
+        expires: SignedDuration,
+    ) -> Result<Issued, String> {
+        let tags = tags(&label);
+        let issued = create_key(
+            self.operator.clone(),
+            &self.namespace,
+            user,
+            label,
+            expires,
+            self.dry_run,
+        )
+        .await?;
+        let sessions = Api::<Session>::namespaced(self.operator.clone(), &self.namespace);
+        let close = DeleteParams {
+            dry_run: self.dry_run,
+            ..DeleteParams::default()
+        };
+        let replace = replacing.is_some();
+        let mut written = replacing.unwrap_or_else(|| Secret {
+            metadata: ObjectMeta {
+                name: Some(secret.name.clone()),
+                ..ObjectMeta::default()
+            },
+            type_: Some("Opaque".to_owned()),
+            ..Secret::default()
+        });
+        written.data.get_or_insert_default().insert(
+            SECRET_KEY.to_owned(),
+            ByteString(issued.key.clone().into_bytes()),
+        );
+        let annotations = written.metadata.annotations.get_or_insert_default();
+        annotations.insert(ISSUER.to_owned(), self.namespace.clone());
+        annotations.insert(EXPIRES.to_owned(), issued.expires_at.to_string());
+        let params = PostParams {
+            dry_run: self.dry_run,
+            ..PostParams::default()
+        };
+        let secrets = Api::<Secret>::namespaced(self.own.clone(), &secret.namespace);
+        let wrote = if replace {
+            secrets.replace(&secret.name, &params, &written).await
+        } else {
+            secrets.create(&params, &written).await
+        };
+        if let Err(e) = wrote {
+            let failed = format!("writing Secret {secret}: {e}");
+            let id = String::from(KeyHash::of(&issued.key));
+            return Err(match sessions.delete(&id, &close).await {
+                Ok(_) => format!("{failed}; closed the new key"),
+                Err(c) => format!(
+                    "{failed}; closing the new key failed too, so close it with l8s key close {id}: {}",
+                    refusal(&c, "closing it")
+                ),
+            });
+        }
+        let expires_at = issued.expires_at;
+        if self.dry_run {
+            eprintln!(
+                "Would issue a key to {user} at {tags}, expiring at {expires_at}, into Secret {secret}; the dry run issued none."
+            );
+        } else {
+            eprintln!(
+                "Issued a key to {user} at {tags}, expiring at {expires_at}, into Secret {secret}."
+            );
+        }
+        Ok(issued)
+    }
+
+    /// Replaces the live key in `secret` with a new one for the same User and label, then closes
+    /// the old key at once: a Session never changes, so the old key can't be given a grace period.
+    pub async fn rotate(&self, secret: &KeySecret, expires: SignedDuration) -> Result<(), String> {
+        let held = self.held(secret).await?;
+        let (Some(found), Some(old)) = (held.secret, held.live) else {
+            return Err(format!(
+                "Secret {secret} holds no live key from {}: l8s key create --user <name> --secret {secret} writes one, as does l8s connect",
+                self.namespace
+            ));
+        };
+        self.write(
+            secret,
+            Some(found),
+            holder(&old),
+            old.spec.label.clone(),
+            expires,
+        )
+        .await?;
+        let id = old.name_any();
+        let close = DeleteParams {
+            dry_run: self.dry_run,
+            ..DeleteParams::default()
+        };
+        match Api::<Session>::namespaced(self.operator.clone(), &self.namespace)
+            .delete(&id, &close)
+            .await
+        {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.is_not_found() => {}
+            Err(e) => {
+                return Err(refusal(
+                    &e,
+                    &format!("closing the old key {id}, which works until it closes"),
+                ));
+            }
+        }
+        if self.dry_run {
+            eprintln!("Would close the old key {id}.");
+        } else {
+            eprintln!(
+                "Closed the old key {id}. Pods that read it as they started need a restart, such as kubectl -n {} rollout restart deployment.",
+                secret.namespace
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Closes the key with `id`, or the key itself on standard input.
@@ -204,16 +425,9 @@ pub async fn list_keys(client: Client, namespace: &str) -> Result<String, String
         .map_err(|e| refusal(&e, "listing keys"))?;
     let mut rows = vec![["ID", "USER", "LABEL", "EXPIRES"].map(str::to_owned)];
     for session in sessions {
-        let owner = session
-            .metadata
-            .owner_references
-            .iter()
-            .flatten()
-            .find(|o| o.kind == "User")
-            .map_or("", |o| o.name.as_str());
         rows.push([
             session.metadata.name.clone().unwrap_or_default(),
-            owner.to_owned(),
+            holder(&session).to_owned(),
             tags(&session.spec.label),
             session.spec.expires_at.0.to_string(),
         ]);
@@ -221,7 +435,7 @@ pub async fn list_keys(client: Client, namespace: &str) -> Result<String, String
     Ok(table(&rows))
 }
 
-fn tags(tags: &[String]) -> String {
+pub fn tags(tags: &[String]) -> String {
     if tags.is_empty() {
         "public".to_owned()
     } else {
@@ -371,6 +585,19 @@ mod tests {
             refusal(&forbidden, "listing Users"),
             "listing Users: users.l8s.lemonade-server.ai is forbidden: User \"system:serviceaccount:default:l8s-cli-sa\" cannot list resource \"users\" in API group \"l8s.lemonade-server.ai\" in the namespace \"lemonade\""
         );
+    }
+
+    #[test]
+    fn a_key_secret_is_its_namespace_and_name() {
+        let secret: KeySecret = "demo-app/l8s-key".parse().unwrap();
+        assert_eq!(
+            (secret.namespace.as_str(), secret.name.as_str()),
+            ("demo-app", "l8s-key")
+        );
+        assert_eq!(secret.to_string(), "demo-app/l8s-key");
+        for bad in ["l8s-key", "/l8s-key", "demo-app/", "a/b/c"] {
+            assert!(bad.parse::<KeySecret>().is_err(), "{bad}");
+        }
     }
 
     #[test]

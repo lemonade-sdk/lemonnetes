@@ -17,7 +17,7 @@ Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It 
 
 ## Run the demo
 
-[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on a distribution that [Run it on other distributions](other-distributions.md) lists, K3s in Docker with k3d, or Windows with Rancher Desktop. CI runs it on every distribution and Windows, with a small workspace of its own in place of Claude Code's.
+[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on a distribution that [Run it on other distributions](other-distributions.md) lists, K3s in Docker with k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace in place of Claude Code's, everywhere but Rancher Desktop, and on Windows in WSL2.
 
 You need:
 
@@ -39,22 +39,22 @@ deploy/coder/demo.sh --distribution k3s
 - **`--host`:** on [several hosts](several-hosts.md), the agents' engine's host, the release's first by default.
 - **`--build`:** builds the gateway's image and the `l8s` CLI from the clone, and installs its chart with them, in place of the release's.
 
-The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, running it again continues from what's there. It:
+The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, or at a new release's tag, running it again continues from what's there. It:
 
 1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads it from npm and checks its SHA-256 when you build.
 2. Installs Lemonnetes on the CPU, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. With `--release lemonade`, it adds its engine to the README's install instead. It replaces the install's models and engines. So run it on a test cluster, or before declaring your own. For a GPU, install Lemonnetes as the README does first.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.0 from its chart, checked by its SHA-256. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out. For a team, put the URL of a managed or operator-run database with backups, such as [CloudNativePG](https://cloudnative-pg.io)'s, in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives alice a Lemonnetes User.
 5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`. Without it, Claude Code assumes 1,000,000 tokens.
-6. Creates alice's workspace, `demo`, asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod:
+6. Creates alice's workspace, `demo`, or updates it, keeping its home folder. It asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
    ```text
    From the workspace, the gateway answers 200, the internet 000, and Lemonade's pods 000, where 000 is no answer.
    ```
 
-Then sign in to Coder at the address the script prints, as `alice@example.com`. The password is in `.demo/coder-password`. Open Claude Code in `demo`.
+Then sign in to Coder as the script's last lines say, and open Claude Code in `demo`. `demo.sh --sign-ins` prints them again.
 
-Each run starts a background port-forward, lasting until the host restarts or you end it, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
+Each run, and `--sign-ins`, leaves a port-forward running in the background, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
 Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
 
@@ -119,8 +119,8 @@ When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap agai
 
 - **In the browser:** the workspace's **Claude Code** button opens it in a browser terminal. **Terminal** opens a shell.
 - **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo`, then `claude`. For one answer: `coder ssh demo -- 'claude -p "<question>"'`.
-- **The first time,** Claude Code asks for a text style and whether you trust the folder. It keeps the answer for a project's folder, but for the home folder only that session.
-- **The screen:** the image keeps Claude Code on its classic renderer, where a permission prompt always shows at the bottom. In the fullscreen renderer, a prompt that comes while you've scrolled up shows only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
+- **The first time,** Claude Code opens ready, trusting the home folder, in the dark style `/theme` changes. It asks once to trust a repository's folder.
+- **The screen:** the image keeps Claude Code's classic renderer, which always shows a permission prompt at the bottom; fullscreen shows one that comes while you've scrolled up only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
 - **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml).
 - **Permissions:** the `permissions` parameter is `ask`, where Claude Code asks first, or `agentic`, where the **Claude Code** button runs edits, Git, Helm, Python, typos, and `/mcp` tools unasked, and refuses anything else. Auto mode needs Claude models, so it's off.
 - **Tools:** the image has Claude Code on a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, and Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
@@ -194,9 +194,10 @@ Remove Coder, its database, and every workspace, with their volumes, keys, and C
 ```bash
 helm -n coder uninstall coder
 kubectl delete namespace coder agents
+kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding agents-user-namespace
 ```
 
-The keys work at the gateway until you close them or delete their Users. End the port-forwards whose process IDs are in `.demo/port-forward.pid`, checking first that each is still `kubectl`, since an ended one's ID may now be another program's. Then remove `.demo`. [Uninstall](lemonade-on-kubernetes.md#uninstall) removes Lemonnetes.
+The keys work at the gateway until you close them or delete their Users. End the port-forwards whose process IDs are in `.demo/port-forward.pid`, checking first that each is still `kubectl`, since IDs get reused. Then remove `.demo`. [Uninstall](lemonade-on-kubernetes.md#uninstall) removes Lemonnetes.
 
 ## Troubleshooting
 
@@ -214,5 +215,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 **Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent), and restart the workspace.
 
 **Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: this key may not use that model".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
+
+**`claude -p` prints `[claude-code:unrecognized_model]` on stderr.** Claude Code doesn't know the model. Its fixes, `modelOverrides` and `behavesAs`, would give it a Claude model's context, 200,000 tokens or more, over `context_tokens`.
 
 **Claude Code reports another API error.** The gateway refused the request. [Troubleshooting](troubleshooting.md#errors-from-the-gateway) explains the error's code.

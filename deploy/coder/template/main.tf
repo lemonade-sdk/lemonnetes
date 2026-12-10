@@ -115,6 +115,10 @@ resource "coder_agent" "main" {
     GIT_COMMITTER_NAME  = data.coder_parameter.git_name.value
     GIT_COMMITTER_EMAIL = data.coder_parameter.git_email.value
   }
+  # Claude Code's first start in a new home: no theme picker or security notes, and the home folder trusted, which
+  # Claude Code itself never saves. Blocking, so no session starts before it.
+  startup_script          = "[ -e ~/.claude.json ] || echo '${jsonencode({ hasCompletedOnboarding = true, projects = { "/home/coder" = { hasTrustDialogAccepted = true } } })}' > ~/.claude.json"
+  startup_script_behavior = "blocking"
 }
 
 resource "coder_app" "claude" {

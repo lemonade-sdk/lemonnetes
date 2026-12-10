@@ -15,6 +15,7 @@
 )]
 
 mod config;
+mod connect;
 mod install;
 mod join;
 mod live;
@@ -22,15 +23,19 @@ mod models;
 mod people;
 mod plan;
 mod status;
+#[cfg(test)]
+mod test_support;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use k8s_openapi::jiff::SignedDuration;
+use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
 use crate::install::{Host, Options, Os};
+use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
 #[derive(Parser)]
@@ -135,8 +140,19 @@ enum Command {
     /// Add, list, and remove the people who get keys, with each person's clearance.
     #[command(subcommand)]
     User(UserCommand),
-    /// Issue, list, and close keys, as a member of l8s:operators.
+    /// Issue, list, rotate, and close keys, as a member of l8s:operators.
     Key(Key),
+    /// Connect a namespace's apps to the gateway, with a key in a Secret.
+    ///
+    /// Sets restricted Pod Security, gives each new pod the gateway's CA, lets pods reach only the
+    /// gateway, cluster DNS, and each other, and keeps a live key in the Secret. Run it again to
+    /// renew a key that closed or expired.
+    Connect {
+        #[command(flatten)]
+        request: connect::Request,
+        #[command(flatten)]
+        operator: Operator,
+    },
     #[command(
         about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps"
     )]
@@ -252,6 +268,15 @@ enum UserCommand {
 
 #[derive(Args)]
 struct Key {
+    #[command(flatten)]
+    operator: Operator,
+    #[command(subcommand)]
+    command: KeyCommand,
+}
+
+/// Who issues keys.
+#[derive(Args)]
+struct Operator {
     /// The user to act as [default: config.json's, which l8s install records].
     #[arg(long = "as", global = true, value_name = "USER", env = "L8S_AS")]
     as_user: Option<String>,
@@ -265,13 +290,12 @@ struct Key {
         value_delimiter = ','
     )]
     as_groups: Vec<String>,
-    #[command(subcommand)]
-    command: KeyCommand,
 }
 
 #[derive(Subcommand)]
 enum KeyCommand {
-    /// Issue a key to a User, and print it once: Lemonnetes keeps only its SHA-256.
+    /// Issue a key to a User, and print it once, or write it into a Secret: Lemonnetes keeps only
+    /// its SHA-256.
     Create {
         /// The User's name.
         #[arg(long)]
@@ -283,9 +307,25 @@ enum KeyCommand {
         /// How long the key works, such as 8h or 30d, up to the install's maximum.
         #[arg(long, default_value = "30d", value_parser = people::lifetime)]
         expires: SignedDuration,
+        /// Write the key into this Secret, never printing it; the Secret may exist, but not hold a
+        /// live key.
+        #[arg(long, value_name = "NAMESPACE/NAME")]
+        secret: Option<KeySecret>,
     },
     /// List the keys issued, by ID.
     List,
+    /// Replace a Secret's live key with a new one for the same User and label, then close the old
+    /// key.
+    ///
+    /// Pods that read the old key as they started need a restart.
+    Rotate {
+        /// The Secret holding the key.
+        #[arg(long, value_name = "NAMESPACE/NAME")]
+        secret: KeySecret,
+        /// How long the new key works, such as 8h or 30d, up to the install's maximum.
+        #[arg(long, default_value = "30d", value_parser = people::lifetime)]
+        expires: SignedDuration,
+    },
     /// Close a key: give its ID from l8s key list, or the key on standard input, never as an
     /// argument.
     Close { id: Option<String> },
@@ -379,6 +419,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Models(command) => command.run(&settings, dry_run).await?,
         Command::User(command) => command.run(&settings, dry_run).await?,
         Command::Key(key) => key.command.run(&settings, dry_run).await?,
+        Command::Connect { request, .. } => print!("{}", request.run(&settings, dry_run).await?),
         Command::Env {
             shell, key_file, ..
         } => {
@@ -420,9 +461,9 @@ impl Command {
                 flags.gateway_url.clone_from(gateway_url);
                 flags.ca.clone_from(ca);
             }
-            Command::Key(key) => {
-                flags.as_user.clone_from(&key.as_user);
-                flags.as_groups.clone_from(&key.as_groups);
+            Command::Key(Key { operator, .. }) | Command::Connect { operator, .. } => {
+                flags.as_user.clone_from(&operator.as_user);
+                flags.as_groups.clone_from(&operator.as_groups);
             }
             _ => {}
         }
@@ -507,13 +548,56 @@ impl KeyCommand {
                 user,
                 label,
                 expires,
+                secret: Some(secret),
             } => {
-                let key =
+                let issuer = people::Issuer {
+                    operator: client,
+                    own: settings.client(false).await?,
+                    namespace: namespace.clone(),
+                    dry_run,
+                };
+                let held = issuer.held(&secret).await?;
+                if let Some(session) = held.live {
+                    return Err(format!(
+                        "Secret {secret} holds {}'s live key {}: l8s key rotate --secret {secret} replaces it",
+                        people::holder(&session),
+                        session.name_any()
+                    ));
+                }
+                issuer
+                    .write(&secret, held.secret, &user, label, expires)
+                    .await
+                    .map(drop)
+            }
+            KeyCommand::Create {
+                user,
+                label,
+                expires,
+                secret: None,
+            } => {
+                let issued =
                     people::create_key(client, namespace, &user, label, expires, dry_run).await?;
-                if !dry_run {
-                    println!("{key}");
+                let expires_at = issued.expires_at;
+                if dry_run {
+                    eprintln!(
+                        "Would issue a key to {user}, expiring at {expires_at}; the dry run issued none."
+                    );
+                } else {
+                    eprintln!(
+                        "Issued a key to {user}, expiring at {expires_at}. It's shown only once:"
+                    );
+                    println!("{}", issued.key);
                 }
                 Ok(())
+            }
+            KeyCommand::Rotate { secret, expires } => {
+                let issuer = people::Issuer {
+                    operator: client,
+                    own: settings.client(false).await?,
+                    namespace: namespace.clone(),
+                    dry_run,
+                };
+                issuer.rotate(&secret, expires).await
             }
             KeyCommand::List => {
                 print!("{}", people::list_keys(client, namespace).await?);
