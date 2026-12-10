@@ -16,13 +16,14 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 import wave
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade, kubectl
+from conftest import Lemonade, Load, endings, kubectl
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
@@ -1411,3 +1412,49 @@ def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows
         )
         assert rolled.returncode == 0, rolled.stderr
         kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+
+
+@pytest.mark.upgrades
+def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
+    if urllib.parse.urlsplit(gateway.base_url).hostname in ("localhost", "127.0.0.1"):
+        pytest.skip(
+            "a port-forward follows one gateway pod, which the rollout replaces"
+        )
+    with Load(
+        gateway, keys["finance"], model, threads=8, name="gateway-rollout"
+    ) as load:
+        time.sleep(10)
+        started = time.monotonic()
+        kubectl("rollout", "restart", "deploy/lemonade-gateway")
+        kubectl("rollout", "status", "deploy/lemonade-gateway", "--timeout=10m")
+        old = json.loads(
+            kubectl(
+                "get",
+                "pods",
+                "-l",
+                "app.kubernetes.io/component=gateway",
+                "-o",
+                "json",
+            )
+        )["items"]
+        deadline = time.monotonic() + 700
+        while len(old) > 1 and time.monotonic() < deadline:
+            time.sleep(2)
+            old = json.loads(
+                kubectl(
+                    "get",
+                    "pods",
+                    "-l",
+                    "app.kubernetes.io/component=gateway",
+                    "-o",
+                    "json",
+                )
+            )["items"]
+        ended = time.monotonic()
+        time.sleep(10)
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )

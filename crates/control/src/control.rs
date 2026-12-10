@@ -187,7 +187,9 @@ impl Control {
         }
     }
 
-    pub(crate) fn updates(&self) -> watch::Receiver<u64> {
+    /// Ticks on every change to the caches, so a caller waiting for an engine to turn ready
+    /// decides again.
+    pub fn updates(&self) -> watch::Receiver<u64> {
         self.inner.updates.subscribe()
     }
 

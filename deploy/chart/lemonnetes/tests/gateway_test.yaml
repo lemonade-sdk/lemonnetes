@@ -185,6 +185,12 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_ENGINE_PARALLEL, value: "4"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_HOLD_SECONDS, value: "120"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_DRAIN_SECONDS, value: "600"}
 
   - it: gives the gateway its default timeouts when an upgrade's reused values lack them
     template: gateway.yaml
@@ -192,6 +198,8 @@ tests:
     set:
       gateway.slotWaitSeconds: null
       gateway.headersTimeoutSeconds: null
+      gateway.holdSeconds: null
+      gateway.drainSeconds: null
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -199,6 +207,34 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_HEADERS_TIMEOUT_SECONDS, value: "600"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_HOLD_SECONDS, value: "120"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_DRAIN_SECONDS, value: "600"}
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 610
+
+  - it: rolls the gateway out new pod first, and lets the old one leave its Services, then drain its answers
+    template: gateway.yaml
+    documentIndex: 3
+    set:
+      gateway.drainSeconds: 300
+    asserts:
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle
+          value: {preStop: {sleep: {seconds: 5}}}
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 310
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_DRAIN_SECONDS, value: "300"}
 
   - it: admits other pods to the gateway's TLS port alone, and lets it reach only DNS, Lemonade, and the API server
     template: networkpolicy.yaml

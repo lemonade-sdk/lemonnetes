@@ -153,6 +153,10 @@ gateway:
   slotWaitSeconds: 300
   # Seconds an answer that isn't streamed gets to load, prefill, and generate; also how long /v1/messages may be silent.
   headersTimeoutSeconds: 600
+  # Seconds a request waits for its engine to be ready, as while Lemonade restarts, before 503 not_ready.
+  holdSeconds: 120
+  # Seconds a gateway that a rollout replaces gives its open answers to finish: the headers timeout's.
+  drainSeconds: 600
   # Connections one client address may hold at once, of the gateway's 512.
   connectionsPerSource: 64
   # The API server's addresses and ports, for the gateway's and Lemonade's Jobs' NetworkPolicies. Empty: read at install.

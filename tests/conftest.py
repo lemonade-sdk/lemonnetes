@@ -2,15 +2,19 @@
 
 import dataclasses
 import email.message
+import http.client
 import json
 import os
+import pathlib
 import re
 import ssl
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Self
 
 import pytest
 import pytest_timeout
@@ -123,6 +127,159 @@ class Lemonade:
         used = [gpu["memory_used_gb"] for gpu in stats["gpus"]]
         assert None not in used, f"GPU memory not reported: {stats}"
         return sum(used) if used else None
+
+
+@dataclasses.dataclass(frozen=True)
+class Answered:
+    """How one request of a `Load` went, by the monotonic clock."""
+
+    started: float
+    status: int | None
+    first_event: float | None
+    ended: float
+    ending: str
+    detail: str
+
+
+class Load:
+    """Streamed chat completions through the gateway on several threads, each starting its next
+    request as its last ends, with how each ended: `whole` only for `[DONE]` after a chunk with a
+    `finish_reason`, `truncated` for any other end of a 200, and `error` for anything else.
+    """
+
+    def __init__(
+        self,
+        gateway: Lemonade,
+        key: str,
+        model: str,
+        threads: int,
+        max_tokens: int = 64,
+        name: str = "load",
+    ) -> None:
+        self.gateway = gateway
+        self.key = key
+        self.model = model
+        self.max_tokens = max_tokens
+        self.name = name
+        self.answered: list[Answered] = []
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.threads = [
+            threading.Thread(target=self.loop, daemon=True) for _ in range(threads)
+        ]
+
+    def __enter__(self) -> Self:
+        for thread in self.threads:
+            thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stopping.set()
+        for thread in self.threads:
+            thread.join(timeout=900)
+        folder = os.environ.get("RUNNER_TEMP")
+        if folder:
+            out = pathlib.Path(folder) / "load" / f"{self.name}.jsonl"
+            out.parent.mkdir(exist_ok=True)
+            out.write_text(
+                "".join(json.dumps(dataclasses.asdict(a)) + "\n" for a in self.answered)
+            )
+
+    def loop(self) -> None:
+        while not self.stopping.is_set():
+            answered = self.one()
+            with self.lock:
+                self.answered.append(answered)
+
+    def one(self) -> Answered:
+        """Streams one answer.
+
+        Returns:
+            How it went.
+        """
+        body = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": "Count from 1 to 100."}],
+            "max_tokens": self.max_tokens,
+            "enable_thinking": False,
+            "stream": True,
+        }
+        request = self.gateway.request("/v1/chat/completions", body, key=self.key)
+        started = time.monotonic()
+        first = None
+        status = None
+        finished = False
+        done = False
+        try:
+            with urllib.request.urlopen(
+                request, timeout=900, context=self.gateway.context
+            ) as answer:
+                status = answer.status
+                for line in answer:
+                    if not line.startswith(b"data: "):
+                        continue
+                    first = first or time.monotonic()
+                    event = line.removeprefix(b"data: ").strip()
+                    if event == b"[DONE]":
+                        done = True
+                        continue
+                    chunk = json.loads(event)
+                    if "error" in chunk:
+                        return Answered(
+                            started,
+                            status,
+                            first,
+                            time.monotonic(),
+                            "error",
+                            event.decode(),
+                        )
+                    finished |= any(
+                        c.get("finish_reason") for c in chunk.get("choices", [])
+                    )
+        except urllib.error.HTTPError as error:
+            return Answered(
+                started,
+                error.code,
+                first,
+                time.monotonic(),
+                "error",
+                error.read().decode(errors="replace"),
+            )
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            ending = "error" if first is None else "truncated"
+            return Answered(
+                started, status, first, time.monotonic(), ending, repr(error)
+            )
+        ending = "whole" if finished and done else "truncated"
+        return Answered(started, status, first, time.monotonic(), ending, "")
+
+    def between(self, start: float, end: float) -> list[Answered]:
+        """The requests that were open at any time from `start` to `end`.
+
+        Args:
+            start: A monotonic time.
+            end: A later one.
+
+        Returns:
+            Those requests, in the order they ended.
+        """
+        with self.lock:
+            return [a for a in self.answered if a.started <= end and a.ended >= start]
+
+
+def endings(answered: list[Answered]) -> dict[str, int]:
+    """Counts requests by how they ended.
+
+    Args:
+        answered: From `Load.between`.
+
+    Returns:
+        The count of each ending.
+    """
+    counted: dict[str, int] = {}
+    for a in answered:
+        counted[a.ending] = counted.get(a.ending, 0) + 1
+    return counted
 
 
 def kubectl(*args: str) -> str:

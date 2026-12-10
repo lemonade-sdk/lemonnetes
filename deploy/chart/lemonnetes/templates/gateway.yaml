@@ -62,10 +62,14 @@ metadata:
   labels:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
 spec:
-  # One replica: control in it writes the deployments' statuses, and ends sessions.
+  # One replica: control in it writes the deployments' statuses, and ends sessions. A rollout starts
+  # the new pod first, since two gateways' writes agree, and the old one drains.
   replicas: 1
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
@@ -76,6 +80,7 @@ spec:
     spec:
       serviceAccountName: {{ .Release.Name }}-gateway
       enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ add (.Values.gateway.drainSeconds | default 600) 10 }}
       {{- if .Values.priority }}
       priorityClassName: {{ include "l8s.priorityClass" . }}
       {{- end }}
@@ -108,6 +113,10 @@ spec:
               value: {{ .Values.gateway.slotWaitSeconds | default 300 | quote }}
             - name: L8S_HEADERS_TIMEOUT_SECONDS
               value: {{ .Values.gateway.headersTimeoutSeconds | default 600 | quote }}
+            - name: L8S_HOLD_SECONDS
+              value: {{ .Values.gateway.holdSeconds | default 120 | quote }}
+            - name: L8S_DRAIN_SECONDS
+              value: {{ .Values.gateway.drainSeconds | default 600 | quote }}
             - name: L8S_CONNECTIONS_PER_SOURCE
               value: {{ .Values.gateway.connectionsPerSource | quote }}
             - name: L8S_ENGINE_PARALLEL
@@ -144,6 +153,11 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
+          # Services drop the pod before it stops accepting.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- with .Values.gateway.resources }}

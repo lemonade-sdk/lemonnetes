@@ -241,6 +241,14 @@
           "type": "integer",
           "minimum": 1
         },
+        "holdSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "drainSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
         "connectionsPerSource": {
           "type": "integer",
           "minimum": 1,
