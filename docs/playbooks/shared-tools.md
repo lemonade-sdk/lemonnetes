@@ -66,7 +66,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
      claude mcp add --transport http -s user l8s $env:L8S_MCP_URL --header 'Authorization: Bearer ${L8S_KEY}'
      ```
 
-     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. Then `claude mcp list` shows the server connected, as with Claude Code 2.1.316. `${ANTHROPIC_AUTH_TOKEN}` gets a 401, since Claude Code leaves credential variables empty in MCP headers. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
+     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. Then `claude mcp list` shows the server connected, as with Claude Code 2.1.334. `${ANTHROPIC_AUTH_TOKEN}` gets a 401, since Claude Code leaves credential variables empty in MCP headers. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
 
    - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, External Tool Servers, add a connection of type MCP (Streamable HTTP). Give it the ID `l8s`, the URL, and Bearer auth with the key. [Connect apps](connect-apps.md#open-webui)' values turn `ENABLE_PERSISTENT_CONFIG` off, so Open WebUI forgets the connection when it restarts. Add it again then. Everyone using it works at its key's tags. Use its access control to limit it to the people cleared for those tags.
 

@@ -205,6 +205,14 @@ export OPENAI_BASE_URL=http://localhost:13308/v1
 export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o go-template='{{index .data "api-key" | base64decode}}')
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+Start-Job { kubectl -n lemonade port-forward svc/lemonade 13308 } | Out-Null
+$env:OPENAI_BASE_URL = 'http://localhost:13308/v1'
+$env:OPENAI_API_KEY = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}')))
+```
+
 The port-forward follows one pod, so start it again after an upgrade or restart.
 
 ## Issue new keys
@@ -255,6 +263,8 @@ spec:
 EOF
 ```
 
+In PowerShell, pipe the YAML as a here-string to `kubectl -n lemonade apply -f -`.
+
 With the Prometheus Operator, the chart can then make a PodMonitor that sends the key. By default, kube-prometheus-stack picks up only monitors labeled `release=<its release name>`. For a release named kube-prometheus-stack, save as `podmonitor.yaml`:
 
 ```yaml
@@ -273,7 +283,7 @@ Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and
 
 Before you remove the Prometheus Operator's CRDs, turn the monitor off with `metrics: {podMonitor: {enabled: false}}` in an upgrade. Otherwise every later upgrade and rollback fails. If the CRDs are already gone, apply the PodMonitor CRD again, then upgrade with the monitor off.
 
-Without the Prometheus Operator, admit your scraper the same way. Scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token. With the gateway, which takes that Service, scrape `lemonade-lemonade.lemonade.svc:13305`.
+Without the Prometheus Operator, admit your scraper the same way. Scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token.
 
 ## Uninstall
 

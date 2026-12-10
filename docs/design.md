@@ -173,7 +173,7 @@ The gateway serves chat completions, the model list, the Responses API, Anthropi
 
 On every route, the gateway refuses the operator's top-level fields (`ctx_size`, `n_ctx`, `lora`, and any ending in `_args`) and the cache and slot controls (`cache_prompt` other than `true`, the default, `n_cache_reuse`, and `id_slot`), since Lemonade hands fields to the engine. Other fields pass: an allowlist would have to track every engine's fields, so a new steering field passes until the list names it.
 
-- **Passed on purpose:** `cache_salt`, which only narrows vLLM's sharing within the label, and `n_discard`, whose out-of-bounds write (CVE-2026-21869) is fixed in every llama.cpp build Lemonade 2026.48.3 and 2026.49.0 pin.
+- **Passed on purpose:** `cache_salt`, which only narrows vLLM's sharing within the label, and `n_discard`, whose out-of-bounds write (CVE-2026-21869) is fixed in llama.cpp b8908; the pinned Lemonade runs b12973 on Vulkan, the CPU, CUDA, and ROCm's stable channel.
 - **Responses API:** references to stored responses and items are refused, and `store` is forced off.
 - **The other engines' routes:** only the fields Lemonade's API reference lists, less `ctx_size`; any other gets `field_not_served`.
 - **Nesting:** a body, on every route and on `/mcp`, whose arrays and objects nest more than 64 deep gets `nesting_too_deep`, counted as the gateway scans its bytes, since deep nesting can exhaust an engine's parser.
