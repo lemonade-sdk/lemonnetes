@@ -50,7 +50,8 @@ case "$flavor" in
       --image "$(pin kindest/node:)"
     ;;
   k0s)
-    docker run -d --name k0s --hostname k0s -v /var/lib/k0s -v /var/log/pods --tmpfs /run --privileged \
+    # local-path keeps volumes in /opt/local-path-provisioner, which a user namespace can't ID-map on the container's overlay.
+    docker run -d --name k0s --hostname k0s -v /var/lib/k0s -v /var/log/pods -v /opt/local-path-provisioner --tmpfs /run --privileged \
       -p 127.0.0.1::6443 \
       "$(pin docker.io/k0sproject/k0s:)" \
       k0s controller --enable-worker --no-taints
