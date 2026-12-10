@@ -125,19 +125,23 @@ Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and 
 | k0s | The chart's own | A namespace admin installs the chart after a cluster admin applies its cluster-scoped objects, as [Install as a namespace admin](../docs/playbooks/other-distributions.md#install-as-a-namespace-admin) says. Then again with `--skip-crds` and `gateway.enabled=false` alone |
 | minikube, RKE2, and kubeadm | The chart's own | — |
 | Several hosts, in k3d | The chart's own | Only the `llamacpp` engines' tests, chat, embeddings, and rerank, where its hosts.yaml places them |
-| K3s in WSL2, on Windows | The chart's own | Every engine but Kokoro, the largest, with whisper.cpp transcribing [speech.wav](../tests/e2e/speech.wav) in place of Kokoro's speech; the dashboards, below |
+| K3s in WSL2, on Windows | The chart's own | Every engine but Kokoro, the largest, with whisper.cpp transcribing [speech.wav](../tests/e2e/speech.wav) in place of Kokoro's speech; Open WebUI, Claude Code's MCP server, and the dashboards, below |
 
 The other Linux jobs on one host run every engine's tests.
 
 - **Open WebUI, on K3s:** installed as [Connect apps](../docs/playbooks/connect-apps.md#open-webui) says, it streams an answer, its model connections and MCP client trust only the gateway's CA, its pod reaches the gateway but not the internet or Lemonade's pod, and after `l8s key rotate` the gateway refuses the old key.
-- **The dashboards, on K3s and on Windows:** [dashboards.sh](scripts/dashboards.sh) runs the [dashboards playbook](../docs/playbooks/dashboards.md)'s install as written. Every dashboard query must answer through Perses as its panel needs. Every pod cAdvisor reports must have a scope. No series from the workspaces', sandboxes', or Open WebUI's namespaces may carry a pod, owner, or Job name.
+- **Open WebUI and Claude Code, on Windows:** Connect apps' steps, in Windows PowerShell, connect a namespace, install Open WebUI, rotate its key, and connect the namespace again. It answers after each, and the gateway refuses the rotated key. Then [Give keys shared tools](../docs/playbooks/shared-tools.md#turn-tools-on)' Windows step adds the tools to Claude Code, and `claude mcp list` shows them connected.
+- **The dashboards, on K3s and on Windows:** [dashboards.sh](scripts/dashboards.sh) runs the [dashboards playbook](../docs/playbooks/dashboards.md)'s install as written, its PowerShell block on Windows. Every dashboard query must answer through Perses as its panel needs. Every pod cAdvisor reports must have a scope. No series from the workspaces', sandboxes', or Open WebUI's namespaces may carry a pod, owner, or Job name.
 
 ### The install steps as written
 
-Three more jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
+More jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
 
-- the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
+- the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI, then [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s Windows check, and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s after an upgrade that turns the gateway off;
+- [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the pull request;
 - the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace.
+
+Windows jobs run every PowerShell block in the docs in Windows PowerShell 5.1, with Windows' own curl, and each fails on a line whose program fails. Lint fails when a section's PowerShell blocks differ from the list in [powershell-blocks.py](scripts/powershell-blocks.py), so a new block needs a Windows job that runs it.
 
 A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
 

@@ -62,6 +62,9 @@ jobs:
       - name: Python format
         run: ruff format --check
 
+      - name: Every PowerShell block in the docs runs in Windows PowerShell in a Windows job
+        run: python3 .github/scripts/powershell-blocks.py check
+
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
@@ -665,6 +668,105 @@ jobs:
           source .github/scripts/annotate-failures.sh 'demo'
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --workspace-image l8s-workspace:ci --gateway-image l8s-gateway:ci --release lemonade
 
+      - name: The Connect apps playbook's Open WebUI, and the shared tools playbook's Claude Code, by their Windows steps as written, in Windows PowerShell, with answers through Open WebUI, a rotated key refused, and the MCP server connected
+        if: matrix.shard == 'apps'
+        timeout-minutes: 30
+        env:
+          CLAUDE_CODE_VERSION: 2.1.316
+          CLAUDE_CODE_SHA256: 5d55abc86c3b195baee646f2fddccfd8c05926c9bd329d1793206a408e8cd8a3
+          DISABLE_AUTOUPDATER: "1"
+        run: |
+          source .github/scripts/annotate-failures.sh 'PowerShell steps'
+          grep -qF "as with Claude Code $CLAUDE_CODE_VERSION" docs/playbooks/shared-tools.md ||
+            { echo "::error::Give keys shared tools no longer names Claude Code $CLAUDE_CODE_VERSION, which this job runs; update the job with it"; exit 1; }
+          # Claude Code's executable for Windows on x64, from npm, as the workspace image takes Linux's; tar reads D: as a host, so the paths are relative.
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSL -o claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz"
+            echo "$CLAUDE_CODE_SHA256  claude.tgz" | sha256sum -c
+            tar -xzf claude.tgz -C bin --strip-components=1 package/claude.exe
+          )
+          blocks=$RUNNER_TEMP/open-webui
+          python .github/scripts/powershell-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks"
+          # The lines the playbook runs in either shell, and the port-forward without its bash ending, as it says for Windows.
+          python .github/scripts/powershell-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
+          python .github/scripts/powershell-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
+          python .github/scripts/powershell-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/forward.ps1" --containing 'port-forward svc/open-webui' --replace ' >/dev/null &' ''
+          # Open WebUI's own namespace and restart, as its section says to replace its key.
+          python .github/scripts/powershell-blocks.py block docs/playbooks/connect-apps.md "## Apps in the cluster" "$blocks/rotate.ps1" --containing 'l8s key rotate ' \
+            --replace 'demo-app' 'open-webui' --replace 'rollout restart deployment' 'rollout restart statefulset/open-webui'
+          python .github/scripts/powershell-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$RUNNER_TEMP/mcp" --replace "'<the key>'" "\$key"
+          python .github/scripts/powershell-blocks.py wrap "$RUNNER_TEMP/windows-apps.ps1" <<'EOF'
+          $ProgressPreference = 'SilentlyContinue'
+          $env:Path = "$env:RUNNER_TEMP\bin;$env:Path"
+          $blocks = "$env:RUNNER_TEMP\open-webui"
+          $pids = "$env:RUNNER_TEMP\background.pids"
+          function Start-Background([string]$Name, [string[]]$Arguments) {
+            $process = Start-Process $Arguments[0] -ArgumentList $Arguments[1..($Arguments.Length - 1)] -NoNewWindow -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\$Name.log" -RedirectStandardError "$env:RUNNER_TEMP\$Name.err.log"
+            Add-Content $pids $process.Id
+            $process.Id
+          }
+          # Each restart replaces Open WebUI's pod, so the port-forward starts again, as a person would start it.
+          function Test-OpenWebUI([string]$Account) {
+            if ($script:forward) { taskkill.exe /F /T /PID $script:forward | Out-Null; $global:LASTEXITCODE = 0 }
+            $script:forward = Start-Background 'port-forward-open-webui' @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\forward.ps1")
+            for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
+            $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri "http://localhost:8080/api/v1/auths/$Account" -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
+            $chat = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -TimeoutSec 900 -Headers @{Authorization = "Bearer $($auth.token)"} -Uri http://localhost:8080/api/chat/completions -Body '{"model": "Qwen3-0.6B", "max_tokens": 256, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only. /no_think"}]}'
+            $answer = $chat.choices[0].message.content
+            Write-Output "Open WebUI's answer, through the gateway: $answer"
+            if ($answer -notmatch '42') { throw "Open WebUI didn't answer 42" }
+          }
+          function Get-Status([string]$Key) {
+            curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $Key" "$env:OPENAI_BASE_URL/models"
+          }
+          l8s user add alice
+          $env:L8S_AS = 'ci-operator'
+          $env:L8S_AS_GROUPS = 'l8s:operators'
+          Start-Background 'port-forward-gateway' @((Get-Command l8s).Source, 'forward') | Out-Null
+
+          . "$blocks\connect.ps1"
+          . "$blocks\1.ps1"
+          . "$blocks\install.ps1"
+          Test-OpenWebUI 'signup'
+          $old = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
+          $env:L8S_KEY = $old
+          l8s env | Invoke-Expression
+          curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors -o NUL --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/models" -H "Authorization: Bearer $old"
+
+          . "$blocks\rotate.ps1"
+          $new = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
+          $refused = Get-Status $old
+          $accepted = Get-Status $new
+          Write-Output "After l8s key rotate, the gateway answers the old key $refused and the Secret's new one $accepted."
+          if ($refused -ne '401' -or $accepted -ne '200' -or $new -eq $old) { throw "The playbook didn't replace Open WebUI's key" }
+          kubectl -n open-webui rollout status statefulset/open-webui --timeout=10m
+          Test-OpenWebUI 'signin'
+
+          . "$blocks\connect.ps1"
+          $held = (kubectl -n open-webui get configmap l8s-ca-bundle -o jsonpath='{.data.ca\.crt}') -join "`n"
+          if ($held.Trim() -ne ((Get-Content -Raw $env:L8S_CA) -replace "`r", '').Trim()) { throw "The l8s-ca-bundle ConfigMap doesn't hold L8S_CA's certificate" }
+          if ((kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}') -ne $new) { throw "l8s connect replaced a live key" }
+          kubectl -n open-webui rollout restart statefulset/open-webui
+          kubectl -n open-webui rollout status statefulset/open-webui --timeout=10m
+          Test-OpenWebUI 'signin'
+
+          $key = l8s key create --user alice --expires 1h
+          . "$env:RUNNER_TEMP\mcp\1.ps1"
+          $listed = claude mcp list
+          Write-Output $listed
+          if (-not ($listed -match '^l8s: .*\(HTTP\) - .*Connected$')) { throw "claude mcp list doesn't show l8s connected" }
+          $config = Get-Content -Raw "$env:USERPROFILE\.claude.json"
+          if (-not $config.Contains('"Bearer ${L8S_KEY}"') -or $config.Contains($key)) { throw "Claude Code's configuration holds the key, not `${L8S_KEY}" }
+          EOF
+          status=0
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/windows-apps.ps1" || status=$?
+          # The port-forwards hold the step's output open until they end.
+          if [ -f "$RUNNER_TEMP/background.pids" ]; then
+            while read -r pid; do taskkill //F //T //PID "${pid%$'\r'}" > /dev/null 2>&1 || true; done < "$RUNNER_TEMP/background.pids"
+          fi
+          exit "$status"
+
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
         timeout-minutes: 10
@@ -683,20 +785,31 @@ jobs:
           kubectl -n coder logs deploy/coder --tail=200 || true
           kubectl -n monitoring get pods,events || true
           kubectl -n agents describe pods || true
+          kubectl -n open-webui describe pods || true
+          kubectl -n open-webui logs statefulset/open-webui --tail=200 || true
           cat "$RUNNER_TEMP/port-forward.log" "$RUNNER_TEMP/port-forward-gateway.log" .demo/port-forward.log "$RUNNER_TEMP/port-forward-perses.log" || true
+          cat "$RUNNER_TEMP"/port-forward-{gateway,open-webui}.err.log || true
           wsl.exe -d l8s -u root -e tail -n 200 /var/log/k3s.log || true
 
   readme-windows:
-    name: The README's Windows steps, in Rancher Desktop
+    name: ${{ matrix.doc }}'s Windows steps, in Rancher Desktop
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        doc: [README.md, CONTRIBUTING.md]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
       - name: Download Rancher Desktop
         run: |
@@ -758,20 +871,18 @@ jobs:
       - *download-build
 
       - name: Try it's Windows steps as written, in Windows PowerShell with Windows' own curl, with the build job's image and CLI, and this pull request's packaged chart through L8S_CHART, in place of the release's
+        if: matrix.doc == 'README.md'
         timeout-minutes: 40
         run: |
           source .github/scripts/annotate-failures.sh
           trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=README step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
-          script=$RUNNER_TEMP/try-it.ps1
-          # Windows checks the README out with CRLF.
-          tr -d '\r' < README.md |
-            awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```powershell$/{code = 1}' > "$script"
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           download="curl.exe -fsSL --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           install="l8s install "
-          grep -qxF "$download" "$script" ||
-            { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
-          grep -qF "$install" "$script" ||
+          # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
+          # names itself on the run's page.
+          python .github/scripts/powershell-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --drop "$download"
+          grep -qF "$install" "$RUNNER_TEMP/try-it/1.ps1" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           # Try it starts a stopped Rancher Desktop, as after a person installs it; the image stays loaded.
@@ -785,31 +896,13 @@ jobs:
           sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
           helm package deploy/chart/lemonnetes
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
-          # Each line checks its exit code, since Windows PowerShell can't stop on a failed command, and names itself
-          # on the run's page when it fails.
-          {
-            cat <<'EOF'
-          $ErrorActionPreference = 'Stop'
-          trap {
-            $at = if ($_.InvocationInfo -and $_.InvocationInfo.Line) { "Line $($_.InvocationInfo.ScriptLineNumber), $($_.InvocationInfo.Line.Trim())," } else { 'The script' }
-            $message = "$at failed: $($_.Exception.Message)" -replace 'l8s[-_][0-9a-f]{16,}', '<redacted>' -replace '([Bb]earer)\s+\S+', '$1 <redacted>' -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
-            Write-Output "::error title=README step failed::$message"
-            exit 1
-          }
-          $env:Path = "$env:SystemRoot\System32;$env:Path"
-          $curl = (Get-Command curl.exe).Source
-          Write-Output "PowerShell $($PSVersionTable.PSVersion), $curl"
-          if ($PSVersionTable.PSVersion.Major -ne 5 -or $curl -ne "$env:SystemRoot\System32\curl.exe") { Write-Output 'Not Windows PowerShell 5.1 with Windows'' own curl'; exit 1 }
+          python .github/scripts/powershell-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
+          . "$env:RUNNER_TEMP\try-it\1.ps1"
+          . "$env:RUNNER_TEMP\try-it\2.ps1"
           EOF
-            grep -vxF "$download" "$script" | while IFS= read -r line; do
-              printf '%s\n' "$line"
-              # The line in single quotes, as PowerShell reads them, for the annotation.
-              printf "if (\$LASTEXITCODE) { Write-Output ('::error title=README step failed::%s exited with ' + \$LASTEXITCODE); exit \$LASTEXITCODE }\n" "${line//\'/\'\'}"
-            done
-          } > "$script.ci.ps1"
           set +e
           trap - ERR
-          L8S_CHART=lemonnetes-$version.tgz powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script.ci.ps1" 2>&1 | tee "$RUNNER_TEMP/windows.log"
+          L8S_CHART=lemonnetes-$version.tgz powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/try-it.ps1" 2>&1 | tee "$RUNNER_TEMP/windows.log"
           status=${PIPESTATUS[0]}
           set -e
           trap annotate_failure ERR
@@ -830,6 +923,68 @@ jobs:
             trap - EXIT
             exit "$status"
           fi
+
+      - name: Give each person a key's Windows check as written, with a key for alice from Try it's install, which lists Try it's model
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 5
+        run: |
+          source .github/scripts/annotate-failures.sh
+          python .github/scripts/powershell-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$RUNNER_TEMP/key" --replace "'<the key>'" "\$key"
+          python .github/scripts/powershell-blocks.py wrap "$RUNNER_TEMP/key.ps1" <<'EOF'
+          $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
+          $key = l8s key create --user alice --expires 1h
+          $models = . "$env:RUNNER_TEMP\key\1.ps1"
+          $ids = (($models -join "`n") | ConvertFrom-Json).data.id
+          Write-Output "The gateway lists these models for alice's key: $ids"
+          if ($ids -notcontains 'Qwen3-4B-Instruct-2507') { throw "The gateway doesn't list Qwen3-4B-Instruct-2507 for alice's key" }
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/key.ps1"
+
+      - name: Run it without the gateway's Windows steps as written, after an upgrade with the gateway off, with Lemonade's own key listing Try it's model
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          python .github/scripts/powershell-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Run it without the gateway" "$RUNNER_TEMP/no-gateway"
+          python .github/scripts/powershell-blocks.py wrap "$RUNNER_TEMP/no-gateway.ps1" <<'EOF'
+          Set-Content no-gateway.yaml 'gateway: {enabled: false}'
+          helm -n lemonade upgrade lemonade "lemonnetes-$env:CHART_VERSION.tgz" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 10m
+          . "$env:RUNNER_TEMP\no-gateway\1.ps1"
+          $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+          $ids = (($models -join "`n") | ConvertFrom-Json).data.id
+          Write-Output "Lemonade lists these models, without the gateway: $ids"
+          if ($ids -notcontains 'Qwen3-4B-Instruct-2507') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507 through the port-forward" }
+          Get-Job | Stop-Job
+          EOF
+          CHART_VERSION=$version powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/no-gateway.ps1"
+
+      - name: Run it from a clone's Windows steps as written, in a clone of this commit, then an answer through the gateway they built
+        if: matrix.doc == 'CONTRIBUTING.md'
+        timeout-minutes: 75
+        run: |
+          source .github/scripts/annotate-failures.sh
+          python .github/scripts/powershell-blocks.py blocks .github/CONTRIBUTING.md "## Run it from a clone" "$RUNNER_TEMP/clone" \
+            --replace 'git clone https://github.com/lemonade-sdk/lemonnetes' "git clone \"\$env:GITHUB_WORKSPACE\" lemonnetes"
+          python .github/scripts/powershell-blocks.py wrap "$RUNNER_TEMP/clone.ps1" <<'EOF'
+          Set-Location $env:RUNNER_TEMP
+          . "$env:RUNNER_TEMP\clone\1.ps1"
+          $commit = git -C $env:GITHUB_WORKSPACE rev-parse HEAD
+          if ((git rev-parse HEAD) -ne $commit) { throw "The clone isn't at this commit, $commit" }
+          if ((Get-Command l8s).Source -ne "$PWD\l8s.exe") { throw "l8s isn't the CLI the clone built" }
+          $images = kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.containers[*].image}'
+          Write-Output "The gateway's images: $images"
+          if (-not ($images -split ' ' -contains 'l8s-gateway:dev')) { throw "The gateway doesn't run the image the clone built" }
+          l8s user add alice
+          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          l8s env | Invoke-Expression
+          Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
+          $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
+          $content = (($answer -join "`n") | ConvertFrom-Json).choices[0].message.content
+          Write-Output "The answer through the gateway the clone built: $content"
+          if ($content -notmatch '42') { throw "The gateway the clone built didn't answer 42" }
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/clone.ps1"
 
       - name: Cluster state
         if: ${{ !success() }}

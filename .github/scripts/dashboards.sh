@@ -5,12 +5,31 @@
 # wrong. No query may fail.
 set -euo pipefail
 
-tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
-  awk '/^```$/{code = 0} code{print} /^```bash$/{code = 1}' > "$RUNNER_TEMP/dashboards.sh"
-[ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 7 ]
+upgrade='l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
 # The playbook's upgrade, with the build job's CLI and this pull request's chart in place of the release's.
-grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml' "$RUNNER_TEMP/dashboards.sh"
-PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
+if [ "$RUNNER_OS" = Windows ]; then
+  # In Windows PowerShell: the playbook's PowerShell block for the charts, its upgrade, which runs in either shell, and
+  # On Windows' list of the Prometheus Operator's CRDs.
+  grep -qF "\`kubectl get crd -o name | Select-String monitoring.coreos.com\`" docs/playbooks/dashboards.md
+  python .github/scripts/powershell-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/dashboards"
+  python .github/scripts/powershell-blocks.py block docs/playbooks/dashboards.md "## Install Prometheus and Perses" \
+    "$RUNNER_TEMP/dashboards/upgrade.ps1" --containing "$upgrade"
+  python .github/scripts/powershell-blocks.py wrap "$RUNNER_TEMP/dashboards.ps1" <<'EOF'
+$env:Path = "$env:RUNNER_TEMP\bin;$env:Path"
+. "$env:RUNNER_TEMP\dashboards\1.ps1"
+. "$env:RUNNER_TEMP\dashboards\upgrade.ps1"
+$listed = kubectl get crd -o name | Select-String monitoring.coreos.com
+Write-Output $listed
+if (-not ($listed -match '/podmonitors\.monitoring\.coreos\.com$')) { throw "Select-String doesn't list the PodMonitor CRD" }
+EOF
+  L8S_CHART=deploy/chart/lemonnetes powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/dashboards.ps1"
+else
+  tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
+    awk '/^```$/{code = 0} code{print} /^```bash$/{code = 1}' > "$RUNNER_TEMP/dashboards.sh"
+  [ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 7 ]
+  grep -qxF "$upgrade" "$RUNNER_TEMP/dashboards.sh"
+  PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
+fi
 # The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
 # completion on each engine fills them, as a person's first request would.
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
