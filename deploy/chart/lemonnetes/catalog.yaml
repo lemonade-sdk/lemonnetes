@@ -1,29 +1,113 @@
-# Models that values can name in models, each pinned by the SHA-256 Hugging Face lists for every file,
-# with its files' size and its f16 KV cache per token in the layers that attend to the whole context.
+# .github/scripts/catalog.py writes this from Lemonade v2026.50.10's suggested models on the recipes CI serves, and
+# Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every
+# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole
+# context, or a comment says why not.
 models:
+  - name: Muse-Glimmer-30B
+    recipe: llamacpp
+    weightsMiB: 20370
+    kvCacheKiBPerToken: 13
+    labels: [chat, hot, tool-calling, vision, reasoning, llamacpp, dflash]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Muse-Glimmer-30B-GGUF:UD-Q4_K_XL
+        files:
+          Muse-Glimmer-30B-UD-Q4_K_XL.gguf: "82bece304887a313ece08400bc030f6066c7bff5b906b0cd40308ec8a409fd38"
+      draft:
+        checkpoint: unsloth/Muse-Glimmer-30B-GGUF:dflash-kquant.gguf
+        files:
+          dflash-kquant.gguf: "27d9a805fa29b943cfb6ad4843367cd4eaaaf06bd452d8cc3e00a2cd18a677bc"
+      mmproj:
+        checkpoint: unsloth/Muse-Glimmer-30B-GGUF:mmproj-Muse-Glimmer-30B-BF16.gguf
+        files:
+          mmproj-Muse-Glimmer-30B-BF16.gguf: "d08cdcfa0b41d8e20554b52df404ba4f7b440d0bc502a90038508b6407df8ee1"
   - name: Qwen3-0.6B
     recipe: llamacpp
     weightsMiB: 365
     kvCacheKiBPerToken: 112
+    labels: [chat, reasoning]
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
         files:
           Qwen3-0.6B-Q4_0.gguf: "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"
+  - name: Qwen3-1.7B
+    recipe: llamacpp
+    weightsMiB: 1008
+    kvCacheKiBPerToken: 112
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-1.7B-GGUF:Q4_0
+        files:
+          Qwen3-1.7B-Q4_0.gguf: "c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5"
+  - name: Qwen3-4B
+    recipe: llamacpp
+    weightsMiB: 2266
+    kvCacheKiBPerToken: 144
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-4B-GGUF:Q4_0
+        files:
+          Qwen3-4B-Q4_0.gguf: "92f4a83cdfe691b216a949f915e47f35f0ed85b833aa03490c719160ac5cdf7a"
+  - name: Qwen3-8B
+    recipe: llamacpp
+    weightsMiB: 5005
+    kvCacheKiBPerToken: 144
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-8B-GGUF:Q4_1
+        files:
+          Qwen3-8B-Q4_1.gguf: "26ed2f8ea60cdbcb99f2d1f3ef38fc5a62198a056e1bf2145ecb431a092aa5ee"
+  - name: DeepSeek-Qwen3-8B
+    recipe: llamacpp
+    weightsMiB: 5005
+    kvCacheKiBPerToken: 144
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_1
+        files:
+          DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf: "a06b2a5256eaaeeb3f1b66d6a36c68bb8600d0ad5560ad7565218e0f4e5b10c0"
+  - name: Qwen3-14B
+    recipe: llamacpp
+    weightsMiB: 8148
+    kvCacheKiBPerToken: 160
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-14B-GGUF:Q4_0
+        files:
+          Qwen3-14B-Q4_0.gguf: "009f54ffc8d8082e7921139924229d4deea61c9174a0a357d91384bd299ff78e"
   - name: Qwen3-4B-Instruct-2507
     recipe: llamacpp
     weightsMiB: 2382
     kvCacheKiBPerToken: 144
+    labels: [chat, tool-calling]
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M
         files:
           Qwen3-4B-Instruct-2507-Q4_K_M.gguf: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+  - name: Qwen3-30B-A3B
+    recipe: llamacpp
+    weightsMiB: 16575
+    kvCacheKiBPerToken: 96
+    moe: true
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-30B-A3B-GGUF:Q4_0
+        files:
+          Qwen3-30B-A3B-Q4_0.gguf: "8b8e9febb6ed326d91a016f5d465cf5b55a0b328d157a43e2242fda71fde9c40"
   - name: Qwen3-30B-A3B-Instruct-2507
     recipe: llamacpp
     weightsMiB: 17698
     kvCacheKiBPerToken: 96
     moe: true
+    labels: [chat, tool-calling]
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf
@@ -34,49 +118,50 @@ models:
     weightsMiB: 17698
     kvCacheKiBPerToken: 96
     moe: true
+    labels: [chat, coding, tool-calling, hot]
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
         files:
           Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf: "fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e2093056f088ad"
-  - name: Qwen3.6-35B-A3B
+  - name: Qwen3-Coder-Next
     recipe: llamacpp
-    weightsMiB: 22183
-    kvCacheKiBPerToken: 20
-    moe: true
-    checkpoints:
-      main:
-        checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
-        files:
-          Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf: "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450"
-      mmproj:
-        checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:mmproj-F16.gguf
-        files:
-          mmproj-F16.gguf: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
-  - name: gpt-oss-20b
-    recipe: llamacpp
-    weightsMiB: 11549
+    weightsMiB: 45809
     kvCacheKiBPerToken: 24
     moe: true
+    labels: [chat, coding, tool-calling, hot]
     checkpoints:
       main:
-        checkpoint: ggml-org/gpt-oss-20b-GGUF:gpt-oss-20b-MXFP4.gguf
+        checkpoint: unsloth/Qwen3-Coder-Next-GGUF:Qwen3-Coder-Next-MXFP4_MOE.gguf
         files:
-          gpt-oss-20b-MXFP4.gguf: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
-  - name: gpt-oss-120b
+          Qwen3-Coder-Next-MXFP4_MOE.gguf: "bf0d98f2100bae4de7f6fda5a3b215a23fcfa241de218a449b67db7330cfe2a8"
+  - name: Nemotron-3-Nano-30B-A3B
     recipe: llamacpp
-    weightsMiB: 60451
-    kvCacheKiBPerToken: 36
+    weightsMiB: 21777
+    kvCacheKiBPerToken: 6
     moe: true
+    labels: [chat]
     checkpoints:
       main:
-        checkpoint: ggml-org/gpt-oss-120b-GGUF:gpt-oss-120b-MXFP4.gguf
+        checkpoint: unsloth/Nemotron-3-Nano-30B-A3B-GGUF:Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf
         files:
-          gpt-oss-120b-MXFP4.gguf: "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+          Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf: "627f5b04aedc97f967332f331bd75b7a4ed2f33ca83e6ee74b44235cc1887890"
+  - name: NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+    recipe: llamacpp
+    weightsMiB: 24325
+    kvCacheKiBPerToken: 7
+    moe: true
+    labels: [chat, reasoning, tool-calling, mtp, hot]
+    checkpoints:
+      main:
+        checkpoint: unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL.gguf
+        files:
+          NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL.gguf: "112bf957489a497c18f60bf8bd44ee1dfa05e87368b8ed7f68998a4e38f275c9"
   - name: Gemma-3-4b-it
     recipe: llamacpp
     weightsMiB: 3187
     kvCacheKiBPerToken: 20
+    labels: [chat, vision]
     checkpoints:
       main:
         checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
@@ -86,24 +171,667 @@ models:
         checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
         files:
           mmproj-model-f16.gguf: "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb"
-  - name: Llama-3.2-3B-Instruct
+  - name: Gemma-4-26B-A4B-it
     recipe: llamacpp
-    weightsMiB: 1966
-    kvCacheKiBPerToken: 112
+    weightsMiB: 17301
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat, hot, tool-calling, vision, llamacpp]
     checkpoints:
       main:
-        checkpoint: unsloth/Llama-3.2-3B-Instruct-GGUF:Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf
+        checkpoint: unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_M
         files:
-          Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf: "2ca38452bd9f4348251abbc3f8234ecf0ddf9b96bfcbe639d4375b2721175d0b"
+          gemma-4-26B-A4B-it-UD-Q4_K_M.gguf: "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
+      mmproj:
+        checkpoint: unsloth/gemma-4-26B-A4B-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"
+  - name: Gemma-4-31B-it
+    recipe: llamacpp
+    weightsMiB: 18619
+    kvCacheKiBPerToken: 80
+    labels: [chat, hot, tool-calling, vision, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-31B-it-GGUF:Q4_K_M
+        files:
+          gemma-4-31B-it-Q4_K_M.gguf: "38bd64c852c4b460434cc7162fa9bdcf242faf86502581a754cb72956bb17f84"
+      mmproj:
+        checkpoint: unsloth/gemma-4-31B-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "6edcca228213c28d3567a35d22f849eea52d8360875093851959adf5d2f270eb"
+  - name: Gemma-4-12B-it
+    recipe: llamacpp
+    weightsMiB: 6959
+    kvCacheKiBPerToken: 16
+    labels: [chat, tool-calling, vision, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-12b-it-GGUF:Q4_K_M
+        files:
+          gemma-4-12b-it-Q4_K_M.gguf: "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42"
+      mmproj:
+        checkpoint: unsloth/gemma-4-12b-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e"
+  # kvCacheKiBPerToken not derived: its draft, gemma4-assistant, is a next-token-prediction head
+  - name: Gemma-4-26B-A4B-it-MTP
+    recipe: llamacpp
+    weightsMiB: 17741
+    moe: true
+    labels: [chat, hot, tool-calling, vision, llamacpp, mtp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_M
+        files:
+          gemma-4-26B-A4B-it-UD-Q4_K_M.gguf: "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
+      draft:
+        checkpoint: unsloth/gemma-4-26B-A4B-it-GGUF:mtp-gemma-4-26B-A4B-it.gguf
+        files:
+          mtp-gemma-4-26B-A4B-it.gguf: "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"
+      mmproj:
+        checkpoint: unsloth/gemma-4-26B-A4B-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"
+  # kvCacheKiBPerToken not derived: its draft, gemma4-assistant, is a next-token-prediction head
+  - name: Gemma-4-31B-it-MTP
+    recipe: llamacpp
+    weightsMiB: 19110
+    labels: [chat, hot, tool-calling, vision, llamacpp, mtp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-31B-it-GGUF:Q4_K_M
+        files:
+          gemma-4-31B-it-Q4_K_M.gguf: "38bd64c852c4b460434cc7162fa9bdcf242faf86502581a754cb72956bb17f84"
+      draft:
+        checkpoint: unsloth/gemma-4-31B-it-GGUF:mtp-gemma-4-31B-it.gguf
+        files:
+          mtp-gemma-4-31B-it.gguf: "5ae8b0117bed601e8924c6305bd5b0585de361d51f0e77091bcb4252cf1f27de"
+      mmproj:
+        checkpoint: unsloth/gemma-4-31B-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "6edcca228213c28d3567a35d22f849eea52d8360875093851959adf5d2f270eb"
+  # kvCacheKiBPerToken not derived: its draft, gemma4-assistant, is a next-token-prediction head
+  - name: Gemma-4-12B-it-MTP
+    recipe: llamacpp
+    weightsMiB: 7403
+    labels: [chat, tool-calling, llamacpp, vision, mtp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-12b-it-GGUF:Q4_K_M
+        files:
+          gemma-4-12b-it-Q4_K_M.gguf: "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42"
+      draft:
+        checkpoint: unsloth/gemma-4-12b-it-GGUF:mtp-gemma-4-12b-it.gguf
+        files:
+          mtp-gemma-4-12b-it.gguf: "145db9094bc0f85f1701e255a2ed216dcc9800fc8bc8631ad00905b456bd451b"
+      mmproj:
+        checkpoint: unsloth/gemma-4-12b-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e"
+  - name: Gemma-4-E4B-it
+    recipe: llamacpp
+    weightsMiB: 5692
+    kvCacheKiBPerToken: 16
+    labels: [chat, tool-calling, vision, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-E4B-it-GGUF:Q4_K_M
+        files:
+          gemma-4-E4B-it-Q4_K_M.gguf: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"
+      mmproj:
+        checkpoint: unsloth/gemma-4-E4B-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51"
+  - name: Gemma-4-E2B-it
+    recipe: llamacpp
+    weightsMiB: 3903
+    kvCacheKiBPerToken: 6
+    labels: [chat, tool-calling, vision, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/gemma-4-E2B-it-GGUF:Q4_K_M
+        files:
+          gemma-4-E2B-it-Q4_K_M.gguf: "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
+      mmproj:
+        checkpoint: unsloth/gemma-4-E2B-it-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "140be8d7849741f88c50757d529b84373ee8e27052cc2236855b537f4a8215fa"
+  - name: Bonsai-8B
+    recipe: llamacpp
+    weightsMiB: 1105
+    kvCacheKiBPerToken: 144
+    labels: [chat, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: prism-ml/Bonsai-8B-gguf:Q1_0
+        files:
+          Bonsai-8B-Q1_0.gguf: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+  - name: Bonsai-4B
+    recipe: llamacpp
+    weightsMiB: 546
+    kvCacheKiBPerToken: 144
+    labels: [chat, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: prism-ml/Bonsai-4B-gguf:Q1_0
+        files:
+          Bonsai-4B-Q1_0.gguf: "4524b3f997f0f06444e568d1f26e2efd69effa3218c7ad3047432fb171e42168"
+  - name: Bonsai-1.7B
+    recipe: llamacpp
+    weightsMiB: 237
+    kvCacheKiBPerToken: 112
+    labels: [chat, llamacpp]
+    checkpoints:
+      main:
+        checkpoint: prism-ml/Bonsai-1.7B-gguf:Q1_0
+        files:
+          Bonsai-1.7B-Q1_0.gguf: "3d7c6c90dd98717a203adb22d5eacd2581850e40aa5327e144b97766cae5f7e3"
   - name: Phi-4-mini-instruct
     recipe: llamacpp
     weightsMiB: 2377
     kvCacheKiBPerToken: 128
+    labels: [chat]
     checkpoints:
       main:
         checkpoint: unsloth/Phi-4-mini-instruct-GGUF:Phi-4-mini-instruct-Q4_K_M.gguf
         files:
           Phi-4-mini-instruct-Q4_K_M.gguf: "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
+  - name: LFM2-1.2B
+    recipe: llamacpp
+    weightsMiB: 698
+    kvCacheKiBPerToken: 12
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM2-1.2B-GGUF:LFM2-1.2B-Q4_K_M.gguf
+        files:
+          LFM2-1.2B-Q4_K_M.gguf: "55175400e3f509a9616227afeffd58d87e80b9f628a5d3d54ada884d85221fed"
+  - name: LFM2.5-1.2B-Instruct
+    recipe: llamacpp
+    weightsMiB: 698
+    kvCacheKiBPerToken: 12
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM2.5-1.2B-Instruct-GGUF:LFM2.5-1.2B-Instruct-Q4_K_M.gguf
+        files:
+          LFM2.5-1.2B-Instruct-Q4_K_M.gguf: "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5"
+  - name: LFM2.5-8B-A1B
+    recipe: llamacpp
+    weightsMiB: 4917
+    kvCacheKiBPerToken: 12
+    moe: true
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM2.5-8B-A1B-GGUF:LFM2.5-8B-A1B-Q4_K_M.gguf
+        files:
+          LFM2.5-8B-A1B-Q4_K_M.gguf: "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0"
+  - name: LFM2.5-24B-A2B
+    recipe: llamacpp
+    weightsMiB: 14188
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/LFM2.5-24B-A2B-GGUF:LFM2.5-24B-A2B-UD-Q4_K_XL.gguf
+        files:
+          LFM2.5-24B-A2B-UD-Q4_K_XL.gguf: "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8"
+  - name: LFM3-1.7B
+    recipe: llamacpp
+    weightsMiB: 1049
+    kvCacheKiBPerToken: 12
+    labels: [chat, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM3-1.7B-GGUF:LFM3-1.7B-Q4_K_M.gguf
+        files:
+          LFM3-1.7B-Q4_K_M.gguf: "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4"
+  - name: LFM3-VL-2B
+    recipe: llamacpp
+    weightsMiB: 1411
+    kvCacheKiBPerToken: 12
+    labels: [chat, reasoning, vision]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM3-VL-2B-GGUF:LFM3-VL-2B-Q4_K_M.gguf
+        files:
+          LFM3-VL-2B-Q4_K_M.gguf: "56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb"
+      mmproj:
+        checkpoint: LiquidAI/LFM3-VL-2B-GGUF:mmproj-LFM3-VL-2B-F16.gguf
+        files:
+          mmproj-LFM3-VL-2B-F16.gguf: "1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e"
+  - name: K2-Horizon-0.9B
+    recipe: llamacpp
+    weightsMiB: 636
+    kvCacheKiBPerToken: 56
+    labels: [chat, reasoning, tool-calling, hot]
+    checkpoints:
+      main:
+        checkpoint: IFM/K2-Horizon-0.9B-GGUF:K2-Horizon-1B-Q4_K_M.gguf
+        files:
+          K2-Horizon-1B-Q4_K_M.gguf: "78bff592aeba235c767c93a0bda5870d5a4a8dca21c2a2d502930dd3078c79f2"
+  - name: K2-Horizon-3.7B
+    recipe: llamacpp
+    weightsMiB: 3011
+    kvCacheKiBPerToken: 144
+    labels: [chat, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: IFM/K2-Horizon-3.7B-GGUF:K2-Horizon-4B-Q4_K_M.gguf
+        files:
+          K2-Horizon-4B-Q4_K_M.gguf: "07773aed93890d4f5d08b421430000d5c8d73cefc74fbdc32e67d820f23207b2"
+  - name: K2-Horizon-7B
+    recipe: llamacpp
+    weightsMiB: 5334
+    kvCacheKiBPerToken: 144
+    labels: [chat, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: IFM/K2-Horizon-7B-GGUF:K2-Horizon-7B-Q4_K_M.gguf
+        files:
+          K2-Horizon-7B-Q4_K_M.gguf: "eb89c15a0ae9712be2ee462bf43802de14200f20f93b73da6eb68c2ebdd28e4e"
+  - name: Flint
+    recipe: llamacpp
+    weightsMiB: 23895
+    kvCacheKiBPerToken: 28
+    moe: true
+    labels: [chat, coding, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/flint-GGUF:flint-UD-Q4_K_XL.gguf
+        files:
+          flint-UD-Q4_K_XL.gguf: "63c2ecc461ca545134b670c660e76fa20f47240f8d39b6510bfd21c4dd6e072f"
+  - name: Jan-nano-128k
+    recipe: llamacpp
+    weightsMiB: 2382
+    kvCacheKiBPerToken: 144
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: Menlo/Jan-nano-128k-gguf:jan-nano-128k-Q4_K_M.gguf
+        files:
+          jan-nano-128k-Q4_K_M.gguf: "78204c1789849875b2382fe10c73bc36e95ecffa6c45e5edc49548be9a79f367"
+  - name: Jan-v1-4B
+    recipe: llamacpp
+    weightsMiB: 2382
+    kvCacheKiBPerToken: 144
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: janhq/Jan-v1-4B-GGUF:Jan-v1-4B-Q4_K_M.gguf
+        files:
+          Jan-v1-4B-Q4_K_M.gguf: "5c083ee3b4b4b099e26299a34b6b9c4a90839aaade6ef35554197ce35dcfd83a"
+  - name: Llama-3.2-1B-Instruct
+    recipe: llamacpp
+    weightsMiB: 796
+    kvCacheKiBPerToken: 32
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Llama-3.2-1B-Instruct-GGUF:Llama-3.2-1B-Instruct-UD-Q4_K_XL.gguf
+        files:
+          Llama-3.2-1B-Instruct-UD-Q4_K_XL.gguf: "bb1e301352132cc8e804ccde1c024f78c060d2da64e260e2123e057cb0540094"
+  - name: Llama-3.2-3B-Instruct
+    recipe: llamacpp
+    weightsMiB: 1966
+    kvCacheKiBPerToken: 112
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Llama-3.2-3B-Instruct-GGUF:Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf
+        files:
+          Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf: "2ca38452bd9f4348251abbc3f8234ecf0ddf9b96bfcbe639d4375b2721175d0b"
+  - name: SmolLM3-3B
+    recipe: llamacpp
+    weightsMiB: 1851
+    kvCacheKiBPerToken: 72
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: unsloth/SmolLM3-3B-128K-GGUF:SmolLM3-3B-128K-UD-Q4_K_XL.gguf
+        files:
+          SmolLM3-3B-128K-UD-Q4_K_XL.gguf: "0e4e576593099b672b02ee5b516983d35db56ed29eeef5f9135633d339bf1e74"
+  - name: Ministral-3-3B-Instruct-2512
+    recipe: llamacpp
+    weightsMiB: 2851
+    kvCacheKiBPerToken: 104
+    labels: [chat, vision]
+    checkpoints:
+      main:
+        checkpoint: mistralai/Ministral-3-3B-Instruct-2512-GGUF:Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
+        files:
+          Ministral-3-3B-Instruct-2512-Q4_K_M.gguf: "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8"
+      mmproj:
+        checkpoint: mistralai/Ministral-3-3B-Instruct-2512-GGUF:Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf
+        files:
+          Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf: "70ca26e41ecea9da997e2887462ad68b848fbf64da011ff4107bbe7353519ee0"
+  - name: Qwen2.5-VL-7B-Instruct
+    recipe: llamacpp
+    weightsMiB: 5758
+    kvCacheKiBPerToken: 56
+    labels: [chat, vision]
+    checkpoints:
+      main:
+        checkpoint: ggml-org/Qwen2.5-VL-7B-Instruct-GGUF:Q4_K_M
+        files:
+          Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf: "9258bf05b12686d097ff3b6b18d968ab393649780aa2b3cd67fec43d50554392"
+      mmproj:
+        checkpoint: ggml-org/Qwen2.5-VL-7B-Instruct-GGUF:mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf
+        files:
+          mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf: "c24a7f5fcfc68286f0a217023b6738e73bea4f11787a43e8238d4bb1b8604cde"
+  - name: Qwen2.5-VL-3B-Instruct
+    recipe: llamacpp
+    weightsMiB: 3117
+    kvCacheKiBPerToken: 36
+    labels: [chat, vision]
+    checkpoints:
+      main:
+        checkpoint: ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:Q4_K_M
+        files:
+          Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf: "d02fe9b69ad8cadbbd228e387667af66612c44bed29ffc8eb1e7caf9ac486c12"
+      mmproj:
+        checkpoint: ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf
+        files:
+          mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf: "b9160fe9d814d1fadf68395677468534778b39ac33c2e7561b7b218626e60d5e"
+  - name: Qwen3-VL-4B-Instruct
+    recipe: llamacpp
+    weightsMiB: 3180
+    kvCacheKiBPerToken: 144
+    labels: [chat, vision]
+    checkpoints:
+      main:
+        checkpoint: Qwen/Qwen3-VL-4B-Instruct-GGUF:Q4_K_M
+        files:
+          Qwen3VL-4B-Instruct-Q4_K_M.gguf: "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a"
+      mmproj:
+        checkpoint: Qwen/Qwen3-VL-4B-Instruct-GGUF:mmproj-Qwen3VL-4B-Instruct-F16.gguf
+        files:
+          mmproj-Qwen3VL-4B-Instruct-F16.gguf: "256f3a43bd4205ffef48d6b92715e1e70b5b0e9aef06522584967513a9985331"
+  - name: Qwen3-VL-8B-Instruct
+    recipe: llamacpp
+    weightsMiB: 5901
+    kvCacheKiBPerToken: 144
+    labels: [chat, vision]
+    checkpoints:
+      main:
+        checkpoint: Qwen/Qwen3-VL-8B-Instruct-GGUF:Q4_K_M
+        files:
+          Qwen3VL-8B-Instruct-Q4_K_M.gguf: "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2"
+      mmproj:
+        checkpoint: Qwen/Qwen3-VL-8B-Instruct-GGUF:mmproj-Qwen3VL-8B-Instruct-F16.gguf
+        files:
+          mmproj-Qwen3VL-8B-Instruct-F16.gguf: "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38"
+  - name: Qwen3-Next-80B-A3B-Instruct
+    recipe: llamacpp
+    weightsMiB: 43934
+    kvCacheKiBPerToken: 24
+    moe: true
+    labels: [chat, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF:Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf
+        files:
+          Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf: "49e554f954afbfc9f627b8be236adf16c1e51d8e5ecaa0e65ac8ede4e2c41a56"
+  - name: Qwen3.5-0.8B
+    recipe: llamacpp
+    weightsMiB: 729
+    kvCacheKiBPerToken: 12
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-0.8B-GGUF:Qwen3.5-0.8B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-0.8B-UD-Q4_K_XL.gguf: "3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-0.8B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"
+  - name: Qwen3.5-2B
+    recipe: llamacpp
+    weightsMiB: 1915
+    kvCacheKiBPerToken: 12
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-2B-GGUF:Qwen3.5-2B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-2B-UD-Q4_K_XL.gguf: "0af96165ea615bea39a04118d63f0b6d35908aea850ee4a51aa6151d851b8b35"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-2B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+  - name: Qwen3.5-4B
+    recipe: llamacpp
+    weightsMiB: 3419
+    kvCacheKiBPerToken: 32
+    labels: [chat, vision, tool-calling, hot]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-4B-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-4B-UD-Q4_K_XL.gguf: "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-4B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+  - name: Qwen3.5-4B-MTP
+    recipe: llamacpp
+    weightsMiB: 3494
+    kvCacheKiBPerToken: 36
+    labels: [chat, vision, tool-calling, mtp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-4B-UD-Q4_K_XL.gguf: "d2bfbee4de17c74e6308a4dc750be4c2271f92ae2df1e28f5c5afa0dcdb6fccc"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-4B-MTP-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "d63b1a847fe9cd52e8e1525008cd33703821299f5a9eae40b2865426208767e7"
+  - name: Qwen3.5-9B
+    recipe: llamacpp
+    weightsMiB: 6566
+    kvCacheKiBPerToken: 32
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-9B-GGUF:Qwen3.5-9B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-9B-UD-Q4_K_XL.gguf: "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-9B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+  - name: Qwen3.5-35B-A3B
+    recipe: llamacpp
+    weightsMiB: 22070
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-35B-A3B-GGUF:Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf: "1b0ac637dfa092bbba2793977db9485a40c4f8b42df5fe342f0076d61b66ae83"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-35B-A3B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "a516ab92e8240da4734d68352bdfba84c16e830ee40010b8fac80d69c77272ff"
+  - name: Qwen3.5-122B-A10B
+    recipe: llamacpp
+    weightsMiB: 74329
+    kvCacheKiBPerToken: 24
+    moe: true
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL
+        files:
+          UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf: "467c9bd92ea518539cf75bf5a5fbfbd35e9a0b40d766ccaa67bf120e12041df3"
+          UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00002-of-00003.gguf: "ecdbd42d43b0df9fa0ef9a584e09e95a43966ef03a122aba0b87a99d44d9ad98"
+          UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00003-of-00003.gguf: "13300e0f059e6fa21aa0fabde2a554f9deea366c0e54f268045769b214b28c97"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-122B-A10B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "691af71bd41d437ce4a1d989f589c4b492237d702b33819ed8f897f9fae6e725"
+  - name: Qwen3.5-122B-A10B-MTP
+    recipe: llamacpp
+    weightsMiB: 75870
+    kvCacheKiBPerToken: 26
+    moe: true
+    labels: [chat, vision, tool-calling, mtp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-122B-A10B-MTP-GGUF:UD-Q4_K_XL
+        files:
+          UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf: "2faef922e80dcb9558c5a358510244a7c0bb96868b974a359dac87ce52a84316"
+          UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00002-of-00003.gguf: "874d464b62303257a152c15a3c813f65c56957eb6cf19f8ed596668235a53164"
+          UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00003-of-00003.gguf: "1e37527ef0e3edbbbe605956752e1be4f4bdbe4ae104701146bb33afed14244a"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-122B-A10B-MTP-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "de4405930dc6f288546e274ee41945f651fa3673b2ad9044c25fcffc5bb1c56d"
+  - name: Qwen3.5-27B
+    recipe: llamacpp
+    weightsMiB: 17690
+    kvCacheKiBPerToken: 64
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.5-27B-GGUF:Qwen3.5-27B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.5-27B-UD-Q4_K_XL.gguf: "13cb6228344898afa50d963c02ae0d991ae25094eea8837db8d0e452e91c5888"
+      mmproj:
+        checkpoint: unsloth/Qwen3.5-27B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "458bc46d8f275866fde5d88c9c554d9d462a6e8e3a028090d9850e17ab6a1217"
+  - name: Qwen3.6-35B-A3B
+    recipe: llamacpp
+    weightsMiB: 22183
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat, vision, tool-calling, hot]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf: "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450"
+      mmproj:
+        checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
+  - name: Qwen4-35B-A3B
+    recipe: llamacpp
+    weightsMiB: 35419
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat, vision, tool-calling, hot]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL
+        files:
+          UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf: "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6"
+          UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+      mmproj:
+        checkpoint: unsloth/Qwen4-35B-A3B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+  - name: Qwen3.6-35B-A3B-MTP
+    recipe: llamacpp
+    weightsMiB: 22653
+    kvCacheKiBPerToken: 22
+    moe: true
+    labels: [chat, vision, tool-calling, mtp]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.6-35B-A3B-MTP-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf: "55983c5a75a1ab969824077b3bb3de4146e82a9234072b48ad4e8f92ad3fe9f1"
+      mmproj:
+        checkpoint: unsloth/Qwen3.6-35B-A3B-MTP-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"
+  - name: Inkling-2-Mini
+    recipe: llamacpp
+    weightsMiB: 17423
+    kvCacheKiBPerToken: 16
+    moe: true
+    labels: [chat, vision, tool-calling, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Inkling-2-Mini-GGUF:Inkling-2-Mini-UD-Q4_K_XL.gguf
+        files:
+          Inkling-2-Mini-UD-Q4_K_XL.gguf: "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+      mmproj:
+        checkpoint: unsloth/Inkling-2-Mini-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+  - name: Qwen3.6-27B
+    recipe: llamacpp
+    weightsMiB: 17682
+    kvCacheKiBPerToken: 64
+    labels: [chat, vision, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.6-27B-GGUF:Qwen3.6-27B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.6-27B-UD-Q4_K_XL.gguf: "ff6941ded525b34eb159496762c29dd0ec6e71dc31b74d57e75d871a03eec259"
+      mmproj:
+        checkpoint: unsloth/Qwen3.6-27B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45"
+  - name: Qwen3.6-27B-MTP
+    recipe: llamacpp
+    weightsMiB: 17965
+    kvCacheKiBPerToken: 68
+    labels: [chat, vision, tool-calling, mtp, hot]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.6-27B-MTP-GGUF:Qwen3.6-27B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.6-27B-UD-Q4_K_XL.gguf: "4085665ee36d82a672a238a43f0e5643f2f0e39f2d7bd5d373f0ef10ecf53095"
+      mmproj:
+        checkpoint: unsloth/Qwen3.6-27B-MTP-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45"
+  - name: Qwen3.8-27B
+    recipe: llamacpp
+    weightsMiB: 17726
+    kvCacheKiBPerToken: 68
+    labels: [chat, reasoning, vision, tool-calling, mtp, hot]
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.8-27B-UD-Q4_K_XL.gguf: "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211"
+      mmproj:
+        checkpoint: unsloth/Qwen3.8-27B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
+  - name: nomic-embed-text-v1
+    recipe: llamacpp
+    weightsMiB: 75
+    kvCacheKiBPerToken: 0
+    labels: [embeddings]
+    checkpoints:
+      main:
+        checkpoint: nomic-ai/nomic-embed-text-v1-GGUF:Q4_K_S
+        files:
+          nomic-embed-text-v1.Q4_K_S.gguf: "9b72dd549a1589e4047ed3cd737ba6ae974ae635a0e327f4352c56536573b9d4"
+  - name: nomic-embed-text-v2-moe
+    recipe: llamacpp
+    weightsMiB: 489
+    kvCacheKiBPerToken: 0
+    moe: true
+    labels: [embeddings]
+    checkpoints:
+      main:
+        checkpoint: nomic-ai/nomic-embed-text-v2-moe-GGUF:Q8_0
+        files:
+          nomic-embed-text-v2-moe.Q8_0.gguf: "06e7a7e594a26985523c18383aba4aad39fe6e14f08ffc6ab5b554e1ccdc3cff"
   - name: Qwen3-Embedding-0.6B
     recipe: llamacpp
     weightsMiB: 610
@@ -114,34 +842,351 @@ models:
         checkpoint: Qwen/Qwen3-Embedding-0.6B-GGUF:Qwen3-Embedding-0.6B-Q8_0.gguf
         files:
           Qwen3-Embedding-0.6B-Q8_0.gguf: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+  - name: Qwen3-Embedding-4B
+    recipe: llamacpp
+    weightsMiB: 4082
+    kvCacheKiBPerToken: 144
+    labels: [embeddings]
+    checkpoints:
+      main:
+        checkpoint: Qwen/Qwen3-Embedding-4B-GGUF:Qwen3-Embedding-4B-Q8_0.gguf
+        files:
+          Qwen3-Embedding-4B-Q8_0.gguf: "b60ae5ce2dd6a0b77f82cadf21def1f310a3e10cde380ad0081b07a9d416949d"
+  - name: Qwen3-Embedding-8B
+    recipe: llamacpp
+    weightsMiB: 7675
+    kvCacheKiBPerToken: 144
+    labels: [embeddings]
+    checkpoints:
+      main:
+        checkpoint: Qwen/Qwen3-Embedding-8B-GGUF:Qwen3-Embedding-8B-Q8_0.gguf
+        files:
+          Qwen3-Embedding-8B-Q8_0.gguf: "d20ddc71e8a5c4344f2343481e242233a997dc5eaff442427a945836c97b4deb"
   - name: bge-reranker-v2-m3
     recipe: llamacpp
     weightsMiB: 607
+    kvCacheKiBPerToken: 0
     labels: [reranking]
     checkpoints:
       main:
         checkpoint: pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf
         files:
           bge-reranker-v2-m3-q8_0.gguf: "ad1a16cbec026ae2a7625ac9f6055d993591acaea64783be595323a508d38042"
+  - name: Devstral-Small-2507
+    recipe: llamacpp
+    weightsMiB: 13670
+    kvCacheKiBPerToken: 160
+    labels: [chat, coding, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: mistralai/Devstral-Small-2507_gguf:Q4_K_M
+        files:
+          Devstral-Small-2507-Q4_K_M.gguf: "1bcc2b1b7b7ea3168ba2dbe782432c464f2240598bd193930122c41b117c1796"
+  - name: Qwen2.5-Coder-32B-Instruct
+    recipe: llamacpp
+    weightsMiB: 18932
+    kvCacheKiBPerToken: 256
+    labels: [chat, coding]
+    checkpoints:
+      main:
+        checkpoint: Qwen/Qwen2.5-Coder-32B-Instruct-GGUF:Q4_K_M
+        files:
+          qwen2.5-coder-32b-instruct-q4_k_m.gguf: "4d64b316b5e6319d9613e0d97935d9ebd631fc7e334da400d00085eca749d085"
+  - name: gpt-oss-120b
+    recipe: llamacpp
+    weightsMiB: 60451
+    kvCacheKiBPerToken: 36
+    moe: true
+    labels: [chat, hot, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: ggml-org/gpt-oss-120b-GGUF:gpt-oss-120b-MXFP4.gguf
+        files:
+          gpt-oss-120b-MXFP4.gguf: "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+  - name: gpt-oss-20b
+    recipe: llamacpp
+    weightsMiB: 11549
+    kvCacheKiBPerToken: 24
+    moe: true
+    labels: [chat, hot, reasoning, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: ggml-org/gpt-oss-20b-GGUF:gpt-oss-20b-MXFP4.gguf
+        files:
+          gpt-oss-20b-MXFP4.gguf: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+  - name: GLM-4.5-Air-UD-Q4K-XL
+    recipe: llamacpp
+    weightsMiB: 64584
+    kvCacheKiBPerToken: 184
+    moe: true
+    labels: [chat, reasoning]
+    checkpoints:
+      main:
+        checkpoint: unsloth/GLM-4.5-Air-GGUF:UD-Q4_K_XL
+        files:
+          UD-Q4_K_XL/GLM-4.5-Air-UD-Q4_K_XL-00001-of-00002.gguf: "1acd6d4acdb4f463c9a61696cb7e830e1a34134e610b573e87a4397adcd90bd7"
+          UD-Q4_K_XL/GLM-4.5-Air-UD-Q4_K_XL-00002-of-00002.gguf: "8e220a3cdf4e19763cc7a5fd0a6215f1da1b3fda1306e64e88456d045c2007f8"
+  # kvCacheKiBPerToken not derived: deepseek2 compresses its KV cache (MLA)
+  - name: GLM-4.7-Flash
+    recipe: llamacpp
+    weightsMiB: 16709
+    moe: true
+    labels: [chat, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/GLM-4.7-Flash-GGUF:GLM-4.7-Flash-UD-Q4_K_XL.gguf
+        files:
+          GLM-4.7-Flash-UD-Q4_K_XL.gguf: "b0d4fbc1211f891b4cfbf2a497160bfe06a49412420068904d426b7a13f4ba7f"
+  - name: granite-4.0-h-tiny
+    recipe: llamacpp
+    weightsMiB: 4058
+    kvCacheKiBPerToken: 8
+    moe: true
+    labels: [chat, tool-calling]
+    checkpoints:
+      main:
+        checkpoint: unsloth/granite-4.0-h-tiny-GGUF:Q4_K_M
+        files:
+          granite-4.0-h-tiny-Q4_K_M.gguf: "d9baffe0c4c061e699ddeb8a51271f1e1bab29579a27ad3f213bf621a30b24ee"
+  - name: LFM2-8B-A1B
+    recipe: llamacpp
+    weightsMiB: 4812
+    kvCacheKiBPerToken: 12
+    moe: true
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM2-8B-A1B-GGUF:Q4_K_M
+        files:
+          LFM2-8B-A1B-Q4_K_M.gguf: "d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82"
+  - name: LFM2-24B-A2B
+    recipe: llamacpp
+    weightsMiB: 13748
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: LiquidAI/LFM2-24B-A2B-GGUF:Q4_K_M
+        files:
+          LFM2-24B-A2B-Q4_K_M.gguf: "eb4d2d4d4e61b795726c2f526c4434ca6bc725ad7a783691b58681f025cf58f2"
+  - name: Ornith-1.5-9B
+    recipe: llamacpp
+    weightsMiB: 6392
+    kvCacheKiBPerToken: 32
+    labels: [chat, coding, reasoning, tool-calling, vision]
+    checkpoints:
+      main:
+        checkpoint: ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M
+        files:
+          Ornith-1.5-9B-Q4_K_M.gguf: "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6"
+      mmproj:
+        checkpoint: ornith-ai/Ornith-1.5-9B-GGUF:mmproj-Ornith-1.5-9B-BF16.gguf
+        files:
+          mmproj-Ornith-1.5-9B-BF16.gguf: "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d"
+  - name: Ornith-1.5-35B-A3B
+    recipe: llamacpp
+    weightsMiB: 21569
+    kvCacheKiBPerToken: 20
+    moe: true
+    labels: [chat, coding, reasoning, tool-calling, vision]
+    checkpoints:
+      main:
+        checkpoint: ornith-ai/Ornith-1.5-35B-A3B-GGUF:Q4_K_M
+        files:
+          Ornith-1.5-35B-Q4_K_M.gguf: "42739874cc2ccfdb8523b23fbe52e29b2a7555c8176737ca9ca0b5d59859d41f"
+      mmproj:
+        checkpoint: ornith-ai/Ornith-1.5-35B-A3B-GGUF:mmproj-Ornith-1.5-35B-BF16.gguf
+        files:
+          mmproj-Ornith-1.5-35B-BF16.gguf: "1921a36a85aee56cd2abd27f46701802c9d85a33474792e600df6c3b282a135d"
   - name: Whisper-Tiny
     recipe: whispercpp
     weightsMiB: 75
+    labels: [transcription, realtime-transcription]
     checkpoints:
       main:
         checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
         files:
           ggml-tiny.bin: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+  - name: Whisper-Base
+    recipe: whispercpp
+    weightsMiB: 142
+    labels: [transcription, realtime-transcription]
+    checkpoints:
+      main:
+        checkpoint: ggerganov/whisper.cpp:ggml-base.bin
+        files:
+          ggml-base.bin: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+  - name: Whisper-Small
+    recipe: whispercpp
+    weightsMiB: 466
+    labels: [transcription, realtime-transcription]
+    checkpoints:
+      main:
+        checkpoint: ggerganov/whisper.cpp:ggml-small.bin
+        files:
+          ggml-small.bin: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+  - name: Whisper-Medium
+    recipe: whispercpp
+    weightsMiB: 1463
+    labels: [transcription, realtime-transcription]
+    checkpoints:
+      main:
+        checkpoint: ggerganov/whisper.cpp:ggml-medium.bin
+        files:
+          ggml-medium.bin: "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"
+  - name: Whisper-Large-v3
+    recipe: whispercpp
+    weightsMiB: 2952
+    labels: [transcription, realtime-transcription]
+    checkpoints:
+      main:
+        checkpoint: ggerganov/whisper.cpp:ggml-large-v3.bin
+        files:
+          ggml-large-v3.bin: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"
   - name: Whisper-Large-v3-Turbo
     recipe: whispercpp
     weightsMiB: 1550
+    labels: [transcription, realtime-transcription, hot]
     checkpoints:
       main:
         checkpoint: ggerganov/whisper.cpp:ggml-large-v3-turbo.bin
         files:
           ggml-large-v3-turbo.bin: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+  - name: SD-Turbo
+    recipe: sd-cpp
+    weightsMiB: 4973
+    labels: [image]
+    recipeOptions: {steps: 4, cfg_scale: 1.0, width: 512, height: 512, soft_pixel_cap: 525625}
+    checkpoints:
+      main:
+        checkpoint: stabilityai/sd-turbo:sd_turbo.safetensors
+        files:
+          sd_turbo.safetensors: "3f067a1b943cf162f2b8f8588f6cf5824bd5b4c7d1d88d87164b9ca123616549"
+  - name: SDXL-Turbo
+    recipe: sd-cpp
+    weightsMiB: 6617
+    labels: [image]
+    recipeOptions: {steps: 4, cfg_scale: 1.0, width: 512, height: 512, soft_pixel_cap: 1048576}
+    checkpoints:
+      main:
+        checkpoint: stabilityai/sdxl-turbo:sd_xl_turbo_1.0_fp16.safetensors
+        files:
+          sd_xl_turbo_1.0_fp16.safetensors: "e869ac7d6942cb327d68d5ed83a40447aadf20e0c3358d98b2cc9e270db0da26"
+  - name: SD-1.5
+    recipe: sd-cpp
+    weightsMiB: 7347
+    labels: [image]
+    recipeOptions: {steps: 20, cfg_scale: 7.5, width: 512, height: 512, soft_pixel_cap: 1048576}
+    checkpoints:
+      main:
+        checkpoint: stable-diffusion-v1-5/stable-diffusion-v1-5:v1-5-pruned.safetensors
+        files:
+          v1-5-pruned.safetensors: "1a189f0be69d6106a48548e7626207dddd7042a418dbf372cefd05e0cdba61b6"
+  - name: SDXL-Base-1.0
+    recipe: sd-cpp
+    weightsMiB: 6617
+    labels: [image]
+    recipeOptions: {steps: 20, cfg_scale: 7.5, width: 1024, height: 1024, soft_pixel_cap: 1048576}
+    checkpoints:
+      main:
+        checkpoint: stabilityai/stable-diffusion-xl-base-1.0:sd_xl_base_1.0.safetensors
+        files:
+          sd_xl_base_1.0.safetensors: "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
+  - name: Flux-2-Klein-4B
+    recipe: sd-cpp
+    weightsMiB: 15385
+    labels: [image, edit]
+    recipeOptions: {steps: 4, cfg_scale: 1, width: 1024, height: 1024, soft_pixel_cap: 2097152}
+    checkpoints:
+      main:
+        checkpoint: black-forest-labs/FLUX.2-klein-4B:flux-2-klein-4b.safetensors
+        files:
+          flux-2-klein-4b.safetensors: "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343"
+      text_encoder:
+        checkpoint: Comfy-Org/vae-text-encorder-for-flux-klein-4b:split_files/text_encoders/qwen_3_4b.safetensors
+        files:
+          split_files/text_encoders/qwen_3_4b.safetensors: "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"
+      vae:
+        checkpoint: Comfy-Org/vae-text-encorder-for-flux-klein-4b:split_files/vae/flux2-vae.safetensors
+        files:
+          split_files/vae/flux2-vae.safetensors: "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+  - name: Flux-2-Klein-9B
+    recipe: sd-cpp
+    weightsMiB: 18398
+    labels: [image, edit]
+    recipeOptions: {steps: 4, cfg_scale: 1, width: 256, height: 256, soft_pixel_cap: 2097152}
+    checkpoints:
+      main:
+        checkpoint: unsloth/FLUX.2-klein-9B-GGUF:flux-2-klein-9b-Q8_0.gguf
+        files:
+          flux-2-klein-9b-Q8_0.gguf: "68957129335ce59ddadcb771f9c375f0ceb587b9c03a104e427fe303d3aab4c6"
+      text_encoder:
+        checkpoint: unsloth/Qwen3-8B-GGUF:Qwen3-8B-Q8_0.gguf
+        files:
+          Qwen3-8B-Q8_0.gguf: "0cfbf745760f07a76ddeb358dd025a27f2e11d1ca9c9a4169a373d52990fe86e"
+      vae:
+        checkpoint: Comfy-Org/vae-text-encorder-for-flux-klein-9b:split_files/vae/flux2-vae.safetensors
+        files:
+          split_files/vae/flux2-vae.safetensors: "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+  - name: Qwen-Image
+    recipe: sd-cpp
+    weightsMiB: 17054
+    labels: [image]
+    recipeOptions: {steps: 20, cfg_scale: 2.5, width: 512, height: 512, soft_pixel_cap: 2097152, sampling_method: euler, flow_shift: 3.0, sdcpp_args: "--diffusion-fa --offload-to-cpu"}
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen-Image-GGUF:qwen-image-Q4_K_M.gguf
+        files:
+          qwen-image-Q4_K_M.gguf: "a3f769f8ec9f145f454c881f72a51ca65f65fd87db40eb6c985b549606c652db"
+      text_encoder:
+        checkpoint: unsloth/Qwen2.5-VL-7B-Instruct-GGUF:Qwen2.5-VL-7B-Instruct-UD-Q4_K_XL.gguf
+        files:
+          Qwen2.5-VL-7B-Instruct-UD-Q4_K_XL.gguf: "8edd10e3ae170ab8b8d114e70763ff63a220f16deec9a56acf9330034efc0bb5"
+      vae:
+        checkpoint: Comfy-Org/Qwen-Image_ComfyUI:split_files/vae/qwen_image_vae.safetensors
+        files:
+          split_files/vae/qwen_image_vae.safetensors: "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+  - name: Qwen-Image-2512
+    recipe: sd-cpp
+    weightsMiB: 18540
+    labels: [image]
+    recipeOptions: {steps: 20, cfg_scale: 2.5, width: 512, height: 512, soft_pixel_cap: 2097152, sampling_method: euler, flow_shift: 3.0, sdcpp_args: "--diffusion-fa --offload-to-cpu"}
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen-Image-2512-GGUF:qwen-image-2512-Q5_0.gguf
+        files:
+          qwen-image-2512-Q5_0.gguf: "688cf477f2c0b0d8164242df5f309b9ffa2477ca4ea2386e1c0b9d2b423fe13e"
+      text_encoder:
+        checkpoint: unsloth/Qwen2.5-VL-7B-Instruct-GGUF:Qwen2.5-VL-7B-Instruct-UD-Q4_K_XL.gguf
+        files:
+          Qwen2.5-VL-7B-Instruct-UD-Q4_K_XL.gguf: "8edd10e3ae170ab8b8d114e70763ff63a220f16deec9a56acf9330034efc0bb5"
+      vae:
+        checkpoint: Comfy-Org/Qwen-Image_ComfyUI:split_files/vae/qwen_image_vae.safetensors
+        files:
+          split_files/vae/qwen_image_vae.safetensors: "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+  - name: Z-Image-Turbo
+    recipe: sd-cpp
+    weightsMiB: 19732
+    labels: [image]
+    recipeOptions: {steps: 9, cfg_scale: 1, width: 1024, height: 1024, soft_pixel_cap: 2097152}
+    checkpoints:
+      main:
+        checkpoint: Comfy-Org/z_image_turbo:split_files/diffusion_models/z_image_turbo_bf16.safetensors
+        files:
+          split_files/diffusion_models/z_image_turbo_bf16.safetensors: "2407613050b809ffdff18a4ac99af83ea6b95443ecebdf80e064a79c825574a6"
+      text_encoder:
+        checkpoint: Comfy-Org/z_image_turbo:split_files/text_encoders/qwen_3_4b.safetensors
+        files:
+          split_files/text_encoders/qwen_3_4b.safetensors: "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"
+      vae:
+        checkpoint: Comfy-Org/z_image_turbo:split_files/vae/ae.safetensors
+        files:
+          split_files/vae/ae.safetensors: "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
   - name: kokoro-v1
     recipe: kokoro
     weightsMiB: 338
+    labels: [tts]
     checkpoints:
       main:
         checkpoint: mikkoph/kokoro-onnx

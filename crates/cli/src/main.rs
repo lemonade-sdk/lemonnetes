@@ -120,7 +120,7 @@ enum Command {
     /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
     /// ready, and when the gateway's certificate expires; exits 1 unless all are ready.
     Status,
-    /// List, add, load, and unload models.
+    /// Browse the chart's catalog, and add, list, load, and unload models.
     #[command(subcommand)]
     Models(ModelsCommand),
     /// Add, list, and remove the people who get keys, with each person's clearance.
@@ -170,17 +170,41 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ModelsCommand {
-    /// List the chart's catalog, and which models the install declares and serves.
+    /// List the chart's catalog of models, with each one's files' size and the memory an engine
+    /// of it takes.
+    Catalog {
+        #[command(flatten)]
+        chart: ChartArgs,
+        /// Only models of this Lemonade recipe, such as llamacpp or whispercpp.
+        #[arg(long)]
+        recipe: Option<String>,
+        /// Only models with each of these Lemonade labels, comma-separated, such as vision or
+        /// embeddings.
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+    },
+    /// Show a catalog model's files and pins, and the memory an engine of it takes on the CPU
+    /// and on a GPU.
+    Show {
+        #[command(flatten)]
+        chart: ChartArgs,
+        name: String,
+    },
+    /// List the models the install declares and serves, with their engines.
     List {
         #[command(flatten)]
         chart: ChartArgs,
     },
-    /// Declare models from the catalog, and download them; Lemonade stops meanwhile.
+    /// Declare models from the catalog, and download them; Lemonade stops meanwhile. Where the
+    /// install declares engines, each also gets an engine for --label.
     Add {
         #[command(flatten)]
         chart: ChartArgs,
         #[arg(required = true)]
         names: Vec<String>,
+        /// The tags of the keys the new engines serve, comma-separated. None: keys with no tags.
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
     },
     /// Load a model in Lemonade, with Lemonade's own options after its name: on each host whose
     /// engines serve it, or every host if none does.
@@ -374,7 +398,12 @@ impl Command {
     fn flags(&self, mut flags: Flags) -> Flags {
         match self {
             Command::Install { chart, .. }
-            | Command::Models(ModelsCommand::List { chart } | ModelsCommand::Add { chart, .. }) => {
+            | Command::Models(
+                ModelsCommand::Catalog { chart, .. }
+                | ModelsCommand::Show { chart, .. }
+                | ModelsCommand::List { chart }
+                | ModelsCommand::Add { chart, .. },
+            ) => {
                 flags.chart.clone_from(&chart.chart);
                 flags.chart_version.clone_from(&chart.version);
                 flags.helm.clone_from(&chart.helm);
@@ -398,9 +427,16 @@ impl Command {
 impl ModelsCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
+            ModelsCommand::Catalog { recipe, label, .. } => print!(
+                "{}",
+                models::catalog_table(&models::catalog(settings)?, recipe.as_deref(), &label)
+            ),
+            ModelsCommand::Show { name, .. } => {
+                print!("{}", models::show(&models::catalog(settings)?, &name)?);
+            }
             ModelsCommand::List { .. } => print!("{}", models::list(settings).await?),
-            ModelsCommand::Add { names, .. } => {
-                let plan = models::add_plan(settings, &names)?;
+            ModelsCommand::Add { names, label, .. } => {
+                let plan = models::add_plan(settings, &names, &label)?;
                 if dry_run {
                     print!("{plan}");
                 } else {

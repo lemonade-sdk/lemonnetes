@@ -447,6 +447,23 @@ pub fn upgrade(
             settings.release
         ));
     }
+    upgrade_with(
+        settings,
+        version,
+        options
+            .values
+            .iter()
+            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+    )
+}
+
+/// Upgrades the existing release with `values`, Helm's flags that set them, from the chart and
+/// version it already uses, keeping its other settings.
+pub fn upgrade_with(
+    settings: &Settings,
+    version: Option<&str>,
+    values: impl IntoIterator<Item = String>,
+) -> Result<Plan, String> {
     let mut chart = settings.chart(version)?;
     if Path::new(&chart.reference).exists() {
         chart.reference = std::path::absolute(&chart.reference)
@@ -488,12 +505,7 @@ pub fn upgrade(
             .into_iter()
             .map(str::to_owned),
     );
-    args.extend(
-        options
-            .values
-            .iter()
-            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
-    );
+    args.extend(values);
     steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))

@@ -88,6 +88,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 [The checks](workflows/check.yml) run everything in [Run the checks yourself](#run-the-checks-yourself), and:
 
 - Lemonade's [comment check](https://github.com/lemonade-sdk/lemonade/blob/main/tools/check_comment_slop.py) on changed lines;
+- the chart's model catalog, which [catalog.py](scripts/catalog.py) must write unchanged from the Lemonade values.yaml pins and Hugging Face, and in which every model the base branch's catalog names keeps its checkpoints;
 - promtool tests of the chart's alerts', the dashboard's, and the recording rules' queries;
 - a check that the agents workspace's image has CI's Helm, since the chart's unit tests run there, and that CI's spelling check runs its typos;
 - a check that the gateway's Dockerfile builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does;
@@ -352,7 +353,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 | Updated by | Pins |
 | --- | --- |
-| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
+| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, whose pull request then needs the catalog written again with `python3 .github/scripts/catalog.py`; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Helm, the cargo-deny and cargo-about releases, and the schema catalog's commit |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |

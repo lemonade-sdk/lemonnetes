@@ -137,6 +137,37 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 
+  catalog:
+    name: The model catalog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: catalog.yaml is what catalog.py writes from the Lemonade that values.yaml pins, and Hugging Face today
+        run: |
+          python3 -I .github/scripts/catalog.py
+          git diff --exit-code deploy/chart/lemonnetes/catalog.yaml
+
+      - name: Each model the base branch's catalog names keeps its recipe, source, and checkpoints, which Lemonade can't change under one name
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
+          identity='.models | map({"key": .name, "value": {"recipe": .recipe, "source": (.source // "huggingface"), "checkpoints": (.checkpoints | map_values(.checkpoint))}}) | from_entries'
+          git show "origin/$BASE_REF:deploy/chart/lemonnetes/catalog.yaml" | docker run --rm -i "$yq" -o=json "$identity" > "$RUNNER_TEMP/base.json"
+          docker run --rm -i "$yq" -o=json "$identity" < deploy/chart/lemonnetes/catalog.yaml > "$RUNNER_TEMP/head.json"
+          changed=$(jq -r --slurpfile head "$RUNNER_TEMP/head.json" 'to_entries[] | select(.value != $head[0][.key]) | .key' "$RUNNER_TEMP/base.json")
+          if [ -n "$changed" ]; then
+            echo "::error::An install that declares these can't upgrade, since Lemonade refuses a changed checkpoint under a name it has registered: $changed. Keep each in catalog.py's KEPT, or NAMES for a renamed one."
+            exit 1
+          fi
+
   cli-windows:
     name: CLI tests on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
@@ -1098,7 +1129,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

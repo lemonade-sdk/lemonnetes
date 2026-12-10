@@ -96,7 +96,7 @@ An upgrade can't change the volume's size or storage class. Set them at install.
 
 ## Give each person a key
 
-The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 4,096.
+The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384 on a device and 4,096 on the CPU, as for any engine that sets none.
 
 1. Declare engines in a values file. Each serves one [declared model](models.md#declare-models) to one set of tags, in place of the default engines. Save as `engines.yaml`:
 

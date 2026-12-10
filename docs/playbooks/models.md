@@ -2,7 +2,17 @@
 
 ## Declare models
 
-Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only models you declare in a values file. Name a model from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins chat, embedding, reranking, and speech models:
+Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only models you declare. The chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml) pins the models Lemonade suggests on the recipes CI serves. List them, see one's files and memory, and add it, on Linux or in PowerShell:
+
+```bash
+l8s models catalog --label vision
+l8s models show Llama-3.2-3B-Instruct
+l8s models add Llama-3.2-3B-Instruct
+```
+
+`add` keeps the install's other models and settings, and upgrades it as `l8s install --values` does. With the chart's default engines, each chat model gets one, for keys with no tags. Where the install declares `engines`, `add` declares one for each new model, for keys with `--label`'s tags, or none. `l8s models list` shows the install's models and engines.
+
+A values file names catalog models too:
 
 ```yaml
 models: [Qwen3-4B-Instruct-2507, Llama-3.2-3B-Instruct]
@@ -35,13 +45,14 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it and the 
 3. Helm applies the release, and a last Job starts Lemonade, whose pod checks the pins again before serving each model.
 
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
-- **Adding a model:** `l8s models list` shows the catalog, and which models the install declares and serves. `l8s models add Llama-3.2-3B-Instruct` declares one and upgrades, with a 30-minute timeout.
+- **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. CI fails a pull request when Lemonade or Hugging Face changes it.
+- **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
 - **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU ([Size engines](#size-engines)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
 - **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works, for now.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
-  - Speech to text: `whispercpp`, such as the catalog's `Whisper-Large-v3-Turbo`, or `Whisper-Tiny` for tests.
-  - Text to speech: `kokoro`, such as the catalog's `kokoro-v1`.
+  - Speech to text: `whispercpp`.
+  - Text to speech: `kokoro`.
   - Images: `sd-cpp`.
 
   On the CPU, Lemonade picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds. Set `settings.whispercpp.backend: cpu`, which covers catalog models too, or a model's `whispercpp_backend: cpu` or `sd-cpp_backend: cpu` in `recipeOptions`.
@@ -98,7 +109,7 @@ To configure Lemonade:
   - An engine's `ctx_size` is its `ctxSize` times `engineParallel`. With engines, `max_loaded_models` defaults to their count.
   - Every `llamacpp` and `llamacpp-hrx` model runs with `--cache-ram 0` after its own arguments, with or without the gateway ([why](../design.md#llamacpps-host-memory-cache-off)).
   - Every `llamacpp` and `llamacpp-hrx` engine also gets `-fa on`, unless the model sets flash attention itself ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)).
-  - An `embeddings` or `reranking` model's engine also gets `-b` and `-ub` of its `ctxSize`. llama-server can't split one input across batches, and otherwise refuses one past 512 tokens. Other `moe: true` models get `-b 2048 -ub 2048`, which raised mixture-of-experts models' prefill 21–25% in the same findings. A model that sets either keeps its own.
+  - An `embeddings` or `reranking` model's engine also gets `-b` and `-ub` of its `ctxSize`. llama-server can't split one input across batches, and otherwise refuses one past 512 tokens. A `moe: true` model gets `-b 2048 -ub 2048` instead, which sped up mixture-of-experts models' prefill in the same findings. A model that sets either keeps its own.
   - The chart refuses `--cache-ram` in any model's `llamacpp_args` or `hrx_args`, and slots or `--cache-idle-slots`, quoted or not, in a model an engine serves.
   - `l8s models load` refuses the same in `--llamacpp-args`, `--hrx-args`, or `--rocmfpx-args`, and adds `--cache-ram 0` after them, since they replace the chart's.
   - For a model an engine serves, `l8s models load` refuses `--llamacpp-args`, `--hrx-args`, `--rocmfpx-args`, and `--save-options` outright, since they'd replace the engine's. Set `recipeOptions.llamacpp_args` or `hrx_args`, and `engineParallel`, in values.
@@ -107,35 +118,23 @@ To configure Lemonade:
 
 Each engine is a full copy of its model in GPU memory, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens. The gateway sends it that many at a time. Its prompt cache holds one conversation per slot. With more sessions taking turns than slots, a turn may process its whole conversation again.
 
-`ctxSize` is required on `llamacpp`, `llamacpp-hrx`, `vllm`, and `flm` engines, and refused on `whispercpp`, `kokoro`, and `sd-cpp` ones. On a Strix Halo, with 62.5 GiB for the GPU, at a `ctxSize` of 8,192:
+`ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context, and is refused on `whispercpp`, `kokoro`, and `sd-cpp` ones. On a Strix Halo, with 62.5 GiB for the GPU, at a `ctxSize` of 8,192:
 
 | Model | One request's context, measured | KV cache per further request, f16 | Per engine, 4 requests at once | Engines that fit |
 | --- | --- | --- | --- | --- |
 | Qwen3-4B-Instruct-2507, Q4_K_M | about 3.9 GiB | about 1.1 GiB | about 7.3 GiB | about 8 |
 | Qwen3-30B-A3B-Instruct-2507, Q4_K_M | about 18.3 GiB | about 0.75 GiB | about 20.6 GiB | 3 |
 
-KV cache is computed from each model's attention layers, KV heads, and head size. A default engine has a `ctxSize` of 16,384 on a device and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is about 9,500 tokens.
+KV cache is computed from each model's attention layers, KV heads, and head size. An engine without a `ctxSize`, as each default engine, gets 16,384 on a device and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is about 9,500 tokens.
 
-Per token, in f16, counting only the layers that attend to the whole context:
-
-| Catalog model | KV cache per token | For 4 requests of 16,384 tokens |
-| --- | --- | --- |
-| Qwen3-0.6B, Llama-3.2-3B-Instruct | 112 KiB | 7 GiB |
-| Qwen3-4B-Instruct-2507 | 144 KiB | 9 GiB |
-| Qwen3-30B-A3B-Instruct-2507, Qwen3-Coder-30B-A3B-Instruct | 96 KiB | 6 GiB |
-| Phi-4-mini-instruct | 128 KiB | 8 GiB |
-| gpt-oss-120b, 18 of 36 layers | 36 KiB | 2.25 GiB |
-| gpt-oss-20b, 12 of 24 layers | 24 KiB | 1.5 GiB |
-| Qwen3.6-35B-A3B, 10 of 40 layers; Gemma-3-4b-it, 5 of 34 layers | 20 KiB | 1.25 GiB |
-
-The other layers of the last four keep a fixed window or state per request, whatever the context.
+`l8s models show` gives a catalog model's f16 KV cache per token, in the layers that attend to the whole context, and an engine's memory on the CPU and a GPU. Other layers keep a fixed window or state per request.
 
 With the gateway, Lemonade's pod requests 512 MiB of host memory, plus `engineMemoryMiB` per engine. The default, 1,024, covers an engine on a device. On the CPU, weights and KV cache are host memory too, so the pod also requests:
 
 - each model's `weightsMiB` once, however many engines share it;
 - each engine's `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`.
 
-For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, that's 2,382 MiB of weights and 2,304 MiB of KV cache. The catalog sets both for its models. Give yours both, or the scheduler overfills the node, and the kernel's OOM killer may end every engine.
+The catalog sets both where it can. Give yours both, or the scheduler overfills the node, and the kernel's OOM killer may end every engine.
 
 `engineMemoryMiB` covers the windowed layers' fixed cache, such as Gemma's, and llama.cpp's working buffers. A lower `engineParallel` fits more engines, with more requests waiting at the gateway. An engine past the GPU's memory still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
 
