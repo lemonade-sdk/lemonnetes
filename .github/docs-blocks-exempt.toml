@@ -1,0 +1,66 @@
+# The docs' bash and PowerShell blocks no CI job runs, each with the reason, named by file, section, and text that only
+# they hold there. docs-blocks.py check fails on any other block no job extracts with it.
+
+["docs/playbooks/agents-with-coder.md"."## Run the demo"]
+"deploy/coder/demo.sh --distribution k3s" = "Installs K3s on the host. The run-the-demo job runs this commit's demo.sh, on kind"
+
+["docs/playbooks/agents-with-coder.md"."## Work on a repository"]
+"git init -q -b my-change" = "Needs git in the workspace, which CI's workspace image lacks"
+"coder restart demo" = "Sets git's name and email in the workspace, and CI's workspace image has no git"
+"cd lemonnetes && claude" = "Starts Claude Code interactively"
+"coder ssh demo -- cat pr.md" = "Fetches the branch and pr.md Claude Code wrote in the workspace"
+
+["docs/playbooks/connect-apps.md"."## n8n"]
+"docker run -d --name n8n" = "Starts n8n, whose check is by hand, in its web pages, in steps 3 and 4"
+
+["docs/playbooks/dashboards.md"."## Open it"]
+"ssh -N -L 8081:localhost:8081" = "Forwards the port over SSH from another computer"
+
+["docs/playbooks/lemonade-on-kubernetes.md"."## Verify a release"]
+"gh attestation verify" = "Verifies a published release's attestations, which a pull request has none of"
+
+["docs/playbooks/lemonade-on-kubernetes.md"."## Change a setting"]
+"rocm.yaml" = "Needs an AMD GPU"
+
+["docs/playbooks/lemonade-on-kubernetes.md"."## Collect its metrics"]
+"podmonitor.yaml" = "Scrapes Lemonade without the gateway, with the Prometheus Operator, which no job installs without the gateway"
+
+["docs/playbooks/models.md"."## Declare models"]
+"l8s install --values models.yaml" = "The CPU jobs install with tests/e2e/models.yaml, which holds this models.yaml's full entry"
+
+["docs/playbooks/models.md"."## Size engines"]
+"lemonade delete user.<old model>" = "Deletes the registration an engine's changed label left, which the reader names"
+
+["docs/playbooks/run-the-demo.md"."## Set it up"]
+"--host host-2" = "Needs a second physical host. The run-the-demo job runs On one host's demo.sh instead"
+"claude mcp add" = "Needs Claude Code, git, and Helm in the workspace, which CI's workspace image lacks"
+
+["docs/playbooks/run-the-demo.md"."## What you'll see"]
+"claude" = "Starts Claude Code interactively"
+"fetch.json" = "Needs the docs fetcher of Set it up's step 4, which the run-the-demo job doesn't turn on"
+"git fetch demo:lemonnetes" = "Fetches the branch Claude Code wrote in the workspace"
+
+["docs/playbooks/several-hosts.md"."## Set up the hosts"]
+"node=host-1" = "Changes the host: writes K3s's config under /etc/rancher/k3s"
+"sudo k3s token create" = "Installs K3s on the host"
+"node=host-2" = "Needs a second physical host, and changes it"
+"sh k3s-install.sh agent" = "Needs a second physical host, and installs K3s on it"
+"-f hosts.yaml --timeout 30m" = "Needs the physical hosts above. The e2e-hosts job installs this commit's chart on k3d's, with tests/e2e/hosts.yaml"
+"export L8S_AS=$USER" = "Sets L8S_AS in the reader's shell only, as each job sets it in its environment"
+
+["docs/playbooks/several-hosts.md"."## Name GPUs by product"]
+"product-names.yaml" = "Needs AMD GPUs"
+
+["docs/playbooks/shared-tools.md"."## Turn tools on"]
+"--values tools.yaml" = "Turns tools on for finance keys. The run-the-demo job turns them on for keys with no tags, as Run the demo's step 3 does"
+"export L8S_KEY=<the key>" = "Claude Code on Linux. The Windows job runs the same claude mcp add in PowerShell, then claude mcp list"
+"--values docs-fetch.yaml" = "Turns the docs fetcher on for docs-fetch.yaml's sites. The e2e jobs turn it on for tests/e2e/gateway.yaml's"
+
+["docs/playbooks/troubleshooting.md"."## Problems and fixes"]
+"--reset-then-reuse-values" = "Upgrades to the released chart. The K3s upgrade job runs the same upgrade with this commit's chart"
+"helm -n lemonade rollback lemonade" = "Rolls back to the previous revision. The K3s upgrade job rolls back to the base chart's by its number"
+"dns=" = "Changes the host: K3s's resolv.conf, with sudo"
+"l8s models load Qwen3-4B-Instruct-2507 --ctx-size 8192" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
+"l8s install --values ctx.yaml" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
+"gpu.yaml" = "Needs an AMD GPU"
+"k3s-killall.sh" = "Changes the host: stops K3s's pods, with sudo"

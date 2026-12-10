@@ -124,24 +124,26 @@ Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and 
 | kind | cert-manager's | — |
 | k0s | The chart's own | A namespace admin installs the chart after a cluster admin applies its cluster-scoped objects, as [Install as a namespace admin](../docs/playbooks/other-distributions.md#install-as-a-namespace-admin) says. Then again with `--skip-crds` and `gateway.enabled=false` alone |
 | minikube, RKE2, and kubeadm | The chart's own | — |
-| Several hosts, in k3d | The chart's own | Only the `llamacpp` engines' tests, chat, embeddings, and rerank, where its hosts.yaml places them |
+| Several hosts, in k3d | The chart's own | Only the `llamacpp` engines' tests, chat, embeddings, and rerank, where its hosts.yaml places them. The [playbook](../docs/playbooks/several-hosts.md)'s registry certificate and registries.yaml, and its check that zot holds each model's images |
 | K3s in WSL2, on Windows | The chart's own | Every engine but Kokoro, the largest, with whisper.cpp transcribing [speech.wav](../tests/e2e/speech.wav) in place of Kokoro's speech; Open WebUI, Claude Code's MCP server, and the dashboards, below |
 
 The other Linux jobs on one host run every engine's tests.
 
-- **Open WebUI, on K3s:** installed as [Connect apps](../docs/playbooks/connect-apps.md#open-webui) says, it streams an answer, its model connections and MCP client trust only the gateway's CA, its pod reaches the gateway but not the internet or Lemonade's pod, and after `l8s key rotate` the gateway refuses the old key.
+- **Open WebUI, on K3s:** installed as [Connect apps](../docs/playbooks/connect-apps.md#open-webui) says, it streams an answer, its model connections and MCP client trust only the gateway's CA, its pod reaches the gateway but not the internet or Lemonade's pod, and after `l8s key rotate` the gateway refuses the old key. [Apps in the cluster](../docs/playbooks/connect-apps.md#apps-in-the-cluster)'s `l8s connect` then makes a namespace whose finance key the gateway accepts.
 - **Open WebUI and Claude Code, on Windows:** Connect apps' steps, in Windows PowerShell, connect a namespace, install Open WebUI, rotate its key, and connect the namespace again. It answers after each, and the gateway refuses the rotated key. Then [Give keys shared tools](../docs/playbooks/shared-tools.md#turn-tools-on)' Windows step adds the tools to Claude Code, and `claude mcp list` shows them connected.
-- **The dashboards, on K3s and on Windows:** [dashboards.sh](scripts/dashboards.sh) runs the [dashboards playbook](../docs/playbooks/dashboards.md)'s install as written, its PowerShell block on Windows. Every dashboard query must answer through Perses as its panel needs. Every pod cAdvisor reports must have a scope. No series from the workspaces', sandboxes', or Open WebUI's namespaces may carry a pod, owner, or Job name.
+- **The dashboards, on K3s and on Windows:** [dashboards.sh](scripts/dashboards.sh) runs the [dashboards playbook](../docs/playbooks/dashboards.md)'s install as written, its PowerShell block on Windows, and reaches Perses and Prometheus through its port-forwards. Every dashboard query must answer through Perses as its panel needs, and Prometheus must list exactly the alerts the playbook names. Every pod cAdvisor reports must have a scope. No series from the workspaces', sandboxes', or Open WebUI's namespaces may carry a pod, owner, or Job name. On Linux, Remove it then removes the stack, and leaves the Prometheus Operator's CRDs it lists.
 
 ### The install steps as written
 
 More jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
 
-- the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI, then [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s Windows check, and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s after an upgrade that turns the gateway off;
+- the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
+- after Try it on K3s, [Lemonade on Kubernetes](../docs/playbooks/lemonade-on-kubernetes.md)'s steps: alice's finance key lists and answers, Issue new keys refuses Lemonade's old `api-key`, and Run it without the gateway lists models, with the models playbook's pin lookup, matching its pin, and the troubleshooting playbook's checks;
+- after Try it on Windows, [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s check and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s steps;
 - [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the commit, in the nightly run only, since it builds the gateway and the CLI uncached;
-- the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace.
+- the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace. Then the [agents playbook](../docs/playbooks/agents-with-coder.md)'s Give a person an agent, whose key works until it's closed, and Uninstall.
 
-Windows jobs run every PowerShell block in the docs in Windows PowerShell 5.1, with Windows' own curl, and each fails on a line whose program fails. Lint fails when a section's PowerShell blocks differ from the list in [powershell-blocks.py](scripts/powershell-blocks.py), so a new block needs a Windows job that runs it.
+Lint fails unless a job runs each bash block in the README and `docs/`, and each PowerShell block, extracted with [docs-blocks.py](scripts/docs-blocks.py), or [docs-blocks-exempt.toml](docs-blocks-exempt.toml) gives the reason none does, such as a GPU, a second physical host, or a change to the host. Windows jobs run the PowerShell blocks in Windows PowerShell 5.1, with Windows' own curl, and each fails on a line whose program fails.
 
 A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
 
@@ -174,7 +176,7 @@ Weekly, and whenever `main`'s values.yaml or the chart's test values change, [a 
 
 You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.2, Python 3.12, `jq`, and `openssl`, and no GPU. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name.
 
-Set up, then check spelling, Python, Markdown, and links:
+Set up, then check spelling, Python, the docs' blocks, Markdown, and links:
 
 ```bash
 pin() { grep -om1 -- "$1[^ \"']*" "${2:-.github/pins/Dockerfile}"; }
@@ -186,6 +188,7 @@ typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deplo
 .venv/bin/typos --config .github/typos.toml
 .venv/bin/ruff check
 .venv/bin/ruff format --check
+python3 .github/scripts/docs-blocks.py check
 markdownlint=docker.io/davidanson/markdownlint-cli2:v0.24.2
 lychee=docker.io/lycheeverse/lychee:0.24.2
 docker run --rm -v "$PWD:/workdir:ro" "$markdownlint" --config .github/.markdownlint.yaml "**/*.md" "#.venv" "#.demo" "#.pytest_cache"
