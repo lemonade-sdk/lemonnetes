@@ -3,10 +3,15 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::networking::v1::ServiceCIDR;
+use kube::Api;
+use kube::api::ListParams;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, Settings};
@@ -22,8 +27,6 @@ pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
     "--cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10";
-const K3S_SERVER_DATA: &str = "/var/lib/rancher/k3s/server";
-const K3S_SERVICE: &str = "/etc/systemd/system/k3s.service";
 /// The Kubernetes Rancher Desktop runs, as CI tests it.
 pub const RANCHER_DESKTOP_KUBERNETES: &str = "1.37.1";
 pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
@@ -65,8 +68,6 @@ pub struct Host {
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
-    /// K3s already runs here on networks other than `K3S_NETWORKS`, which it can't move from.
-    pub keeps_k3s_networks: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -103,12 +104,10 @@ impl Host {
             }
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
-        let keeps_k3s_networks = os == Os::Linux && !options.no_k3s && keeps_k3s_networks()?;
         Ok(Self {
             os,
             login,
             render_gid,
-            keeps_k3s_networks,
         })
     }
 }
@@ -197,17 +196,80 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
-/// Whether K3s's datastore is here, with a service that doesn't set `K3S_NETWORKS`: its controller
-/// manager exits when a node's network falls outside the pods' network.
-fn keeps_k3s_networks() -> Result<bool, String> {
-    if !fs::exists(K3S_SERVER_DATA).map_err(|e| format!("{K3S_SERVER_DATA}: {e}"))? {
-        return Ok(false);
+/// The network `K3S_NETWORKS` gives `flag`, such as `--cluster-cidr`.
+pub fn k3s_network(flag: &str) -> &'static str {
+    K3S_NETWORKS
+        .split(' ')
+        .find_map(|given| given.strip_prefix(flag)?.strip_prefix('='))
+        .unwrap_or_default()
+}
+
+/// Whether `text`, an IPv4 address or `address/prefix`, lies in the IPv4 `range`, such as
+/// `198.18.0.0/16`.
+pub fn within(text: &str, range: &str) -> bool {
+    let parse = |text: &str| -> Option<(u32, u32)> {
+        let (address, prefix) = text.split_once('/').unwrap_or((text, "32"));
+        let prefix = prefix.parse::<u32>().ok().filter(|p| *p <= 32)?;
+        Some((u32::from(address.parse::<Ipv4Addr>().ok()?), prefix))
+    };
+    let (Some((address, prefix)), Some((network, length))) = (parse(text), parse(range)) else {
+        return false;
+    };
+    let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
+    prefix >= length && address & mask == network
+}
+
+/// Whether every pod network of `nodes` and every network of `services`, the cluster's `ServiceCIDR`,
+/// lies in `K3S_NETWORKS`'s.
+pub fn on_k3s_networks(nodes: &[Node], services: &ServiceCIDR) -> bool {
+    let services: Vec<&String> = services
+        .spec
+        .iter()
+        .flat_map(|spec| spec.cidrs.iter().flatten())
+        .collect();
+    !services.is_empty()
+        && services
+            .iter()
+            .all(|range| within(range, k3s_network("--service-cidr")))
+        && nodes
+            .iter()
+            .flat_map(|node| {
+                node.spec
+                    .iter()
+                    .flat_map(|spec| spec.pod_cidrs.iter().flatten())
+            })
+            .all(|range| within(range, k3s_network("--cluster-cidr")))
+}
+
+/// Refuses to install K3s where a cluster already answers at `installed`'s kubeconfig with pods or
+/// Services outside `K3S_NETWORKS`'s networks, since K3s's installer would restart it on networks
+/// it can't move to.
+pub async fn check_k3s_networks(installed: &Settings) -> Result<(), String> {
+    let Some(path) = installed.kubeconfig.as_ref().filter(|path| path.exists()) else {
+        return Ok(());
+    };
+    let client = installed.client(false).await?;
+    let nodes = match Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+    {
+        Ok(nodes) => nodes.items,
+        Err(e @ kube::Error::Api(_)) => return Err(format!("listing Nodes: {e}")),
+        Err(_) => return Ok(()),
+    };
+    let services = Api::<ServiceCIDR>::all(client)
+        .get("kubernetes")
+        .await
+        .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
+    if on_k3s_networks(&nodes, &services) {
+        return Ok(());
     }
-    match fs::read_to_string(K3S_SERVICE) {
-        Ok(unit) => Ok(!K3S_NETWORKS.split(' ').all(|flag| unit.contains(flag))),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
-        Err(e) => Err(format!("{K3S_SERVICE}: {e}")),
-    }
+    Err(format!(
+        "the cluster at {} puts pods or Services outside {} and {}, the networks l8s install gives K3s, which can't move a cluster's: to install on it as it is, run l8s install --no-k3s; to move it, remove K3s and all it runs with sudo k3s-uninstall.sh, and run l8s install again",
+        path.display(),
+        k3s_network("--cluster-cidr"),
+        k3s_network("--service-cidr")
+    ))
 }
 
 fn render_gid() -> Result<u32, String> {
@@ -276,14 +338,13 @@ pub fn plan(
     if k3s {
         // Secrets encrypted in the datastore, and a PID cap per pod, so a fork bomb in an agent or a
         // sandbox can't take the host's PIDs.
-        let mut exec = "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096".to_owned();
-        if !host.keeps_k3s_networks {
-            exec = format!("{exec} {K3S_NETWORKS}");
-        }
+        steps.push(Step::K3sNetworks);
         steps.extend(k3s_steps(
             settings,
             options.image_archive.as_deref(),
-            &[&exec],
+            &[&format!(
+                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096 {K3S_NETWORKS}"
+            )],
         ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -666,7 +727,6 @@ mod tests {
             os: Os::Linux,
             login: "alice".to_owned(),
             render_gid: Some(992),
-            keeps_k3s_networks: false,
         }
     }
 
@@ -699,28 +759,73 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn k3s_on_other_networks_keeps_them() {
-        let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
-            ..Options::default()
+    fn a_cluster_is_on_k3s_s_networks_only_with_every_pod_and_service_network_there() {
+        let nodes = |ranges: &[&[&str]]| -> Vec<Node> {
+            ranges
+                .iter()
+                .map(|cidrs| serde_json::from_value(json!({"spec": {"podCIDRs": cidrs}})).unwrap())
+                .collect()
         };
-        let settings = linux_settings(local_chart());
-        let fresh = plan(&linux(), &options, &settings, None)
+        let services = |cidrs: &[&str]| -> ServiceCIDR {
+            serde_json::from_value(
+                json!({"metadata": {"name": "kubernetes"}, "spec": {"cidrs": cidrs}}),
+            )
             .unwrap()
-            .0
-            .to_string();
-        let host = Host {
-            keeps_k3s_networks: true,
-            ..linux()
         };
-        let kept = plan(&host, &options, &settings, None)
-            .unwrap()
-            .0
-            .to_string();
-        assert!(fresh.contains(K3S_NETWORKS));
-        assert_eq!(kept, fresh.replace(&format!(" {K3S_NETWORKS}"), ""));
+        let ours = services(&["198.19.0.0/17"]);
+        assert!(on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"], &["198.18.1.0/24"]]),
+            &ours
+        ));
+        assert!(on_k3s_networks(&nodes(&[&[]]), &ours));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["10.42.0.0/24"]]),
+            &services(&["10.43.0.0/16"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"], &["10.42.1.0/24"]]),
+            &ours
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&["10.43.0.0/16"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&["198.19.0.0/16"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24", "fd00:42::/64"]]),
+            &ours
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&["198.19.0.0/17", "fd00:43::/112"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&[])
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn k3s_installs_where_no_cluster_answers_at_the_kubeconfig() {
+        let dir = std::env::temp_dir().join(format!("l8s-k3s-networks-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        let installed = Settings {
+            kubeconfig: Some(kubeconfig.clone()),
+            ..linux_settings(local_chart())
+        };
+        check_k3s_networks(&installed).await.unwrap();
+        fs::write(
+            &kubeconfig,
+            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
+        )
+        .unwrap();
+        check_k3s_networks(&installed).await.unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn released() -> Flags {
@@ -947,7 +1052,6 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
-            keeps_k3s_networks: false,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
@@ -1111,7 +1215,6 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
-            keeps_k3s_networks: false,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
