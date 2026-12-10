@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::{Chart, File, OPERATORS, Settings};
+use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
 use crate::plan::{Input, Kube, Plan, Run, Step};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
@@ -74,6 +74,32 @@ pub struct Options {
     pub device_groups: Vec<u32>,
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
+}
+
+impl Options {
+    /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
+    pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        let upgrading = upgrades(self, settings)?;
+        let (plan, installed) = if upgrading {
+            (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+        } else {
+            plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
+        };
+        if dry_run {
+            print!("{plan}");
+        } else {
+            check_helm(&installed.helm)?;
+            plan.run(&installed).await?;
+            if upgrading {
+                eprintln!("l8s: upgraded {} with the values given.", installed.release);
+            } else {
+                eprintln!(
+                    "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Host {
