@@ -519,7 +519,9 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
-{{- $defaults := mergeOverwrite (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- /* Lemonade's auto picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds even on the CPU. */}}
+{{- $cpu := ternary (dict "whispercpp" (dict "backend" "cpu") "sdcpp" (dict "backend" "cpu")) (dict) (eq .backend "cpu") }}
+{{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
 {{- range $root.Values.hosts }}
 {{- if eq (.backend | default $root.Values.backend) "rocm" }}
 {{- $_ := set $defaults "rocm_install_method" "tarball" }}

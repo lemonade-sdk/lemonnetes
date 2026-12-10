@@ -55,7 +55,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
   - Text to speech: `kokoro`.
   - Images: `sd-cpp`.
 
-  On the CPU, Lemonade picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds. Set `settings.whispercpp.backend: cpu`, which covers catalog models too, or a model's `whispercpp_backend: cpu` or `sd-cpp_backend: cpu` in `recipeOptions`.
+  With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build.
 - **`vllm` and `flm` models have no `files`:** Lemonade lists a vLLM model as one snapshot directory, and FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
 - **Engine builds:** the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
 - **Pins:** name each file by its path in the repository. Pin every file a role loads, each shard of a split GGUF included. A `kokoro` model pins its `index.json`, and the `model` and `voices` files it names. Quote each pin, so YAML reads it as text.
