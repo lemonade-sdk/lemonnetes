@@ -43,7 +43,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    deploy/coder/demo.sh --distribution k3s --release lemonade --host host-2
    ```
 
-   It installs Coder, gives alice a Coder account, a Lemonnetes User, and a key, and creates alice's workspace, `demo`.
+   It installs Coder, and gives alice a Coder account, a Lemonnetes User, a key, and the workspace `demo`. Its last lines name each sign-in. `deploy/coder/demo.sh --sign-ins` prints them again, with Open WebUI's and Perses's after steps 5 and 6. At a new release's tag, running it again updates `demo`.
 
 3. Turn on the code runner. Install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1. Then turn tools on without tags, so they serve keys with no tags, such as alice's:
 

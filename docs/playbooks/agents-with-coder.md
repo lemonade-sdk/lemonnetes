@@ -39,22 +39,22 @@ deploy/coder/demo.sh --distribution k3s
 - **`--host`:** on [several hosts](several-hosts.md), the agents' engine's host, the release's first by default.
 - **`--build`:** builds the gateway's image and the `l8s` CLI from the clone, and installs its chart with them, in place of the release's.
 
-The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, running it again continues from what's there. It:
+The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, or at a new release's tag, running it again continues from what's there. It:
 
 1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads it from npm and checks its SHA-256 when you build.
 2. Installs Lemonnetes on the CPU, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. With `--release lemonade`, it adds its engine to the README's install instead. It replaces the install's models and engines. So run it on a test cluster, or before declaring your own. For a GPU, install Lemonnetes as the README does first.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.0 from its chart, checked by its SHA-256. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out. For a team, put the URL of a managed or operator-run database with backups, such as [CloudNativePG](https://cloudnative-pg.io)'s, in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives alice a Lemonnetes User.
 5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`. Without it, Claude Code assumes 1,000,000 tokens.
-6. Creates alice's workspace, `demo`, asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod:
+6. Creates alice's workspace, `demo`, or updates it, keeping its home folder. It asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
    ```text
    From the workspace, the gateway answers 200, the internet 000, and Lemonade's pods 000, where 000 is no answer.
    ```
 
-Then sign in to Coder at the address the script prints, as `alice@example.com`. The password is in `.demo/coder-password`. Open Claude Code in `demo`.
+Then sign in to Coder as the script's last lines say, and open Claude Code in `demo`. `demo.sh --sign-ins` prints them again.
 
-Each run starts a background port-forward, lasting until the host restarts or you end it, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
+Each run, and `--sign-ins`, leaves a port-forward running in the background, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
 Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
 
