@@ -188,7 +188,7 @@ jobs:
           grep -v '^#' "$list" > "$RUNNER_TEMP/sources.txt"
           while read -r sum url; do
             file=$RUNNER_TEMP/sources/${url##*/}
-            curl -fsSL --retry 5 --retry-all-errors -o "$file" "$url"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 600 -o "$file" "$url"
             echo "$sum  $file" | sha256sum -c --quiet -
           done < "$RUNNER_TEMP/sources.txt"
           options=(--format=gnu --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner "--mode=a=rX,u+w")
