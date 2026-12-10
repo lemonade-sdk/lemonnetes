@@ -45,7 +45,7 @@ Lemonade's cloud recipe calls providers from Lemonade's pod, which serves severa
 
 ### Why Lemonnetes's own
 
-Cloud gateways fall back on errors, and none pins a destination to public data: LiteLLM v1.111.1 falls back "to the default pool if one exists", Portkey v1.15.2 on any non-2xx by default, and Agent Router v1.3.0 on 5xx. The provider side is about 1,000 lines, tests included.
+Cloud gateways fall back on errors, and none pins a destination to public data: LiteLLM v1.111.1 to the model groups its `fallbacks` lists, Portkey v1.15.2 on any non-2xx by default, and Agent Router v1.3.0 on 5xx. The provider side is about 1,000 lines, tests included.
 
 ### Proved by a recorder
 

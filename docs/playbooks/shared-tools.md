@@ -7,7 +7,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
 
 ## Turn tools on
 
-1. Install agent-sandbox v1.0.12 once, as a cluster admin. Download its release manifest and check it:
+1. Install agent-sandbox v1.0.12 once, as a cluster admin, in Git Bash on Windows. Download and check its release manifest:
 
    ```bash
    curl -fsSL -O https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
@@ -25,7 +25,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, no sandbox starts. Each call fails after a minute with agent-sandbox's reason.
+   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
 
 2. Turn tools on, with the tags whose data the code runner may receive. Without tags, it serves only keys with no tags. Save this as `tools.yaml`:
 
@@ -66,7 +66,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
      claude mcp add --transport http -s user l8s $env:L8S_MCP_URL --header 'Authorization: Bearer ${L8S_KEY}'
      ```
 
-     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. Then `claude mcp list` shows the server connected, as with Claude Code 2.1.316. `${ANTHROPIC_AUTH_TOKEN}` gets a 401, since Claude Code leaves credential variables empty in MCP headers. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
+     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. Then `claude mcp list` shows the server connected, as with Claude Code 2.1.334. `${ANTHROPIC_AUTH_TOKEN}` gets a 401, since Claude Code leaves credential variables empty in MCP headers. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
 
    - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, External Tool Servers, add a connection of type MCP (Streamable HTTP). Give it the ID `l8s`, the URL, and Bearer auth with the key. [Connect apps](connect-apps.md#open-webui)' values turn `ENABLE_PERSISTENT_CONFIG` off, so Open WebUI forgets the connection when it restarts. Add it again then. Everyone using it works at its key's tags. Use its access control to limit it to the people cleared for those tags.
 
@@ -78,7 +78,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
        hosts: [kubernetes.io, helm.sh, docs.github.com]
    ```
 
-   `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher, and nothing reaches the internet for it. Install with it. The released chart pins the docs fetcher's image on ghcr.io by its digest:
+   `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher, and nothing reaches the internet for it. Install with it. The released chart pins the docs fetcher's image on ghcr.io by digest:
 
    ```bash
    l8s install --no-k3s --values docs-fetch.yaml

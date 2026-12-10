@@ -643,9 +643,12 @@ pub fn is_local(chart: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::plan::golden;
+    use crate::test_support::FORK;
 
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
         Settings::resolve(
@@ -849,12 +852,16 @@ mod tests {
             }
             fs::create_dir_all(&dir).unwrap();
             let script = dir.join("helm");
-            fs::write(
-                &script,
-                format!("#!/bin/sh\necho '{output}' >&2\nexit {code}\n"),
-            )
-            .unwrap();
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            {
+                // ETXTBSY: see `test_support`. The script is only open for writing inside this guard.
+                let _fork = FORK.lock().unwrap();
+                fs::write(
+                    &script,
+                    format!("#!/bin/sh\necho '{output}' >&2\nexit {code}\n"),
+                )
+                .unwrap();
+                fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            }
             Self(script)
         }
 
@@ -883,24 +890,72 @@ mod tests {
     #[test]
     fn a_release_helm_reports_not_found_is_absent() {
         let helm = FakeHelm::new("absent", 1, "Error: release: not found");
-        assert_eq!(installed(&helm.settings()), Ok(false));
+        let result = {
+            let _fork = FORK.lock().unwrap();
+            installed(&helm.settings())
+        };
+        assert_eq!(result, Ok(false));
+    }
+
+    /// A kubeconfig pointing at a closed local port, so Helm's real client genuinely cannot reach
+    /// it; removed on drop, so a failed assertion still cleans it up.
+    #[cfg(unix)]
+    struct UnreachableCluster(PathBuf);
+
+    #[cfg(unix)]
+    impl UnreachableCluster {
+        fn new() -> Self {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let path = std::env::temp_dir().join(format!(
+                "l8s-install-unreachable-{}.yaml",
+                std::process::id()
+            ));
+            fs::write(
+                &path,
+                format!(
+                    "apiVersion: v1\nkind: Config\nclusters:\n- cluster:\n    server: https://127.0.0.1:{port}\n  name: l8s-test\ncontexts:\n- context:\n    cluster: l8s-test\n    user: l8s-test\n  name: l8s-test\ncurrent-context: l8s-test\nusers:\n- name: l8s-test\n  user: {{}}\n"
+                ),
+            )
+            .unwrap();
+            Self(path)
+        }
+
+        fn settings(&self) -> Settings {
+            settings(
+                Flags {
+                    kubeconfig: Some(self.0.clone()),
+                    ..Flags::default()
+                },
+                "/home/alice/.config/l8s",
+                "/home/alice/.cache/l8s",
+            )
+        }
     }
 
     #[cfg(unix)]
+    impl Drop for UnreachableCluster {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    /// Real Helm, found on `PATH` as a real `l8s install` would, against a kubeconfig whose
+    /// server refuses every connection, so this runs Helm's actual code path rather than a
+    /// script standing in for it.
+    #[cfg(unix)]
     #[test]
     fn a_helm_status_failure_other_than_not_found_is_an_error_not_an_absent_release() {
-        let helm = FakeHelm::new(
-            "unreachable",
-            1,
-            "Error: Kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\"",
-        );
-        let refused = installed(&helm.settings()).unwrap_err();
-        assert!(
-            refused.ends_with(
-                "failed: Error: Kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\""
-            ),
-            "{refused}"
-        );
+        let cluster = UnreachableCluster::new();
+        let refused = {
+            let _fork = FORK.lock().unwrap();
+            installed(&cluster.settings())
+        }
+        .unwrap_err();
+        assert!(refused.contains("cluster unreachable"), "{refused}");
     }
 
     #[cfg(unix)]
@@ -1223,7 +1278,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_install_without_helm_stops_before_it_starts() {
-        let refused = check_helm(Path::new("/nonexistent/l8s-test/helm")).unwrap_err();
+        let refused = {
+            let _fork = FORK.lock().unwrap();
+            check_helm(Path::new("/nonexistent/l8s-test/helm"))
+        }
+        .unwrap_err();
         golden("install-no-helm", &format!("{refused}\n"));
     }
 

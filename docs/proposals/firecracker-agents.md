@@ -79,8 +79,8 @@ For density, K3s's 110 pods per node rises with `kubelet-arg: ["max-pods=300"]`,
 ### Checked instead
 
 - **A node daemon or Virtual Kubelet running every VM:** VM memory escapes ResourceQuota, and the daemon is a privileged target outside RBAC.
-- **Kata Containers 4.4.0 and Agent Substrate v1.0.1:** a tap device per VM puts the key in the guest; Kata costs 130 MiB and 0.25 CPU per pod, and Agent Substrate needs root workers with SYS_ADMIN and NET_ADMIN.
-- **OpenShell v0.1.10:** a second control plane, enforcing by network policy rather than labels.
+- **Kata Containers 4.4.0 and Agent Substrate v1.0.1:** a tap device per VM puts the key in the guest; Kata's Firecracker RuntimeClass reserves 130 MiB and 0.25 CPU per pod, and Agent Substrate needs root workers with SYS_ADMIN and NET_ADMIN.
+- **OpenShell v0.1.10:** a second control plane, enforcing file, process, and network rules rather than labels.
 - **gVisor:** a weaker boundary than a VM.
 
 Cloud Hypervisor is the fallback VMM.
