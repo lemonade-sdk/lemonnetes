@@ -2,7 +2,7 @@
 
 ## Declare models
 
-Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only models you declare in a values file. Name a model from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins 12:
+Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only models you declare in a values file. Name a model from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins chat, embedding, reranking, and speech models:
 
 ```yaml
 models: [Qwen3-4B-Instruct-2507, Llama-3.2-3B-Instruct]
@@ -40,11 +40,11 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
-  - Speech to text: `whispercpp`.
-  - Text to speech: `kokoro`.
+  - Speech to text: `whispercpp`, such as the catalog's `Whisper-Large-v3-Turbo`, or `Whisper-Tiny` for tests.
+  - Text to speech: `kokoro`, such as the catalog's `kokoro-v1`.
   - Images: `sd-cpp`.
 
-  On the CPU, give `whispercpp` and `sd-cpp` models `whispercpp_backend: cpu` or `sd-cpp_backend: cpu` in `recipeOptions`, or Lemonade picks their Vulkan build.
+  On the CPU, Lemonade picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds. Set `settings.whispercpp.backend: cpu`, which covers catalog models too, or a model's `whispercpp_backend: cpu` or `sd-cpp_backend: cpu` in `recipeOptions`.
 - **`vllm` and `flm` models have no `files`:** Lemonade lists a vLLM model as one snapshot directory, and FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
 - **Engine builds:** the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
 - **Pins:** name each file by its path in the repository. Pin every file a role loads, each shard of a split GGUF included. A `kokoro` model pins its `index.json`, and the `model` and `voices` files it names. Quote each pin, so YAML reads it as text.

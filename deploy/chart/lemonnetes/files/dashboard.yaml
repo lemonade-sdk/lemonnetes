@@ -664,7 +664,7 @@ spec:
       spec:
         display:
           name: Wait for an engine
-          description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes; a request that waits 30 s is refused as engine_busy instead. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+          description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest wait in the last 5 minutes, counting requests still waiting; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -697,6 +697,13 @@ spec:
                 spec:
                   query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[24h]))) >= 0"
                   seriesNameFormat: "{{engine}} p95 over 24 h"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "max by (engine) (l8s_gateway_engine_longest_wait_seconds)"
+                  seriesNameFormat: "{{engine}} longest in 5 min"
     duration:
       kind: Panel
       spec:
