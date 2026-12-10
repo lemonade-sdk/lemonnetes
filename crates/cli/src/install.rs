@@ -301,7 +301,7 @@ pub fn plan(
             K3S_VERSION,
             import,
             &[format!(
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --kubelet-arg={K3S_PID_CAP}"
+                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP}"
             )],
             None,
         ));

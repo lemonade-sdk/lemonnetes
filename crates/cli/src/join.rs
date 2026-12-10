@@ -13,8 +13,8 @@ use std::time::Duration;
 use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::core::v1::{Node, Service};
 use k8s_openapi::jiff::{SignedDuration, Span, SpanRelativeTo};
+use kube::Api;
 use kube::api::ListParams;
-use kube::{Api, ResourceExt};
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
@@ -40,17 +40,16 @@ const K3S_RANGES: [(&str, &str); 2] = [
     ("10.43.0.0/16", "K3s services"),
 ];
 /// The ports the other hosts reach this one on, by K3s's inbound rules for the cluster
-/// `l8s install` and the playbook make: flannel's `wireguard-native` backend, and the kubelet,
-/// which metrics-server reaches; with each port's protocol and ufw comment.
-const K3S_PORTS: [(&str, &str, &str); 2] = [
+/// `l8s install` and the playbook make: flannel's `wireguard-native` backend, the kubelet, which
+/// metrics-server reaches, and the embedded registry's peer router and supervisor; with each
+/// port's protocol and ufw comment.
+const K3S_PORTS: [(&str, &str, &str); 3] = [
     ("51820", "udp", "K3s WireGuard"),
     ("10250", "tcp", "K3s kubelet"),
+    ("5001,6443", "tcp", "K3s embedded registry"),
 ];
-/// The ports K3s's embedded registry, where it's on, serves the other hosts' pulls on: its peer
-/// router's and the supervisor's.
-const EMBEDDED_REGISTRY_PORTS: &str = "5001,6443";
-/// The label K3s's embedded registry puts on each Node it runs on.
-const EMBEDDED_REGISTRY_LABEL: &str = "p2p.k3s.cattle.io/enabled";
+/// How long `l8s node token` waits for a new Node's pod range.
+const POD_RANGE_WAIT: Duration = Duration::from_mins(2);
 /// How long K3s's install script may take to download K3s and start its agent, which the script
 /// waits for, and which keeps trying a server it can't reach or a token it's refused.
 const JOIN_DEADLINE: Duration = Duration::from_mins(10);
@@ -69,8 +68,6 @@ pub struct JoinToken {
     pub token: String,
     /// The registry's CA, in PEM.
     pub registry_ca: String,
-    /// K3s's embedded registry runs on the cluster's hosts, so each serves the others images.
-    pub embedded_registry: bool,
     /// The cluster's pods and Services take addresses only in K3s's default IPv4 ranges.
     pub default_ranges: bool,
 }
@@ -403,20 +400,28 @@ pub async fn node_token(
         .map_err(|e| format!("reading the cluster's version: {e}"))?
         .git_version;
     check_k3s_version(&k3s)?;
-    let nodes = Api::<Node>::all(client.clone())
-        .list(&ListParams::default())
-        .await
-        .map_err(|e| format!("listing Nodes: {e}"))?
-        .items;
+    let started = std::time::Instant::now();
+    let nodes = loop {
+        let nodes = Api::<Node>::all(client.clone())
+            .list(&ListParams::default())
+            .await
+            .map_err(|e| format!("listing Nodes: {e}"))?
+            .items;
+        let ranged = nodes.iter().all(|node| {
+            node.spec
+                .as_ref()
+                .and_then(|spec| spec.pod_cidrs.as_ref())
+                .is_some_and(|ranges| !ranges.is_empty())
+        });
+        if ranged || started.elapsed() > POD_RANGE_WAIT {
+            break nodes;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
     let kubernetes = Api::<Service>::namespaced(client, "default")
         .get("kubernetes")
         .await
         .map_err(|e| format!("reading the API server's Service: {e}"))?;
-    let embedded_registry = nodes.iter().any(|node| {
-        node.labels()
-            .get(EMBEDDED_REGISTRY_LABEL)
-            .is_some_and(|enabled| enabled == "true")
-    });
     let default_ranges = default_ranges(&nodes, &kubernetes);
     let create = token_command(&kubeconfig, ttl);
     if dry_run {
@@ -443,7 +448,6 @@ pub async fn node_token(
         k3s,
         token: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         registry_ca,
-        embedded_registry,
         default_ranges,
     };
     let line = serde_json::to_string(&token).map_err(|e| e.to_string())?;
@@ -581,22 +585,12 @@ pub fn plan(
                 "ufw", "allow", "from", range, "to", "any", "comment", comment,
             ]))
         }));
-        let registry = token.embedded_registry.then_some((
-            EMBEDDED_REGISTRY_PORTS,
-            "tcp",
-            "K3s embedded registry",
-        ));
-        before.extend(
-            K3S_PORTS
-                .into_iter()
-                .chain(registry)
-                .map(|(port, protocol, comment)| {
-                    Step::Run(Run::root([
-                        "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol,
-                        "comment", comment,
-                    ]))
-                }),
-        );
+        before.extend(K3S_PORTS.map(|(port, protocol, comment)| {
+            Step::Run(Run::root([
+                "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol,
+                "comment", comment,
+            ]))
+        }));
     }
     Ok(Plan(k3s_steps(
         settings,
@@ -682,7 +676,6 @@ mod tests {
                 "k3s": "v1.37.1+k3s1",
                 "token": format!("K10{}::abcdef.0123456789abcdef", "0a".repeat(32)),
                 "registryCa": CA,
-                "embeddedRegistry": true,
                 "defaultRanges": true,
             })
             .to_string(),
@@ -709,7 +702,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn ufw_lets_in_k3s_s_ranges_and_ports_from_the_lan_and_timesyncd_takes_the_time_server() {
-        let with_registry = plan(
+        let plan = plan(
             &token(),
             "host-3",
             Some("server.example.lan"),
@@ -717,22 +710,7 @@ mod tests {
             &settings(Flags::default()),
         )
         .unwrap();
-        golden("join-linux-ufw-time", &with_registry);
-        let without_registry = JoinToken {
-            embedded_registry: false,
-            ..token()
-        };
-        let without = plan(
-            &without_registry,
-            "host-3",
-            None,
-            Some("192.168.1.0/24"),
-            &settings(Flags::default()),
-        )
-        .unwrap()
-        .to_string();
-        assert!(without.contains("port 10250 proto tcp"), "{without}");
-        assert!(!without.contains("5001"), "{without}");
+        golden("join-linux-ufw-time", &plan);
     }
 
     #[test]

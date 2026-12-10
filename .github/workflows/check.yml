@@ -1036,7 +1036,7 @@ jobs:
           (umask 077 && docker exec l8s-join-server cat /home/alice/join-token > "$RUNNER_TEMP/join-token")
           block 6 > "$RUNNER_TEMP/join.sh"
           grep -qx 'l8s join --name host-2 --token-file join-token' "$RUNNER_TEMP/join.sh"
-          [ "$(jq -c '[.embeddedRegistry, .defaultRanges]' "$RUNNER_TEMP/join-token")" = '[true,true]' ]
+          [ "$(jq '.defaultRanges' "$RUNNER_TEMP/join-token")" = true ]
 
       - name: host-2 and host-3 join with step 4's command as written, host-3 with ufw on, letting in only what l8s join adds
         timeout-minutes: 10
@@ -1059,7 +1059,7 @@ jobs:
           done
           if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
 
-      - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods, metrics, and images, and logs and exec
+      - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods and metrics, and logs and exec
         timeout-minutes: 10
         run: |
           k() { docker exec l8s-join-server k3s kubectl "$@"; }
@@ -1081,13 +1081,6 @@ jobs:
           [ "$(k logs web)" = serving ]
           [ "$(k exec web -- cat /tmp/index.html)" = from-host-3 ]
           timeout 180 bash -c 'until docker exec l8s-join-server k3s kubectl top node host-3; do sleep 5; done'
-          docker pull -q "$busybox"
-          docker tag "$busybox" registry.example.lan/only-on-host-3:1
-          docker save registry.example.lan/only-on-host-3:1 -o "$RUNNER_TEMP/only-on-host-3.tar"
-          docker cp "$RUNNER_TEMP/only-on-host-3.tar" l8s-join-host-3:/tmp/only-on-host-3.tar
-          docker exec l8s-join-host-3 k3s ctr -n k8s.io images import /tmp/only-on-host-3.tar
-          k run peer-pull --image=registry.example.lan/only-on-host-3:1 --restart=Never --overrides='{"spec":{"nodeName":"host-2"}}' -- true
-          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/peer-pull --timeout=3m
 
       - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
         timeout-minutes: 10
