@@ -125,15 +125,6 @@ tests:
       - failedTemplate:
           errorPattern: "hosts needs the gateway"
 
-  - it: refuses hosts on Kubernetes 1.35, which has no image volumes by default
-    template: deployment.yaml
-    capabilities:
-      majorVersion: "1"
-      minorVersion: "35"
-    asserts:
-      - failedTemplate:
-          errorPattern: "image volumes, which need Kubernetes 1.36 or later"
-
   - it: refuses hosts without zot, where the download Job pushes
     set:
       zot.enabled: false

@@ -187,7 +187,7 @@ docker run --rm -v "$PWD:/workdir:ro" "$markdownlint" --config .github/.markdown
 docker run --rm -v "$PWD:/input:ro" -w /input "$lychee" --offline --include-fragments --no-progress --hidden .
 ```
 
-The chart: lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.35, 1.36, and 1.37, and the unit tests:
+The chart: lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.36 and 1.37, and the unit tests:
 
 ```bash
 out=$(mktemp -d)
@@ -209,7 +209,7 @@ helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$out/every.ya
 crds=$(pin https://raw.githubusercontent.com/datreeio/ .github/workflows/check.yml)
 kubeconform=$(pin ghcr.io/yannh/kubeconform:)
 skip=Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool
-for kubernetes in 1.35.0 1.36.0 "${k3s#v}"; do
+for kubernetes in 1.36.0 "${k3s#v}"; do
   docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -skip "$skip" - < "$out/chart.yaml"
 done
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
@@ -346,7 +346,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 - **Never need `null` to turn a value off.** An upgrade with `--reset-then-reuse-values` drops a `null` that overrides a stored value, and the default comes back. Use 0, `false`, or an empty string.
 - **Keep what an install of `main`'s chart relies on:** the values `main` accepts, the selector labels, the PersistentVolumeClaim's name, and the Secret's name and keys. The upgrade test on K3s checks them. A change that must break one starts with an issue.
-- **Use only APIs that Kubernetes 1.35 serves.** Lemonnetes supports Kubernetes 1.35 to 1.37. CI runs 1.35 on kind and 1.37 elsewhere, and checks the chart against 1.35, 1.36, and 1.37. The chart's `kubeVersion` refuses older clusters.
+- **Use only APIs that Kubernetes 1.36 serves.** Lemonnetes supports Kubernetes 1.36 to 1.37. CI runs 1.36 on kind and 1.37 elsewhere, and checks the chart against 1.36 and 1.37. The chart's `kubeVersion` refuses older clusters.
 
 ### Pinned versions
 

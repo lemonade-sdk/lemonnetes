@@ -91,7 +91,7 @@ jobs:
           # The PodMonitor's schema comes from the CRDs catalog, pinned to a commit. Lemonnetes's own kinds and
           # agent-sandbox's have none there; the API server validates them in the end-to-end jobs.
           crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-          for kubernetes in 1.35.0 1.36.0 "$k3s"; do
+          for kubernetes in 1.36.0 "$k3s"; do
             docker run --rm -i "$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)" \
               -strict -summary -kubernetes-version "${kubernetes#v}" -schema-location default -schema-location "$crds" \
               -skip Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
