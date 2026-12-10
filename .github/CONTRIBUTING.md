@@ -93,7 +93,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 - Terraform's format and validation of the agents template, and Claude Code's permissions in the workspace image, against Lemonade on the CPU;
 - a check that the gateway's Dockerfile builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does;
 - the chart's lint and render with Helm 3 too;
-- the CLI natively on Windows, on x64 and Arm, and the crates' licenses, advisories, and notices.
+- the CLI natively on Windows, on x64 and Arm, and on macOS on Arm, with CI's Helm, and the crates' licenses, advisories, and notices.
 
 ### The end-to-end tests, on the CPU
 

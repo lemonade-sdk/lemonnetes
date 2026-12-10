@@ -161,6 +161,28 @@ jobs:
           rustup toolchain install
           cargo test -p cli --locked
 
+  cli-macos:
+    name: CLI tests on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Test the CLI natively, its paths and install plans included
+        run: |
+          rustup toolchain install
+          bash ../.github/scripts/cargo-test.sh -p cli --locked
+
   coder-template:
     name: The Coder workspace template
     runs-on: ubuntu-24.04
@@ -1433,7 +1455,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
