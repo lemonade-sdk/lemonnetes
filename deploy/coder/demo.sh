@@ -7,6 +7,7 @@ set -euo pipefail
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|k3d|rancher-desktop" \
     "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE] [--host NODE]" >&2
+  echo "       deploy/coder/demo.sh --sign-ins [--release NAME] [--namespace NAMESPACE]" >&2
   exit 2
 }
 
@@ -19,6 +20,7 @@ release=lemonade
 namespace=lemonade
 host=
 named=
+sign_ins=
 while [ $# -gt 0 ]; do
   case $1 in
     --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace | --host) [ $# -ge 2 ] || usage ;;&
@@ -30,20 +32,22 @@ while [ $# -gt 0 ]; do
     --namespace) namespace=$2 ;;
     --host) host=$2 ;;
     --build) build_from_source=yes; shift; continue ;;
+    --sign-ins) sign_ins=yes; shift; continue ;;
     *) usage ;;
   esac
   shift 2
 done
 case $distribution in
-  k3s | rke2 | kubeadm | k0s | kind | minikube | k3d | rancher-desktop) ;;
+  k3s | rke2 | kubeadm | k0s | kind | minikube | k3d | rancher-desktop) [ -z "$sign_ins" ] || usage ;;
+  '') [ -n "$sign_ins" ] || usage ;;
   *) usage ;;
 esac
 [ -z "$build_from_source" ] || [ -z "$gateway_image" ] || usage
-if [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; then
+if [ -z "$sign_ins" ] && { [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; }; then
   echo "$workspace needs a Dockerfile and a check.sh" >&2
   exit 2
 fi
-if [ -z "$named" ] && helm -n "$namespace" status "$release" >/dev/null 2>&1 &&
+if [ -z "$named" ] && [ -z "$sign_ins" ] && helm -n "$namespace" status "$release" >/dev/null 2>&1 &&
   [ -z "$(helm -n "$namespace" list --selector l8s.lemonade-server.ai/demo=true --filter "^$release\$" -q)" ]; then
   echo "Release $release in namespace $namespace isn't the demo's, so the script leaves it alone: pass --release $release" \
     "to add the demo's gateway and engine to it, or another --release and --namespace to install the demo beside it" >&2
@@ -55,50 +59,119 @@ export MSYS_NO_PATHCONV=1
 export CODER_CONFIG_DIR=$PWD/.demo/coder-config
 # Coder's CLI keeps its session in the OS keyring on macOS and Windows; keep it in .demo everywhere.
 export CODER_USE_KEYRING=false
-(umask 077 && mkdir -p .demo/bin)
 # K0S runs k0s where it isn't on the host's PATH, such as in a container: docker exec -i k0s k0s
 read -ra k0s <<< "${K0S:-sudo k0s}"
+coder=.demo/bin/coder
+coder_binary="coder-linux-amd64"
+if [ "$OSTYPE" = msys ] || [ "$OSTYPE" = cygwin ]; then
+  coder=$coder.exe
+  coder_binary="coder-windows-amd64.exe"
+fi
 
+# Builds $1:dev from the folder $2, and loads it into the cluster as $tagged, tagged with its ID, since a node
+# keeps whatever image it already has for a tag.
 build() {
-  if [ "$distribution" = rancher-desktop ]; then
-    nerdctl --namespace k8s.io build -t "$1" "$2"
-    return
-  fi
-  docker build -t "$1" "$2"
+  builder=(docker)
+  [ "$distribution" != rancher-desktop ] || builder=(nerdctl --namespace k8s.io)
+  "${builder[@]}" build --iidfile .demo/image-id -t "$1:dev" "$2"
+  id=$(cut -d: -f2 .demo/image-id)
+  tagged=$1:${id:0:12}
+  "${builder[@]}" tag "$1:dev" "$tagged"
   case $distribution in
+    # nerdctl built it in the namespace Rancher Desktop's Kubernetes runs images from.
+    rancher-desktop) return ;;
     k3s)
       # K3s's own import, unlike ctr's, lets its embedded registry serve the image to other hosts by digest.
-      sudo k3s ctr -n k8s.io images rm "docker.io/library/$1" > /dev/null 2>&1 || true
-      docker save "$1" | sudo install -D -m 600 /dev/stdin "/var/lib/rancher/k3s/agent/images/${1//[:\/]/_}.tar"
+      # One file for each image's name, so a new build's replaces the last one's.
+      sudo k3s ctr -n k8s.io images rm "docker.io/library/$tagged" > /dev/null 2>&1 || true
+      docker save "$tagged" | sudo install -D -m 600 /dev/stdin "/var/lib/rancher/k3s/agent/images/${1//\//_}.tar"
       waited=0
-      until sudo k3s ctr -n k8s.io images ls -q | grep -xF "docker.io/library/$1" > /dev/null; do
+      until sudo k3s ctr -n k8s.io images ls -q | grep -xF "docker.io/library/$tagged" > /dev/null; do
         [ "$((waited += 1))" -le 60 ] ||
-          { echo "K3s didn't import $1 from its images folder within 60 s; its log says why" >&2; exit 1; }
+          { echo "K3s didn't import $tagged from its images folder within 60 s; its log says why" >&2; exit 1; }
         sleep 1
       done
       ;;
-    rke2) docker save "$1" | sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import - ;;
-    kubeadm) docker save "$1" | sudo ctr -n k8s.io images import - ;;
-    k0s) docker save "$1" | "${k0s[@]}" ctr images import - ;;
-    kind) kind load docker-image "$1" ;;
-    minikube) minikube image load "$1" ;;
-    k3d) k3d image import "$1" --cluster "${K3D_CLUSTER:-l8s}" ;;
+    rke2) docker save "$tagged" | sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import - ;;
+    kubeadm) docker save "$tagged" | sudo ctr -n k8s.io images import - ;;
+    k0s) docker save "$tagged" | "${k0s[@]}" ctr images import - ;;
+    kind) kind load docker-image "$tagged" ;;
+    minikube) minikube image load "$tagged" ;;
+    k3d) k3d image import "$tagged" --cluster "${K3D_CLUSTER:-l8s}" ;;
   esac
+  docker image rm "$tagged" > /dev/null
 }
+
+# A new port-forward on each call, on a port kubectl picks and holds, so no other program answers there in Coder's place.
+# Not localhost, whose IPv6 address another program could hold on the same port. The log is made here, not by the
+# background job, which may not have opened it yet when the loop below first reads it.
+forward_coder() {
+  : > .demo/port-forward.log
+  nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 >> .demo/port-forward.log 2>&1 &
+  echo $! >> .demo/port-forward.pid
+  port=
+  for _ in $(seq 60); do
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' .demo/port-forward.log)
+    [ -n "$port" ] && break
+    sleep 1
+  done
+  [ -n "$port" ] || { echo "kubectl didn't forward Coder to a port; .demo/port-forward.log says why" >&2; exit 1; }
+  url=http://127.0.0.1:$port
+  # Not curl -o /dev/null, which Git Bash passes to a Windows curl that can't open it.
+  curl -sSf --retry 60 --retry-delay 1 --retry-all-errors "$url/healthz" > /dev/null ||
+    { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
+}
+
+# After each forward, since the CLI would send its saved session to the last forward's port.
+log_in() {
+  token=$(printf '{"email": "alice@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
+    curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
+    { echo "Coder refused alice's password in .demo/coder-password" >&2; exit 1; }
+  # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
+  printf '%s\n' "$token" | "$coder" login "$url" >/dev/null
+}
+
+print_sign_ins() {
+  cat <<EOF
+Coder: $url, through a port-forward in the background. Sign in as alice@example.com, with the password in
+  .demo/coder-password, and open alice's workspace, demo. From this terminal:
+  CODER_CONFIG_DIR=.demo/coder-config CODER_USE_KEYRING=false $coder ssh -t demo -- claude
+The gateway: $gateway_url in the cluster, with its CA in .demo/l8s-ca.pem.
+  alice's key for demo is in the Secret l8s-key-$alice_id in the agents namespace.
+EOF
+  if kubectl -n open-webui get service open-webui >/dev/null 2>&1; then
+    echo "Open WebUI: http://localhost:8080, after kubectl -n open-webui port-forward svc/open-webui 8080:80."
+    echo "  Sign in with the first account made there. Its key is in the Secret l8s-key in the open-webui namespace."
+  fi
+  if kubectl -n monitoring get service perses >/dev/null 2>&1; then
+    echo "Perses: http://localhost:8081, after kubectl -n monitoring port-forward svc/perses 8081:8080, with no sign-in."
+  fi
+  echo "To print these again: deploy/coder/demo.sh --sign-ins --release $release --namespace $namespace"
+}
+
+if [ -n "$sign_ins" ]; then
+  [ -f .demo/coder-password ] && [ -f "$coder" ] ||
+    { echo "No demo in .demo here: run this from the folder where demo.sh ran" >&2; exit 2; }
+  gateway_url=https://$release.$namespace.svc:$(helm -n "$namespace" get values "$release" --all -o json | jq -b -r .service.port)
+  forward_coder
+  log_in
+  alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
+  print_sign_ins
+  exit
+fi
+(umask 077 && mkdir -p .demo/bin)
 
 # By default, the release's chart, whose gateway image it pins, and the l8s the README's Try it downloads.
 chart=(oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml | tr -d '\r')")
 image=()
 l8s=l8s
-built=
 if [ -n "$build_from_source" ] || [ -n "$gateway_image" ]; then
   chart=(deploy/chart/lemonnetes)
 fi
 if [ -n "$build_from_source" ]; then
   echo "== Building the gateway's image and the l8s CLI from this clone"
-  built=yes
-  gateway_image="l8s-gateway:dev"
-  build "$gateway_image" crates
+  build l8s-gateway crates
+  gateway_image=$tagged
   if [ "$distribution" = rancher-desktop ]; then
     nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
   else
@@ -114,8 +187,8 @@ fi
 # An image already in the cluster, such as one CI built where no Docker builds Linux images, takes the build's place.
 if [ -z "$workspace_image" ]; then
   echo "== Building the workspace's image and loading it into the cluster"
-  workspace_image="l8s-$(basename "$workspace"):dev"
-  build "$workspace_image" "$workspace"
+  build "l8s-$(basename "$workspace")" "$workspace"
+  workspace_image=$tagged
 fi
 
 echo "== Lemonnetes with its gateway, and an engine for agents"
@@ -141,10 +214,6 @@ else
 fi
 helm upgrade --install "$release" "${chart[@]}" --namespace "$namespace" --timeout 30m --reset-then-reuse-values "${first[@]}" \
   -f deploy/coder/demo.yaml --set gateway.enabled=true "${image[@]}" "${place[@]}"
-if [ -n "$built" ]; then
-  # An image built again keeps its tag, so the gateway restarts to run it.
-  kubectl -n "$namespace" rollout restart "deploy/$release-gateway"
-fi
 for lemonade in $(kubectl -n "$namespace" get deploy -l "$selector" -o name); do
   kubectl -n "$namespace" rollout status "$lemonade" --timeout=15m
 done
@@ -189,40 +258,13 @@ kubectl -n agents create configmap l8s-ca --from-file=ca.crt=.demo/l8s-ca.pem --
 kubectl -n "$namespace" get users.l8s.lemonade-server.ai alice >/dev/null 2>&1 || "$l8s" -n "$namespace" user add alice
 
 echo "== Coder's first user, alice, alice's key, and the template"
-# A new port-forward on every run, on a port kubectl picks and holds, so no other program answers there in Coder's place.
-# Not localhost, whose IPv6 address another program could hold on the same port. The log is made here, not by the
-# background job, which may not have opened it yet when the loop below first reads it.
-: > .demo/port-forward.log
-nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 >> .demo/port-forward.log 2>&1 &
-echo $! >> .demo/port-forward.pid
-for _ in $(seq 60); do
-  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' .demo/port-forward.log)
-  [ -n "$port" ] && break
-  sleep 1
-done
-[ -n "$port" ] || { echo "kubectl didn't forward Coder to a port; .demo/port-forward.log says why" >&2; exit 1; }
-url=http://127.0.0.1:$port
-# Not curl -o /dev/null, which Git Bash passes to a Windows curl that can't open it.
-curl -sSf --retry 60 --retry-delay 1 --retry-all-errors "$url/healthz" > /dev/null ||
-  { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
-coder_service=/api/v1/namespaces/coder/services/coder:80/proxy
+forward_coder
 # Coder's CLI for this computer, which on Windows reaches K3s in WSL2 or Rancher Desktop's Kubernetes alike.
-if [ "$OSTYPE" = msys ] || [ "$OSTYPE" = cygwin ]; then
-  coder=.demo/bin/coder.exe
-  kubectl get --raw "$coder_service/bin/coder-windows-amd64.exe" > "$coder"
-else
-  coder=.demo/bin/coder
-  kubectl get --raw "$coder_service/bin/coder-linux-amd64" > "$coder"
-  chmod +x "$coder"
-fi
+kubectl get --raw "/api/v1/namespaces/coder/services/coder:80/proxy/bin/$coder_binary" > "$coder"
+chmod +x "$coder"
 [ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 | tr -d '\r' > .demo/coder-password)
-# On every run, since each run's port-forward has a new port, and the CLI would send its saved session to the old one.
 if curl -sf "$url/api/v2/users/first" > /dev/null; then
-  token=$(printf '{"email": "alice@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
-    curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
-    { echo "Coder refused alice's password in .demo/coder-password" >&2; exit 1; }
-  # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
-  printf '%s\n' "$token" | "$coder" login "$url" >/dev/null
+  log_in
 else
   CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username alice \
     --first-user-email alice@example.com --first-user-full-name Alice --first-user-trial=false
@@ -282,9 +324,6 @@ done
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pods $direct, where 000 is no answer."
 [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ -n "$direct" ] && [ -z "$(tr -d ' ' <<< "${direct//000/}")" ] || exit 1
 
-cat <<EOF
-
-The demo runs. Coder's dashboard is at $url, through a port-forward in the background:
-sign in as alice@example.com, with the password in .demo/coder-password, and open the workspace demo.
-From this terminal: CODER_CONFIG_DIR=.demo/coder-config CODER_USE_KEYRING=false $coder ssh -t demo -- claude
-EOF
+echo
+echo "The demo runs."
+print_sign_ins

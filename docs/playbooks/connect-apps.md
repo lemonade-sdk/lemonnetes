@@ -88,7 +88,7 @@ To remove Open WebUI with its volume, accounts, and chats, close its key with `l
 
 ## Continue
 
-[Continue](https://github.com/continuedev/continue) is a coding assistant for VS Code and JetBrains. Checked with Continue 2.1.0 in VS Code 1.105.1, through `l8s forward`.
+[Continue](https://github.com/continuedev/continue) is a coding assistant for VS Code and JetBrains. Checked with Continue 2.1.0 in OpenVSCode Server 1.105.1, through `l8s forward`.
 
 Add the model to `~/.continue/config.yaml`, or `%USERPROFILE%\.continue\config.yaml` on Windows. Use `OPENAI_BASE_URL` as `apiBase`, `OPENAI_API_KEY` as `apiKey`, and the full path in `L8S_CA` as `caBundlePath`. A new file looks like this:
 

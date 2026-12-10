@@ -81,7 +81,7 @@ Models reach hosts as images ([design.md](../design.md#several-hosts)); each hos
 
 ### The control-plane host
 
-The K3s server adds `--cluster-init`, off-host etcd snapshots (`--etcd-s3`), and `--secrets-encryption` to the [playbook's](../playbooks/several-hosts.md#set-up-the-hosts) flags; until then, its SQLite datastore holds every Secret unencrypted, with no off-host snapshot. Root there reads every key's hash, every Secret, the CA, and the gateway's memory, so the host is a server or an admin's own workstation.
+The K3s server adds `--cluster-init` and off-host etcd snapshots (`--etcd-s3`) to the [playbook's](../playbooks/several-hosts.md#set-up-the-hosts) flags; until then, its SQLite datastore has no off-host snapshot. Root there reads every key's hash, every Secret, the CA, and the gateway's memory, so the host is a server or an admin's own workstation.
 
 When it's down, so is the front door. If only K3s stops, the gateway serves from its caches until control fails closed at 80 s; meanwhile KEDA can't scale, nothing enforces [agent runs' 8-hour bound](firecracker-agents.md#the-supervisor-and-the-runs-bounds) or evicts, and hosts pull only from Spegel peers. Recovery and restore times aren't measured.
 
