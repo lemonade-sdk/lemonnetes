@@ -11,9 +11,11 @@ use futures::{AsyncBufReadExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{Node, Pod, Secret, Service};
+use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
 use tokio::net::TcpListener;
+use x509_cert::der::Decode;
 
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName};
@@ -88,9 +90,20 @@ pub fn is_serving(deployment: &Deployment) -> bool {
 pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool), String> {
     let (hosts, hosts_ready) = hosts(client.clone()).await?;
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
-    let (engines, engines_ready) = engines(client, settings).await?;
+    let (engines, engines_ready) = engines(client.clone(), settings).await?;
+    let certificate = match gateway_secret(client, settings).await {
+        Ok(None) => String::new(),
+        Ok(Some((name, secret))) => secret
+            .data
+            .as_ref()
+            .and_then(|data| data.get("tls.crt"))
+            .ok_or_else(|| format!("Secret {name} has no tls.crt"))
+            .and_then(|tls| certificate_line(&tls.0, secret.annotations()))
+            .unwrap_or_else(|e| format!("Gateway certificate: unknown, {e}\n")),
+        Err(e) => format!("Gateway certificate: unknown, {e}\n"),
+    };
     Ok((
-        [hosts, parts, engines]
+        [hosts, parts, engines, certificate]
             .into_iter()
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
@@ -406,17 +419,20 @@ pub fn gateway_url(address: &str, port: u16) -> String {
     }
 }
 
-/// The gateway's Secret's `ca.crt`, the certificate apps trust, and `tls.crt`, the gateway's own.
-async fn gateway_certificates(
+/// The Secret the gateway mounts its certificate from, with its name; none without a gateway.
+async fn gateway_secret(
     client: Client,
     settings: &Settings,
-) -> Result<(Vec<u8>, Vec<u8>), String> {
+) -> Result<Option<(String, Secret)>, String> {
     let namespace = &settings.namespace;
     let gateway = format!("{}-gateway", settings.release);
-    let deployment = Api::<Deployment>::namespaced(client.clone(), namespace)
-        .get(&gateway)
+    let Some(deployment) = Api::<Deployment>::namespaced(client.clone(), namespace)
+        .get_opt(&gateway)
         .await
-        .map_err(|e| format!("reading Deployment {gateway}: {e}"))?;
+        .map_err(|e| format!("reading Deployment {gateway}: {e}"))?
+    else {
+        return Ok(None);
+    };
     let secret_name = deployment
         .spec
         .template
@@ -429,7 +445,21 @@ async fn gateway_certificates(
     let secret = Api::<Secret>::namespaced(client, namespace)
         .get(&secret_name)
         .await
-        .map_err(|e| format!("reading the gateway's certificate from Secret {secret_name}: {e}; ask your admin for it, and pass it with --ca"))?;
+        .map_err(|e| format!("reading the gateway's certificate from Secret {secret_name}: {e}"))?;
+    Ok(Some((secret_name, secret)))
+}
+
+/// The gateway's Secret's `ca.crt`, the certificate apps trust, and `tls.crt`, the gateway's own.
+async fn gateway_certificates(
+    client: Client,
+    settings: &Settings,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let (secret_name, secret) = gateway_secret(client, settings).await?.ok_or_else(|| {
+        format!(
+            "reading Deployment {}-gateway: it doesn't exist in {}",
+            settings.release, settings.namespace
+        )
+    })?;
     let data = secret.data.unwrap_or_default();
     let field = |name: &str| {
         data.get(name)
@@ -439,10 +469,48 @@ async fn gateway_certificates(
     Ok((field("ca.crt")?, field("tls.crt")?))
 }
 
+/// When the gateway's certificate, `tls` in PEM, expires, and when to renew it: from the chart's
+/// annotation for its own certificate, or by cert-manager for one it issued.
+fn certificate_line(tls: &[u8], annotations: &BTreeMap<String, String>) -> Result<String, String> {
+    let der = CertificateDer::pem_slice_iter(tls)
+        .next()
+        .ok_or("tls.crt holds no certificate")?
+        .map_err(|e| format!("tls.crt: {e:?}"))?;
+    let certificate =
+        x509_cert::Certificate::from_der(&der).map_err(|e| format!("tls.crt: {e}"))?;
+    let date = |seconds: i64| {
+        Timestamp::from_second(seconds)
+            .map(|t| t.strftime("%Y-%m-%d").to_string())
+            .map_err(|e| format!("tls.crt: {e}"))
+    };
+    let expires = certificate
+        .tbs_certificate()
+        .validity()
+        .not_after
+        .to_unix_duration()
+        .as_secs();
+    let renew = if let Some(after) = annotations
+        .get("l8s.lemonade-server.ai/renew-after")
+        .and_then(|a| a.parse().ok())
+    {
+        format!("; renew from {}", date(after)?)
+    } else if annotations.contains_key("cert-manager.io/certificate-name") {
+        "; cert-manager renews it".to_owned()
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        "Gateway certificate: expires {}{renew}\n",
+        date(i64::try_from(expires).map_err(|e| e.to_string())?)?
+    ))
+}
+
 /// The certificate apps trust, the gateway's `ca.crt`, saved in l8s's directory unless
 /// `dry_run`.
 async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<PathBuf, String> {
-    let (ca, _) = gateway_certificates(client, settings).await?;
+    let (ca, _) = gateway_certificates(client, settings)
+        .await
+        .map_err(|e| format!("{e}; ask your admin for it, and pass it with --ca"))?;
     let path = settings.dirs.config.join(format!(
         "ca-{}-{}.pem",
         settings.namespace, settings.release
@@ -455,7 +523,8 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
     Ok(path)
 }
 
-/// Lines that set what apps read: the gateway's URL, the key, and the certificate to trust.
+/// Lines that set what apps read: the gateway's URLs, for models and for tools, the key, and the
+/// certificate to trust.
 pub async fn env(
     settings: &Settings,
     shell: Shell,
@@ -506,6 +575,11 @@ pub async fn env(
     };
     let ca = ca.display().to_string();
     let mut out = shell.set("OPENAI_BASE_URL", &url);
+    let base = url.trim_end_matches('/');
+    out.push_str(&shell.set(
+        "L8S_MCP_URL",
+        &format!("{}/mcp", base.strip_suffix("/v1").unwrap_or(base)),
+    ));
     match key {
         Some(key) => out.push_str(&shell.set("OPENAI_API_KEY", &key)),
         None => eprintln!("l8s: no key: pass --key-file, or set L8S_KEY, for OPENAI_API_KEY"),
@@ -991,6 +1065,41 @@ mod tests {
         assert_eq!(
             why_not_ready(&crashing).unwrap(),
             "lemonade CrashLoopBackOff, last ended OOMKilled: back-off 40s"
+        );
+    }
+
+    #[test]
+    fn the_gateway_s_certificate_says_when_it_expires_and_when_to_renew_it() {
+        let leaf = include_bytes!("../tests/fixtures/gateway.pem");
+        let annotations = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(
+            certificate_line(
+                leaf,
+                &annotations(&[("l8s.lemonade-server.ai/renew-after", "4102444800")])
+            )
+            .unwrap(),
+            "Gateway certificate: expires 2126-11-09; renew from 2100-01-01\n"
+        );
+        assert_eq!(
+            certificate_line(
+                leaf,
+                &annotations(&[("cert-manager.io/certificate-name", "lemonade-gateway")])
+            )
+            .unwrap(),
+            "Gateway certificate: expires 2126-11-09; cert-manager renews it\n"
+        );
+        assert_eq!(
+            certificate_line(leaf, &BTreeMap::new()).unwrap(),
+            "Gateway certificate: expires 2126-11-09\n"
+        );
+        assert_eq!(
+            certificate_line(b"not a certificate", &BTreeMap::new()).unwrap_err(),
+            "tls.crt holds no certificate"
         );
     }
 

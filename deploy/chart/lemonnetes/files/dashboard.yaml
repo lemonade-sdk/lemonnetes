@@ -633,6 +633,32 @@ spec:
                 spec:
                   query: "sum by (tags, outcome) (rate(l8s_gateway_requests_total[$__rate_interval]))"
                   seriesNameFormat: "{{tags}} {{outcome}}"
+    refused:
+      kind: Panel
+      spec:
+        display:
+          name: Refused, by reason
+          description: "Through the gateway: requests refused in the last 15 minutes, by the code they were refused with and their key's tags, /mcp's tool refusals included; failures of the gateway, Lemonade, or the tools aren't refusals. One row reading None without refusals."
+        plugin:
+          kind: Table
+          spec:
+            density: compact
+            columnSettings:
+              - name: outcome
+                header: Reason
+              - name: tags
+                header: Tags
+              - name: value
+                header: Refused
+              - name: timestamp
+                hide: true
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
     engine-wait:
       kind: Panel
       spec:
@@ -1107,6 +1133,12 @@ spec:
             height: 8
             content:
               "$ref": "#/spec/panels/bodies"
+          - x: 0
+            "y": 32
+            width: 24
+            height: 6
+            content:
+              "$ref": "#/spec/panels/refused"
     - kind: Grid
       spec:
         display:

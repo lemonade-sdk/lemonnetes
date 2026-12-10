@@ -207,14 +207,11 @@ runs:
         echo "$PROMETHEUSRULE_CRD_SHA256  $RUNNER_TEMP/prometheusrules.yaml" | sha256sum -c
         kubectl apply --server-side -f "$RUNNER_TEMP/podmonitors.yaml" -f "$RUNNER_TEMP/prometheusrules.yaml"
         kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com crd/prometheusrules.monitoring.coreos.com --timeout=1m
-        # The dashboards playbook's upgrade, with this pull request's chart in place of the release's; the
-        # dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
-        released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)"
-        upgrade=$(grep -F -- "--set metrics.gatewayPodMonitor=true" docs/playbooks/dashboards.md)
-        [ "$(grep -c . <<< "$upgrade")" = 1 ]
-        grep -qF "$released " <<< "$upgrade"
+        # The dashboards playbook's upgrade, with the build job's CLI and this pull request's chart in place of the
+        # release's; the dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
+        tr -d '\r' < docs/playbooks/dashboards.md | grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
         kubectl create namespace monitoring
-        bash -ec "${upgrade/"$released "/deploy/chart/lemonnetes }"
+        PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
         kubectl -n lemonade get podmonitor/lemonade-gateway prometheusrule/lemonade-gateway
         kubectl -n monitoring get configmap/lemonade-dashboard
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m

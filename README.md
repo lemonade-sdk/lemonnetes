@@ -13,7 +13,7 @@
 One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale.
 
 - **A key per person,** over HTTPS, with each set of data tags on its own engines.
-- **One URL for several hosts,** where the gateway spreads the load and routes each conversation back to the engine that holds its cache.
+- **One URL for several hosts,** where the gateway spreads the load and routes each conversation to the engine holding its cache.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
@@ -21,30 +21,47 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 
 ## Try it
 
-Runs on Linux with K3s and an AMD GPU, and on Windows with Rancher Desktop, both tested in CI on the CPU on every pull request. On Windows, the `l8s.exe` CLI runs natively in PowerShell, and engines run on the CPU for now. Linux needs `sudo`, `curl`, and Helm; Windows needs an x64 computer with 16 GB of memory, and Rancher Desktop installed first, which brings Helm. The [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements) say more.
+Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-On Linux, `l8s install` installs K3s and AMD's GPU device plugin, then Lemonnetes, from the chart of the CLI's own release. Without an AMD GPU, add `--cpu` to the install:
+**On Linux,** you need `sudo`, `curl`, and Helm. Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
-curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
-./l8s install --model Qwen3-4B-Instruct-2507
-./l8s user add alice
-export L8S_KEY=$(./l8s key create --user alice) && eval "$(./l8s env)"
-curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}'
+curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
+sudo install l8s /usr/local/bin/
+l8s install --model Qwen3-4B-Instruct-2507
 ```
 
-On Windows, with Rancher Desktop installed, `l8s install` starts its Kubernetes, and Rancher Desktop serves the gateway at `localhost`:
+Give alice a key, load the gateway's URL and certificate, and say hello:
+
+```bash
+l8s user add alice
+export L8S_KEY=$(l8s key create --user alice)
+eval "$(l8s env)"
+echo '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}' > hello.json
+curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello.json
+```
+
+**On Windows,** you need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
-curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
-.\l8s.exe install --model Qwen3-4B-Instruct-2507
-.\l8s.exe user add alice
-$env:L8S_KEY = .\l8s.exe key create --user alice; .\l8s.exe env | Invoke-Expression
-[IO.File]::WriteAllText("$env:TEMP\l8s-hello.json", '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}')
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@$env:TEMP\l8s-hello.json"
+$bin = "$env:LOCALAPPDATA\Programs\l8s"
+curl.exe -fsSL --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
+$env:Path += ";$bin"
+l8s install --model Qwen3-4B-Instruct-2507
 ```
 
-The first request loads the model, so it takes longer. Any OpenAI-compatible app connects with the same URL, key, and certificate. The default engine holds 16,384 tokens a request on a GPU, and 4,096 on the CPU, which fits Claude Code's first request on a GPU but not a working session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets the engines coding agents need. To check what you downloaded, [verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release).
+Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file:
+
+```powershell
+l8s user add alice
+$env:L8S_KEY = l8s key create --user alice
+l8s env | Invoke-Expression
+Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}'
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
+```
+
+The first request loads the model, so it's slower. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens a request on a GPU, and 4,096 on the CPU, too few for a working Claude Code session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
 
 ## Learn more
 
@@ -56,11 +73,11 @@ The first request loads the model, so it takes longer. Any OpenAI-compatible app
 
 ## Contributing
 
-Questions and ideas are welcome in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). See [CONTRIBUTING.md](.github/CONTRIBUTING.md), which also shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone), report vulnerabilities as [SECURITY.md](.github/SECURITY.md) describes, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
+Bring questions and ideas to an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
 ## License
 
-Lemonnetes is an open-source project, licensed under the [Apache License 2.0](LICENSE).
+Lemonnetes is licensed under the [Apache License 2.0](LICENSE).
 
 [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models the docs use.
 

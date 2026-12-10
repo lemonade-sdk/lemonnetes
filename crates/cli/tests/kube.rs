@@ -177,7 +177,7 @@ async fn env_and_forward_agree_on_the_service_s_port() {
 
     assert!(
         String::from_utf8_lossy(&env.stdout)
-            .contains("export OPENAI_BASE_URL='https://localhost:13310/v1'"),
+            .contains("export OPENAI_BASE_URL='https://localhost:13310/v1'\nexport L8S_MCP_URL='https://localhost:13310/mcp'\n"),
         "{}",
         String::from_utf8_lossy(&env.stderr)
     );

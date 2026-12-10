@@ -69,9 +69,11 @@ jobs:
           } > "$RUNNER_TEMP/rendered.yaml"
           yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
           # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
+          # hosts-values.yaml names a test fixture's image, under RFC 2606's reserved domains, never a
+          # real registry.
           images=$(docker run --rm -i "$yq" \
             -N '.. | select(has("containers")) | (.containers[], .initContainers[]?) | .image' < "$RUNNER_TEMP/rendered.yaml" |
-            grep -vE '/l8s-(gateway|docs-fetch):' | sort -u)
+            grep -vE '/l8s-(gateway|docs-fetch):|^example\.(com|org|net)/' | sort -u)
           latest=
           [ "$EVENT" = pull_request ] || latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           if [ -n "$latest" ]; then

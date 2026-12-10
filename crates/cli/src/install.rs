@@ -70,6 +70,8 @@ pub struct Options {
     pub image_archive: Option<PathBuf>,
     /// The groups that may open the GPU's device files on the cluster's node.
     pub device_groups: Vec<u32>,
+    /// Values files for the chart, in Helm's order.
+    pub values: Vec<PathBuf>,
 }
 
 impl Host {
@@ -298,7 +300,7 @@ pub fn plan(
 
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
-/// the release's `devices` stay, such as a GPU named by product, else the chart's.
+/// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
 fn chart_steps(
     installed: &Settings,
     chart: String,
@@ -339,15 +341,11 @@ fn chart_steps(
             "kube-system",
         )));
     }
-    let crds = installed.dirs.cache.join("crds.yaml");
-    let mut show = vec!["show".to_owned(), "crds".to_owned(), chart.clone()];
-    if let Some(version) = &installed.chart_version {
-        show.extend(["--version".to_owned(), version.clone()]);
-    }
-    let mut show = helm(installed, show, &installed.namespace);
-    show.stdout = Some(crds.clone());
-    steps.push(Step::Helm(show));
-    steps.push(Step::Kube(Kube::Crds(crds)));
+    steps.extend(crd_steps(
+        installed,
+        &chart,
+        installed.chart_version.as_ref(),
+    ));
     steps.push(Step::Kube(Kube::Namespace(installed.namespace.clone())));
     let mut chart_args = vec![
         "upgrade".to_owned(),
@@ -376,25 +374,159 @@ fn chart_steps(
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
         }
-        set("backend", json!("auto"));
     } else {
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
+    chart_args.extend(
+        options
+            .values
+            .iter()
+            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+    );
     steps.push(Step::Helm(helm(
         installed,
         chart_args,
         &installed.namespace,
     )));
-    steps.push(Step::Kube(Kube::Lemonades {
-        namespace: installed.namespace.clone(),
-        selector: installed.selector("lemonade"),
-    }));
-    steps.push(Step::Kube(Kube::Rollout {
-        namespace: installed.namespace.clone(),
-        deployment: format!("{}-gateway", installed.release),
-    }));
+    steps.extend(rollout_steps(installed));
     steps
+}
+
+/// Waits for each Lemonade, then the gateway, if the release has one.
+fn rollout_steps(installed: &Settings) -> [Step; 2] {
+    [
+        Step::Kube(Kube::Lemonades {
+            namespace: installed.namespace.clone(),
+            selector: installed.selector("lemonade"),
+        }),
+        Step::Kube(Kube::Rollout {
+            namespace: installed.namespace.clone(),
+            deployment: format!("{}-gateway", installed.release),
+        }),
+    ]
+}
+
+/// The chart's custom resource definitions, applied before an install or upgrade, since Helm
+/// installs them only on a first install.
+fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 2] {
+    let crds = installed.dirs.cache.join("crds.yaml");
+    let mut show = vec!["show".to_owned(), "crds".to_owned(), chart.to_owned()];
+    if let Some(version) = version {
+        show.extend(["--version".to_owned(), version.clone()]);
+    }
+    let mut show = helm(installed, show, &installed.namespace);
+    show.stdout = Some(crds.clone());
+    [Step::Helm(show), Step::Kube(Kube::Crds(crds))]
+}
+
+/// Whether `l8s install --values` upgrades the release in place: it exists on the cluster l8s
+/// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
+/// the kubeconfig's cluster isn't the one the install would make, so `installed` never runs then.
+pub fn upgrades(options: &Options, settings: &Settings) -> Result<bool, String> {
+    Ok(!options.values.is_empty()
+        && (options.no_k3s || settings.dirs.file().exists())
+        && installed(settings)?)
+}
+
+/// Upgrades the existing release with `options.values` alone, from the chart and version it
+/// already uses, keeping its other settings.
+pub fn upgrade(
+    options: &Options,
+    settings: &Settings,
+    version: Option<&str>,
+) -> Result<Plan, String> {
+    if !options.models.is_empty()
+        || options.cpu
+        || options.gateway_image.is_some()
+        || options.image_archive.is_some()
+        || !options.device_groups.is_empty()
+    {
+        return Err(format!(
+            "release {} exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values",
+            settings.release
+        ));
+    }
+    let mut chart = settings.chart(version)?;
+    if Path::new(&chart.reference).exists() {
+        chart.reference = std::path::absolute(&chart.reference)
+            .map_err(|e| format!("{}: {e}", chart.reference))?
+            .display()
+            .to_string();
+    }
+    let mut steps = crd_steps(settings, &chart.reference, chart.version.as_ref()).to_vec();
+    // The cluster, namespace, and release upgraded, an explicit --chart, named here or already in
+    // config.json, and an explicit --version stay set after this upgrade, as after an install, so
+    // later commands reach the same release with the same chart, not a saved or default one.
+    steps.push(Step::Write {
+        path: settings.dirs.file(),
+        file: Box::new(File {
+            kubeconfig: settings
+                .kubeconfig
+                .as_ref()
+                .map(std::path::absolute)
+                .transpose()
+                .map_err(|e| format!("the kubeconfig's path: {e}"))?,
+            context: settings.context.clone(),
+            namespace: Some(settings.namespace.clone()),
+            release: Some(settings.release.clone()),
+            chart: chart.named.then(|| chart.reference.clone()),
+            chart_version: settings.chart_version.clone(),
+            ..settings.file.clone()
+        }),
+    });
+    let mut args = vec![
+        "upgrade".to_owned(),
+        settings.release.clone(),
+        chart.reference,
+    ];
+    if let Some(version) = &chart.version {
+        args.extend(["--version".to_owned(), version.clone()]);
+    }
+    args.extend(
+        ["--reset-then-reuse-values", "--timeout", "30m"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    args.extend(
+        options
+            .values
+            .iter()
+            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+    );
+    steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
+    steps.extend(rollout_steps(settings));
+    Ok(Plan(steps))
+}
+
+/// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls
+/// this once a cluster is already expected to answer, so an error here, such as a lost API
+/// server or an expired kubeconfig, is a real failure, not an absent release, and comes back as
+/// one; only Helm's own "release: not found" does.
+pub fn installed(settings: &Settings) -> Result<bool, String> {
+    match helm_output(settings, &["status", &settings.release]) {
+        Ok(_) => Ok(true),
+        Err(e) if e.contains("release: not found") => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Runs helm and returns what it printed.
+pub fn helm_output(settings: &Settings, args: &[&str]) -> Result<String, String> {
+    let run = helm(settings, args.iter().copied(), &settings.namespace);
+    let (program, rest) = run.argv.split_first().ok_or("no helm")?;
+    let output = Command::new(program)
+        .args(rest)
+        .output()
+        .map_err(|e| format!("{program}: {e}; install Helm, or set L8S_HELM"))?;
+    if output.status.success() {
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    } else {
+        Err(format!(
+            "{run} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
 }
 
 /// Rancher Desktop's settings checked, then its Kubernetes started, with rdctl's output in a log in
@@ -538,6 +670,189 @@ mod tests {
         );
     }
 
+    fn released() -> Flags {
+        Flags {
+            chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+            chart_version: Some("0.1.0-alpha".to_owned()),
+            ..Flags::default()
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn values_files_go_to_a_fresh_install_after_its_own_settings() {
+        let options = Options {
+            cpu: true,
+            values: vec![
+                PathBuf::from("/home/alice/tools.yaml"),
+                PathBuf::from("/home/alice/docs-fetch.yaml"),
+            ],
+            ..Options::default()
+        };
+        golden(
+            "install-values",
+            &plan(&linux(), &options, &linux_settings(released()), None)
+                .unwrap()
+                .0,
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn values_files_on_a_first_run_install_rather_than_upgrade_the_kubeconfig_s_cluster() {
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            ..Options::default()
+        };
+        let first = linux_settings(released());
+        assert!(!first.dirs.file().exists());
+        assert!(!upgrades(&options, &first).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn values_files_upgrade_an_existing_release_from_its_own_chart_and_nothing_else() {
+        let options = Options {
+            values: vec![
+                PathBuf::from("/home/alice/tools.yaml"),
+                PathBuf::from("/home/alice/docs-fetch.yaml"),
+            ],
+            ..Options::default()
+        };
+        golden(
+            "install-values-upgrade",
+            &upgrade(&options, &linux_settings(released()), None).unwrap(),
+        );
+        let with_model = Options {
+            models: vec!["Qwen3-0.6B".to_owned()],
+            ..options
+        };
+        assert_eq!(
+            upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
+        );
+    }
+
+    #[test]
+    fn an_upgrade_persists_an_explicit_chart_or_version_but_not_the_released_default() {
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            ..Options::default()
+        };
+        let named = upgrade(&options, &linux_settings(released()), None)
+            .unwrap()
+            .to_string();
+        assert!(named.contains(
+            r#"config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}"#
+        ), "{named}");
+        let unnamed = upgrade(
+            &options,
+            &linux_settings(Flags::default()),
+            Some("0.1.0-alpha"),
+        )
+        .unwrap()
+        .to_string();
+        assert!(
+            unnamed.contains(r#"config.json: {"namespace":"lemonade","release":"lemonade"}"#),
+            "{unnamed}"
+        );
+    }
+
+    #[test]
+    fn an_upgrade_persists_the_cluster_namespace_and_release_it_upgraded() {
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            no_k3s: true,
+            ..Options::default()
+        };
+        let elsewhere = Flags {
+            kubeconfig: Some(PathBuf::from("cluster.yaml")),
+            namespace: Some("ai".to_owned()),
+            release: Some("custom".to_owned()),
+            ..released()
+        };
+        let plan = upgrade(&options, &linux_settings(elsewhere), None)
+            .unwrap()
+            .to_string();
+        assert!(
+            plan.contains(r#""namespace":"ai","release":"custom""#),
+            "{plan}"
+        );
+        assert!(plan.contains(r#"cluster.yaml","namespace""#), "{plan}");
+        assert!(!plan.contains(r#""kubeconfig":"cluster.yaml""#), "{plan}");
+    }
+
+    /// A scratch directory under the system's temp directory, for a test that runs a real script
+    /// as `helm`; removed on drop, so a failed assertion still cleans it up.
+    #[cfg(unix)]
+    struct FakeHelm(PathBuf);
+
+    #[cfg(unix)]
+    impl FakeHelm {
+        /// A `helm` that ignores its arguments and gives `output` on `stderr`, with `code`.
+        fn new(name: &str, code: i32, output: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir =
+                std::env::temp_dir().join(format!("l8s-install-{name}-{}", std::process::id()));
+            if dir.exists() {
+                fs::remove_dir_all(&dir).unwrap();
+            }
+            fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("helm");
+            fs::write(
+                &script,
+                format!("#!/bin/sh\necho '{output}' >&2\nexit {code}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            Self(script)
+        }
+
+        fn settings(&self) -> Settings {
+            settings(
+                Flags {
+                    helm: Some(self.0.clone()),
+                    ..Flags::default()
+                },
+                "/home/alice/.config/l8s",
+                "/home/alice/.cache/l8s",
+            )
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for FakeHelm {
+        fn drop(&mut self) {
+            if let Some(dir) = self.0.parent() {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_release_helm_reports_not_found_is_absent() {
+        let helm = FakeHelm::new("absent", 1, "Error: release: not found");
+        assert_eq!(installed(&helm.settings()), Ok(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helm_status_failure_other_than_not_found_is_an_error_not_an_absent_release() {
+        let helm = FakeHelm::new(
+            "unreachable",
+            1,
+            "Error: Kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\"",
+        );
+        let refused = installed(&helm.settings()).unwrap_err();
+        assert!(
+            refused.ends_with(
+                "failed: Error: Kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\""
+            ),
+            "{refused}"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
@@ -675,8 +990,9 @@ mod tests {
     }
 
     #[test]
-    fn a_gpu_install_leaves_the_release_s_devices_as_they_are() {
-        // With devices: {amd.com/gpu-pro-w7900: 1} kept by Helm, the upgrade must set no devices.
+    fn a_gpu_install_leaves_the_release_s_devices_and_backend_as_they_are() {
+        // With devices: {amd.com/gpu-pro-w7900: 1} and backend: rocm kept by Helm, or an earlier
+        // --cpu install's, a rerun without --cpu must set neither; a values file can.
         let gpu = plan(
             &linux(),
             &Options::default(),
@@ -687,6 +1003,7 @@ mod tests {
         .0
         .to_string();
         assert!(!gpu.contains("devices"), "{gpu}");
+        assert!(!gpu.contains("backend"), "{gpu}");
         let cpu = Options {
             cpu: true,
             ..Options::default()

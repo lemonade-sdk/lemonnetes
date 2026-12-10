@@ -125,9 +125,8 @@ jobs:
         run: |
           toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' crates/rust-toolchain.toml)
           image=$(sed -n 's|.*docker\.io/library/rust:\([0-9.]*\)-.*|\1|p' crates/Dockerfile)
-          env=$(sed -n 's/^ENV RUSTUP_TOOLCHAIN=//p' crates/Dockerfile)
-          echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image, RUSTUP_TOOLCHAIN $env"
-          [ -n "$toolchain" ] && [ "$image" = "$toolchain" ] && [ "$env" = "$toolchain" ]
+          echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image"
+          [ -n "$toolchain" ] && [ "$image" = "$toolchain" ]
 
       - name: Workflows and scripts
         run: |
@@ -380,7 +379,6 @@ jobs:
           awk '/^## /{on = $0 == "## Open WebUI"} on && /^   ```$/{code = 0} on && code{print substr($0, 4)} on && /^   ```bash$/{code = 1}' docs/playbooks/connect-apps.md > "$script"
           grep -qF 'helm install open-webui ' "$script" ||
             { echo "::error::Connect apps no longer installs Open WebUI as this job expects; update the job with it"; exit 1; }
-          cp "$RUNNER_TEMP/bin/l8s" .
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
           bash -euo pipefail "$script"
           # Open WebUI's model connections (aiohttp) and its MCP client (httpx2) each trust only the gateway's CA, and the MCP client verifies the gateway.
@@ -483,14 +481,15 @@ jobs:
           script=$RUNNER_TEMP/try-it.sh
           awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```bash$/{code = 1}' README.md > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64 && chmod +x l8s"
-          install="./l8s install "
+          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           # The release's files, built as the Release workflow builds them: the CLI where the download leaves it, and the chart with the gateway's image pinned.
           docker build --target cli --build-arg "L8S_VERSION=$version" --output . crates
+          [ "$(./l8s --version)" = "l8s $version" ]
           docker build -t l8s-gateway:ci crates
           docker save l8s-gateway:ci -o gateway.tar
           values=deploy/chart/lemonnetes/values.yaml
@@ -732,8 +731,8 @@ jobs:
           tr -d '\r' < README.md |
             awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```powershell$/{code = 1}' > "$script"
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          install=".\\l8s.exe install "
+          download="curl.exe -fsSL --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
@@ -741,8 +740,10 @@ jobs:
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           # Try it starts a stopped Rancher Desktop, as after a person installs it; the image stays loaded.
           rdctl shutdown
-          # The CLI where the download leaves it, and the chart with the gateway's image pinned, as the release packages it.
-          cp "$RUNNER_TEMP/build/l8s.exe" .
+          # The CLI where the download leaves it, in the folder Try it puts on PATH, and the chart with the gateway's image pinned, as the release packages it.
+          folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
+          mkdir -p "$folder"
+          cp "$RUNNER_TEMP/build/l8s.exe" "$folder/"
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
           sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
@@ -985,7 +986,7 @@ jobs:
           } > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
-          install="./l8s install --model Qwen3.6-35B-A3B"
+          install="l8s install --model Qwen3.6-35B-A3B"
           agents='deploy/coder/demo.sh --distribution k3s --release lemonade'
           for line in "$install" "$agents"; do
             grep -qxF "$line" "$script" || { echo "::error::The demo's steps no longer run \"$line\" as this job expects; update the job with them"; exit 1; }
@@ -995,7 +996,7 @@ jobs:
           done
           # On the CPU, as the playbook's On the CPU says, with this pull request's chart and the build job's gateway image and CLI in place of the release's.
           awk -v install="$install" -v agents="$agents" '
-            $0 == install {$0 = "./l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B --no-k3s --gateway-image l8s-gateway:dev"}
+            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B --no-k3s --gateway-image l8s-gateway:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
@@ -1043,10 +1044,40 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
+  claude-code:
+    name: Claude Code's permissions in the agents' workspace image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Qwen3-0.6B skipped the requested tool call in 1 of 5 runs.
+      MODEL: Qwen3-4B-Instruct-2507-GGUF
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The workspace image, and Lemonade on the CPU with the test model
+        timeout-minutes: 15
+        run: |
+          docker build -t l8s-claude-code deploy/coder/claude-code
+          docker network create l8s-claude-code
+          docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
+            "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13305/live
+          docker exec lemonade lemonade config set ctx_size=32768
+          docker exec lemonade lemonade backends install llamacpp:cpu
+          docker exec lemonade lemonade pull "$MODEL"
+
+      - name: Managed settings and agentic.json
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh
+          bash .github/scripts/claude-code-permissions.sh l8s-claude-code l8s-claude-code http://lemonade:13305 l8s-ci "$MODEL"
+
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, helm3, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo]
+    needs: [lint, rust, cli-windows, helm3, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

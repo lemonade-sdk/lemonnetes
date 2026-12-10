@@ -5,15 +5,12 @@
 # wrong. No query may fail.
 set -euo pipefail
 
-version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
 tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
   awk '/^```$/{code = 0} code{print} /^```bash$/{code = 1}' > "$RUNNER_TEMP/dashboards.sh"
 [ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 7 ]
-# This pull request's chart, in place of the release's, for the playbook's upgrade.
-grep -qF "$released " "$RUNNER_TEMP/dashboards.sh"
-sed -i "s#$released #deploy/chart/lemonnetes #" "$RUNNER_TEMP/dashboards.sh"
-bash -e "$RUNNER_TEMP/dashboards.sh"
+# The playbook's upgrade, with the build job's CLI and this pull request's chart in place of the release's.
+grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml' "$RUNNER_TEMP/dashboards.sh"
+PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
 # The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
 # completion on each engine fills them, as a person's first request would.
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m

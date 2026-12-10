@@ -20,8 +20,8 @@ ad41b507415dec8316e828b2230242af2251d2c86eefa3c7aa9ef47c5239ef33  https://snapsh
 31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781  https://snapshot.debian.org/archive/debian/20250315T094245Z/pool/main/g/gcc-14/gcc-14_14.2.0-19.debian.tar.xz
 7db1e202cce66617e9134a662c877a3a773de5b612fd52179815877e0ecfb847  https://snapshot.debian.org/archive/debian/20250315T094245Z/pool/main/g/gcc-14/gcc-14_14.2.0-19.dsc
 e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29  https://snapshot.debian.org/archive/debian/20240801T204303Z/pool/main/g/gcc-14/gcc-14_14.2.0.orig.tar.gz
-9f2cc9eaafec40954c7120e593376d6c964f531d596005529409dbaffdba16a6  https://snapshot.debian.org/archive/debian/20261114T144101Z/pool/main/g/glibc/glibc_2.41-12+deb13u5.debian.tar.xz
-eba607a62d96947f8b7dbef8606d2e0c87f115393105bcf0f5bc1cee882a1e63  https://snapshot.debian.org/archive/debian/20261114T144101Z/pool/main/g/glibc/glibc_2.41-12+deb13u5.dsc
+04dbed3792de0b90cef921e4c52720f62b1706703943dc3883d8249ecc2bf1e0  https://snapshot.debian.org/archive/debian-security/20261208T173612Z/pool/updates/main/g/glibc/glibc_2.41-12+deb13u6.debian.tar.xz
+9d517f8d3de5e02723cae4a72cecb6716c12124650a1a5b64512cea6b5193bb3  https://snapshot.debian.org/archive/debian-security/20261208T173612Z/pool/updates/main/g/glibc/glibc_2.41-12+deb13u6.dsc
 f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998  https://snapshot.debian.org/archive/debian/20250131T023820Z/pool/main/g/glibc/glibc_2.41.orig.tar.xz
 6fc3c1217b8e92df9dff73e4919c45dff4ada5fd414ab57329af487f4476466a  https://snapshot.debian.org/archive/debian/20250413T150122Z/pool/main/k/keyutils/keyutils_1.6.3-6.debian.tar.xz
 e63869474c390d5d5bdee8492f7b2f4d6034ff10d8190da18593620c0f35fbf8  https://snapshot.debian.org/archive/debian/20250413T150122Z/pool/main/k/keyutils/keyutils_1.6.3-6.dsc

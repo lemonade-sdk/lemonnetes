@@ -44,3 +44,11 @@ vulnerabilities:
     purls: ["pkg:golang/golang.org/x/net"]
     statement: ghcr.io/project-zot/zot-minimal:v2.1.23, golang.org/x/net, no fixed release upstream yet
     expired_at: 2027-01-02
+  - id: CVE-2026-136270
+    purls: ["pkg:deb/debian/libc6", "pkg:deb/debian/libc-bin", "pkg:deb/ubuntu/libc6", "pkg:deb/ubuntu/libc-bin", "pkg:deb/ubuntu/libc-dev-bin", "pkg:deb/ubuntu/libc-devtools", "pkg:deb/ubuntu/libc6-dev"]
+    statement: >-
+      glibc, fixed in Debian's 2.41-12+deb13u6 and Ubuntu's 2.39-0ubuntu8.13 but not yet in these images:
+      docker.io/envoyproxy/envoy:distroless-v1.40.2, ghcr.io/project-zot/zot-minimal:v2.1.23 and v2.1.24, and
+      ghcr.io/lemonade-sdk/lemonade-server:v2026.49.0 and v2026.50.7. docker.io/library/python:3.14-slim-trixie's
+      rebuilt digest has the fix.
+    expired_at: 2026-12-18

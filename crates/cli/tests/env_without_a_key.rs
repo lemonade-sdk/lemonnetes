@@ -30,6 +30,28 @@ fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
     assert!(sh.status.success());
     assert_eq!(
         String::from_utf8_lossy(&sh.stdout),
-        "export OPENAI_BASE_URL='https://192.0.2.10:13308/v1'\nexport L8S_CA='ca.pem'\nexport NODE_EXTRA_CA_CERTS='ca.pem'\n"
+        "export OPENAI_BASE_URL='https://192.0.2.10:13308/v1'\nexport L8S_MCP_URL='https://192.0.2.10:13308/mcp'\nexport L8S_CA='ca.pem'\nexport NODE_EXTRA_CA_CERTS='ca.pem'\n"
+    );
+}
+
+#[test]
+fn env_gives_the_mcp_url_beside_v1_even_after_a_trailing_slash() {
+    let sh = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args([
+            "env",
+            "--shell",
+            "sh",
+            "--gateway-url",
+            "https://192.0.2.10:13308/v1/",
+            "--ca",
+            "ca.pem",
+        ])
+        .env_remove("L8S_KEY")
+        .output()
+        .unwrap();
+    assert!(sh.status.success());
+    assert!(
+        String::from_utf8_lossy(&sh.stdout)
+            .contains("export L8S_MCP_URL='https://192.0.2.10:13308/mcp'\n")
     );
 }

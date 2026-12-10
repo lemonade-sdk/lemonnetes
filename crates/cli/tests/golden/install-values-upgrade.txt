@@ -1,0 +1,10 @@
+Steps that need root (each runs through sudo):
+  none
+
+Plan:
+  [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
+  [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
+  [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}
+  [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade
+  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min
+  [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min

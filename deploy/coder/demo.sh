@@ -183,8 +183,10 @@ kubectl -n "$namespace" get users.l8s.lemonade-server.ai alice >/dev/null 2>&1 |
 
 echo "== Coder's first user, alice, alice's key, and the template"
 # A new port-forward on every run, on a port kubectl picks and holds, so no other program answers there in Coder's place.
-# Not localhost, whose IPv6 address another program could hold on the same port.
-nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 > .demo/port-forward.log 2>&1 &
+# Not localhost, whose IPv6 address another program could hold on the same port. The log is made here, not by the
+# background job, which may not have opened it yet when the loop below first reads it.
+: > .demo/port-forward.log
+nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 >> .demo/port-forward.log 2>&1 &
 echo $! >> .demo/port-forward.pid
 for _ in $(seq 60); do
   port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' .demo/port-forward.log)
