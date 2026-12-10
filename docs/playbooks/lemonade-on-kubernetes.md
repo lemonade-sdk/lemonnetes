@@ -1,6 +1,6 @@
 # Run Lemonade on Kubernetes
 
-This playbook picks up after the README's [Try it](../../README.md#try-it). [design.md](../design.md) defines the terms the playbooks use, such as label, engine, Session, and control, at its start. Other tasks:
+This playbook picks up after the README's [Try it](../../README.md#try-it), or [Your first hour](first-hour.md). [design.md](../design.md) defines the terms the playbooks use, such as label, engine, Session, and control, at its start. Other tasks:
 
 - [Serve models](models.md): declare models, the Lemonade features that work, and engine sizes.
 - [Run it on several hosts](several-hosts.md).
