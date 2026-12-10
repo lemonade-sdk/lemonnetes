@@ -172,7 +172,7 @@ jobs:
           terraform_version: 1.14.9
           terraform_wrapper: false
 
-      - name: Format and validate, without a cluster; kubernetes_manifest's workspace pod needs one, so only plan and apply reach it
+      - name: Format and validate
         working-directory: deploy/coder/template
         run: |
           terraform fmt -check -diff
