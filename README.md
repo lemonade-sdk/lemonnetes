@@ -23,7 +23,7 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-**On Linux,** you need `sudo`, `curl`, and Helm. Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+**On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64

@@ -301,7 +301,7 @@ pub fn plan(
             K3S_VERSION,
             import,
             &[format!(
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg={K3S_PID_CAP}"
+                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --kubelet-arg={K3S_PID_CAP}"
             )],
             None,
         ));
@@ -1097,7 +1097,7 @@ mod tests {
         .0
         .to_string();
         assert!(!gpu.contains("devices"), "{gpu}");
-        assert!(!gpu.contains("backend"), "{gpu}");
+        assert!(!gpu.contains("'backend="), "{gpu}");
         let cpu = Options {
             cpu: true,
             ..Options::default()

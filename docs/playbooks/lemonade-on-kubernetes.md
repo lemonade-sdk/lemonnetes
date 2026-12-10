@@ -11,7 +11,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it). [des
 
 ## Requirements
 
-- **Linux:** `curl`, Helm, and an AMD GPU, or `--cpu`. `l8s install` installs K3s and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
+- **Linux:** `curl`, Helm, WireGuard in the kernel, as in Linux 5.6 and later, and an AMD GPU, or `--cpu`. `l8s install` installs K3s, with WireGuard between hosts as the [several-hosts playbook](several-hosts.md) sets it, and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
 - **Windows:** an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which comes with Helm. Rancher Desktop needs Windows 11 or Windows Server 2025, with WSL installed first. WSL gives its VM half the computer's memory. The README's install needs an estimated 7 GB of it: the model's 2.5 GB, 2.25 GiB of KV cache for four requests of 4,096 tokens at once, the gateway's 1 GiB, and K3s.
   - Install WSL with `wsl --install` in a PowerShell opened as administrator, and restart. Then install Rancher Desktop, and open a new PowerShell to find its `rdctl`, `kubectl`, and `helm`.
   - Rancher Desktop runs on x64 only. On Arm, the Windows CLI, `l8s-windows-arm64.exe`, manages a cluster elsewhere: install with `--no-k3s` on the cluster its kubeconfig reaches.
