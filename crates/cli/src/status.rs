@@ -1,7 +1,7 @@
 //! `l8s status`, `l8s env`, `l8s logs`, and `l8s forward`: what runs, how apps reach it, and why
 //! it isn't ready.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -23,6 +23,7 @@ use webpki::EndEntityCert;
 
 use crate::config::Settings;
 use crate::install::{Os, RANCHER_DESKTOP_CONTEXT};
+use crate::live::{self, Lemonade, Memory, Queue};
 use crate::people::table;
 use crate::plan::{is_ready, is_rolled_out, write_private};
 
@@ -88,9 +89,19 @@ pub fn is_serving(deployment: &Deployment) -> bool {
 
 /// Each part's table, and whether every part is ready.
 pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool), String> {
-    let (hosts, hosts_ready) = hosts(client.clone()).await?;
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| format!("listing Nodes: {e}"))?
+        .items;
+    let (lemonades, queues) = tokio::join!(
+        live::lemonades(client.clone(), settings),
+        live::queues(client.clone(), settings)
+    );
+    let lemonades = lemonades?;
+    let (hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
-    let (engines, engines_ready) = engines(client.clone(), settings).await?;
+    let (engines, engines_ready) = engines(client.clone(), settings, &lemonades, &queues).await?;
     let certificate = match gateway_secret(client, settings).await {
         Ok(None) => String::new(),
         Ok(Some((name, secret))) => secret
@@ -112,14 +123,39 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
     ))
 }
 
-async fn hosts(client: Client) -> Result<(String, bool), String> {
+/// Each host's table row, with its GPU memory from its Lemonade's pod, or else from node-exporter
+/// there; then why any host's is unknown.
+async fn hosts(
+    client: Client,
+    nodes: &[Node],
+    lemonades: &BTreeMap<String, Result<Lemonade, String>>,
+) -> (String, bool) {
     let mut ready = true;
-    let nodes = Api::<Node>::all(client)
-        .list(&ListParams::default())
-        .await
-        .map_err(|e| format!("listing Nodes: {e}"))?;
-    let mut rows = vec![["HOST", "READY", "DEVICES"].map(str::to_owned)];
-    for node in &nodes {
+    let memory = futures::future::join_all(nodes.iter().map(|node| {
+        let name = node.metadata.name.clone().unwrap_or_default();
+        let client = client.clone();
+        async move {
+            match lemonades.get(&name) {
+                Some(Ok(lemonade)) if lemonade.cards.is_empty() => {
+                    Ok("none in Lemonade's pod".to_owned())
+                }
+                Some(Ok(lemonade)) => Ok(Memory(&lemonade.cards).to_string()),
+                found => match live::node_exporter(client, &name).await {
+                    Ok(cards) if cards.is_empty() => Ok("none node-exporter sees".to_owned()),
+                    Ok(cards) => Ok(Memory(&cards).to_string()),
+                    // A Lemonade that didn't answer has a line of its own.
+                    Err(e) => Err(match found {
+                        Some(Err(_)) => None,
+                        _ => Some(format!("no Lemonade there; {e}")),
+                    }),
+                },
+            }
+        }
+    }))
+    .await;
+    let mut rows = vec![["HOST", "READY", "DEVICES", "GPU MEMORY USED"].map(str::to_owned)];
+    let mut unknown = Vec::new();
+    for (node, memory) in nodes.iter().zip(memory) {
         let devices = node
             .status
             .as_ref()
@@ -131,13 +167,24 @@ async fn hosts(client: Client) -> Result<(String, bool), String> {
             .collect::<Vec<_>>()
             .join(", ");
         ready &= is_ready(node);
+        let name = node.metadata.name.clone().unwrap_or_default();
+        if let Some(Err(e)) = lemonades.get(&name) {
+            unknown.push(format!("Lemonade on {name}: unknown, {e}\n"));
+        }
+        let memory = memory.unwrap_or_else(|e| {
+            if let Some(e) = e {
+                unknown.push(format!("GPU memory on {name}: unknown, {e}\n"));
+            }
+            "unknown".to_owned()
+        });
         rows.push([
-            node.metadata.name.clone().unwrap_or_default(),
+            name,
             if is_ready(node) { "yes" } else { "no" }.to_owned(),
             devices,
+            memory,
         ]);
     }
-    Ok((table(&rows), ready))
+    (table(&rows) + &unknown.concat(), ready)
 }
 
 async fn parts(client: Client, settings: &Settings) -> Result<(String, bool), String> {
@@ -251,7 +298,12 @@ where
     }
 }
 
-async fn engines(client: Client, settings: &Settings) -> Result<(String, bool), String> {
+async fn engines(
+    client: Client,
+    settings: &Settings,
+    lemonades: &BTreeMap<String, Result<Lemonade, String>>,
+    queues: &Result<BTreeMap<String, Queue>, String>,
+) -> Result<(String, bool), String> {
     let served: BTreeMap<String, String> = list_kind(
         &Api::<Model>::namespaced(client.clone(), &settings.namespace),
         "Models",
@@ -268,19 +320,56 @@ async fn engines(client: Client, settings: &Settings) -> Result<(String, bool), 
     if engines.is_empty() {
         return Ok((String::new(), true));
     }
-    Ok(engine_table(&engines, &served))
+    Ok(engine_table(&engines, &served, lemonades, queues))
 }
 
 /// The engines' table, each on its host, from their `ModelDeployments` and the served names of
-/// their Models; and whether every engine is ready.
-fn engine_table(engines: &[ModelDeployment], served: &BTreeMap<String, String>) -> (String, bool) {
+/// their Models, with each one's context, slots, and load from its host's Lemonade, and its
+/// requests from the gateway; then why any of those is unknown; and whether every engine is
+/// ready.
+fn engine_table(
+    engines: &[ModelDeployment],
+    served: &BTreeMap<String, String>,
+    lemonades: &BTreeMap<String, Result<Lemonade, String>>,
+    queues: &Result<BTreeMap<String, Queue>, String>,
+) -> (String, bool) {
     let mut ready = true;
-    let mut rows = vec![["ENGINE", "HOST", "MODEL", "TAGS", "READY", "WHY NOT"].map(str::to_owned)];
+    let mut rows = vec![
+        [
+            "ENGINE",
+            "HOST",
+            "MODEL",
+            "TAGS",
+            "CONTEXT",
+            "LOADED",
+            "RUNNING",
+            "WAITING",
+            "LONGEST WAIT",
+            "READY",
+            "WHY NOT",
+        ]
+        .map(str::to_owned),
+    ];
+    let mut unknown = BTreeSet::new();
     for engine in engines {
+        let name = engine.metadata.name.clone().unwrap_or_default();
         let why = condition(engine.status.as_ref(), "Ready");
         ready &= why.is_ok();
+        // A Lemonade that didn't answer is named under the hosts.
+        let registered = match lemonades.get(&engine.spec.node) {
+            Some(Ok(lemonade)) => lemonade.engines.get(&name).copied(),
+            _ => None,
+        };
+        let known = |n: Option<u64>| n.map_or("?".to_owned(), |n| n.to_string());
+        let queue = match queues {
+            Ok(queues) => queues.get(&name).copied(),
+            Err(e) => {
+                unknown.insert(format!("Requests: unknown, {e}"));
+                None
+            }
+        };
         rows.push([
-            engine.metadata.name.clone().unwrap_or_default(),
+            name,
             engine.spec.node.clone(),
             served
                 .get(&engine.spec.model)
@@ -291,11 +380,25 @@ fn engine_table(engines: &[ModelDeployment], served: &BTreeMap<String, String>) 
             } else {
                 engine.spec.trusted_for.join(",")
             },
+            known(registered.and_then(|r| r.context)),
+            registered
+                .map_or("?", |r| if r.loaded { "yes" } else { "no" })
+                .to_owned(),
+            format!(
+                "{}/{}",
+                known(queue.map(|q| q.running)),
+                known(registered.and_then(|r| r.slots))
+            ),
+            known(queue.map(|q| q.waiting)),
+            queue
+                .and_then(|q| q.longest_wait)
+                .map_or("?".to_owned(), live::wait),
             if why.is_ok() { "yes" } else { "no" }.to_owned(),
             why.err().unwrap_or_default(),
         ]);
     }
-    (table(&rows), ready)
+    let unknown: String = unknown.into_iter().map(|line| line + "\n").collect();
+    (table(&rows) + &unknown, ready)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -1119,19 +1222,59 @@ mod tests {
             .unwrap()
         };
         let served = BTreeMap::from([("qwen-model".to_owned(), "Qwen3.6-35B-A3B".to_owned())]);
-        let (listed, ready) = engine_table(
-            &[
-                engine("lemonade-qwen-1", "host-1", "True"),
-                engine("lemonade-qwen-2", "host-5", "False"),
-            ],
-            &served,
-        );
+        let engines = [
+            engine("lemonade-qwen-1", "host-1", "True"),
+            engine("lemonade-qwen-2", "host-5", "False"),
+        ];
+        let lemonades = BTreeMap::from([
+            (
+                "host-1".to_owned(),
+                Ok(Lemonade {
+                    cards: Vec::new(),
+                    engines: BTreeMap::from([(
+                        "lemonade-qwen-1".to_owned(),
+                        live::Registered {
+                            context: Some(131_072),
+                            slots: Some(2),
+                            loaded: true,
+                        },
+                    )]),
+                }),
+            ),
+            (
+                "host-5".to_owned(),
+                Err("can't exec in lemonade-host-5-0: forbidden".to_owned()),
+            ),
+        ]);
+        let queues = Ok(BTreeMap::from([(
+            "lemonade-qwen-1".to_owned(),
+            Queue {
+                running: 2,
+                waiting: 3,
+                longest_wait: Some(std::time::Duration::from_secs(292)),
+            },
+        )]));
+        let (listed, ready) = engine_table(&engines, &served, &lemonades, &queues);
         assert!(!ready);
         assert_eq!(
             listed,
-            "ENGINE           HOST    MODEL            TAGS    READY  WHY NOT\n\
-             lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  public  yes\n\
-             lemonade-qwen-2  host-5  Qwen3.6-35B-A3B  public  no     loading\n"
+            "ENGINE           HOST    MODEL            TAGS    CONTEXT  LOADED  RUNNING  WAITING  LONGEST WAIT  READY  WHY NOT\n\
+             lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  public  131072   yes     2/2      3        4m52s         yes\n\
+             lemonade-qwen-2  host-5  Qwen3.6-35B-A3B  public  ?        ?       ?/?      ?        ?             no     loading\n"
+        );
+        let (listed, _) = engine_table(
+            &engines,
+            &served,
+            &BTreeMap::new(),
+            &Err("the gateway isn't running".to_owned()),
+        );
+        assert!(
+            listed.ends_with(
+                "lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  public  ?        ?       ?/?      ?        ?             yes\n\
+                 lemonade-qwen-2  host-5  Qwen3.6-35B-A3B  public  ?        ?       ?/?      ?        ?             no     loading\n\
+                 Requests: unknown, the gateway isn't running\n"
+            ),
+            "{listed}"
         );
     }
 

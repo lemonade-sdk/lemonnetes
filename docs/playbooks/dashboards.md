@@ -124,7 +124,7 @@ The View at the top switches the CPU, memory, and share graphs between five scop
 
 - **Unattributed,** in People's work and Agents' work, counts sandboxes with an unknown caller's kind, their pod's `l8s.lemonade-server.ai/caller-kind` label. Without Lemonnetes's tools, the sandboxes' series are 0.
 - **Each pod counts once.** A pod of Lemonnetes's chart that no recording rule names counts as Lemonnetes system. The recording rules, in `additionalPrometheusRulesMap` in [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml), sort every pod in the cluster, whatever Lemonnetes releases it holds.
-- **GPU memory isn't split by pod.** The GPU graphs show it per host.
+- **GPU memory isn't split by pod.** The GPU graphs, and `l8s status`, show it per host.
 - **Lines and tables:** each host's line is named for its node, and each engine's for its ModelDeployment. A table lists only what's wrong, with one row reading None when all is well.
 - **Percentiles:** p50 and p95 over 5 minutes, and p95 over 24 hours. Through a quiet stretch, the 5-minute lines of a percentile or share leave a gap. The 24-hour line keeps the day's value.
 - **Each panel's description,** beside its title, says what it shows and what empty means. The table below covers the graphs whose titles need more.
@@ -143,7 +143,7 @@ The View at the top switches the CPU, memory, and share graphs between five scop
 | Tokens per second | Tokens each llama.cpp engine generated, and prompt tokens it read outside its cache, on every route. |
 | Time to first token | From a request's arrival at the gateway to its streamed answer's first output, text or a tool call. Agents' requests offer tools, as Claude Code's do. Chat's don't. |
 | Requests by tags and outcome | Requests per second by their key's tags and outcome. An outcome is `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway). An unknown key has no tags. |
-| Wait for an engine | Requests' wait for a slot. A request that waits 300 s (`gateway.slotWaitSeconds`) is refused as `engine_busy`, and counts there. |
+| Wait for an engine | Requests' wait for a slot, and each engine's longest in 5 minutes, as `l8s status` shows. A request that waits 300 s (`gateway.slotWaitSeconds`) is refused as `engine_busy`, and counts in both. |
 | Request bodies held | Bytes the gateway holds, twice each body's length, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`. |
 | Generation speed, First token by engine | Each engine's latest answer within a day, held through a restart of Lemonade. Speed is its own tokens per second, whatever else it ran. First token is timed from the request's arrival at Lemonade, without the wait in the gateway. |
 | Prompt cache hits | The share of each engine's prompt tokens that its prompt cache served, skipping their prefill, over 5 minutes and 24 hours. |

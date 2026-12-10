@@ -254,3 +254,29 @@ tests:
         exp_samples:
           - labels: '{outcome="None in the last 15 minutes"}'
             value: 0
+  - name: a wait of minutes reads as minutes, at p95 and as the longest, not capped below the slot wait
+    interval: 1m
+    input_series:
+      - series: l8s_gateway_engine_wait_seconds_bucket{engine="engine-a", le="60.0"}
+        values: 0+0x10
+      - series: l8s_gateway_engine_wait_seconds_bucket{engine="engine-a", le="120.0"}
+        values: 0+0x10
+      - series: l8s_gateway_engine_wait_seconds_bucket{engine="engine-a", le="300.0"}
+        values: 0+2x10
+      - series: l8s_gateway_engine_wait_seconds_bucket{engine="engine-a", le="600.0"}
+        values: 0+2x10
+      - series: l8s_gateway_engine_wait_seconds_bucket{engine="engine-a", le="+Inf"}
+        values: 0+2x10
+      - series: l8s_gateway_engine_longest_wait_seconds{engine="engine-a"}
+        values: 292x10
+    promql_expr_test:
+      - expr: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[5m]))) >= 0"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{engine="engine-a"}'
+            value: 291
+      - expr: "max by (engine) (l8s_gateway_engine_longest_wait_seconds)"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{engine="engine-a"}'
+            value: 292
