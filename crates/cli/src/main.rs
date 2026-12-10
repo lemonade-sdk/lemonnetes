@@ -17,6 +17,7 @@
 mod config;
 mod install;
 mod join;
+mod live;
 mod models;
 mod people;
 mod plan;
@@ -124,8 +125,9 @@ enum Command {
     /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
     /// node token.
     Join(Join),
-    /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
-    /// ready, and when the gateway's certificate expires; exits 1 unless all are ready.
+    /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
+    /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
+    /// exits 1 unless all are ready.
     Status,
     /// List, add, load, and unload models.
     #[command(subcommand)]

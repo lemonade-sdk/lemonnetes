@@ -516,7 +516,7 @@ tests:
           pattern: '"ctx_size": 16384'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"llamacpp_args": "--cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["defaults.json"]
           pattern: '"max_loaded_models": 2'
@@ -728,7 +728,7 @@ tests:
           pattern: '"labels": \[\n    "embeddings"\n  \],'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"ctx_size": 8192,\n    "llamacpp_args": "-b 2048 -ub 2048 --cache-ram 0 --parallel 4"'
+          pattern: '"ctx_size": 8192,\n    "llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
 
   - it: batches a reranking engine's whole slot at once, since its input can't be split, unless its model sets a batch
     template: download.yaml
@@ -752,10 +752,76 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
-          pattern: '"llamacpp_args": "-b 8192 -ub 8192 --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "-b 8192 -ub 8192 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"llamacpp_args": "--ubatch-size=1024 --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--ubatch-size=1024 -fa on --cache-ram 0 --parallel 4"'
+
+  - it: batches a mixture-of-experts model's prefill at 2048, unless its model sets a batch, and leaves other models' batch to llama-server's default
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - Qwen3-30B-A3B-Instruct-2507
+        - name: other-moe
+          recipe: llamacpp
+          moe: true
+          recipeOptions:
+            llamacpp_args: "-ub 512"
+          checkpoints:
+            main:
+              checkpoint: example/other-moe-GGUF:Q8_0
+              files:
+                other-moe.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+        - Qwen3-4B-Instruct-2507
+      engines:
+        - {name: moe, model: Qwen3-30B-A3B-Instruct-2507, tags: [finance], ctxSize: 8192}
+        - {name: other, model: other-moe, tags: [finance], ctxSize: 8192}
+        - {name: dense, model: Qwen3-4B-Instruct-2507, tags: [finance], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "-ub 512 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
+
+  - it: keeps a model's own flash attention setting, by either flag, instead of adding -fa on
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: own-short
+          recipe: llamacpp
+          recipeOptions:
+            llamacpp_args: "-fa off"
+          checkpoints:
+            main:
+              checkpoint: example/own-short-GGUF:Q8_0
+              files:
+                own-short.gguf: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        - name: own-long
+          recipe: llamacpp-hrx
+          recipeOptions:
+            hrx_args: "--flash-attn on"
+          checkpoints:
+            main:
+              checkpoint: example/own-long-GGUF:Q8_0
+              files:
+                own-long.gguf: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+      engines:
+        - {name: short, model: own-short, tags: [finance], ctxSize: 8192}
+        - {name: long, model: own-long, tags: [finance], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "-fa off --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"hrx_args": "--flash-attn on --cache-ram 0 --parallel 4"'
 
   - it: refuses a context for an engine whose recipe takes none
     template: download.yaml

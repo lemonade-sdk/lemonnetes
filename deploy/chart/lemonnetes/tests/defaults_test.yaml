@@ -49,15 +49,7 @@ tests:
     set:
       node: node-a
       engines: null
-      models:
-        - Qwen3-0.6B
-        - name: Whisper-Tiny
-          recipe: whispercpp
-          checkpoints:
-            main:
-              checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
-              files:
-                ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      models: [Qwen3-0.6B, Whisper-Tiny, kokoro-v1]
     asserts:
       - hasDocuments:
           count: 2

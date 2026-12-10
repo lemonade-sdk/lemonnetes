@@ -608,14 +608,22 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
 {{- $cache := "--cache-ram 0" }}
-{{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. */}}
+{{- /* Flash attention cut decode 19-30% and prefill 40-46% when off, on a Strix Halo's GPU (findings.md). */}}
+{{- $flashAttention := "" }}
+{{- if not (regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?(\\s|=|$)" $args) }}
+{{- $flashAttention = "-fa on" }}
+{{- end }}
+{{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. A mixture-of-experts model's prefill is otherwise bound by its default batch (findings.md: 25% faster, and TTFT 1.47 to 1.17 s, on Qwen3-30B-A3B). */}}
 {{- $batch := "" }}
 {{- $labels := $model.labels | default list }}
-{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) (not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args)) }}
+{{- $noBatchSet := not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args) }}
+{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $noBatchSet }}
 {{- $batch = printf "-b %d -ub %d" (int $engine.ctxSize) (int $engine.ctxSize) }}
+{{- else if and $model.moe $noBatchSet }}
+{{- $batch = "-b 2048 -ub 2048" }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $cache $slots))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
