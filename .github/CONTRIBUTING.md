@@ -138,7 +138,7 @@ The other Linux jobs on one host run every engine's tests.
 More jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
 
 - the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI, then [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s Windows check, and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s after an upgrade that turns the gateway off;
-- [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the pull request;
+- [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the commit, in the nightly run only, since it builds the gateway and the CLI uncached;
 - the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace.
 
 Windows jobs run every PowerShell block in the docs in Windows PowerShell 5.1, with Windows' own curl, and each fails on a line whose program fails. Lint fails when a section's PowerShell blocks differ from the list in [powershell-blocks.py](scripts/powershell-blocks.py), so a new block needs a Windows job that runs it.
