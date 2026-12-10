@@ -5,6 +5,37 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
 ---
+# Every workspace pod gets its own user namespace, set here because Terraform's typed Deployment has no hostUsers
+# (hashicorp/terraform-provider-kubernetes issue 2818) and its untyped one needs cluster-wide rights Coder lacks.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: agents-user-namespace
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{hostUsers: false}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: agents-user-namespace
+spec:
+  policyName: agents-user-namespace
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: agents
+---
 # Workspaces reach cluster DNS, Coder, and the Lemonnetes gateway: nothing else, not even Lemonade.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

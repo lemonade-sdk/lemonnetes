@@ -3,7 +3,7 @@ name: lemonnetes
 description: "Alpha: Lemonade's server on Kubernetes, on one host or several"
 type: application
 version: 0.1.0-alpha
-kubeVersion: ">=1.35.0-0"
+kubeVersion: ">=1.36.0-0"
 sources:
   - https://github.com/lemonade-sdk/lemonnetes
 dependencies:

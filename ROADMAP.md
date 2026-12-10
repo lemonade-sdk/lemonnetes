@@ -25,7 +25,6 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **A key-holding sidecar:** the key out of the agent's container; when a review requires it.
 - **Self-service agents:** an agent controller issuing agents' keys, whose requests wait behind people's; when per-workspace keys burden the operator ([proposal](docs/proposals/firecracker-agents.md#the-agent-controller)).
 - **Wiping a workspace when its label changes:** when files a steered agent left behind turn up.
-- **User namespaces for workspaces:** `hostUsers: false`, starting with K3s; next release.
 - **Coder on the LAN over TLS:** when a team reaches Coder from several computers.
 - **Keys for agent hosts outside Lemonnetes:** one label, requests that wait behind people's, and no tools; when one, such as PrimusClaw, an agent-hosting platform, connects.
 
