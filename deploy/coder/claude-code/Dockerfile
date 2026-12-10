@@ -1,6 +1,6 @@
 # The workspace: docker build -t l8s-claude-code deploy/coder/claude-code
 # Its tools without Claude Code, as CI checks them: docker build --target tools deploy/coder/claude-code
-FROM docker.io/helmunittest/helm-unittest:4.3.0-1.2.1@sha256:28ea86c3e0b07f501f0c2e9c08b9f41e240f4a4b571cb5106b36cf0f0607e989 AS unittest
+FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e AS unittest
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
