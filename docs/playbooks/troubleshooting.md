@@ -17,7 +17,7 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429 | `engine_busy` | The engine has `engineParallel` requests running and 32 waiting, or one waited `gateway.slotWaitSeconds`, 300 by default. Retry after `Retry-After: 1` |
+| 429 | `engine_busy` | The model's engine at the key's label has `engineParallel` requests running and 32 waiting, or this one waited `gateway.slotWaitSeconds`, 300 by default. Retry after `Retry-After: 1` |
 | 429 | `key_bodies_busy` | The key is sending 32 MiB of request bodies, a quarter of the gateway's budget, or 16 at once. Retry after `Retry-After: 1` |
 | 503 | `gateway_busy` | The gateway holds 128 MiB of request bodies, each counted twice: as read, and as sent on. Retry after `Retry-After: 1` |
 | 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung. `l8s logs` shows why. `engine_answer_truncated` also means an unstreamed JSON answer passed 8 MiB. Ask for less at once |
@@ -101,6 +101,8 @@ l8s forward --port 13309
 ```
 
 **Apps get "connection refused" after an upgrade or restart, without the gateway.** The port-forward ended with the old pod. Start it again.
+
+**Requests are slow, or get `engine_busy`.** `l8s status` shows each engine's running requests of its slots, those waiting, and its longest wait in 5 minutes. With every slot running and long waits, the engine is full: add one for that label on a host with free GPU memory, which status also shows ([Size engines](models.md#size-engines)).
 
 **A small model takes most of the GPU's memory.** Lemonade sizes the context itself. On a Strix Halo, Qwen3-4B-Instruct-2507 got 262,144 tokens and about 39 GiB, against under 4 GiB with `--ctx-size 8192`. To try a size first:
 
