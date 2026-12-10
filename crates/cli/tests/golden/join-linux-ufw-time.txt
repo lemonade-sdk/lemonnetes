@@ -6,6 +6,9 @@ Steps that need root (each runs through sudo):
   sudo systemctl restart systemd-timesyncd
   sudo ufw allow from 10.42.0.0/16 to any comment 'K3s pods'
   sudo ufw allow from 10.43.0.0/16 to any comment 'K3s services'
+  sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
+  sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
+  sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
   sudo env INSTALL_K3S_VERSION=v1.37.1+k3s1 K3S_URL=https://server.example.lan:6443 K3S_TOKEN_FILE=/etc/rancher/k3s/join-token 'INSTALL_K3S_EXEC=agent --node-name=host-3 --kubelet-arg=pod-max-pids=4096' sh -s - < /home/alice/.cache/l8s/k3s-install.sh, stopped after 10 min
 
 Plan:
@@ -17,5 +20,8 @@ Plan:
   [sudo]  sudo systemctl restart systemd-timesyncd
   [sudo]  sudo ufw allow from 10.42.0.0/16 to any comment 'K3s pods'
   [sudo]  sudo ufw allow from 10.43.0.0/16 to any comment 'K3s services'
+  [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
+  [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
+  [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
   [check] sha256 /home/alice/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked
   [sudo]  sudo env INSTALL_K3S_VERSION=v1.37.1+k3s1 K3S_URL=https://server.example.lan:6443 K3S_TOKEN_FILE=/etc/rancher/k3s/join-token 'INSTALL_K3S_EXEC=agent --node-name=host-3 --kubelet-arg=pod-max-pids=4096' sh -s - < /home/alice/.cache/l8s/k3s-install.sh, stopped after 10 min

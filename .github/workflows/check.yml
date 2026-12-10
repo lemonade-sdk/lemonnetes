@@ -1001,7 +1001,7 @@ jobs:
         run: |
           docker build -t l8s-join-host - <<EOF
           FROM $(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
-          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates openssl iptables ufw kmod && rm -rf /var/lib/apt/lists/*
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates openssl iproute2 iptables conntrack ufw kmod && rm -rf /var/lib/apt/lists/*
           RUN useradd -m -s /bin/bash alice && echo 'alice ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/alice
           STOPSIGNAL SIGRTMIN+3
           CMD ["/sbin/init"]
@@ -1036,6 +1036,7 @@ jobs:
           (umask 077 && docker exec l8s-join-server cat /home/alice/join-token > "$RUNNER_TEMP/join-token")
           block 6 > "$RUNNER_TEMP/join.sh"
           grep -qx 'l8s join --name host-2 --token-file join-token' "$RUNNER_TEMP/join.sh"
+          [ "$(jq -c '[.embeddedRegistry, .defaultRanges]' "$RUNNER_TEMP/join-token")" = '[true,true]' ]
 
       - name: host-2 and host-3 join with step 4's command as written, host-3 with ufw on, letting in only what l8s join adds
         timeout-minutes: 10
@@ -1052,9 +1053,13 @@ jobs:
             docker exec -u alice -w /home/alice "l8s-join-$host" bash -euo pipefail join.sh
           done
           grep -q 'ufw allow from 10.42.0.0/16' "$RUNNER_TEMP/dry-run-host-3.txt"
+          lan=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' l8s-join)
+          for port in '51820 proto udp' '10250 proto tcp' '5001,6443 proto tcp'; do
+            grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
+          done
           if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
 
-      - name: Each joined at the server's version, by its name, and pods on host-3 behind ufw serve other hosts, logs, and exec
+      - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods, metrics, and images, and logs and exec
         timeout-minutes: 10
         run: |
           k() { docker exec l8s-join-server k3s kubectl "$@"; }
@@ -1067,16 +1072,27 @@ jobs:
           k run web --image="$busybox" --overrides='{"spec":{"nodeName":"host-3"}}' -- sh -c 'echo serving; echo from-host-3 > /tmp/index.html; exec httpd -f -p 8080 -h /tmp'
           k wait --for=condition=Ready pod/web --timeout=3m
           ip=$(k get pod web -o jsonpath='{.status.podIP}')
+          # WireGuard's keepalives from host-3 would let the other hosts' packets in as replies, so ufw must let in their own.
+          docker exec l8s-join-host-3 iptables -I OUTPUT -p udp --dport 51820 -m conntrack --ctstate NEW -j DROP
+          docker exec l8s-join-host-3 conntrack -D -p udp --dport 51820
           k run client --image="$busybox" --restart=Never --overrides='{"spec":{"nodeName":"host-2"}}' -- wget -qO- -T 10 "http://$ip:8080/"
           k wait --for=jsonpath='{.status.phase}'=Succeeded pod/client --timeout=3m
           [ "$(k logs client)" = from-host-3 ]
           [ "$(k logs web)" = serving ]
           [ "$(k exec web -- cat /tmp/index.html)" = from-host-3 ]
+          timeout 180 bash -c 'until docker exec l8s-join-server k3s kubectl top node host-3; do sleep 5; done'
+          docker pull -q "$busybox"
+          docker tag "$busybox" registry.example.lan/only-on-host-3:1
+          docker save registry.example.lan/only-on-host-3:1 -o "$RUNNER_TEMP/only-on-host-3.tar"
+          docker cp "$RUNNER_TEMP/only-on-host-3.tar" l8s-join-host-3:/tmp/only-on-host-3.tar
+          docker exec l8s-join-host-3 k3s ctr -n k8s.io images import /tmp/only-on-host-3.tar
+          k run peer-pull --image=registry.example.lan/only-on-host-3:1 --restart=Never --overrides='{"spec":{"nodeName":"host-2"}}' -- true
+          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/peer-pull --timeout=3m
 
-      - name: host-4 joins with a token that lasts a minute, and its agent restarts once the token is gone
+      - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
         timeout-minutes: 10
         run: |
-          docker exec -u alice -w /home/alice l8s-join-server bash -c 'export KUBECONFIG=~/.config/l8s/kubeconfig; (umask 077; l8s node token --ttl 1m > short-token)'
+          docker exec -u alice -w /home/alice l8s-join-server bash -c 'install -D -m 600 ~/.config/l8s/kubeconfig ~/.kube/config && (umask 077; env -u KUBECONFIG l8s node token --ttl 1m > short-token)'
           (umask 077 && docker exec l8s-join-server cat /home/alice/short-token > "$RUNNER_TEMP/short-token")
           docker exec -i -u alice -w /home/alice l8s-join-host-4 l8s join --name host-4 < "$RUNNER_TEMP/short-token"
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
