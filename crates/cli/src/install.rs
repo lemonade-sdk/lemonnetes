@@ -18,6 +18,12 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
+/// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
+/// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
+pub const K3S_NETWORKS: &str =
+    "--cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10";
+const K3S_SERVER_DATA: &str = "/var/lib/rancher/k3s/server";
+const K3S_SERVICE: &str = "/etc/systemd/system/k3s.service";
 /// The Kubernetes Rancher Desktop runs, as CI tests it.
 pub const RANCHER_DESKTOP_KUBERNETES: &str = "1.37.1";
 pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
@@ -59,6 +65,8 @@ pub struct Host {
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
+    /// K3s already runs here on networks other than `K3S_NETWORKS`, which it can't move from.
+    pub keeps_k3s_networks: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -95,10 +103,12 @@ impl Host {
             }
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
+        let keeps_k3s_networks = os == Os::Linux && !options.no_k3s && keeps_k3s_networks()?;
         Ok(Self {
             os,
             login,
             render_gid,
+            keeps_k3s_networks,
         })
     }
 }
@@ -187,6 +197,19 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
+/// Whether K3s's datastore is here, with a service that doesn't set `K3S_NETWORKS`: its controller
+/// manager exits when a node's network falls outside the pods' network.
+fn keeps_k3s_networks() -> Result<bool, String> {
+    if !fs::exists(K3S_SERVER_DATA).map_err(|e| format!("{K3S_SERVER_DATA}: {e}"))? {
+        return Ok(false);
+    }
+    match fs::read_to_string(K3S_SERVICE) {
+        Ok(unit) => Ok(!K3S_NETWORKS.split(' ').all(|flag| unit.contains(flag))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(format!("{K3S_SERVICE}: {e}")),
+    }
+}
+
 fn render_gid() -> Result<u32, String> {
     let output = Command::new("getent")
         .args(["group", "render"])
@@ -251,14 +274,16 @@ pub fn plan(
         ..settings.file.clone()
     };
     if k3s {
+        // Secrets encrypted in the datastore, and a PID cap per pod, so a fork bomb in an agent or a
+        // sandbox can't take the host's PIDs.
+        let mut exec = "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096".to_owned();
+        if !host.keeps_k3s_networks {
+            exec = format!("{exec} {K3S_NETWORKS}");
+        }
         steps.extend(k3s_steps(
             settings,
             options.image_archive.as_deref(),
-            // Secrets encrypted in the datastore, and a PID cap per pod, so a fork bomb in an agent
-            // or a sandbox can't take the host's PIDs.
-            &[
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096",
-            ],
+            &[&exec],
         ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -638,6 +663,7 @@ mod tests {
             os: Os::Linux,
             login: "alice".to_owned(),
             render_gid: Some(992),
+            keeps_k3s_networks: false,
         }
     }
 
@@ -668,6 +694,30 @@ mod tests {
                 .unwrap()
                 .0,
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn k3s_on_other_networks_keeps_them() {
+        let options = Options {
+            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            ..Options::default()
+        };
+        let settings = linux_settings(local_chart());
+        let fresh = plan(&linux(), &options, &settings, None)
+            .unwrap()
+            .0
+            .to_string();
+        let host = Host {
+            keeps_k3s_networks: true,
+            ..linux()
+        };
+        let kept = plan(&host, &options, &settings, None)
+            .unwrap()
+            .0
+            .to_string();
+        assert!(fresh.contains(K3S_NETWORKS));
+        assert_eq!(kept, fresh.replace(&format!(" {K3S_NETWORKS}"), ""));
     }
 
     fn released() -> Flags {
@@ -904,6 +954,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            keeps_k3s_networks: false,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
@@ -1067,6 +1118,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            keeps_k3s_networks: false,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
