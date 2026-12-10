@@ -44,6 +44,9 @@ ENCODERS = {
     "modern-bert",
     "gemma-embedding",
 }
+# llama.cpp b12973 points each layer of these drafts at the target's KV cache, keeping none of its own
+# (llama_model::create_memory).
+SHARED_CACHE_DRAFTS = {"gemma4-assistant"}
 # Which layers attend to the whole context, where a GGUF doesn't say, as llama.cpp b12973 sets in its
 # src/models: every nth one beside sliding-window layers, or beside recurrent ones.
 SLIDING_PERIOD = {"gemma3": 6, "gpt-oss": 2, "muse-glimmer": 4, "phi3": 1}
@@ -381,10 +384,12 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
     next-token-prediction layers' own cache when `mtp` turns llama.cpp's speculative decoding on."""
     arch = metadata["general.architecture"]
     key = {k.removeprefix(f"{arch}."): v for k, v in metadata.items()}
-    if arch in ENCODERS:
+    if arch in ENCODERS or arch in SHARED_CACHE_DRAFTS:
         return 0
-    if key.get("attention.kv_lora_rank"):
-        raise Skip(f"{arch} compresses its KV cache (MLA)")
+    # Under MLA, llama.cpp b12973 caches only the compressed K, which V is read from (llama_kv_cache).
+    mla = bool(
+        key.get("attention.key_length_mla") and key.get("attention.value_length_mla")
+    )
     layers = key["block_count"]
     trunk = layers - key.get("nextn_predict_layers", 0)
     heads = key["attention.head_count"]
@@ -426,7 +431,7 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
                 kv_heads[i]
                 * (
                     key.get("attention.key_length", head)
-                    + key.get("attention.value_length", head)
+                    + (0 if mla else key.get("attention.value_length", head))
                 )
                 * 2
             )
@@ -471,7 +476,11 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
             arch = metadata["general.architecture"]
             moe = moe or bool(metadata.get(f"{arch}.expert_count"))
             try:
-                if role == "draft" and metadata.get(f"{arch}.nextn_predict_layers"):
+                if (
+                    role == "draft"
+                    and metadata.get(f"{arch}.nextn_predict_layers")
+                    and arch not in SHARED_CACHE_DRAFTS
+                ):
                     raise Skip(f"its draft, {arch}, is a next-token-prediction head")
                 kv += kv_cache(metadata, "mtp" in model["labels"])
             except Skip as reason:
