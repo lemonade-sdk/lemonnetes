@@ -270,6 +270,18 @@ tests:
             timeoutSeconds: 10
             failureThreshold: 30
 
+  - it: drains Lemonade's open answers before it stops, for at most drainSeconds, within a grace period that doesn't follow its engines
+    template: deployment.yaml
+    set:
+      drainSeconds: 45
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].lifecycle.preStop.exec.command[2]
+          pattern: "(?s)^sleep 2\nend=\\$\\(\\(\\$\\(date \\+%s\\) \\+ 45\\)\\).*is_busy"
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 75
+
   - it: starts Lemonade with core dumps off, so no crash writes a prompt to disk
     template: deployment.yaml
     asserts:
