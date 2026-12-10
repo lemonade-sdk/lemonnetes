@@ -6,7 +6,7 @@ You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 an
 
 ## 1. Install
 
-Run the first block of [Try it](../../README.md#try-it), for Linux or Windows. It downloads `l8s`, the Lemonnetes command, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507, about 2.5 GB.
+Run the first block of [Try it](../../README.md#try-it), for Linux or Windows. It downloads `l8s`, the Lemonnetes command, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB.
 
 Along the way, it prints Helm's notes, a summary the chart writes for administrators, with commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. The download is done when the install prints its last line:
 
@@ -31,13 +31,13 @@ Lemonade  1/1
 Gateway   1/1
 Download  done
 
-ENGINE                                           HOST                  MODEL                   TAGS    CONTEXT  LOADED  RUNNING  WAITING  LONGEST WAIT  READY  WHY NOT
-lemonade-qwen3-4b-instruct-2507-2d39a8-088efae9  l8s-gs-control-plane  Qwen3-4B-Instruct-2507  public  4096     yes     0/4      0        0s            yes
+ENGINE                                                HOST                  MODEL                        TAGS    CONTEXT  LOADED  RUNNING  WAITING  LONGEST WAIT  READY  WHY NOT
+lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-c3c39a68  l8s-gs-control-plane  Qwen3-4B-Instruct-2507-GGUF  public  4096     no      0/4      0        0s            yes
 
 Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer, here Qwen3-4B-Instruct-2507 for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer, here Qwen3-4B-Instruct-2507-GGUF for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
 
 ## 2. Say hello
 
@@ -80,39 +80,47 @@ l8s env | Invoke-Expression
 
 ## 3. Add a model
 
-List the catalog, the models Lemonnetes knows how to download and check:
+List the catalog, the models Lemonnetes knows how to download and check, with each one's size and the memory an engine of it takes:
 
 ```bash
-l8s models list
+l8s models catalog
 ```
 
-Its first lines:
+Among its lines:
 
 ```text
-NAME                          DECLARED  ENGINES
-Qwen3-0.6B
-Qwen3-4B-Instruct-2507        yes       1 of 1 ready
+NAME                                        RECIPE      FILES     ON THE CPU  ON A GPU       LEMONADE LABELS
+Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   3.2 GiB     7.4 GiB        chat, reasoning
+Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   5.6 GiB     11.4 GiB       chat, tool-calling
 ```
 
-Add Qwen3-0.6B, a small, fast model of 365 MiB. Lemonade stops while it downloads, so requests fail until it's back, which took about 30 seconds here. It's done when the command returns:
+Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade stops while it downloads, so requests fail until it's back, which took under two minutes here. It's done when the command returns:
 
 ```bash
-l8s models add Qwen3-0.6B
+l8s models add Qwen3-0.6B-GGUF
 ```
 
-`l8s models list` now shows `yes` and `1 of 1 ready` beside Qwen3-0.6B. Ask it, with alice's key loaded:
+`l8s models list` lists the models your install serves:
+
+```text
+NAME                         DECLARED  ENGINES
+Qwen3-4B-Instruct-2507-GGUF  yes       1 of 1 ready
+Qwen3-0.6B-GGUF              yes       1 of 1 ready
+```
+
+Ask the new one, with alice's key loaded:
 
 ```bash
-echo '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
+echo '{"model": "Qwen3-0.6B-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
 curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello-small.json
 ```
 
 ```powershell
-Set-Content hello-small.json '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Hello"}]}'
+Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
 curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello-small.json"
 ```
 
-Its answer also has `reasoning_content`: Qwen3-0.6B thinks aloud before it replies.
+Its answer also has `reasoning_content`: Qwen3-0.6B-GGUF thinks aloud before it replies.
 
 ## 4. Chat in your browser
 
@@ -168,16 +176,16 @@ The list is empty, since no engine serves `legal` yet:
 {"data":[],"object":"list"}
 ```
 
-Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507 for `public`, and Qwen3-0.6B for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
+Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
 
 ```yaml
 engines:
   - name: chat
-    model: Qwen3-4B-Instruct-2507
+    model: Qwen3-4B-Instruct-2507-GGUF
     tags: []
     ctxSize: 4096
   - name: legal
-    model: Qwen3-0.6B
+    model: Qwen3-0.6B-GGUF
     tags: [legal]
     ctxSize: 4096
 ```
@@ -189,13 +197,13 @@ l8s install --values engines.yaml
 l8s status
 ```
 
-`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run the `curl` line again, and bob's key reaches Qwen3-0.6B:
+`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run the `curl` line again, and bob's key reaches Qwen3-0.6B-GGUF:
 
 ```text
-{"data":[{"created":…,"id":"Qwen3-0.6B","object":"model","owned_by":"l8s"}],"object":"list"}
+{"data":[{"created":…,"id":"Qwen3-0.6B-GGUF","object":"model","owned_by":"l8s"}],"object":"list"}
 ```
 
-alice's key now reaches only Qwen3-4B-Instruct-2507.
+alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
 
 ## 6. Take a key back
 
@@ -209,18 +217,18 @@ It lists alice's two, the terminal's and Open WebUI's, and bob's:
 
 ```text
 ID                                                                USER   LABEL   EXPIRES
-11ca40af387860083e26b82b3ae66284bcef74cc2ef025802eee226463c24911  alice  public  2027-01-09T20:57:43Z
-da20264b9458d6a745b2856d241bb86bd55c8c7543adf929f0a4b5084c507010  bob    legal   2027-01-09T20:59:22Z
-ef6c1b3ca59a5faa39b2eee5ff73ffc2ea244c0783dcb91aa354f922b0755d6c  alice  public  2027-01-09T20:56:42Z
+ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f  bob    legal   2027-01-09T21:27:29Z
+bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  public  2027-01-09T21:19:42Z
+edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  public  2027-01-09T21:17:26Z
 ```
 
 Close bob's by its whole ID, copied from your own list. Select it with the mouse; Ubuntu's terminal copies with Ctrl+Shift+C, and pastes with Ctrl+Shift+V:
 
 ```bash
-l8s key close da20264b9458d6a745b2856d241bb86bd55c8c7543adf929f0a4b5084c507010
+l8s key close ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f
 ```
 
-It prints `Closed key da20264b9458d6a745b2856d241bb86bd55c8c7543adf929f0a4b5084c507010.` Run the `curl` line again, and the gateway refuses bob's key:
+It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f.` Run the `curl` line again, and the gateway refuses bob's key:
 
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
