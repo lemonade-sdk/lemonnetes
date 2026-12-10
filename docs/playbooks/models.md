@@ -37,7 +37,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **Adding a model:** `l8s models list` shows the catalog, and which models the install declares and serves. `l8s models add Llama-3.2-3B-Instruct` declares one and upgrades, with a 30-minute timeout.
 - **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU ([Size engines](#size-engines)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
-- **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works.
+- **Recipes:** `recipe` is one of the [seven the chart accepts](../design.md#the-recipes-the-chart-accepts). With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
   - Speech to text: `whispercpp`, such as the catalog's `Whisper-Large-v3-Turbo`, or `Whisper-Tiny` for tests.
