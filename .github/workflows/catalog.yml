@@ -1,9 +1,8 @@
 name: Catalog
 
 # On Dependabot's pull requests that bump Lemonade's image, writes the model catalog again from the new Lemonade
-# and pushes it to the pull request, so the bump's review shows the catalog's changes. A push with GITHUB_TOKEN
-# would start no checks, so a GitHub App's token, limited to this repository's contents, pushes. The App bypasses
-# no ruleset, so it can't push to main.
+# and pushes it to the pull request with GITHUB_TOKEN, so the bump's review shows the catalog's changes. GitHub
+# holds the checks of a GITHUB_TOKEN push until someone with write access approves them in the merge box.
 on:
   pull_request:
     paths: [deploy/chart/lemonnetes/values.yaml]
@@ -16,14 +15,16 @@ concurrency:
 
 jobs:
   regenerate:
-    name: Write the catalog for Lemonade's new image, and push it to the pull request
-    # Dependabot's own pull requests from this repository's branches; GitHub gives Dependabot's secrets to no fork's.
-    # After the App's push, the catalog matches, so that run pushes nothing.
+    name: Write the catalog for Lemonade's new image
+    # Dependabot's own pull requests from this repository's branches. After the push, the catalog matches, so that
+    # run pushes nothing.
     if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      changed: ${{ steps.write.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,37 +49,57 @@ jobs:
           git diff --stat
           echo changed=true >> "$GITHUB_OUTPUT"
 
+      - if: steps.write.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog
+          path: |
+            deploy/chart/lemonnetes/catalog.yaml
+            .github/scripts/catalog-inputs.json
+          include-hidden-files: true
+          retention-days: 1
+
+  # A job of its own, so the token that may write never shares a job with the script that parses what Lemonade
+  # and Hugging Face sent.
+  push:
+    name: Push the catalog to the pull request
+    needs: regenerate
+    if: needs.regenerate.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # A Dependabot run's GITHUB_TOKEN only reads unless permissions raise it.
+    permissions:
+      contents: write
+    steps:
       - name: Refuse a branch that isn't Dependabot's
-        if: steps.write.outputs.changed == 'true'
         env:
           BRANCH: ${{ github.event.pull_request.head.ref }}
-          APP_SET: ${{ secrets.CATALOG_APP_CLIENT_ID != '' && secrets.CATALOG_APP_PRIVATE_KEY != '' }}
         run: |
-          [ "$APP_SET" = true ] || { echo "::error::Dependabot's secrets CATALOG_APP_CLIENT_ID and CATALOG_APP_PRIVATE_KEY aren't set, as CONTRIBUTING.md says"; exit 1; }
           case "$BRANCH" in
             dependabot/*) ;;
             *) echo "::error::The catalog goes only to Dependabot's branches, not $BRANCH"; exit 1 ;;
           esac
 
-      - name: Get the App's token, for this repository's contents only
-        id: app
-        if: steps.write.outputs.changed == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          client-id: ${{ secrets.CATALOG_APP_CLIENT_ID }}
-          private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
-      # Only this step and the one before hold the App's key or token, and this one runs git alone, never the
-      # script that parses what Lemonade and Hugging Face sent. A push that isn't a fast-forward fails.
-      - name: Push the catalog to the pull request's branch
-        if: steps.write.outputs.changed == 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog
+          path: ${{ runner.temp }}/catalog
+
+      # git alone, on the two files; a push that isn't a fast-forward of the pull request's head fails.
+      - name: Commit the catalog and its record, and push them
         env:
-          TOKEN: ${{ steps.app.outputs.token }}
+          TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           REPOSITORY: ${{ github.repository }}
         run: |
+          for file in deploy/chart/lemonnetes/catalog.yaml .github/scripts/catalog-inputs.json; do
+            cp "$RUNNER_TEMP/catalog/$file" "$file"
+          done
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Write the model catalog for Lemonade's new image" -- deploy/chart/lemonnetes/catalog.yaml .github/scripts/catalog-inputs.json
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
