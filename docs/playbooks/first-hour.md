@@ -2,7 +2,7 @@
 
 This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**, the window where you type commands: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
 
-You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 9,403 MiB of memory. On Windows, WSL gives its VM half the computer's memory, so with 16 GB, skip step 3 and the `engines.yaml` part of step 5. If a step doesn't match what you see, ask in the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk), which you join first.
+You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 9,403 MiB of memory. On Windows, WSL gives its VM half the computer's memory, so with 16 GB, skip step 3 and the `engines.yaml` part of step 5. If a step doesn't match what you see, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
 ## 1. Install
 

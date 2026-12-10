@@ -28,7 +28,7 @@ An **AI model** is a program that answers questions and writes text in plain lan
 
 Lemonnetes lets a group of people, such as a family, a class, or a team at work, share that computer, or several. Each person gets a **key**, a long secret that works like a password, and every app reaches the models at one web address, its **URL**. A **GPU**, the graphics chip, runs models fast; without one, they run more slowly on the **CPU**, the computer's main chip. Underneath is **Kubernetes**, free software that starts programs, restarts them when they stop, and spreads them across computers. You don't need to know it to try Lemonnetes.
 
-To start, open a **terminal**, the window where you type commands: on Ubuntu, press Ctrl+Alt+T, and on Windows, open PowerShell from the Start menu. Then follow [Try it](#try-it), and [Your first hour](docs/playbooks/first-hour.md), step by step. Try it names a few tools: `curl` downloads files, Helm installs software into Kubernetes, K3s is a small Kubernetes, and `sudo` runs a command as the computer's administrator, asking for your password. `alice` is an example person. No question is too basic for the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk), which you join first.
+To start, open a **terminal**, the window where you type commands: on Ubuntu, press Ctrl+Alt+T, and on Windows, open PowerShell from the Start menu. Then follow [Try it](#try-it), and [Your first hour](docs/playbooks/first-hour.md), step by step. Try it names a few tools: `curl` downloads files, Helm installs software into Kubernetes, K3s is a small Kubernetes, and `sudo` runs a command as the computer's administrator, asking for your password. `alice` is an example person. No question is too basic for the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 </details>
 
 <details>
@@ -123,7 +123,7 @@ A request sent before the model finishes loading waits for it. Any OpenAI-compat
 
 ## Contributing
 
-Bring questions and ideas to an issue or to the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
+Bring questions and ideas to an issue or to the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
 ## License
 

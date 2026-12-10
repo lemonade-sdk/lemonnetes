@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea! If the [roadmap](https://github.com/lemonade-sdk/lemonnetes/blob/main/ROADMAP.md) or a [proposal](https://github.com/lemonade-sdk/lemonnetes/tree/main/docs/proposals) covers it, a comment on its issue helps most. Questions, however basic, are welcome in the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk).
+        Thanks for the idea! If the [roadmap](https://github.com/lemonade-sdk/lemonnetes/blob/main/ROADMAP.md) or a [proposal](https://github.com/lemonade-sdk/lemonnetes/tree/main/docs/proposals) covers it, a comment on its issue helps most. Questions, however basic, are welcome in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
   - type: textarea
     id: need
     attributes:

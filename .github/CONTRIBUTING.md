@@ -4,7 +4,7 @@ Thanks for your interest in Lemonnetes! It's an experimental prototype: its inte
 
 ## Issues and pull requests
 
-Ask questions and share ideas in an issue or in the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk), which you join first. No question is too basic. Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
+Ask questions and share ideas in an issue or in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). No question is too basic. Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
 
 ## Labels
 
@@ -26,7 +26,7 @@ Issues are labeled as Lemonade's are.
 
 ## Your first pull request
 
-Stuck at any step? Ask on the issue, or in the Lemonnetes channel.
+Stuck at any step? Ask on the issue, or in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
 1. Pick an issue labeled `good first issue`, with a size that fits your time, and say on the issue that you're taking it. Its mentoring note says where to start.
 2. Fork the repository on GitHub, clone your fork, and make a branch, such as with `git switch -c fix-install-typo`.
