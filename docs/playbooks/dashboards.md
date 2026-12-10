@@ -108,7 +108,7 @@ Perses runs any query it's given, so NetworkPolicies keep every pod out. Only so
 
 ## On Windows
 
-In Rancher Desktop, as the README's [Try it](../../README.md#try-it) installs it, the same commands work in Git Bash or PowerShell. Use the PowerShell block above for the charts. Lemonnetes runs on the CPU there, so the GPU graphs stay empty. The host graphs show Rancher Desktop's WSL2 virtual machine, not all of Windows. In PowerShell, list the Prometheus Operator's CRDs for [Remove it](#remove-it) with `kubectl get crd -o name | Select-String monitoring.coreos.com`.
+Use the PowerShell block above for the charts, then the same `l8s install`. CI runs both in Windows PowerShell 5.1, on K3s in a WSL2 distro. Lemonnetes runs on the CPU there, so the GPU graphs stay empty. The host graphs show the WSL2 virtual machine, not all of Windows. In PowerShell, list the Prometheus Operator's CRDs for [Remove it](#remove-it) with `kubectl get crd -o name | Select-String monitoring.coreos.com`.
 
 ## What each graph shows
 

@@ -19,6 +19,7 @@ LANGUAGES = {"powershell", "pwsh", "ps1", "ps"}
 # check.yml or a script it runs.
 COVERED = {
     ("README.md", "## Try it"): 2,
+    # In the nightly run only.
     (".github/CONTRIBUTING.md", "## Run it from a clone"): 1,
     ("docs/playbooks/lemonade-on-kubernetes.md", "## Give each person a key"): 1,
     ("docs/playbooks/shared-tools.md", "## Turn tools on"): 1,

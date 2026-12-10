@@ -657,14 +657,19 @@ jobs:
         if: matrix.shard == 'apps'
         timeout-minutes: 30
         env:
-          CLAUDE_CODE_VERSION: 2.1.316
-          CLAUDE_CODE_SHA256: 5d55abc86c3b195baee646f2fddccfd8c05926c9bd329d1793206a408e8cd8a3
           DISABLE_AUTOUPDATER: "1"
+          # The Windows x64 build of the Claude Code the workspace image pins, for Linux, in deploy/coder/claude-code/Dockerfile.
+          CLAUDE_CODE_VERSION: 2.1.334
+          CLAUDE_CODE_SHA256: b4b2b03ec6e746ee8c6a317b1b58d76066317213f3bbde13922eb82ff6f82618
         run: |
           source .github/scripts/annotate-failures.sh 'PowerShell steps'
-          grep -qF "as with Claude Code $CLAUDE_CODE_VERSION" docs/playbooks/shared-tools.md ||
-            { echo "::error::Give keys shared tools no longer names Claude Code $CLAUDE_CODE_VERSION, which this job runs; update the job with it"; exit 1; }
-          # Claude Code's executable for Windows on x64, from npm, as the workspace image takes Linux's; tar reads D: as a host, so the paths are relative.
+          pinned=$(sed -n 's|.*/claude-code-linux-x64-\([0-9.]*[0-9]\)\.tgz.*|\1|p' deploy/coder/claude-code/Dockerfile)
+          [ "$pinned" = "$CLAUDE_CODE_VERSION" ] ||
+            { echo "::error::The workspace image pins Claude Code ${pinned:-no version}, and this job $CLAUDE_CODE_VERSION; pin the same version's Windows build here"; exit 1; }
+          named=$(grep -o 'as with Claude Code [0-9][0-9.]*[0-9]' docs/playbooks/shared-tools.md | cut -d' ' -f5)
+          [ "$named" = "$CLAUDE_CODE_VERSION" ] ||
+            { echo "::error::Give keys shared tools names Claude Code ${named:-no version}, and the workspace image and this job pin $CLAUDE_CODE_VERSION; name the pinned version"; exit 1; }
+          # tar reads D: as a host, so the paths are relative.
           (
             cd "$RUNNER_TEMP"
             curl -fsSL -o claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz"
@@ -781,7 +786,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        doc: [README.md, CONTRIBUTING.md]
+        # Run it from a clone builds the gateway and the CLI in Rancher Desktop, uncached, in 30 to 50 minutes, so only the nightly run takes it.
+        doc: ${{ fromJSON(inputs.full && '["README.md", "CONTRIBUTING.md"]' || '["README.md"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
