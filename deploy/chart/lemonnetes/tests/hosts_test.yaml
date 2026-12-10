@@ -153,7 +153,13 @@ tests:
                 "backend": "cpu"
               },
               "max_loaded_models": 1,
-              "offline": true
+              "offline": true,
+              "sdcpp": {
+                "backend": "cpu"
+              },
+              "whispercpp": {
+                "backend": "cpu"
+              }
             }
         documentIndex: 1
       - exists:
