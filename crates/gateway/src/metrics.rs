@@ -3,6 +3,7 @@
 //! them, Lemonade's own, relayed with only the labels that name a model or an engine's kind.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use prometheus_client::encoding::EncodeLabelSet;
@@ -38,9 +39,10 @@ const FIRST_TOKEN_BUCKETS: [f64; 16] = [
     0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0,
 ];
 
-/// From a few milliseconds' wait for a slot to the 30 s after which a request is refused as busy.
-const ENGINE_WAIT_BUCKETS: [f64; 12] = [
-    0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0,
+/// From a few milliseconds' wait for a slot to twice the 300 s after which the chart's default
+/// refuses a request as busy.
+const ENGINE_WAIT_BUCKETS: [f64; 15] = [
+    0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0,
 ];
 
 /// Up to the 10 minutes an answer that isn't streamed may take.
@@ -87,13 +89,14 @@ struct RouteName {
     route: &'static str,
 }
 
-/// An engine at a scrape: the tags of the keys it serves, once control reports it, and its
-/// requests running and waiting.
+/// An engine at a scrape: the tags of the keys it serves, once control reports it, its requests
+/// running and waiting, and its longest wait for a slot, now or lately.
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
     pub running: usize,
     pub waiting: usize,
+    pub longest_wait: Duration,
 }
 
 /// What a scrape reads from the gateway's state.
@@ -116,6 +119,7 @@ pub struct Metrics {
     first_token: Family<Client, Histogram, fn() -> Histogram>,
     engine_requests: Family<Engine, Gauge>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
+    longest_wait: Family<EngineName, Gauge<f64, AtomicU64>>,
     duration: Family<RouteName, Histogram, fn() -> Histogram>,
     control_current: Gauge,
     bodies_held: Gauge,
@@ -142,6 +146,7 @@ impl Default for Metrics {
             first_token,
             engine_requests: Family::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
+            longest_wait: Family::default(),
             duration: Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS)),
             control_current: Gauge::default(),
             bodies_held: Gauge::default(),
@@ -189,9 +194,15 @@ impl Metrics {
         );
         registry.register_with_unit(
             "engine_wait",
-            "Time each request admitted to an engine waited for one of its slots",
+            "Time each request admitted to an engine waited for one of its slots, until it got one, gave up at the slot wait, or its client left",
             Unit::Seconds,
             self.engine_wait.clone(),
+        );
+        registry.register_with_unit(
+            "engine_longest_wait",
+            "Each engine's longest wait for a slot: the oldest request's still waiting, or one that ended in the last 5 minutes",
+            Unit::Seconds,
+            self.longest_wait.clone(),
         );
         registry.register_with_unit(
             "request_duration",
@@ -348,6 +359,11 @@ impl Metrics {
             drop(self.engine_wait.get_or_create(&EngineName {
                 engine: engine.name.to_owned(),
             }));
+            self.longest_wait
+                .get_or_create(&EngineName {
+                    engine: engine.name.to_owned(),
+                })
+                .set(engine.longest_wait.as_secs_f64());
             let Some(tags) = engine.tags else {
                 continue;
             };

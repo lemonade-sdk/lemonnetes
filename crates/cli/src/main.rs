@@ -17,6 +17,7 @@
 mod config;
 mod connect;
 mod install;
+mod live;
 mod models;
 mod people;
 mod plan;
@@ -120,8 +121,9 @@ enum Command {
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
     },
-    /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
-    /// ready, and when the gateway's certificate expires; exits 1 unless all are ready.
+    /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
+    /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
+    /// exits 1 unless all are ready.
     Status,
     /// List, add, load, and unload models.
     #[command(subcommand)]
