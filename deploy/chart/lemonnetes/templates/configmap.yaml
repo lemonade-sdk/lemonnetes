@@ -6,6 +6,10 @@
 {{- end }}
 {{- end }}
 {{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+{{- if $.Values.gateway.enabled }}
+{{- /* Whether Lemonade's pod may load a changed engine before it unloads the old one: on the CPU, whose memory isn't a device's. */}}
+{{- $_ := set $files "surge" (printf "%t\n" (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}
+{{- end }}
 {{- if $i }}
 ---
 {{- end }}

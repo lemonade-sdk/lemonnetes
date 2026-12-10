@@ -155,6 +155,10 @@ fn world(client: Client) -> World {
     control.observe::<Node>(&Ok(watcher::Event::InitDone));
     control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
     control.observe::<crate::crd::Tool>(&Ok(watcher::Event::InitDone));
+    control.registrations([(
+        "10.0.0.1:13305".to_owned(),
+        Some(BTreeSet::from(["engine".to_owned()])),
+    )]);
     World {
         control,
         users: users_writer,

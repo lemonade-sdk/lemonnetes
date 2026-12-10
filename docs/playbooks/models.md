@@ -32,7 +32,7 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
 
 1. When the engine builds change, as with a new `image`, `backend`, or `*_bin` setting, a Job first stops Lemonade, which drains its open answers, and waits for its pod to go, so the download Job can take Lemonade's devices. A first install creates Lemonade stopped. Otherwise Lemonade keeps serving.
 2. The download Job runs Lemonade on the volume to download the models the volume lacks, and with the devices, their engine builds, and checks that each pinned model has exactly the pinned files, each matching its pin. It deletes a model values no longer declare at the next upgrade, once its engines have stopped.
-3. Helm applies the release, and a last Job starts Lemonade if it stopped, whose pod checks the pins again before serving each model.
+3. Helm applies the release, and a last Job starts Lemonade if it stopped. With the gateway, a container in Lemonade's pod checks each model's pins again, then registers its engines, within about a minute of the upgrade, as the kubelet delivers the new list. Without it, the pod checks every pin before Lemonade starts.
 
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **Adding a model:** `l8s models list` shows the catalog, and which models the install declares and serves. `l8s models add Llama-3.2-3B-Instruct` declares one and upgrades, with a 30-minute timeout.
@@ -58,10 +58,10 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
 - **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run and each start of Lemonade. Network storage takes longer.
 - **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade stays stopped, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade` restores the previous models.
 
-  A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with `hosts`, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
-- **A model deleted through Lemonade's API** keeps its files, and Lemonade's pod from starting until an upgrade registers it again.
+  A file changed later keeps its model's engines unready, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, and a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c register`, or with `hosts`, `deploy/lemonade-<node>`. Lemonade's other engines keep serving. Without the gateway, it keeps Lemonade's pod from starting, with the line in `-c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
+- **A model deleted through Lemonade's API** keeps its files, which only the download Job deletes, and is registered again when Lemonade's pod restarts.
 - **Changing a model:** declared models never update. Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. Lemonade keeps a model's definition, so a changed checkpoint, source, or recipe under the same name fails the import. Give the new files a new name, with their pins, and point its engines at it. Or remove the old model from `models` and upgrade first.
-- **Removing a model** from `models` deletes its files at that upgrade, except files another model uses. With no models left, no Job runs, and the files stay until an upgrade declares one.
+- **Removing a model** from `models` deletes its files at the next upgrade, except files another model uses, so its engines can finish their answers first. With no models left, no Job runs, and the files stay until an upgrade declares one.
 
 ## What Lemonade features work, and how to set them
 
@@ -139,8 +139,4 @@ For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, that's 2,382 MiB of w
 
 `engineMemoryMiB` covers the windowed layers' fixed cache, such as Gemma's, and llama.cpp's working buffers. A lower `engineParallel` fits more engines, with more requests waiting at the gateway. An engine past the GPU's memory still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
 
-An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new Model and new engines under new names. Old engines keep their label until the upgrade deletes them. New ones take work once the old Model is gone. The upgrade restarts Lemonade, ending the old engines' processes and caches, so no engine holds data of two labels. The old registration stays on the volume until you delete it:
-
-```bash
-kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<old model>
-```
+An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new Model and new engines under new names. Old engines keep their label until the upgrade deletes them, which withholds their answers not yet streamed. New ones take work once the old Model is gone. Lemonade's pod unloads each old engine once its open answers end, ending its process and cache, so no engine holds data of two labels. The old registration stays until Lemonade's pod restarts.

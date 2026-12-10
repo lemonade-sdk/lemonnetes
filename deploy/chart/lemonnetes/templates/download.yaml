@@ -195,6 +195,7 @@ spec:
                 }
               done
               {{- include "l8s.checkPins" . | nindent 14 }}
+              check_pins "" || exit 2
               for engine in /etc/lemonade/engine-*.json; do
                 [ -e "$engine" ] || continue
                 lemonade import "$engine" || {

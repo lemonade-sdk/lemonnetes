@@ -4,14 +4,15 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use common::{
-    DEPLOYMENT, MODEL, NAMESPACE, NODE, OTHER_DEPLOYMENT, OTHER_NODE, World, code, denial,
-    deployment, endpoint_slice, key_hash, model, name, node, put, remove, session, user,
+    DEPLOYMENT, ENDPOINT, MODEL, NAMESPACE, NODE, OTHER_DEPLOYMENT, OTHER_NODE, World, code,
+    denial, deployment, endpoint_slice, key_hash, model, name, node, put, remove, session, user,
     user_with_uid,
 };
-use control::crd::{ServiceRef, User};
+use control::crd::{ModelDeployment, ServiceRef, User};
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
 use k8s_openapi::api::discovery::v1::EndpointPort;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
@@ -134,6 +135,7 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
         &mut world.endpoint_slices,
         endpoint_slice("engine-other-model", NODE, true),
     );
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT, "engine-other-model"]);
 
     let named = world
         .control
@@ -390,6 +392,7 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
         &mut world.endpoint_slices,
         endpoint_slice("engine-public", NODE, true),
     );
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT, "engine-public"]);
     let alice = user("alice", &["finance", "legal"]);
     put(&mut world.sessions, session("key-p", &alice, &[]));
 
@@ -554,6 +557,9 @@ async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
             e.addresses = vec![address.to_owned()];
         }
         put(&mut world.endpoint_slices, slice);
+        world.control.registrations(
+            expected.map(|e| (e.to_owned(), Some(BTreeSet::from([DEPLOYMENT.to_owned()])))),
+        );
         assert_eq!(endpoint(&world).as_deref(), expected, "{family} {address}");
     }
 }
@@ -640,6 +646,10 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
         e.addresses = vec!["10.42.1.9".to_owned()];
     }
     put(&mut world.endpoint_slices, slice);
+    world.control.registrations([(
+        "10.42.1.9:13305".to_owned(),
+        Some(BTreeSet::from([DEPLOYMENT.to_owned()])),
+    )]);
 
     let authorized = world
         .control
@@ -832,6 +842,7 @@ async fn listing_models_reads_eligibility() {
         &mut world.endpoint_slices,
         endpoint_slice("engine-legal", NODE, true),
     );
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT, "engine-legal"]);
     let alice = user("alice", &["finance", "legal"]);
     put(&mut world.sessions, session("key-l", &alice, &["legal"]));
 
@@ -1006,4 +1017,119 @@ async fn nothing_is_decided_before_every_cache_has_listed() {
         ErrorCode::Unavailable
     );
     assert_eq!((control.users(), control.sessions()), (None, None));
+}
+
+#[tokio::test]
+async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
+    let world = World::new();
+    world.register(&[OTHER_DEPLOYMENT]);
+    let opened = world
+        .control
+        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .unwrap();
+    let candidates: Vec<&str> = opened
+        .candidates
+        .iter()
+        .map(|c| c.deployment.as_str())
+        .collect();
+    assert_eq!(candidates, [OTHER_DEPLOYMENT]);
+    assert_eq!(opened.unready, [DEPLOYMENT]);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .dispatch(&key_hash("key-a"), opened.request, &name(DEPLOYMENT))
+        ),
+        Denial::DeploymentNotReady {
+            deployment: DEPLOYMENT.to_owned()
+        }
+    );
+
+    world.control.registrations([(ENDPOINT.to_owned(), None)]);
+    assert_eq!(
+        world
+            .control
+            .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+            .unwrap()
+            .unready,
+        [DEPLOYMENT],
+        "a Lemonade that didn't answer keeps what it last said"
+    );
+    world.control.registrations([]);
+    assert_eq!(
+        code(
+            world
+                .control
+                .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        ),
+        ErrorCode::NotReady,
+        "an endpoint left out is forgotten"
+    );
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    assert_eq!(
+        world
+            .control
+            .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+            .unwrap()
+            .unready,
+        Vec::<String>::new()
+    );
+}
+
+/// Starts a request on `DEPLOYMENT`, then puts `replacement` and deletes `DEPLOYMENT`, as Helm
+/// replaces a changed engine, and returns whether the request may still complete.
+fn after_replacement(replacement: ModelDeployment) -> Result<(), Denial> {
+    let mut world = World::new();
+    put(
+        &mut world.models,
+        model("other", "Other-GGUF", &["finance"]),
+    );
+    let request = started(&world, "key-a", DEPLOYMENT);
+    put(&mut world.deployments, replacement);
+    remove(
+        &mut world.deployments,
+        deployment(DEPLOYMENT, NODE, &["finance"]),
+    );
+    world
+        .control
+        .complete_request(&key_hash("key-a"), request)
+        .map_err(|refused| refused.denial.unwrap())
+}
+
+#[tokio::test]
+async fn a_replaced_engines_open_answers_pass_only_under_the_same_node_model_tags_and_service() {
+    let replacement = || {
+        let mut changed = deployment("engine-test-changed", NODE, &["finance"]);
+        changed.spec.engine_service = Some(ServiceRef {
+            name: DEPLOYMENT.to_owned(),
+        });
+        changed
+    };
+    assert_eq!(after_replacement(replacement()), Ok(()));
+
+    let mut tags = replacement();
+    tags.spec.trusted_for = vec!["finance".to_owned(), "legal".to_owned()];
+    let mut node = replacement();
+    node.spec.node = OTHER_NODE.to_owned();
+    let mut model = replacement();
+    model.spec.model = "other".to_owned();
+    let mut service = replacement();
+    service.spec.engine_service = Some(ServiceRef {
+        name: "engine-elsewhere".to_owned(),
+    });
+    let mut deleting = replacement();
+    deleting.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
+    for (shown, other) in [
+        ("tags", tags),
+        ("node", node),
+        ("model", model),
+        ("service", service),
+        ("being deleted", deleting),
+    ] {
+        assert_eq!(
+            after_replacement(other),
+            Err(Denial::UnknownDeployment),
+            "a deployment of another {shown} is a removal, which withholds"
+        );
+    }
 }

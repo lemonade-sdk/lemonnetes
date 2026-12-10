@@ -84,11 +84,9 @@ spec:
         l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}
       annotations:
-        {{- if $lemonade.host }}
-        checksum/defaults: {{ include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | sha256sum }}
-        {{- else }}
-        checksum/defaults: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        {{- end }}
+        {{- /* With the gateway, Lemonade's pod registers engines as they change, so only its settings restart it. */}}
+        {{- $files := include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+        checksum/defaults: {{ ternary (get $files "defaults.json") (toJson $files) .Values.gateway.enabled | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -113,9 +111,9 @@ spec:
       {{- with include "l8s.placement" (list . $lemonade.node) }}
       {{- . | nindent 6 }}
       {{- end }}
-      {{- if $lemonade.host }}
+      {{- if and $lemonade.host (eq $lemonade.backend "rocm") }}
       initContainers:
-        - name: import
+        - name: family
           image: {{ .Values.image }}
           command:
             - sh
@@ -125,7 +123,6 @@ spec:
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
-              {{- if eq $lemonade.backend "rocm" }}
               {{- /* The build holds one family's ROCm runtime, so every GPU Lemonade sees must be of that family. */}}
               info=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info) ||
                 { echo "l8s: http://127.0.0.1:13305/api/v1/system-info failed, with curl's exit code $?"; exit 1; }
@@ -137,41 +134,31 @@ spec:
                   exit 2
                 }
               done
-              {{- end }}
-              {{- include "l8s.import" . | nindent 14 }}
-              {{- include "l8s.checkPins" . | nindent 14 }}
-          {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
           env:
             - name: HOME
               value: /var/lib/lemonade
             - name: XDG_CONFIG_HOME
-              value: /var/lib/lemonade-config
+              value: /tmp
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- /* On ROCm, the same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
-          {{- $importLimits := ternary $limits ((.Values.resources).limits | default dict) (eq $lemonade.backend "rocm") }}
-          {{- if or (.Values.resources).requests $importLimits }}
+          {{- /* The same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
           resources:
             {{- with (.Values.resources).requests }}
             requests:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-            {{- with $importLimits }}
             limits:
-              {{- toYaml . | nindent 14 }}
-            {{- end }}
-          {{- end }}
+              {{- toYaml $limits | nindent 14 }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
-            - name: config
-              mountPath: /var/lib/lemonade-config
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
-      {{- else if .Values.models }}
+      {{- else if and (not .Values.gateway.enabled) .Values.models }}
+      {{- /* Without the gateway, clients reach every registered model, so each is checked before Lemonade starts. */}}
       initContainers:
-        - name: download
+        - name: import
           image: {{ .Values.image }}
           command:
             - sh
@@ -184,8 +171,18 @@ spec:
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
-              {{- include "l8s.import" . | nindent 14 }}
+              {{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them; the pins below check them. */}}
+              for model in /etc/lemonade/model-*.json; do
+                lemonade import "$model" > /tmp/import 2>&1 ||
+                  grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
+                  cat /tmp/import
+                  echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above"
+                  exit 1
+                }
+              done
               {{- include "l8s.checkPins" . | nindent 14 }}
+              check_pins "" || exit 2
+          {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
           env:
             - name: HOME
@@ -287,6 +284,49 @@ spec:
             {{- else }}
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
             {{- end }}
+        {{- if .Values.gateway.enabled }}
+        - name: register
+          image: {{ .Values.image }}
+          command:
+            - sh
+            - -c
+            - |
+              {{- include "l8s.register" . | nindent 14 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: LEMONADE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
+                  key: api-key
+            - name: LEMONADE_ADMIN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
+                  key: admin-api-key
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          {{- /* The files Lemonade resolves, read-only, and the ConfigMap whole, so the kubelet delivers its changes. */}}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/lemonade
+              readOnly: {{ empty $lemonade.host }}
+            {{- if $lemonade.host }}
+            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- end }}
+            - name: defaults
+              mountPath: /etc/lemonade
+              readOnly: true
+            - name: register
+              mountPath: /tmp
+        {{- end }}
       volumes:
         {{- if $lemonade.host }}
         {{- /* Models and builds come read-only from the registry. */}}
@@ -317,5 +357,9 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.gateway.enabled }}
+        - name: register
+          emptyDir: {}
+        {{- end }}
 {{- end }}
 {{- end }}

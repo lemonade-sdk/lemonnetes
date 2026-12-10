@@ -158,7 +158,7 @@ tests:
             capabilities:
               drop: [ALL]
       - equal:
-          path: spec.template.spec.initContainers[0].securityContext
+          path: spec.template.spec.containers[1].securityContext
           value:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -235,9 +235,10 @@ tests:
               cpu: "8"
               amd.com/gpu: 1
 
-  - it: gives the pin check before Lemonade starts Lemonade's CPU and memory, without its devices
+  - it: without the gateway, gives the pin check before Lemonade starts Lemonade's CPU and memory, without its devices
     template: deployment.yaml
     set:
+      gateway.enabled: false
       models: [Qwen3-0.6B]
       resources:
         requests:
@@ -247,7 +248,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].name
-          value: download
+          value: import
       - equal:
           path: spec.template.spec.initContainers[0].resources
           value:
@@ -530,3 +531,83 @@ tests:
             requests:
               cpu: 500m
               memory: 512Mi
+
+  - it: with the gateway, restarts Lemonade's pod for its settings alone, not for a model or an engine
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B]
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/defaults"]
+          value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+
+  - it: with the gateway and no models, has the same settings checksum
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/defaults"]
+          value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+
+  - it: registers engines beside Lemonade with both keys, reading the volume and the whole ConfigMap, whose changes the kubelet delivers
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B]
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: register
+      - equal:
+          path: spec.template.spec.containers[1].env
+          value:
+            - name: HOME
+              value: /tmp
+            - name: LEMONADE_API_KEY
+              valueFrom: {secretKeyRef: {name: lemonade-api-key, key: api-key}}
+            - name: LEMONADE_ADMIN_API_KEY
+              valueFrom: {secretKeyRef: {name: lemonade-api-key, key: admin-api-key}}
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - {name: data, mountPath: /var/lib/lemonade, readOnly: true}
+            - {name: defaults, mountPath: /etc/lemonade, readOnly: true}
+            - {name: register, mountPath: /tmp}
+      - equal:
+          path: spec.template.spec.containers[1].resources
+          value:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '"\{\\"max_loaded_models\\": \$held\}" "\$api/internal/set"'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ "\$busy" = 0 \] \|\| continue\n *curl [^\n]*"\$api/api/v1/unload"'
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: register, emptyDir: {}}
+
+  - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
+    template: deployment.yaml
+    set:
+      gateway.enabled: false
+      models: [Qwen3-0.6B]
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/defaults"]
+          value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45

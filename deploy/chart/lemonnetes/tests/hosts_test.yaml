@@ -62,7 +62,7 @@ tests:
           value: 1536Mi
         documentIndex: 1
 
-  - it: gives each host's import Lemonade's CPU and memory, and a ROCm host's its devices too
+  - it: checks a ROCm host's GPU family before Lemonade starts, with Lemonade's CPU, memory, and devices
     template: deployment.yaml
     set:
       resources:
@@ -74,14 +74,13 @@ tests:
         - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
         - {node: host-b, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
     asserts:
-      - equal:
-          path: spec.template.spec.initContainers[0].resources
-          value:
-            requests:
-              cpu: "2"
-            limits:
-              memory: 8Gi
+      - notExists:
+          path: spec.template.spec.initContainers
         documentIndex: 0
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: family
+        documentIndex: 1
       - equal:
           path: spec.template.spec.initContainers[0].resources
           value:
@@ -90,6 +89,10 @@ tests:
             limits:
               memory: 8Gi
               amd.com/gpu: 1
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].terminationMessagePolicy
+          value: FallbackToLogsOnError
         documentIndex: 1
 
   - it: selects each host's pod alone, in its Deployment and its Service
@@ -136,7 +139,7 @@ tests:
               name: lemonade-lemonade-host-b
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-b-a222779f
+          value: lemonade-qwen-b-7645dcbc
 
   - it: gives each host's Lemonade only its engines, their models, and its backend
     template: configmap.yaml
@@ -152,7 +155,6 @@ tests:
               "llamacpp": {
                 "backend": "cpu"
               },
-              "max_loaded_models": 1,
               "offline": true
             }
         documentIndex: 1
@@ -212,33 +214,48 @@ tests:
             name: data
             emptyDir: {}
 
-  - it: starts a host that has no engines, with nothing to import
-    template: deployment.yaml
+  - it: starts a host that has no engines, with nothing to register
+    template: configmap.yaml
     set:
       engines:
         - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
     documentIndex: 1
     asserts:
-      - matchRegex:
-          path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'for model in /etc/lemonade/model-\*.json /etc/lemonade/engine-\*.json; do\n *\[ -e "\$model" \] \|\| continue'
+      - notExists:
+          path: data["engines.txt"]
+      - notExists:
+          path: data["model-0.json"]
 
-  - it: checks every pin before Lemonade starts, after registering the host's models offline, and puts a failure's last lines in the container's terminated message
+  - it: registers each engine of the host as its ConfigMap lists it, once its model's files match their pins, with the host's models read-only
     template: deployment.yaml
     documentIndex: 1
     asserts:
       - equal:
-          path: spec.template.spec.initContainers[0].name
-          value: import
+          path: spec.template.spec.containers[1].name
+          value: register
       - matchRegex:
-          path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import \|\| \{'
-      - matchRegex:
-          path: spec.template.spec.initContainers[0].command[2]
-          pattern: sha256sum --strict --quiet -c
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if register "\$\{path##\*/\}" && check_pins "\$model"; then'
+      - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content:
+            name: model-0
+            mountPath: /var/lib/lemonade/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF
+            subPath: models--unsloth--Qwen3-0.6B-GGUF
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content: {name: defaults, mountPath: /etc/lemonade, readOnly: true}
       - equal:
-          path: spec.template.spec.initContainers[0].terminationMessagePolicy
-          value: FallbackToLogsOnError
+          path: data.surge
+          value: "true\n"
+        template: configmap.yaml
+        documentSelector: {path: metadata.name, value: lemonade-host-b-defaults}
+      - equal:
+          path: data.surge
+          value: "false\n"
+        template: configmap.yaml
+        documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
 
   - it: lets the scale Job start every host's Lemonade, and stops none
     template: scale.yaml

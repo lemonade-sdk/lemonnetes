@@ -1531,7 +1531,7 @@ mod schedules;
 
 #[cfg(all(test, not(feature = "shuttle")))]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::io;
     use std::sync::Mutex as StdMutex;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1706,6 +1706,17 @@ mod tests {
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        control.registrations(engines.iter().enumerate().map(|(i, engine)| {
+            let deployment = if i == 0 {
+                "engine-finance".to_owned()
+            } else {
+                format!("engine-finance-{i}")
+            };
+            (
+                engine.local_addr().unwrap().to_string(),
+                Some(BTreeSet::from([deployment])),
+            )
+        }));
         (control, sessions_writer, engines)
     }
 
@@ -1764,6 +1775,10 @@ mod tests {
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        control.registrations([(
+            engine.local_addr().unwrap().to_string(),
+            Some(BTreeSet::from(["engine-finance".to_owned()])),
+        )]);
         (control, slices_writer, ready, engine)
     }
 
@@ -2113,8 +2128,8 @@ mod tests {
         assert_eq!(on, first, "each session keeps its own");
     }
 
-    /// A Lemonade at `engine` that lists the models it has loaded, loads one when asked, and
-    /// answers chat; returns the loads it was asked for.
+    /// A Lemonade at `engine` that has registered engine-finance, lists the models it has loaded,
+    /// loads one when asked, and answers chat; returns the loads it was asked for.
     fn lemonade(engine: tokio::net::TcpListener) -> Arc<StdMutex<Vec<String>>> {
         let asked = Arc::new(StdMutex::new(Vec::new()));
         let loaded = Arc::new(StdMutex::new(Vec::<String>::new()));
@@ -2136,6 +2151,7 @@ mod tests {
                                 .iter()
                                 .map(|name| json!({"model_name": name}))
                                 .collect::<Vec<_>>()}),
+                                "/v1/models" => json!({"data": [{"id": "engine-finance"}]}),
                                 "/api/v1/load" => {
                                     let name = serde_json::from_slice::<Value>(&body).unwrap()["model_name"]
                                     .as_str()
@@ -2215,6 +2231,30 @@ mod tests {
         let answer = gateway.clone().handle(chat()).await.unwrap();
         assert_eq!(answer.headers()[preload::COLD_START], "false");
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_engine_is_ready_once_its_lemonade_lists_it_as_registered() {
+        let (control, _sessions, engine) = control();
+        control.registrations([]);
+        let (gateway, engine) = gateway_and_engine(control.clone(), engine);
+        lemonade(engine);
+        let model = Name::new("Qwen3-0.6B").unwrap();
+        assert_eq!(
+            control
+                .open_request(&KeyHash::of(KEY), Some(&model))
+                .unwrap_err()
+                .code,
+            ErrorCode::NotReady
+        );
+        gateway.preload_once().await;
+        assert_eq!(
+            control
+                .open_request(&KeyHash::of(KEY), Some(&model))
+                .unwrap()
+                .unready,
+            Vec::<String>::new()
+        );
     }
 
     #[tokio::test]

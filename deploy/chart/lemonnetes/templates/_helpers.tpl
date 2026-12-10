@@ -464,7 +464,73 @@ otherwise every tag its engines serve. */}}
 the engine's label, its tags and its model's approvals through the Model's name, so a new label makes
 a new engine, and data of one label never reaches an engine that held another's. */}}
 {{- define "l8s.deploymentObject" -}}
-{{- printf "%s-%s-%s" (index . 0).Release.Name (index . 1).name (include "l8s.deploymentSpec" . | sha256sum | trunc 8) }}
+{{- printf "%s-%s-%s" (index . 0).Release.Name (index . 1).name (printf "%s\n%s" (include "l8s.deploymentSpec" .) (include "l8s.engineDefinition" .) | sha256sum | trunc 8) }}
+{{- end }}
+
+{{- /* An engine's registration in Lemonade, without its name, as JSON: since its name carries a hash of this too, a
+changed engine is a new one, and Lemonade never reloads a name with other options. */}}
+{{- define "l8s.engineDefinition" -}}
+{{- $root := index . 0 }}
+{{- $engine := index . 1 }}
+{{- $model := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- if eq .name $engine.model }}
+{{- $model = . }}
+{{- end }}
+{{- end }}
+{{- if not $model }}
+{{- fail (printf "engine %s serves %s, which models doesn't list" $engine.name $engine.model) }}
+{{- end }}
+{{- $checkpoints := dict }}
+{{- range $role, $checkpoint := $model.checkpoints }}
+{{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
+{{- end }}
+{{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false) }}
+{{- /* The recipes whose engines take a context size, as Lemonade's backends say. */}}
+{{- if has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm") }}
+{{- $_ := set $options "ctx_size" (required (printf "engine %s needs ctxSize: its model's recipe, %s, takes a context size" $engine.name $model.recipe) $engine.ctxSize) }}
+{{- else if $engine.ctxSize }}
+{{- fail (printf "engine %s sets ctxSize, but its model's recipe, %s, takes no context size" $engine.name $model.recipe) }}
+{{- end }}
+{{- /* The recipes that run llama-server, by the option that takes its arguments. */}}
+{{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
+{{- if $argsOption }}
+{{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
+{{- if regexMatch "(^|\\s)[\"']?(--parallel|-np)[\"']?(\\s|=|$)" $args }}
+{{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
+{{- end }}
+{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram|--cache-idle-slots)[\"']?(\\s|=|$)" $args }}
+{{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
+{{- end }}
+{{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
+{{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
+{{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
+{{- $cache := "--cache-ram 0" }}
+{{- /* Flash attention cut decode 19-30% and prefill 40-46% when off, on a Strix Halo's GPU (findings.md). */}}
+{{- $flashAttention := "" }}
+{{- if not (regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?(\\s|=|$)" $args) }}
+{{- $flashAttention = "-fa on" }}
+{{- end }}
+{{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. A mixture-of-experts model's prefill is otherwise bound by its default batch (findings.md: 25% faster, and TTFT 1.47 to 1.17 s, on Qwen3-30B-A3B). */}}
+{{- $batch := "" }}
+{{- $labels := $model.labels | default list }}
+{{- $noBatchSet := not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args) }}
+{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $noBatchSet }}
+{{- $batch = printf "-b %d -ub %d" (int $engine.ctxSize) (int $engine.ctxSize) }}
+{{- else if and $model.moe $noBatchSet }}
+{{- $batch = "-b 2048 -ub 2048" }}
+{{- end }}
+{{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
+{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
+{{- end }}
+{{- $definition := dict "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
+{{- with $model.source }}
+{{- $_ := set $definition "source" . }}
+{{- end }}
+{{- with $model.labels }}
+{{- $_ := set $definition "labels" . }}
+{{- end }}
+{{- toJson $definition }}
 {{- end }}
 
 {{- define "l8s.tlsSource" -}}
@@ -515,19 +581,17 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- end }}
 {{- $declaredEngines := .engines }}
-{{- if and $declaredEngines (not (hasKey ($root.Values.settings | default dict) "max_loaded_models")) }}
-{{- $_ := set $defaults "max_loaded_models" (len $declaredEngines) }}
+{{- if and $declaredEngines (hasKey ($root.Values.settings | default dict) "max_loaded_models") }}
+{{- fail "settings.max_loaded_models is the chart's with engines: Lemonade's pod sets it to the engines it holds, as they change" }}
 {{- end }}
 {{- $declared := include "l8s.models" $root | fromJsonArray }}
 {{- $only := .only }}
-{{- $names := dict }}
-{{- $models := dict }}
-{{- range $declared }}
-{{- if hasKey $names .name }}
+{{- $indexes := dict }}
+{{- range $i, $model := $declared }}
+{{- if hasKey $indexes .name }}
 {{- fail (printf "models lists %s twice" .name) }}
 {{- end }}
-{{- $_ := set $names .name true }}
-{{- $_ := set $models .name . }}
+{{- $_ := set $indexes .name $i }}
 {{- end }}
 {{- $engines := dict }}
 {{- range $declaredEngines }}
@@ -535,7 +599,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail (printf "engines lists %s twice" .name) }}
 {{- end }}
 {{- $_ := set $engines .name true }}
-{{- if not (hasKey $models .model) }}
+{{- if not (hasKey $indexes .model) }}
 {{- fail (printf "engine %s serves %s, which models doesn't list" .name .model) }}
 {{- end }}
 {{- end }}
@@ -581,58 +645,15 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- $engineLines := list }}
 {{- range $i, $engine := $declaredEngines }}
-{{- $model := index $models $engine.model }}
-{{- $checkpoints := dict }}
-{{- range $role, $checkpoint := $model.checkpoints }}
-{{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
-{{- end }}
-{{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false) }}
-{{- /* The recipes whose engines take a context size, as Lemonade's backends say. */}}
-{{- if has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm") }}
-{{- $_ := set $options "ctx_size" (required (printf "engine %s needs ctxSize: its model's recipe, %s, takes a context size" $engine.name $model.recipe) $engine.ctxSize) }}
-{{- else if $engine.ctxSize }}
-{{- fail (printf "engine %s sets ctxSize, but its model's recipe, %s, takes no context size" $engine.name $model.recipe) }}
-{{- end }}
-{{- /* The recipes that run llama-server, by the option that takes its arguments. */}}
-{{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
-{{- if $argsOption }}
-{{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
-{{- if regexMatch "(^|\\s)[\"']?(--parallel|-np)[\"']?(\\s|=|$)" $args }}
-{{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
-{{- end }}
-{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram|--cache-idle-slots)[\"']?(\\s|=|$)" $args }}
-{{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
-{{- end }}
-{{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
-{{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
-{{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
-{{- $cache := "--cache-ram 0" }}
-{{- /* Flash attention cut decode 19-30% and prefill 40-46% when off, on a Strix Halo's GPU (findings.md). */}}
-{{- $flashAttention := "" }}
-{{- if not (regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?(\\s|=|$)" $args) }}
-{{- $flashAttention = "-fa on" }}
-{{- end }}
-{{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. A mixture-of-experts model's prefill is otherwise bound by its default batch (findings.md: 25% faster, and TTFT 1.47 to 1.17 s, on Qwen3-30B-A3B). */}}
-{{- $batch := "" }}
-{{- $labels := $model.labels | default list }}
-{{- $noBatchSet := not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args) }}
-{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $noBatchSet }}
-{{- $batch = printf "-b %d -ub %d" (int $engine.ctxSize) (int $engine.ctxSize) }}
-{{- else if and $model.moe $noBatchSet }}
-{{- $batch = "-b 2048 -ub 2048" }}
-{{- end }}
-{{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
-{{- end }}
-{{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
-{{- with $model.source }}
-{{- $_ := set $definition "source" . }}
-{{- end }}
-{{- with $model.labels }}
-{{- $_ := set $definition "labels" . }}
-{{- end }}
+{{- $name := printf "user.%s" (include "l8s.deploymentObject" (list $root $engine)) }}
+{{- $definition := merge (dict "model_name" $name) (include "l8s.engineDefinition" (list $root $engine) | fromJson) }}
 {{- $_ := set $files (printf "engine-%d.json" $i) (printf "%s\n" ($definition | toPrettyJson)) }}
+{{- $engineLines = append $engineLines (printf "%s engine-%d.json user.%s model-%d.json\n" $name $i $engine.model (get $indexes $engine.model)) }}
+{{- end }}
+{{- if $declaredEngines }}
+{{- $_ := set $files "engines.txt" (join "" $engineLines) }}
 {{- end }}
 {{- if $root.Values.models }}
 {{- $_ := set $files "models.txt" (join "" $pinned) }}
@@ -677,43 +698,111 @@ else that picks a build; and changed, unless the last download Job succeeded wit
 {{- toJson (dict "list" $builds "key" $key "changed" (not (and $succeeded (eq $last $key)))) }}
 {{- end }}
 
-{{- /* Registers each model and engine of the ConfigMap in the Lemonade on 127.0.0.1:13305. Offline, Lemonade
-registers a model whose files are already there, then exits 1 saying it can't download them; the pins check them. */}}
-{{- define "l8s.import" -}}
-for model in /etc/lemonade/model-*.json /etc/lemonade/engine-*.json; do
-  {{- /* A host with no engines has neither. */}}
-  [ -e "$model" ] || continue
-  lemonade import "$model" > /tmp/import 2>&1 ||
-    grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
-    cat /tmp/import
-    echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above"
-    exit 1
+{{- /* Lemonade's registrar, beside it in its pod: every 2 s, it registers each engine the ConfigMap lists that
+Lemonade lacks, once its model's files match their pins, and unloads each engine it registered that the ConfigMap no
+longer lists, once its open answers end. With surge, it adds before it unloads; otherwise an engine waits until those
+end. It sets max_loaded_models to the engines held at once. It reads Lemonade's own state each time, so a restart of
+Lemonade's container is repaired by the next pass. */}}
+{{- define "l8s.register" -}}
+set -u
+api=http://127.0.0.1:13305
+key="Authorization: Bearer $LEMONADE_API_KEY"
+state=/tmp/l8s-register
+mkdir -p "$state/failed" "$state/checked"
+touch "$state/mine"
+trap 'exit 0' TERM INT
+{{ include "l8s.checkPins" . }}
+{{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them. */}}
+register() {
+  lemonade import "/etc/lemonade/$1" < /dev/null > "$state/import" 2>&1 ||
+    grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" "$state/import" || {
+    cat "$state/import"
+    echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "/etc/lemonade/$1") didn't register, for the reason Lemonade gives above"
+    return 1
   }
+}
+{{- /* A model's files are checked again only once its definition, its pins, or the volume's download changes. */}}
+tag() {
+  cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { print "/etc/lemonade/" $4 }' /etc/lemonade/models.txt) \
+    /var/lib/lemonade/l8s-download 2>/dev/null | sha256sum | cut -c1-16
+}
+while :; do
+  sleep 2 &
+  wait $!
+  listed=$(curl -q -sf -H "$key" "$api/v1/models") || continue
+  health=$(curl -q -sf -H "$key" "$api/api/v1/health") || continue
+  {{- /* Lemonade names a user model without its user. prefix, unless another model has the name. */}}
+  registered=$(printf '%s' "$listed" | perl -MJSON::PP -0777 -ne 'for (@{decode_json($_)->{data}}) { $n = $_->{id}; $n = "user.$n" unless $n =~ /^user\./; print "$n\n" }')
+  loaded=$(printf '%s' "$health" | perl -MJSON::PP -0777 -ne 'for (@{decode_json($_)->{all_models_loaded}}) { $n = $_->{model_name}; $n = "user.$n" unless $n =~ /^user\./; print "$n ", ($_->{is_busy} ? 1 : 0), "\n" }')
+  desired=$(cut -d' ' -f1 /etc/lemonade/engines.txt 2>/dev/null)
+  draining=$(printf '%s\n' "$loaded" | while read -r name busy; do
+    [ -n "$name" ] && grep -qxF "$name" "$state/mine" && ! printf '%s\n' "$desired" | grep -qxF "$name" && echo "$name $busy"
+  done)
+  if [ -n "$desired" ]; then
+    held=$(( $(printf '%s\n' "$desired" | grep -c .) + $(printf '%s' "$draining" | grep -c .) ))
+    if [ "$held" != "$(cat "$state/held" 2>/dev/null)" ] &&
+      curl -q -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" -H 'Content-Type: application/json' \
+        -d "{\"max_loaded_models\": $held}" "$api/internal/set"; then
+      echo "$held" > "$state/held"
+    fi
+  fi
+  printf '%s\n' "$draining" | while read -r name busy; do
+    [ "$busy" = 0 ] || continue
+    curl -q -sf -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$name\"}" "$api/api/v1/unload" &&
+      echo "l8s: unloaded $name, which values no longer list, once its answers ended"
+  done
+  { printf '%s\n' "$desired"; printf '%s\n' "$loaded" | cut -d' ' -f1; } | grep -xFf "$state/mine" | sort -u > "$state/mine.new"
+  mv "$state/mine.new" "$state/mine"
+  [ "$(cat /etc/lemonade/surge 2>/dev/null)" = true ] || [ -z "$draining" ] || continue
+  for path in /etc/lemonade/model-*.json; do
+    [ -e "$path" ] || continue
+    model=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$path")
+    checked=$(tag "$model" "${path##*/}")
+    [ ! -e "$state/checked/$checked" ] && [ ! -e "$state/failed/$checked" ] || continue
+    if register "${path##*/}" && check_pins "$model"; then
+      touch "$state/checked/$checked"
+    else
+      echo "l8s: $model and its engines stay unregistered until its files or pins change"
+      touch "$state/failed/$checked"
+    fi
+  done
+  [ -e /etc/lemonade/engines.txt ] || continue
+  while read -r engine engine_file model model_file; do
+    if printf '%s\n' "$registered" | grep -qxF "$engine"; then
+      grep -qxF "$engine" "$state/mine" || echo "$engine" >> "$state/mine"
+    elif [ -e "$state/checked/$(tag "$model" "$model_file")" ] && register "$engine_file"; then
+      echo "$engine" >> "$state/mine"
+      echo "l8s: registered $engine"
+    fi
+  done < /etc/lemonade/engines.txt
 done
 {{- end }}
 
-{{- /* Checks each pinned role's files, as the Lemonade on 127.0.0.1:13305 resolves them, against
-its pins: in the download Job, and in Lemonade's pod before Lemonade starts. */}}
+{{- /* check_pins, which checks each pinned role's files of the model it names, or of every model, as the Lemonade on
+127.0.0.1:13305 resolves them, against their pins, and returns 2 if any differ: in the download Job, and in Lemonade's
+pod before it registers a model's engines. */}}
 {{- define "l8s.checkPins" -}}
-while read -r id role scope pins; do
-  listed=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
-    grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
-  root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
-  {{- /* Kokoro loads the files its index names as model and voices, from beside the index. */}}
-  [ "$scope" = listed ] || listed=$(printf '%s\n' "$listed"; DIR=${listed%/*} perl -MJSON::PP -0777 -ne 'my $i = decode_json($_); print "$ENV{DIR}/$i->{$_}\n" for grep { defined $i->{$_} } qw(model voices)' "$listed" || true)
-  {{- /* Each listed file, or every file in a listed directory, hidden ones included. */}}
-  found=$([ -z "$root" ] || printf '%s\n' "$listed" | while read -r path; do find -L "$path" -type f; done | sed "s|^$root/||" | sort)
-  pinned=$(sed 's/^[0-9a-f]*  //' "/etc/lemonade/$pins" | sort)
-  [ -n "$root" ] && [ "$found" = "$pinned" ] || {
-    echo "l8s: $id's $role files are" $found "but its pins list" $pinned
-    exit 2
-  }
-  cd "$root"
-  sha256sum --strict --quiet -c "/etc/lemonade/$pins" || {
-    echo "l8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
-    exit 2
-  }
-done < /etc/lemonade/models.txt
+check_pins() {
+  while read -r id role scope pins; do
+    [ -z "$1" ] || [ "$id" = "$1" ] || continue
+    listed=$(curl -q -sf -H "Authorization: Bearer ${LEMONADE_API_KEY:-none}" "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
+      grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
+    root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
+    {{- /* Kokoro loads the files its index names as model and voices, from beside the index. */}}
+    [ "$scope" = listed ] || listed=$(printf '%s\n' "$listed"; DIR=${listed%/*} perl -MJSON::PP -0777 -ne 'my $i = decode_json($_); print "$ENV{DIR}/$i->{$_}\n" for grep { defined $i->{$_} } qw(model voices)' "$listed" || true)
+    {{- /* Each listed file, or every file in a listed directory, hidden ones included. */}}
+    found=$([ -z "$root" ] || printf '%s\n' "$listed" | while read -r path; do find -L "$path" -type f; done | sed "s|^$root/||" | sort)
+    pinned=$(sed 's/^[0-9a-f]*  //' "/etc/lemonade/$pins" | sort)
+    [ -n "$root" ] && [ "$found" = "$pinned" ] || {
+      echo "l8s: $id's $role files are" $found "but its pins list" $pinned
+      return 2
+    }
+    (cd "$root" && sha256sum --strict --quiet -c "/etc/lemonade/$pins") || {
+      echo "l8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
+      return 2
+    }
+  done < /etc/lemonade/models.txt
+}
 {{- end }}
 
 {{- define "l8s.agentgatewaySelectorLabels" -}}

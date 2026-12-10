@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::call::{Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened};
-use crate::crd::{Model, ModelDeployment, Session, Tool, User};
+use crate::crd::{Model, ModelDeployment, ModelDeploymentSpec, Session, Tool, User};
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -67,6 +67,9 @@ struct Inner {
     listed: watch::Sender<BTreeSet<String>>,
     /// Since when each kind has failed, by what showed it.
     failing: Mutex<BTreeMap<(String, Shown), Instant>>,
+    /// By endpoint, the engines its Lemonade has registered, as the gateway last read them; a
+    /// change updates the deployments' statuses.
+    registered: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
 }
 
 /// What showed a kind failing: its watch, or a round-trip of control's own, each cleared only by
@@ -103,12 +106,14 @@ struct Request {
     started: Option<Started>,
 }
 
-/// What a started request runs on, by UID: any of them deleted and created again cuts it.
+/// What a started request runs on, by UID: any of them deleted and created again cuts it, unless
+/// another deployment of the same spec, `Model`, and Node replaced its deployment.
 struct Started {
     deployment: String,
     deployment_uid: Option<String>,
     model_uid: Option<String>,
     node_uid: Option<String>,
+    spec: ModelDeploymentSpec,
 }
 
 /// A session and the person it belongs to, as the caches have them now.
@@ -131,6 +136,7 @@ struct Engine {
     node_uid: Option<String>,
     /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
+    spec: ModelDeploymentSpec,
 }
 
 impl Candidate {
@@ -161,6 +167,7 @@ enum Unready {
     EndpointNotReady { service: String },
     EndpointOnOtherNode { service: String },
     EndpointWithoutPort { service: String },
+    NotRegistered { endpoint: String },
 }
 
 impl Control {
@@ -183,6 +190,7 @@ impl Control {
                 updates: watch::Sender::new(0),
                 listed: watch::Sender::new(BTreeSet::new()),
                 failing: Mutex::default(),
+                registered: watch::Sender::new(BTreeMap::new()),
             }),
         }
     }
@@ -367,11 +375,29 @@ impl Control {
             node: spec.node.clone(),
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
+            spec: spec.clone(),
         })
     }
 
-    /// The engine's address and port, from a ready endpoint of its Service on its node.
+    /// The engine's address and port, from a ready endpoint of its Service on its node, once
+    /// the Lemonade there has registered it.
     fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
+        let endpoint = self.endpoint(deployment, engine)?;
+        let registered = self
+            .inner
+            .registered
+            .borrow()
+            .get(&endpoint)
+            .is_some_and(|names| names.contains(&engine.name));
+        if registered {
+            Ok(endpoint)
+        } else {
+            Err(Unready::NotRegistered { endpoint })
+        }
+    }
+
+    /// The engine's address and port, from a ready endpoint of its Service on its node.
+    fn endpoint(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let spec = &deployment.spec;
         // A stream is cut when its node's UID changes, so a node needs one to take work.
         let node = engine
@@ -524,6 +550,13 @@ impl Control {
                 "EndpointWithoutPort",
                 format!(
                     "Service {service}'s ready endpoints have no address, or no port named http or only port"
+                ),
+            ),
+            Err(Unready::NotRegistered { endpoint }) => (
+                false,
+                "NotRegistered",
+                format!(
+                    "the Lemonade at {endpoint} hasn't registered it: its pod's register container logs say why, such as its model's files not matching their pins"
                 ),
             ),
         };
@@ -685,6 +718,7 @@ impl Control {
                         deployment_uid: engine.uid.clone(),
                         model_uid: engine.model_uid.clone(),
                         node_uid: engine.node_uid.clone(),
+                        spec: engine.spec.clone(),
                     });
                 })
         };
@@ -748,21 +782,29 @@ impl Control {
         let Some(started) = &request.started else {
             return Ok(());
         };
-        let deployment = self
-            .get(&self.inner.stores.deployments, &started.deployment)
-            .ok_or(Denial::UnknownDeployment)?;
-        let engine = self
-            .engine(&deployment)
-            .map_err(|_| Denial::UnknownDeployment)?;
-        policy::serves(&label, &engine.label)?;
-        let same = engine.uid == started.deployment_uid
-            && engine.model_uid == started.model_uid
-            && engine.node_uid == started.node_uid;
-        if same {
-            Ok(())
-        } else {
-            Err(Denial::RequestCut)
-        }
+        let same = |engine: &Engine| {
+            engine.model_uid == started.model_uid && engine.node_uid == started.node_uid
+        };
+        let deployment = self.get(&self.inner.stores.deployments, &started.deployment);
+        let engine = match deployment.as_deref().map(|d| self.engine(d)) {
+            Some(Ok(engine)) if engine.uid == started.deployment_uid && same(&engine) => engine,
+            // Helm makes a changed engine's new deployment before it deletes the old one: the
+            // same trust facts under a new name, so the old one's open answers still pass.
+            found => self
+                .inner
+                .stores
+                .deployments
+                .state()
+                .iter()
+                .filter(|d| d.spec == started.spec && d.meta().deletion_timestamp.is_none())
+                .filter_map(|d| self.engine(d).ok())
+                .find(|engine| engine.name != started.deployment && same(engine))
+                .ok_or(match found {
+                    Some(Ok(_)) => Denial::RequestCut,
+                    _ => Denial::UnknownDeployment,
+                })?,
+        };
+        policy::serves(&label, &engine.label)
     }
 
     /// Ends a started request opened under `key`, and returns whether its session could still
@@ -836,6 +878,57 @@ impl Control {
         )
     }
 
+    /// The accepted engines whose Service has a ready endpoint on their node, registered or not,
+    /// each with that endpoint, for the gateway to ask its Lemonade which engines it has
+    /// registered, or `None` while the caches can't be decided from.
+    pub fn engine_endpoints(&self) -> Option<Vec<(String, String)>> {
+        self.current().ok()?;
+        Some(
+            self.inner
+                .stores
+                .deployments
+                .state()
+                .iter()
+                .filter_map(|d| {
+                    let engine = self.engine(d).ok()?;
+                    let endpoint = self.endpoint(d, &engine).ok()?;
+                    Some((engine.name, endpoint))
+                })
+                .collect(),
+        )
+    }
+
+    /// Records the engines each endpoint's Lemonade has registered: `None` for one that didn't
+    /// say, which keeps what it last said. Endpoints left out are forgotten. A change wakes
+    /// requests waiting for an engine, and updates the deployments' statuses.
+    pub fn registrations(
+        &self,
+        answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>,
+    ) {
+        let changed = self.inner.registered.send_if_modified(|registered| {
+            let next: BTreeMap<String, BTreeSet<String>> = answers
+                .into_iter()
+                .filter_map(|(endpoint, names)| {
+                    let names = names.or_else(|| registered.get(&endpoint).cloned())?;
+                    Some((endpoint, names))
+                })
+                .collect();
+            let changed = *registered != next;
+            *registered = next;
+            changed
+        });
+        if changed {
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Changes each time the engines Lemonade has registered change.
+    pub(crate) fn registrations_changed(
+        &self,
+    ) -> watch::Receiver<BTreeMap<String, BTreeSet<String>>> {
+        self.inner.registered.subscribe()
+    }
+
     /// The engine Services of the engines the caches accept, ready or not, each with the address
     /// and port of its ready endpoint if an engine of it is ready, for the gateway to relay
     /// Lemonade's own metrics from, or `None` while the caches can't be decided from.
@@ -851,7 +944,7 @@ impl Control {
             };
             let endpoint = services.entry(service.name.clone()).or_default();
             if endpoint.is_none() {
-                *endpoint = self.readiness(&deployment, &engine).ok();
+                *endpoint = self.endpoint(&deployment, &engine).ok();
             }
         }
         Some(services)

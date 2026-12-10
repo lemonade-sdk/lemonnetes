@@ -198,7 +198,7 @@ A host's Lemonade starts from values at every pod start, so a setting changed th
 
 ## Repair a host's copy of a model
 
-If a host's Lemonade stops with "differs from its pins", its copy is damaged:
+If a host's engines stay unready with the reason `NotRegistered`, and `kubectl -n lemonade logs deploy/lemonade-<node> -c register` says "differs from its pins", its copy is damaged:
 
 1. Scale the Deployment `lemonade-<node>` to 0.
 2. On the host, run `sudo k3s crictl rmi <image>`, with the image `kubectl -n lemonade describe pod` names.

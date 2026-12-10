@@ -9,6 +9,7 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -196,11 +197,24 @@ impl Cluster {
 
     /// Control watching this namespace as `config` says, once its caches have synced.
     async fn control(&self, config: Config) -> (Control, JoinSet<()>) {
-        let (control, running) =
+        let (control, mut running) =
             Control::start(config, &self.namespace, DEFAULT_MAX_SESSION_LIFETIME, None).unwrap();
         tokio::time::timeout(SYNC_TIMEOUT, control.synced())
             .await
             .expect("control's caches never synced");
+        // As a Lemonade behind each endpoint that has registered every engine routed to it, which
+        // the gateway would read.
+        let registering = control.clone();
+        running.spawn(async move {
+            loop {
+                let mut by_endpoint: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+                for (engine, endpoint) in registering.engine_endpoints().unwrap_or_default() {
+                    by_endpoint.entry(endpoint).or_default().insert(engine);
+                }
+                registering.registrations(by_endpoint.into_iter().map(|(e, n)| (e, Some(n))));
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
         (control, running)
     }
 

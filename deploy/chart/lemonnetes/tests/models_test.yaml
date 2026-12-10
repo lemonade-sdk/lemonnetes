@@ -27,14 +27,17 @@ tests:
                 },
                 "offline": true
               }
+            surge: |
+              true
         template: configmap.yaml
 
-  - it: waits in an init container for its revision's download, then registers the models and checks the pins offline, with the volume read-only and fresh settings, as Lemonade has them
+  - it: without the gateway, waits in an init container for its revision's download, then registers the models and checks the pins offline, with the volume read-only and fresh settings, as Lemonade has them
     template: deployment.yaml
     release:
       revision: 3
       upgrade: true
     set:
+      gateway.enabled: false
       image: example.com/lemonade-server:test
       models: &declared
         - name: Gemma-3-4b
@@ -64,7 +67,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].name
-          value: download
+          value: import
       - equal:
           path: spec.template.spec.initContainers[0].image
           value: example.com/lemonade-server:test
@@ -109,10 +112,10 @@ tests:
               mountPath: /tmp
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n(.*\n){2}for model in /etc/lemonade/model-\*\.json /etc/lemonade/engine-\*\.json; do\n'
+          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n(.*\n){2}for model in /etc/lemonade/model-\*\.json; do\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\n$'
+          pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n\}\ncheck_pins "" \|\| exit 2\n$'
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: lemonade backends

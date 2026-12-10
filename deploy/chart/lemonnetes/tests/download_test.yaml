@@ -80,7 +80,7 @@ tests:
           value: Never
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\nfor engine in '
+          pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n\}\ncheck_pins "" \|\| exit 2\nfor engine in '
 
   - it: installs the engine build each declared recipe needs, once
     template: download.yaml
@@ -309,7 +309,6 @@ tests:
               "llamacpp": {
                 "backend": "auto"
               },
-              "max_loaded_models": 1,
               "offline": false
             }
       - equal:
@@ -560,7 +559,7 @@ tests:
       - notExists:
           path: spec.egress
 
-  - it: runs Lemonade offline, with the pins its pod checks before it starts
+  - it: runs Lemonade offline, with the pins its pod checks before it registers each model
     template: configmap.yaml
     asserts:
       - equal:
@@ -570,7 +569,6 @@ tests:
               "llamacpp": {
                 "backend": "auto"
               },
-              "max_loaded_models": 1,
               "offline": true
             }
       - equal:
@@ -584,8 +582,10 @@ tests:
       - notExists:
           path: data["download.json"]
 
-  - it: puts a failed pin check's last lines in its container's terminated message
+  - it: without the gateway, puts a failed pin check's last lines in its container's terminated message
     template: deployment.yaml
+    set:
+      gateway.enabled: false
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].terminationMessagePolicy

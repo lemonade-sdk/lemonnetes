@@ -391,7 +391,7 @@ tests:
         documentIndex: 1
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
         documentIndex: 1
 
   - it: makes a new ModelDeployment when an engine's tags change, so it never serves two labels
@@ -409,7 +409,7 @@ tests:
           pattern: ^lemonade-finance-[0-9a-f]{8}$
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
 
   - it: makes a new Model, and new ModelDeployments on it, when the model's approvals change, so no engine's label changes in place
     template: engines.yaml
@@ -430,7 +430,7 @@ tests:
         documentIndex: 0
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
         documentIndex: 1
       - notEqual:
           path: spec.model
@@ -461,7 +461,7 @@ tests:
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
         documentIndex: 1
       - equal:
           path: spec.trustedFor
@@ -525,7 +525,7 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
 
   - it: approves a model for its engines' tags unless told otherwise
     template: engines.yaml
@@ -546,17 +546,44 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"model_name": "user.lemonade-finance-legal-2eccfd1f"'
+          pattern: '"model_name": "user.lemonade-finance-legal-770a1ab5"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"ctx_size": 16384'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
-      - matchRegex:
-          path: data["defaults.json"]
-          pattern: '"max_loaded_models": 2'
+      - equal:
+          path: data["engines.txt"]
+          value: |
+            user.lemonade-finance-4e883687 engine-0.json user.Qwen3-0.6B model-0.json
+            user.lemonade-finance-legal-770a1ab5 engine-1.json user.Qwen3-0.6B model-0.json
         template: configmap.yaml
+      - notMatchRegex:
+          path: data["defaults.json"]
+          pattern: max_loaded_models
+        template: configmap.yaml
+
+  - it: names an engine by its registration too, so a changed context or slot count is a new engine Lemonade never reloads in place
+    template: engines.yaml
+    documentIndex: 1
+    set:
+      engineParallel: 2
+    asserts:
+      - notEqual:
+          path: metadata.name
+          value: lemonade-finance-4e883687
+      - equal:
+          path: spec.trustedFor
+          value: [finance]
+
+  - it: refuses settings.max_loaded_models with engines, since Lemonade's pod sets it to the engines it holds
+    template: download.yaml
+    set:
+      settings: {max_loaded_models: 3}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.max_loaded_models is the chart's with engines"
 
   - it: keeps a model's own arguments, before the chart's cache and slot settings, which win
     template: download.yaml
@@ -580,7 +607,7 @@ tests:
           pattern: '"llamacpp_args": "-fa on --cache-ram 0"'
 
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -596,7 +623,7 @@ tests:
           errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off"
 
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on with a quoted flag
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -648,7 +675,7 @@ tests:
           pattern: '"hrx_args": "-fa on --cache-ram 0"'
 
   - it: refuses a model whose own arguments set llama-server's slots with a quoted flag
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -860,7 +887,7 @@ tests:
           pattern: '"hrx_args": "--flash-attn on --cache-ram 0 --parallel 4"'
 
   - it: refuses a context for an engine whose recipe takes none
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Whisper-Tiny
@@ -890,7 +917,7 @@ tests:
           errorPattern: "engine speech sets ctxSize, but its model's recipe, whispercpp, takes no context size"
 
   - it: needs a context for an engine whose recipe takes one
-    template: download.yaml
+    template: engines.yaml
     set:
       engines:
         - name: chat
@@ -901,7 +928,7 @@ tests:
           errorPattern: "engine chat needs ctxSize: its model's recipe, llamacpp, takes a context size"
 
   - it: refuses a model whose own arguments set the engines' slots
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -925,7 +952,7 @@ tests:
           errorPattern: "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template"
 
   - it: refuses an engine of a model that models doesn't list
-    template: download.yaml
+    template: engines.yaml
     set:
       engines:
         - name: other

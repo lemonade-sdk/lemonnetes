@@ -218,7 +218,7 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
 
 
 @pytest.mark.smoke
-def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_the_other_host(
+def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_and_a_copy_comes_from_the_other_host(
     gateway,
 ):
     node = "k3d-l8s-agent-1"
@@ -250,27 +250,34 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     try:
         kubectl("scale", f"deploy/lemonade-{node}", "--replicas=1")
         deadline = time.monotonic() + 300
-        terminated = None
-        while terminated is None and time.monotonic() < deadline:
+        log = ""
+        while "differs from its pins" not in log and time.monotonic() < deadline:
             time.sleep(2)
-            for pod in json.loads(
-                kubectl(
-                    "get",
-                    "pods",
-                    "-l",
-                    f"l8s.lemonade-server.ai/host={node}",
-                    "-o",
-                    "json",
-                )
-            )["items"]:
-                for state in pod["status"].get("initContainerStatuses", []):
-                    ended = (state.get("lastState") or {}).get("terminated") or (
-                        state.get("state") or {}
-                    ).get("terminated")
-                    terminated = ended or terminated
-        assert terminated, "the import container never ended"
-        assert terminated["exitCode"] == 2, terminated
-        assert "differs from its pins" in terminated.get("message", ""), terminated
+            log = subprocess.run(
+                ["kubectl", "-n", "lemonade", "logs", f"deploy/lemonade-{node}"]
+                + ["-c", "register"],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).stdout
+        assert "differs from its pins" in log, log
+        deadline = time.monotonic() + 60
+        while True:
+            reasons = [
+                [
+                    c["reason"]
+                    for c in item.get("status", {}).get("conditions", [])
+                    if c["type"] == "Ready"
+                ]
+                for item in json.loads(
+                    kubectl("get", "modeldeployments", "-o", "json")
+                )["items"]
+                if item["spec"]["node"] == node
+            ]
+            if reasons and all(r == ["NotRegistered"] for r in reasons):
+                break
+            assert time.monotonic() < deadline, reasons
+            time.sleep(2)
     finally:
         scale(node, 0)
         subprocess.run(
