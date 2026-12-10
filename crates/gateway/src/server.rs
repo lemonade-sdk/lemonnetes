@@ -14,7 +14,7 @@ use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
     RETRY_AFTER,
 };
-use http::{HeaderValue, Method, Request, Response, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Frame;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
@@ -41,7 +41,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = BoxBody<Bytes, BoxError>;
 
 /// The largest request body accepted: prompts are text, and long ones are still well below this.
-const MAX_BODY: usize = 16 << 20;
+pub const MAX_BODY: usize = 16 << 20;
 /// The largest JSON answer, or line of a streamed one, read whole, to give back its `model` as the
 /// client named it.
 const MAX_ANSWER: usize = 8 << 20;
@@ -152,6 +152,36 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                 false,
             )))
         }
+    }
+}
+
+/// The key `headers` carry: a bearer token, or the x-api-key Anthropic's clients send unless given
+/// one.
+pub fn key(headers: &HeaderMap) -> Option<KeyHash> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .or_else(|| {
+            headers
+                .get("x-api-key")
+                .and_then(|value| value.to_str().ok())
+        })
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(KeyHash::of)
+}
+
+/// The most body bytes a request with `headers` may send: its `Content-Length`, or `max` without
+/// one. `None` if that length is malformed or past `max`.
+pub fn body_limit(headers: &HeaderMap, max: usize) -> Option<usize> {
+    match headers.get(CONTENT_LENGTH) {
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n <= max),
+        None => Some(max),
     }
 }
 
@@ -760,20 +790,7 @@ impl Gateway {
                 return Ok(*refusal);
             }
         };
-        let headers = request.headers();
-        // Anthropic's clients send their key as x-api-key unless given a bearer token.
-        let key = headers
-            .get(AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .or_else(|| {
-                headers
-                    .get("x-api-key")
-                    .and_then(|value| value.to_str().ok())
-            })
-            .map(str::trim)
-            .filter(|key| !key.is_empty())
-            .map(KeyHash::of);
+        let key = key(request.headers());
         let name = match served {
             Served::Engine(route) => route.as_str(),
             Served::Models => MODELS,
@@ -854,15 +871,7 @@ impl Gateway {
                     "the request body is too large or was cut off",
                 )
             };
-            let length = match request.headers().get(CONTENT_LENGTH) {
-                Some(value) => value
-                    .to_str()
-                    .ok()
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .filter(|n| *n <= max)
-                    .ok_or_else(too_large)?,
-                None => max,
-            };
+            let length = body_limit(request.headers(), max).ok_or_else(too_large)?;
             let share_size = (self.body_budget_size / KEY_SHARE).max(1);
             let (share, reads) = {
                 let mut shares = self.key_shares.lock();

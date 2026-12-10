@@ -338,7 +338,7 @@ rust cargo clippy --workspace --all-targets --locked -- -D warnings
 rust cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
 rust cargo test --workspace --locked
 rust cargo test -p control --features shuttle --lib --locked
-rust cargo test -p gateway --features shuttle --bins --locked
+rust cargo test -p gateway --features shuttle --lib --locked
 kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored
 kind delete cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig
