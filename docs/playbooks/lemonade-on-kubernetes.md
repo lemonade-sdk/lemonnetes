@@ -96,18 +96,18 @@ An upgrade can't change the volume's size or storage class. Set them at install.
 
 ## Give each person a key
 
-The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384, or 4,096 on the CPU.
+The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384, or 4,096 on the CPU, as for any engine that sets none.
 
 1. Declare engines in a values file. Each serves one [declared model](models.md#declare-models) to one set of tags, in place of the default engines. Save as `engines.yaml`:
 
    ```yaml
    engines:
      - name: qwen-finance
-       model: Qwen3-4B-Instruct-2507
+       model: Qwen3-4B-Instruct-2507-GGUF
        tags: [finance]
        ctxSize: 8192
      - name: qwen-public
-       model: Qwen3-4B-Instruct-2507
+       model: Qwen3-4B-Instruct-2507-GGUF
        tags: []
        ctxSize: 8192
    ```

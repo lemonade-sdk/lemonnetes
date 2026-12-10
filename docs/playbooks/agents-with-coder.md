@@ -57,13 +57,13 @@ Then sign in to Coder as the script's last lines say, and open Claude Code in `d
 
 Each run, and `--sign-ins`, leaves a port-forward running in the background, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
-Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
+Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B-GGUF ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
 
 ```yaml
-models: [Qwen3.6-35B-A3B]
+models: [Qwen3.6-35B-A3B-GGUF]
 engines:
   - name: agents
-    model: Qwen3.6-35B-A3B
+    model: Qwen3.6-35B-A3B-GGUF
     tags: []
     ctxSize: 131072
 engineParallel: 2

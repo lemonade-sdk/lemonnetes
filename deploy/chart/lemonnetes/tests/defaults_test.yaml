@@ -11,14 +11,14 @@ set:
   gateway.image: l8s-gateway:test
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]
-  models: [Qwen3-0.6B]
+  models: [Qwen3-0.6B-GGUF]
 tests:
   - it: with no engines set, serves each chat model to keys with no tags, from the only Node
     template: engines.yaml
     set:
       node: ""
       engines: null
-      models: [Qwen3-4B-Instruct-2507, Qwen3-Embedding-0.6B]
+      models: [Qwen3-4B-Instruct-2507-GGUF, Qwen3-Embedding-0.6B-GGUF]
     kubernetesProvider:
       scheme:
         "v1/Node":
@@ -41,7 +41,7 @@ tests:
         documentIndex: 1
       - matchRegex:
           path: metadata.name
-          pattern: ^lemonade-qwen3-4b-instruct-2507-2d39a8-[0-9a-f]{8}$
+          pattern: ^lemonade-qwen3-4b-instruct-2507-gguf-[0-9a-f]{6}-[0-9a-f]{8}$
         documentIndex: 1
 
   - it: with no engines set, serves no default engine for speech, text to speech, or images
@@ -49,13 +49,13 @@ tests:
     set:
       node: node-a
       engines: null
-      models: [Qwen3-0.6B, Whisper-Tiny, kokoro-v1]
+      models: [Qwen3-0.6B-GGUF, Whisper-Tiny, kokoro-v1]
     asserts:
       - hasDocuments:
           count: 2
       - equal:
           path: spec.name
-          value: Qwen3-0.6B
+          value: Qwen3-0.6B-GGUF
         documentIndex: 0
 
   - it: gives a default engine on the CPU a context of 4096 for each of its slots
