@@ -28,19 +28,26 @@ An **AI model** is a program that answers questions and writes text in plain lan
 
 Lemonnetes lets a group of people, such as a family, a class, or a team at work, share that computer, or several. Each person gets a **key**, a long secret that works like a password, and every app reaches the models at one web address, its **URL**. A **GPU**, the graphics chip, runs models fast; without one, they run more slowly on the **CPU**, the computer's main chip. Underneath is **Kubernetes**, free software that starts programs, restarts them when they stop, and spreads them across computers. You don't need to know it to try Lemonnetes.
 
-To start, open a **terminal**, the window where you type commands, and follow [Try it](#try-it), then [Your first hour](docs/playbooks/first-hour.md), step by step. Try it names a few tools: `curl` downloads files, [Helm](https://helm.sh/docs/intro/install/) installs software into Kubernetes, K3s is a small Kubernetes, and `sudo` runs a command as the computer's administrator, asking for your password. `alice` is an example person. No question is too basic for [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk).
+To start, open a **terminal**, the window where you type commands: on Ubuntu, press Ctrl+Alt+T, and on Windows, open PowerShell from the Start menu. Then follow [Try it](#try-it), and [Your first hour](docs/playbooks/first-hour.md), step by step. Try it names a few tools: `curl` downloads files, Helm installs software into Kubernetes, K3s is a small Kubernetes, and `sudo` runs a command as the computer's administrator, asking for your password. `alice` is an example person. No question is too basic for the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk), which you join first.
 </details>
 
 <details>
 <summary>A homelab</summary>
 
-One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, AMD's GPU device plugin, and Lemonnetes on it. Each engine, one model loaded for one set of data tags, keeps a full copy of the model and its KV cache in GPU memory. On a Strix Halo, with 62.5 GiB for the GPU, about 8 engines of Qwen3-4B-Instruct-2507 fit at a `ctxSize` of 8,192 tokens, or 3 of Qwen3-30B-A3B-Instruct-2507. [Size engines](docs/playbooks/models.md#size-engines) gives every catalog chat model's KV cache, and `l8s models list` lists the catalog. For chat in the browser, [Open WebUI](docs/playbooks/connect-apps.md#open-webui) runs in the cluster, and its only way out is the gateway.
+One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kubernetes, AMD's GPU device plugin, which hands the GPU to Lemonade, and Lemonnetes. [Your first hour](docs/playbooks/first-hour.md) walks through it.
+
+- **What fits:** each engine, one model loaded for one set of data tags, keeps a full copy of the model in the GPU's memory (VRAM), plus its KV cache, the model's working memory for the requests it holds. On a Strix Halo, AMD's Ryzen AI Max, with 62.5 GiB set aside for its GPU, about 8 engines of Qwen3-4B-Instruct-2507 fit at a `ctxSize`, the tokens one request may hold, of 8,192, or 3 of Qwen3-30B-A3B-Instruct-2507. For your GPU, add each model's `weightsMiB` from the [catalog](deploy/chart/lemonnetes/catalog.yaml) to its KV cache from [Size engines](docs/playbooks/models.md#size-engines).
+- **Chat in the browser:** [Open WebUI](docs/playbooks/connect-apps.md#open-webui) runs in the cluster, where it reaches the gateway, and nothing outside the cluster. Back up its volume, which holds its accounts and chats. Models download again.
+- **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
+- **Reboots and updates:** K3s and Lemonnetes start again with the box, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
+- **Proxmox:** a VM with its GPU passed through isn't tested.
+
 </details>
 
 <details>
 <summary>Lemonade users</summary>
 
-Lemonnetes runs the same Lemonade server, in Lemonade's own image, behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
+Lemonnetes runs the same Lemonade server, in Lemonade's own image, behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog, the list of models Lemonnetes knows how to download and check, and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
 </details>
 
 <details>
@@ -65,7 +72,7 @@ Issues labeled `good first issue` need no GPU, and each has a note on where to s
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-**On Linux,** you need `sudo`, `curl`, and Helm. Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+**On Linux,** you need `sudo`, `curl`, and Helm. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
@@ -103,7 +110,7 @@ Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role"
 curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
 ```
 
-A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens a request on a GPU, and 4,096 on the CPU, too few for a working Claude Code session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
+A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens, pieces of words, a request on a GPU, and 4,096 on the CPU, too few for a working Claude Code session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
 
 ## Learn more
 
@@ -116,7 +123,7 @@ A request sent before the model finishes loading waits for it. Any OpenAI-compat
 
 ## Contributing
 
-Bring questions and ideas to an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
+Bring questions and ideas to an issue or to the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
 ## License
 

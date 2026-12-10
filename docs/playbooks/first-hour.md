@@ -1,12 +1,14 @@
 # Your first hour
 
-This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a terminal: bash on Linux, or PowerShell on Windows. Where a block has no PowerShell twin, the same command works in both.
+This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**, the window where you type commands: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
 
-You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 9,403 MiB of memory. On Windows, WSL gives its VM half the computer's memory, so a 16 GB computer can't hold them. If a step doesn't match what you see, ask on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk).
+You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 9,403 MiB of memory. On Windows, WSL gives its VM half the computer's memory, so with 16 GB, skip step 3 and the `engines.yaml` part of step 5. If a step doesn't match what you see, ask in the [Lemonnetes channel](https://discord.com/channels/1392562559122407535/1580688755046613002) on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk), which you join first.
 
 ## 1. Install
 
-Run the first block of [Try it](../../README.md#try-it), for Linux or Windows. It downloads `l8s`, the Lemonnetes command, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507, about 2.5 GB. Its last line is:
+Run the first block of [Try it](../../README.md#try-it), for Linux or Windows. It downloads `l8s`, the Lemonnetes command, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507, about 2.5 GB.
+
+Along the way, it prints Helm's notes, a summary the chart writes for administrators, with commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. The download is done when the install prints its last line:
 
 ```text
 l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env.
@@ -18,27 +20,35 @@ Check every part:
 l8s status
 ```
 
-Each part should be ready:
+Each part should be ready. On the CPU, it prints:
 
 ```text
+HOST                  READY  DEVICES  GPU MEMORY USED
+l8s-gs-control-plane  yes             none in Lemonade's pod
+
 PART      READY  WHY NOT
 Lemonade  1/1
 Gateway   1/1
 Download  done
+
+ENGINE                                           HOST                  MODEL                   TAGS    CONTEXT  LOADED  RUNNING  WAITING  LONGEST WAIT  READY  WHY NOT
+lemonade-qwen3-4b-instruct-2507-2d39a8-088efae9  l8s-gs-control-plane  Qwen3-4B-Instruct-2507  public  4096     yes     0/4      0        0s            yes
+
+Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Below that, one **engine**, a model loaded and ready to answer, serves Qwen3-4B-Instruct-2507 to the `public` tags, with `yes` under READY. `l8s status` exits 1 until everything is ready, and says why not.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer, here Qwen3-4B-Instruct-2507 for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
 
 ## 2. Say hello
 
 Run the second block of [Try it](../../README.md#try-it). Line by line:
 
 - `l8s user add alice` adds a person: `User alice is cleared for public.`
-- `l8s key create` gives alice a **key**, a secret that proves a request is alice's: `Issued a key to alice, expiring at <date>. It's shown only once:`. The shell keeps the key in `L8S_KEY`.
+- `l8s key create` gives alice a **key**, a secret that proves a request is alice's: `Issued a key to alice, expiring at <date>. It's shown only once:`. The terminal keeps the key in `L8S_KEY`.
 - `l8s env` sets the URL of the **gateway**, the front door that checks each key before a model sees the request, and the certificate that proves it's your gateway.
 - `curl` sends alice's "Hello" to the model.
 
-The answer is JSON, with the model's reply in `content`:
+The answer is JSON, a text format for data, with the model's reply in `content`:
 
 ```text
 {"choices":[{"finish_reason":"stop","index":0,"message":{"content":"Hello! How can I assist you today? 😊","role":"assistant"}}], ...
@@ -46,9 +56,31 @@ The answer is JSON, with the model's reply in `content`:
 
 A model picks its own words, so yours may differ. A request sent before the model finishes loading waits for it.
 
+The key is gone when you close the terminal, so save it in a file:
+
+```bash
+(umask 077; printf '%s\n' "$L8S_KEY" > ~/alice.key)
+```
+
+```powershell
+Set-Content $HOME\alice.key $env:L8S_KEY
+```
+
+The file holds alice's key in plain text in your home folder: anyone who can read it, such as the computer's administrators, can act as alice. Delete it when you're done. In a new terminal, load it again:
+
+```bash
+export L8S_KEY=$(cat ~/alice.key)
+eval "$(l8s env)"
+```
+
+```powershell
+$env:L8S_KEY = Get-Content $HOME\alice.key
+l8s env | Invoke-Expression
+```
+
 ## 3. Add a model
 
-List the chart's catalog, the models Lemonnetes can download and check:
+List the catalog, the models Lemonnetes knows how to download and check:
 
 ```bash
 l8s models list
@@ -62,13 +94,13 @@ Qwen3-0.6B
 Qwen3-4B-Instruct-2507        yes       1 of 1 ready
 ```
 
-Add Qwen3-0.6B, a small, fast model of 365 MiB. Lemonade stops while it downloads:
+Add Qwen3-0.6B, a small, fast model of 365 MiB. Lemonade stops while it downloads, so requests fail until it's back, which took about 30 seconds here. It's done when the command returns:
 
 ```bash
 l8s models add Qwen3-0.6B
 ```
 
-`l8s models list` now shows `yes` and `1 of 1 ready` beside Qwen3-0.6B. Ask it, in the same shell as step 2:
+`l8s models list` now shows `yes` and `1 of 1 ready` beside Qwen3-0.6B. Ask it, with alice's key loaded:
 
 ```bash
 echo '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
@@ -84,9 +116,33 @@ Its answer also has `reasoning_content`: Qwen3-0.6B thinks aloud before it repli
 
 ## 4. Chat in your browser
 
-Open WebUI is a chat app for the browser. Follow the three steps of [Open WebUI](connect-apps.md#open-webui). They put it in its own **namespace**, a named part of the cluster with its own rules: here, its pods reach only the gateway, the cluster's DNS, and each other, and use a key of alice's.
+Open WebUI is a chat app for the browser. It runs in the **cluster**, the computers Kubernetes manages, here just this one, in its own **namespace**, a named part of the cluster with its own rules: Open WebUI reaches the gateway, and nothing outside the cluster.
 
-You should see Open WebUI's page at `http://localhost:8080`. Create the first account, pick a model, and say hello.
+Its steps use `kubectl` and Helm, and a settings file from Lemonnetes. On Linux, point `kubectl` and Helm at your cluster, then download the file where the steps look for it:
+
+```bash
+export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+curl -fsSL --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+```
+
+```powershell
+curl.exe -fsSL --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+```
+
+Then, in the same terminal, run steps 1 and 2 of [Open WebUI](connect-apps.md#open-webui). `l8s connect` gives Open WebUI a key of alice's, and prints an `env:` block for people building apps; Open WebUI's settings file already has it, so skip it.
+
+In place of its step 3, open a second terminal for the port-forward, which serves Open WebUI at `localhost` while it runs:
+
+```bash
+export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+kubectl -n open-webui port-forward svc/open-webui 8080:80
+```
+
+```powershell
+kubectl -n open-webui port-forward svc/open-webui 8080:80
+```
+
+It prints `Forwarding from 127.0.0.1:8080 -> 8080`. If it prints only a `[::1]` line, or an error, another program has port 8080: press Ctrl+C, run it again with `18080:80`, and use port 18080 below. Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat.
 
 ## 5. Give bob a key with a label
 
@@ -112,7 +168,7 @@ The list is empty, since no engine serves `legal` yet:
 {"data":[],"object":"list"}
 ```
 
-Give `legal` an engine. Save this as `engines.yaml`. Its two engines replace the default ones: Qwen3-4B-Instruct-2507 for `public`, and Qwen3-0.6B for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
+Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507 for `public`, and Qwen3-0.6B for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
 
 ```yaml
 engines:
@@ -143,14 +199,28 @@ alice's key now reaches only Qwen3-4B-Instruct-2507.
 
 ## 6. Take a key back
 
-List the keys, and close bob's by its ID:
+List the keys:
 
 ```bash
 l8s key list
-l8s key close <bob's ID>
 ```
 
-`l8s key close` prints `Closed key <ID>.` Run the `curl` line again, and the gateway refuses bob's key:
+It lists alice's two, the terminal's and Open WebUI's, and bob's:
+
+```text
+ID                                                                USER   LABEL   EXPIRES
+11ca40af387860083e26b82b3ae66284bcef74cc2ef025802eee226463c24911  alice  public  2027-01-09T20:57:43Z
+da20264b9458d6a745b2856d241bb86bd55c8c7543adf929f0a4b5084c507010  bob    legal   2027-01-09T20:59:22Z
+ef6c1b3ca59a5faa39b2eee5ff73ffc2ea244c0783dcb91aa354f922b0755d6c  alice  public  2027-01-09T20:56:42Z
+```
+
+Close bob's by its whole ID, copied from your own list. Select it with the mouse; Ubuntu's terminal copies with Ctrl+Shift+C, and pastes with Ctrl+Shift+V:
+
+```bash
+l8s key close da20264b9458d6a745b2856d241bb86bd55c8c7543adf929f0a4b5084c507010
+```
+
+It prints `Closed key da20264b9458d6a745b2856d241bb86bd55c8c7543adf929f0a4b5084c507010.` Run the `curl` line again, and the gateway refuses bob's key:
 
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
@@ -163,3 +233,4 @@ l8s key close <bob's ID>
 - [Host agents with Coder](agents-with-coder.md): Claude Code in a browser workspace.
 - [Run it on several hosts](several-hosts.md): more computers behind the same URL.
 - [Troubleshooting and questions](troubleshooting.md).
+- [Uninstall](lemonade-on-kubernetes.md#uninstall), and remove Open WebUI as [its section](connect-apps.md#open-webui) ends by saying.
