@@ -46,7 +46,7 @@ docker build --target cli --output . crates
 docker build -t l8s-gateway:dev crates
 docker save l8s-gateway:dev -o gateway.tar
 export PATH="$PWD:$PATH"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev --image-archive gateway.tar
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --image-archive gateway.tar
 ```
 
 On Windows, in PowerShell, `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
@@ -57,7 +57,7 @@ cd lemonnetes
 nerdctl build --target cli-windows --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
 $env:Path = "$PWD;$env:Path"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev
 ```
 
 Build the docs fetcher's image the same way, and name it in `tools.docsFetch.image`:
@@ -88,7 +88,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 [The checks](workflows/check.yml) run everything in [Run the checks yourself](#run-the-checks-yourself), and:
 
 - Lemonade's [comment check](https://github.com/lemonade-sdk/lemonade/blob/main/tools/check_comment_slop.py) on changed lines;
-- the chart's model catalog, which [catalog.py](scripts/catalog.py) must write unchanged from its recorded inputs, offline, and in which every model the base branch's catalog names keeps its checkpoints; nightly, and on a pull request that changes Lemonade's image, the script, or its record, it writes them again from Lemonade and Hugging Face, so upstream changes fail no other pull request;
+- the chart's model catalog, which [catalog.py](scripts/catalog.py) must write unchanged from its recorded inputs, offline; nightly, and on a pull request that changes Lemonade's image, the script, or its record, it writes them again from Lemonade and Hugging Face, so upstream changes fail no other pull request;
 - promtool tests of the chart's alerts', the dashboard's, and the recording rules' queries;
 - a check that the agents workspace's image has CI's Helm, since the chart's unit tests run there, and that CI's spelling check runs its typos;
 - a check that the gateway's Dockerfile builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does;
@@ -244,7 +244,7 @@ The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a
 To test the README's install on a GPU, port-forward to Lemonade's pod as below, and pass the backend and the model:
 
 ```bash
-.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507
+.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:

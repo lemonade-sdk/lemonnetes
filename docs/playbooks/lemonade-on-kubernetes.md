@@ -103,11 +103,11 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
    ```yaml
    engines:
      - name: qwen-finance
-       model: Qwen3-4B-Instruct-2507
+       model: Qwen3-4B-Instruct-2507-GGUF
        tags: [finance]
        ctxSize: 8192
      - name: qwen-public
-       model: Qwen3-4B-Instruct-2507
+       model: Qwen3-4B-Instruct-2507-GGUF
        tags: []
        ctxSize: 8192
    ```

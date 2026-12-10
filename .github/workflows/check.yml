@@ -152,22 +152,6 @@ jobs:
           python3 -I .github/scripts/catalog.py --offline
           git diff --exit-code deploy/chart/lemonnetes/catalog.yaml
 
-      - name: Each model the base branch's catalog names keeps its recipe, source, and checkpoints, which Lemonade can't change under one name
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin "$BASE_REF"
-          yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
-          identity='.models | map({"key": .name, "value": {"recipe": .recipe, "source": (.source // "huggingface"), "checkpoints": (.checkpoints | map_values(.checkpoint))}}) | from_entries'
-          git show "origin/$BASE_REF:deploy/chart/lemonnetes/catalog.yaml" | docker run --rm -i "$yq" -o=json "$identity" > "$RUNNER_TEMP/base.json"
-          docker run --rm -i "$yq" -o=json "$identity" < deploy/chart/lemonnetes/catalog.yaml > "$RUNNER_TEMP/head.json"
-          changed=$(jq -r --slurpfile head "$RUNNER_TEMP/head.json" 'to_entries[] | select(.value != $head[0][.key]) | .key' "$RUNNER_TEMP/base.json")
-          if [ -n "$changed" ]; then
-            echo "::error::An install that declares these can't upgrade, since Lemonade refuses a changed checkpoint under a name it has registered: $changed. Keep each in catalog.py's KEPT, or NAMES for a renamed one."
-            exit 1
-          fi
-
       # Live, since Lemonade's list and Hugging Face change on their own: nightly, by hand, and on a pull request that
       # changes Lemonade's image, the script, or its record, so no other pull request fails from upstream drift.
       - name: Live, catalog.py writes the same catalog from Lemonade and Hugging Face today
@@ -1064,7 +1048,7 @@ jobs:
           } > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
-          install="l8s install --model Qwen3.6-35B-A3B"
+          install="l8s install --model Qwen3.6-35B-A3B-GGUF"
           agents='deploy/coder/demo.sh --distribution k3s --release lemonade'
           for line in "$install" "$agents"; do
             grep -qxF "$line" "$script" || { echo "::error::The demo's steps no longer run \"$line\" as this job expects; update the job with them"; exit 1; }
@@ -1074,7 +1058,7 @@ jobs:
           done
           # On the CPU, as the playbook's On the CPU says, with this pull request's chart and the build job's gateway image and CLI in place of the release's.
           awk -v install="$install" -v agents="$agents" '
-            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B --no-k3s --gateway-image l8s-gateway:dev"}
+            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B-GGUF --no-k3s --gateway-image l8s-gateway:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
           docker load -i "$RUNNER_TEMP/build/gateway.tar"

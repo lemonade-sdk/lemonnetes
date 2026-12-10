@@ -669,7 +669,7 @@ mod tests {
     #[test]
     fn linux_installs_k3s_the_device_plugin_and_the_chart() {
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
             image_archive: Some(PathBuf::from("gateway.tar")),
             ..Options::default()
@@ -736,7 +736,7 @@ mod tests {
             &upgrade(&options, &linux_settings(released()), None).unwrap(),
         );
         let with_model = Options {
-            models: vec!["Qwen3-0.6B".to_owned()],
+            models: vec!["Qwen3-0.6B-GGUF".to_owned()],
             ..options
         };
         assert_eq!(
@@ -869,7 +869,10 @@ mod tests {
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
         let options = Options {
-            models: vec!["Qwen3-0.6B".to_owned(), "Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec![
+                "Qwen3-0.6B-GGUF".to_owned(),
+                "Qwen3-4B-Instruct-2507-GGUF".to_owned(),
+            ],
             cpu: true,
             ..Options::default()
         };
@@ -918,7 +921,7 @@ mod tests {
             render_gid: None,
         };
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
             ..Options::default()
         };
@@ -1057,7 +1060,7 @@ mod tests {
     #[test]
     fn a_released_l8s_installs_its_release_s_chart_on_linux() {
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             ..Options::default()
         };
         golden(
@@ -1081,7 +1084,7 @@ mod tests {
             render_gid: None,
         };
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             ..Options::default()
         };
         let settings = settings(

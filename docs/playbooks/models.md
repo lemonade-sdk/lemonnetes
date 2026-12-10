@@ -6,8 +6,8 @@ Lemonade runs with `offline` on, and its pod reaches nothing, so it serves only 
 
 ```bash
 l8s models catalog --lemonade-label vision
-l8s models show Llama-3.2-3B-Instruct
-l8s models add Llama-3.2-3B-Instruct
+l8s models show Llama-3.2-3B-Instruct-GGUF
+l8s models add Llama-3.2-3B-Instruct-GGUF
 ```
 
 `add` keeps the install's other models and settings, and upgrades it as `l8s install --values` does. With the chart's default engines, each chat model gets one, for keys with no tags. With `engines` declared, or with `--label`, `add` declares one for each new model, for keys with `--label`'s tags, or none. `--label` first writes the default engines into the install's values, so a model added later gets an engine only from `add` or `engines`. `l8s models list` shows the install's models and engines.
@@ -15,7 +15,7 @@ l8s models add Llama-3.2-3B-Instruct
 A values file names catalog models too:
 
 ```yaml
-models: [Qwen3-4B-Instruct-2507, Llama-3.2-3B-Instruct]
+models: [Qwen3-4B-Instruct-2507-GGUF, Llama-3.2-3B-Instruct-GGUF]
 ```
 
 Or declare a model in full, with the SHA-256 of every file it loads. A full entry under a catalog name replaces the catalog's:
@@ -23,7 +23,7 @@ Or declare a model in full, with the SHA-256 of every file it loads. A full entr
 ```yaml
 # models.yaml
 models:
-  - name: Qwen3-0.6B
+  - name: Qwen3-0.6B-GGUF
     recipe: llamacpp
     checkpoints:
       main:
@@ -71,7 +71,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it and the 
 
   A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with `hosts`, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
 - **A model deleted through Lemonade's API** keeps its files, and Lemonade's pod from starting until an upgrade registers it again.
-- **Changing a model:** declared models never update. Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. Lemonade keeps a model's definition, so a changed checkpoint, source, or recipe under the same name fails the import. Give the new files a new name, with their pins, and point its engines at it. Or remove the old model from `models` and upgrade first.
+- **Changing a model:** declared models never update on their own: Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. When an upgrade changes a model's checkpoint or recipe, in values or in the catalog, the download Job deletes its old registration, then downloads and checks the new files. A changed `source` fails the import, so give that model a new name.
 - **Removing a model** from `models` deletes its files at that upgrade, except files another model uses. With no models left, no Job runs, and the files stay until an upgrade declares one.
 
 ## What Lemonade features work, and how to set them

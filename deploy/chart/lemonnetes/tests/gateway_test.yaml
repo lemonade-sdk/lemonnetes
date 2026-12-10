@@ -735,7 +735,7 @@ tests:
     documentIndex: 0
     set:
       models:
-        - bge-reranker-v2-m3
+        - bge-reranker-v2-m3-GGUF
         - name: other-reranker
           recipe: llamacpp
           labels: [reranking]
@@ -747,7 +747,7 @@ tests:
               files:
                 other-reranker.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       engines:
-        - {name: rerank, model: bge-reranker-v2-m3, tags: [finance], ctxSize: 8192}
+        - {name: rerank, model: bge-reranker-v2-m3-GGUF, tags: [finance], ctxSize: 8192}
         - {name: other, model: other-reranker, tags: [finance], ctxSize: 8192}
     asserts:
       - matchRegex:
@@ -762,7 +762,7 @@ tests:
     documentIndex: 0
     set:
       models:
-        - Qwen3-30B-A3B-Instruct-2507
+        - Qwen3-30B-A3B-Instruct-2507-GGUF
         - name: other-moe
           recipe: llamacpp
           moe: true
@@ -773,11 +773,11 @@ tests:
               checkpoint: example/other-moe-GGUF:Q8_0
               files:
                 other-moe.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-        - Qwen3-4B-Instruct-2507
+        - Qwen3-4B-Instruct-2507-GGUF
       engines:
-        - {name: moe, model: Qwen3-30B-A3B-Instruct-2507, tags: [finance], ctxSize: 8192}
+        - {name: moe, model: Qwen3-30B-A3B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192}
         - {name: other, model: other-moe, tags: [finance], ctxSize: 8192}
-        - {name: dense, model: Qwen3-4B-Instruct-2507, tags: [finance], ctxSize: 8192}
+        - {name: dense, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192}
     asserts:
       - matchRegex:
           path: data["engine-0.json"]

@@ -86,7 +86,7 @@ tests:
       path: kind
       value: Job
     set:
-      models: [Qwen3-0.6B]
+      models: [Qwen3-0.6B-GGUF]
       devices:
         amd.com/gpu-pro-w7900: 1
     asserts:
@@ -238,7 +238,7 @@ tests:
   - it: gives the pin check before Lemonade starts Lemonade's CPU and memory, without its devices
     template: deployment.yaml
     set:
-      models: [Qwen3-0.6B]
+      models: [Qwen3-0.6B-GGUF]
       resources:
         requests:
           cpu: "2"
@@ -394,11 +394,11 @@ tests:
       node: node-a
       devices: null
       backend: cpu
-      models: [Qwen3-0.6B, Qwen3-4B-Instruct-2507, kokoro-v1]
+      models: [Qwen3-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF, kokoro-v1]
       engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-        - {name: small-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
-        - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+        - {name: small, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: small-finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 8192}
+        - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
         - {name: speech, model: kokoro-v1, tags: []}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
@@ -414,9 +414,9 @@ tests:
       node: node-a
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
-      models: [Qwen3-4B-Instruct-2507]
+      models: [Qwen3-4B-Instruct-2507-GGUF]
       engines:
-        - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+        - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:

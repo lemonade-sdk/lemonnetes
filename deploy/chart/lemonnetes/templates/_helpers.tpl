@@ -8,7 +8,7 @@
 {{- range .Values.models }}
 {{- if kindIs "string" . }}
 {{- if not (hasKey $catalog .) }}
-{{- fail (printf "models names %s, which isn't in the chart's catalog.yaml; declare it with its pins, as the playbook's Declare models section shows" .) }}
+{{- fail (printf "models names %s, which isn't in the chart's catalog.yaml, whose names are Lemonade's own; l8s models catalog lists them, or declare it with its pins, as the playbook's Declare models section shows" .) }}
 {{- end }}
 {{- $models = append $models (get $catalog .) }}
 {{- else }}

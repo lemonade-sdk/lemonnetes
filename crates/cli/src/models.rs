@@ -850,10 +850,10 @@ mod tests {
     #[test]
     fn add_keeps_the_release_s_models_and_appends_the_new_ones() {
         let values = json!({"models": [
-            "Qwen3-4B-Instruct-2507",
-            {"name": "Qwen3-0.6B", "recipe": "llamacpp"}
+            "Qwen3-4B-Instruct-2507-GGUF",
+            {"name": "Qwen3-0.6B-GGUF", "recipe": "llamacpp"}
         ]});
-        let names = ["Qwen3-0.6B", "Qwen3-30B-A3B-Instruct-2507"].map(str::to_owned);
+        let names = ["Qwen3-0.6B-GGUF", "Qwen3-30B-A3B-Instruct-2507-GGUF"].map(str::to_owned);
         golden(
             "models-add",
             &add(&released(), None, &values, &repository_s(), &names, &[])
@@ -866,10 +866,10 @@ mod tests {
     #[test]
     fn add_gives_each_new_model_an_engine_for_the_tags_where_the_release_declares_engines() {
         let values = json!({
-            "models": ["Qwen3-4B-Instruct-2507"],
-            "engines": [{"name": "qwen-finance", "model": "Qwen3-4B-Instruct-2507", "tags": ["finance"], "ctxSize": 8192}]
+            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
+            "engines": [{"name": "qwen-finance", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": ["finance"], "ctxSize": 8192}]
         });
-        let names = ["Qwen3-4B-Instruct-2507", "Qwen3-0.6B"].map(str::to_owned);
+        let names = ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-0.6B-GGUF"].map(str::to_owned);
         let tags = ["legal", "finance", "legal"].map(str::to_owned);
         golden(
             "models-add-engines",
@@ -889,7 +889,7 @@ mod tests {
         .0
         .to_string();
         assert!(
-            served.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507","name":"qwen-finance","tags":["finance"]}]"#),
+            served.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen-finance","tags":["finance"]}]"#),
             "{served}"
         );
     }
@@ -898,12 +898,12 @@ mod tests {
     #[test]
     fn add_with_tags_lists_the_chart_s_default_engines_first() {
         let values = json!({"models": [
-            "Qwen3-4B-Instruct-2507",
-            "Qwen3-Embedding-0.6B",
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Qwen3-Embedding-0.6B-GGUF",
             "kokoro-v1",
             {"name": "qwen.q4", "recipe": "llamacpp"}
         ]});
-        let names = ["Qwen3-0.6B".to_owned()];
+        let names = ["Qwen3-0.6B-GGUF".to_owned()];
         let (plan, note) = add(
             &released(),
             None,
@@ -918,7 +918,7 @@ mod tests {
             note.unwrap(),
             "release lemonade served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values"
         );
-        let off = json!({"models": ["Qwen3-4B-Instruct-2507"], "gateway": {"enabled": false}});
+        let off = json!({"models": ["Qwen3-4B-Instruct-2507-GGUF"], "gateway": {"enabled": false}});
         assert_eq!(
             add(
                 &released(),
@@ -962,10 +962,13 @@ mod tests {
 
     #[test]
     fn an_engine_s_name_fits_the_chart_s_40_characters() {
-        assert_eq!(engine_name("Qwen3-0.6B", &[]), "qwen3-0-6b");
+        assert_eq!(engine_name("Qwen3-0.6B-GGUF", &[]), "qwen3-0-6b-gguf");
         assert_eq!(
-            engine_name("Qwen3-0.6B", &["finance".to_owned(), "legal".to_owned()]),
-            "qwen3-0-6b-finance-legal"
+            engine_name(
+                "Qwen3-0.6B-GGUF",
+                &["finance".to_owned(), "legal".to_owned()]
+            ),
+            "qwen3-0-6b-gguf-finance-legal"
         );
         let long = engine_name(
             "Qwen3-Coder-30B-A3B-Instruct",
@@ -976,14 +979,14 @@ mod tests {
 
     #[test]
     fn the_cpu_s_memory_matches_the_chart_s_request() {
-        // tests/deployment_test.yaml's CPU case: engines of Qwen3-0.6B at 4,096 and 8,192 tokens,
-        // Qwen3-4B-Instruct-2507 at 4,096, and kokoro-v1, which the chart requests 15,373 MiB for.
+        // tests/deployment_test.yaml's CPU case: engines of Qwen3-0.6B-GGUF at 4,096 and 8,192 tokens,
+        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 15,373 MiB for.
         let catalog = repository_s();
         let model = |name: &str| catalog.models.iter().find(|m| m.name == name).unwrap();
         let engines = [
-            ("Qwen3-0.6B", 4096),
-            ("Qwen3-0.6B", 8192),
-            ("Qwen3-4B-Instruct-2507", 4096),
+            ("Qwen3-0.6B-GGUF", 4096),
+            ("Qwen3-0.6B-GGUF", 8192),
+            ("Qwen3-4B-Instruct-2507-GGUF", 4096),
             ("kokoro-v1", 0),
         ];
         let kv: u64 = engines
@@ -994,18 +997,22 @@ mod tests {
                     .unwrap()
             })
             .sum();
-        let weights: u64 = ["Qwen3-0.6B", "Qwen3-4B-Instruct-2507", "kokoro-v1"]
-            .iter()
-            .map(|name| model(name).weights)
-            .sum();
+        let weights: u64 = [
+            "Qwen3-0.6B-GGUF",
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "kokoro-v1",
+        ]
+        .iter()
+        .map(|name| model(name).weights)
+        .sum();
         assert_eq!(512 + 4 * catalog.engine_memory + weights + kv, 15373);
     }
 
     #[test]
     fn show_gives_a_model_s_pins_and_memory_on_the_cpu_and_a_gpu() {
-        let text = show(&repository_s(), "Qwen3-4B-Instruct-2507").unwrap();
+        let text = show(&repository_s(), "Qwen3-4B-Instruct-2507-GGUF").unwrap();
         for part in [
-            "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
+            "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
             "an engine of 4 slots of 4,096 tokens adds 5,710 MiB to Lemonade's memory request: 2,382 MiB of weights, which engines of one model share, 2,304 MiB of KV cache, and engineMemoryMiB's 1,024 MiB\n",
             "an engine of 4 slots of 16,384 tokens takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
@@ -1097,11 +1104,11 @@ mod tests {
     fn a_load_can_t_set_what_the_chart_refuses_in_llama_server_s_args() {
         let check = |options: &[&str]| {
             let options: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
-            check_load("Qwen3-0.6B", &options)
+            check_load("Qwen3-0.6B-GGUF", &options)
         };
         let slots =
-            "l8s models load Qwen3-0.6B sets llama-server's slots; set engineParallel instead";
-        let cache = "l8s models load Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)";
+            "l8s models load Qwen3-0.6B-GGUF sets llama-server's slots; set engineParallel instead";
+        let cache = "l8s models load Qwen3-0.6B-GGUF sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)";
         assert_eq!(check(&["--ctx-size", "8192"]), Ok(()));
         assert_eq!(
             check(&["--llamacpp-args", "-fa on --no-cache-idle-slots"]),
@@ -1170,8 +1177,11 @@ mod tests {
             check("lemonade-finance-1d7a02f7", &["--ctx-size", "8192"]),
             Ok(())
         );
-        assert_eq!(check("Qwen3-0.6B", &["--llamacpp-args", "-fa on"]), Ok(()));
-        assert_eq!(check("Qwen3-0.6B", &["--save-options"]), Ok(()));
+        assert_eq!(
+            check("Qwen3-0.6B-GGUF", &["--llamacpp-args", "-fa on"]),
+            Ok(())
+        );
+        assert_eq!(check("Qwen3-0.6B-GGUF", &["--save-options"]), Ok(()));
         for (options, option) in [
             (&["--llamacpp-args", "-fa on"][..], "--llamacpp-args"),
             (&["--hrx-args=-fa on"], "--hrx-args"),
@@ -1216,7 +1226,7 @@ mod tests {
             catalog
                 .models
                 .iter()
-                .any(|m| m.name == "Qwen3-4B-Instruct-2507"),
+                .any(|m| m.name == "Qwen3-4B-Instruct-2507-GGUF"),
             "{}",
             catalog.models.len()
         );

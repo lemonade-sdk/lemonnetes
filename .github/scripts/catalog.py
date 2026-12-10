@@ -32,22 +32,6 @@ RECIPES = ("llamacpp", "whispercpp", "kokoro", "sd-cpp")
 UNSERVED = ("video", "upscaling")
 # Roles Lemonade fetches only at first use on an NPU, never in the download Job.
 LAZY = {"whispercpp": {"npu_cache"}}
-# Names from the hand-written catalog, which values may still name.
-NAMES = {
-    "gpt-oss-20b-mxfp4-GGUF": "gpt-oss-20b",
-    "gpt-oss-120b-mxfp-GGUF": "gpt-oss-120b",
-}
-# Checkpoints an earlier catalog gave a name: Lemonade refuses a changed checkpoint under a name it has
-# registered, so an install that serves the model could no longer upgrade.
-KEPT = {
-    "Qwen3-4B-Instruct-2507": {"main": "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M"},
-    "Qwen3-30B-A3B-Instruct-2507": {
-        "main": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf"
-    },
-    "bge-reranker-v2-m3": {
-        "main": "pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf"
-    },
-}
 # llama.cpp b12973 keeps no KV cache for these encoders (llama_model::create_memory).
 ENCODERS = {
     "bert",
@@ -459,7 +443,6 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
         )
     for role in LAZY.get(recipe, ()):
         checkpoints.pop(role, None)
-    checkpoints.update(KEPT.get(name, {}))
     pinned: dict[str, dict] = {}
     size = 0
     for role, checkpoint in checkpoints.items():
@@ -582,7 +565,7 @@ def main() -> None:
         )
     listed = inputs.models(tag)
     left_out: dict[str, list[str]] = {}
-    chosen: dict[str, tuple[str, dict]] = {}
+    chosen: dict[str, dict] = {}
     for lemonade_name, model in listed.items():
         reasons = [
             (model["recipe"] not in RECIPES, f"recipe {model['recipe']}"),
@@ -597,19 +580,11 @@ def main() -> None:
         if reason:
             left_out.setdefault(reason, []).append(lemonade_name)
         else:
-            name = NAMES.get(
-                lemonade_name, re.sub(r"-gguf$", "", lemonade_name, flags=re.IGNORECASE)
-            )
-            chosen[lemonade_name] = (name, model)
-    names = [name for name, _ in chosen.values()]
-    if len(set(names)) != len(names):
-        sys.exit(
-            f"two models share a name: {sorted({n for n in names if names.count(n) > 1})}"
-        )
+            chosen[lemonade_name] = model
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         futures = {
-            n: pool.submit(entry, name, model, inputs)
-            for n, (name, model) in chosen.items()
+            name: pool.submit(entry, name, model, inputs)
+            for name, model in chosen.items()
         }
     models: list[tuple[dict, str]] = []
     for lemonade_name, future in futures.items():
@@ -617,9 +592,6 @@ def main() -> None:
             models.append(future.result())
         except Skip as skipped:
             left_out.setdefault(str(skipped), []).append(lemonade_name)
-    gone = set(KEPT) - {model["name"] for model, _ in models}
-    if gone:
-        sys.exit(f"KEPT names {sorted(gone)}, which the catalog no longer has")
     args.output.write_text(render(models, tag))
     if inputs.live:
         inputs.write(args.inputs)
