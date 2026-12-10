@@ -59,6 +59,8 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 /// Requests that may wait for an engine, beyond those it works on, until the queue by band.
 const ENGINE_WAITING: usize = 32;
+/// How far back an engine's longest wait for a slot reaches, as the dashboard's 5-minute lines do.
+const LONGEST_WAIT_WINDOW: Duration = Duration::from_secs(300);
 /// The most of the body budget one key holds: a quarter, so one key's stalled bodies leave the
 /// rest to everyone else.
 const KEY_SHARE: u32 = 4;
@@ -183,6 +185,7 @@ pub struct Gateway {
     engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
     engines: Mutex<HashMap<String, Admission>>,
+    waits: Mutex<HashMap<String, Waits>>,
     /// Each session's last engine, so its prompt cache stays warm.
     sticky: Mutex<Sticky>,
     /// Which engines Lemonade has loaded.
@@ -255,6 +258,94 @@ impl Sticky {
 
 /// Admission to one engine: the first answers at once, the second those and the ones waiting.
 type Admission = (Arc<Semaphore>, Arc<Semaphore>);
+
+/// One engine's requests waiting for a slot now, and the waits that ended within
+/// `LONGEST_WAIT_WINDOW`.
+#[derive(Default)]
+struct Waits {
+    /// When each request waiting now began, with how many began then.
+    waiting: BTreeMap<Instant, usize>,
+    /// When each wait ended, and how long it was: each longer than every later one, so the first
+    /// is the window's longest.
+    ended: VecDeque<(Instant, Duration)>,
+}
+
+impl Waits {
+    /// Ends the wait that `began`, at `now`.
+    fn end(&mut self, began: Instant, now: Instant) {
+        if let Some(count) = self.waiting.get_mut(&began) {
+            *count -= 1;
+            if *count == 0 {
+                self.waiting.remove(&began);
+            }
+        }
+        let waited = now - began;
+        while self.ended.back().is_some_and(|(_, w)| *w <= waited) {
+            self.ended.pop_back();
+        }
+        self.ended.push_back((now, waited));
+        // Drops waits past the window, so an engine no one scrapes keeps few.
+        self.longest(now);
+    }
+
+    /// The longest wait at `now`: the oldest request's still waiting, or one that ended within the
+    /// window.
+    fn longest(&mut self, now: Instant) -> Duration {
+        while self
+            .ended
+            .front()
+            .is_some_and(|(at, _)| now - *at > LONGEST_WAIT_WINDOW)
+        {
+            self.ended.pop_front();
+        }
+        let ended = self.ended.front().map_or(Duration::ZERO, |(_, w)| *w);
+        let waiting = self
+            .waiting
+            .keys()
+            .next()
+            .map_or(Duration::ZERO, |began| now - *began);
+        ended.max(waiting)
+    }
+}
+
+/// A request's wait for a slot of `engine`, timed when it ends, however it ends: with a slot, at
+/// the slot wait, or with its client gone.
+struct Waiting<'a> {
+    gateway: &'a Gateway,
+    engine: &'a str,
+    began: Instant,
+}
+
+impl<'a> Waiting<'a> {
+    fn begin(gateway: &'a Gateway, engine: &'a str) -> Self {
+        let began = Instant::now();
+        *gateway
+            .waits
+            .lock()
+            .entry(engine.to_owned())
+            .or_default()
+            .waiting
+            .entry(began)
+            .or_default() += 1;
+        Self {
+            gateway,
+            engine,
+            began,
+        }
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let now = Instant::now();
+        if let Some(waits) = self.gateway.waits.lock().get_mut(self.engine) {
+            waits.end(self.began, now);
+        }
+        self.gateway
+            .metrics
+            .engine_wait(self.engine, now - self.began);
+    }
+}
 
 /// A key's share of the body budget, and its reads in flight.
 type KeyShare = (Arc<Semaphore>, Arc<Semaphore>);
@@ -397,6 +488,7 @@ impl Gateway {
                 .pool_max_idle_per_host(0)
                 .build(connector),
             engines: Mutex::default(),
+            waits: Mutex::default(),
             sticky: Mutex::default(),
             loaded: Mutex::default(),
             metrics: Arc::default(),
@@ -544,6 +636,8 @@ impl Gateway {
             let held = self.engine_parallel + ENGINE_WAITING - admitted.available_permits();
             loads.insert(engine.clone(), (running, held.saturating_sub(running)));
         }
+        let now = Instant::now();
+        let mut waits = self.waits.lock();
         let engines: Vec<EngineLoad> = loads
             .iter()
             .map(|(engine, (running, waiting))| EngineLoad {
@@ -551,8 +645,12 @@ impl Gateway {
                 tags: reported.get(engine).map(String::as_str),
                 running: *running,
                 waiting: *waiting,
+                longest_wait: waits
+                    .get_mut(engine)
+                    .map_or(Duration::ZERO, |w| w.longest(now)),
             })
             .collect();
+        drop(waits);
         let text = self.metrics.encode(&Scrape {
             engines: &engines,
             users: self.control.users(),
@@ -906,33 +1004,44 @@ impl Gateway {
                 "the model's engine for this key isn't ready; try again shortly",
             )
         };
-        let busy = || {
+        // Only engines of the key's own label are candidates, so this names nothing beyond them.
+        let busy = |message: String| {
             self.metrics.request(route.as_str(), tags, "engine_busy");
             refused(
-                &Refusal::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "engine_busy",
-                    "the model's engine for this key is busy; try again shortly",
-                ),
+                &Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message),
                 route == Route::Messages,
             )
         };
         let (candidate, admitted, running) = match self.admit(&opened.session, &opened.candidates) {
             Placed::Nowhere => return Err(not_ready()),
-            Placed::Busy => return Ok(busy()),
+            Placed::Busy => {
+                return Ok(busy(format!(
+                    "every engine serving {requested} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
+                    self.engine_parallel
+                )));
+            }
             Placed::Admitted {
                 candidate,
                 place,
                 running,
             } => (candidate, place, running),
         };
-        let waiting = Instant::now();
+        let waiting = Waiting::begin(self, &candidate.deployment);
         let Ok(Ok(running)) = tokio::time::timeout(self.slot_wait, running.acquire_owned()).await
         else {
-            return Ok(busy());
+            drop(waiting);
+            tracing::warn!(
+                deployment = candidate.deployment,
+                seconds = self.slot_wait.as_secs(),
+                "a request waited the slot wait for an engine that stayed full"
+            );
+            return Ok(busy(format!(
+                "the engine serving {requested} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                self.slot_wait.as_secs(),
+                self.engine_parallel
+            )));
         };
-        self.metrics
-            .engine_wait(&candidate.deployment, waiting.elapsed());
+        drop(waiting);
         let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
@@ -2837,7 +2946,17 @@ mod tests {
                 assert!(waited >= wait && waited < wait * 2, "{waited:?}");
                 assert_eq!(refused.headers()[RETRY_AFTER], "1");
                 first.write_all(end).await.unwrap();
-                refused
+                let (parts, body) = refused.into_parts();
+                let body = body.collect().await.unwrap().to_bytes();
+                let refusal: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(
+                    refusal["error"]["message"],
+                    "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for one of its 1 slots; try again shortly"
+                );
+                Response::from_parts(
+                    parts,
+                    Full::new(body).map_err(|never| match never {}).boxed(),
+                )
             } else {
                 tokio::time::sleep(wait / 2).await;
                 first.write_all(end).await.unwrap();
@@ -2858,6 +2977,69 @@ mod tests {
             answered.into_body().collect().await.unwrap();
             streamed.await.unwrap().unwrap();
         }
+        let response = gateway
+            .metrics(
+                &Request::get("/metrics")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+                None,
+            )
+            .await;
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        // Four waits: each holder's, at once, the second's, about half the wait, and the refused one's.
+        for sample in [
+            r#"l8s_gateway_engine_wait_seconds_bucket{le="0.5",engine="engine-finance"} 2"#,
+            r#"l8s_gateway_engine_wait_seconds_bucket{le="1.0",engine="engine-finance"} 3"#,
+            r#"l8s_gateway_engine_wait_seconds_bucket{le="2.0",engine="engine-finance"} 4"#,
+            r#"l8s_gateway_engine_wait_seconds_count{engine="engine-finance"} 4"#,
+        ] {
+            assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
+        }
+        let longest: f64 = text
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix(
+                    r#"l8s_gateway_engine_longest_wait_seconds{engine="engine-finance"} "#,
+                )
+            })
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((1.5..3.0).contains(&longest), "{longest}\n{text}");
+    }
+
+    #[test]
+    fn an_engines_longest_wait_is_its_oldest_waiting_requests_or_the_longest_in_5_minutes() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut waits = Waits::default();
+        assert_eq!(waits.longest(at(0)), Duration::ZERO);
+        for began in [at(0), at(0), at(10)] {
+            *waits.waiting.entry(began).or_default() += 1;
+        }
+        assert_eq!(waits.longest(at(20)), Duration::from_secs(20));
+        waits.end(at(0), at(30));
+        assert_eq!(
+            waits.longest(at(40)),
+            Duration::from_secs(40),
+            "one still waits from 0"
+        );
+        waits.end(at(0), at(292));
+        assert_eq!(waits.longest(at(300)), Duration::from_secs(292));
+        waits.end(at(10), at(310));
+        assert_eq!(waits.longest(at(320)), Duration::from_secs(300));
+        assert_eq!(
+            waits.longest(at(600)),
+            Duration::from_secs(300),
+            "ended 290 s ago"
+        );
+        assert_eq!(
+            waits.longest(at(611)),
+            Duration::ZERO,
+            "ended over 5 minutes ago"
+        );
+        assert!(waits.waiting.is_empty() && waits.ended.is_empty());
     }
 
     #[tokio::test]
@@ -3514,6 +3696,18 @@ mod tests {
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
             assert_eq!(after.as_deref(), Some("1"), "{path}");
         }
+        let response = gateway
+            .clone()
+            .handle(chat(KEY, "/v1/chat/completions", CHAT))
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            refusal["error"]["message"],
+            "every engine serving Qwen3-0.6B at this key's label is full: each runs 4 requests and has 32 more waiting; try again shortly"
+        );
+        assert_eq!(refusal["error"]["code"], "engine_busy");
     }
 
     #[tokio::test(start_paused = true)]
