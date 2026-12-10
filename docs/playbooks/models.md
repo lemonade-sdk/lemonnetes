@@ -40,8 +40,8 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it and the 
 - **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works, for now.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
-  - Speech to text: `whispercpp`, such as the catalog's Whisper-Large-v3-Turbo, or Whisper-Tiny for tests.
-  - Text to speech: `kokoro`, such as the catalog's kokoro-v1.
+  - Speech to text: `whispercpp`, such as the catalog's `Whisper-Large-v3-Turbo`, or `Whisper-Tiny` for tests.
+  - Text to speech: `kokoro`, such as the catalog's `kokoro-v1`.
   - Images: `sd-cpp`.
 
   On the CPU, Lemonade picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds. Set `settings.whispercpp.backend: cpu`, which covers catalog models too, or a model's `whispercpp_backend: cpu` or `sd-cpp_backend: cpu` in `recipeOptions`.
