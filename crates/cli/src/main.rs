@@ -129,6 +129,9 @@ enum Command {
     Node(NodeCommand),
     /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
     /// node token.
+    ///
+    /// Every host's Lemonade takes the same two keys, so root on this host will hold the keys to
+    /// every host's Lemonade: join only hosts whose owners you'd trust with every label.
     Join(Join),
     /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
     /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
