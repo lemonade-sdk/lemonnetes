@@ -395,6 +395,18 @@ struct Opened {
 }
 
 impl Opened {
+    /// Ends the request as refused for `refusal`'s code, and gives back the refusal, audited.
+    fn refuse(mut self, refusal: Refusal) -> Refusal {
+        self.open = false;
+        if let Err(reply) = self
+            .control
+            .refuse_request(&self.key, self.request, refusal.code)
+        {
+            tracing::debug!(code = ?reply.code, "a refused request was already ended");
+        }
+        refusal.audited()
+    }
+
     /// Ends the request, whose `answer` is sent or held, and refuses if its session may no longer
     /// use what it ran on.
     fn complete(mut self, answer: Answer) -> Result<(), Refusal> {
@@ -871,7 +883,12 @@ impl Gateway {
             Served::Tools => {
                 let response = self.call_tools(key, &user, &label, request).await;
                 let outcome = match response.extensions().get::<mcp::Refused>() {
-                    Some(refused) => refused.0,
+                    Some(mcp::Refused(code, audited)) => {
+                        if !audited {
+                            self.control.refused_before_open(&key, code);
+                        }
+                        code
+                    }
                     None if response.status().is_success() => "ok",
                     None => "tools_error",
                 };
@@ -880,6 +897,9 @@ impl Gateway {
             }
         };
         let response = answered.unwrap_or_else(|refusal| {
+            if !refusal.audited {
+                self.control.refused_before_open(&key, refusal.code);
+            }
             self.metrics.request(name, &tags, refusal.code);
             refused(&refusal, anthropic)
         });
@@ -901,12 +921,10 @@ impl Gateway {
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
 
-    /// Reads the body, of at most `max` bytes, once the share of the byte budget of `user`, who
-    /// holds `key`, and the budget itself have room for it, and `user` reads fewer than
-    /// `USER_READS` bodies.
+    /// Reads the body, of at most `max` bytes, once the share of the byte budget of `user` and the
+    /// budget itself have room for it, and `user` reads fewer than `USER_READS` bodies.
     async fn read<B>(
         &self,
-        key: &KeyHash,
         user: &str,
         request: Request<B>,
         max: usize,
@@ -915,104 +933,99 @@ impl Gateway {
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
     {
-        let read = async {
-            let too_large = || {
-                Refusal::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "body_too_large",
-                    "the request body is too large or was cut off",
-                )
-            };
-            let length = match request.headers().get(CONTENT_LENGTH) {
-                Some(value) => value
-                    .to_str()
-                    .ok()
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .filter(|n| *n <= max)
-                    .ok_or_else(too_large)?,
-                None => max,
-            };
-            let share_size = (self.body_budget_size / USER_SHARE).max(1);
-            let (share, reads) = {
-                let mut shares = self.user_shares.lock();
-                // A person's entry goes once nothing holds or awaits its permits.
-                shares.retain(|_, (share, reads)| {
-                    Arc::strong_count(share) > 1 || Arc::strong_count(reads) > 1
-                });
-                shares
-                    .entry(user.to_owned())
-                    .or_insert_with(|| {
-                        (
-                            Arc::new(Semaphore::new(share_size as usize)),
-                            Arc::new(Semaphore::new(USER_READS)),
-                        )
-                    })
-                    .clone()
-            };
-            let wanted = u32::try_from(length.saturating_mul(2)).unwrap_or(u32::MAX);
-            let deadline = Instant::now() + BODY_TIMEOUT;
-            let user_busy = || {
-                Refusal::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "user_bodies_busy",
-                    "this key's person is sending too many request bodies at once, across their keys; try again once one is read",
-                )
-            };
-            let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
+        let too_large = || {
+            Refusal::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "body_too_large",
+                "the request body is too large or was cut off",
+            )
+        };
+        let length = match request.headers().get(CONTENT_LENGTH) {
+            Some(value) => value
+                .to_str()
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|n| *n <= max)
+                .ok_or_else(too_large)?,
+            None => max,
+        };
+        let share_size = (self.body_budget_size / USER_SHARE).max(1);
+        let (share, reads) = {
+            let mut shares = self.user_shares.lock();
+            // A person's entry goes once nothing holds or awaits its permits.
+            shares.retain(|_, (share, reads)| {
+                Arc::strong_count(share) > 1 || Arc::strong_count(reads) > 1
+            });
+            shares
+                .entry(user.to_owned())
+                .or_insert_with(|| {
+                    (
+                        Arc::new(Semaphore::new(share_size as usize)),
+                        Arc::new(Semaphore::new(USER_READS)),
+                    )
+                })
+                .clone()
+        };
+        let wanted = u32::try_from(length.saturating_mul(2)).unwrap_or(u32::MAX);
+        let deadline = Instant::now() + BODY_TIMEOUT;
+        let user_busy = || {
+            Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "user_bodies_busy",
+                "this key's person is sending too many request bodies at once, across their keys; try again once one is read",
+            )
+        };
+        let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(user_busy)?;
+        let share =
+            tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
                 .await
                 .ok()
                 .and_then(Result::ok)
                 .ok_or_else(user_busy)?;
-            let share =
-                tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .ok_or_else(user_busy)?;
-            let budget = tokio::time::timeout_at(
-                deadline,
-                self.body_budget
-                    .clone()
-                    .acquire_many_owned(wanted.min(self.body_budget_size)),
+        let budget = tokio::time::timeout_at(
+            deadline,
+            self.body_budget
+                .clone()
+                .acquire_many_owned(wanted.min(self.body_budget_size)),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "gateway_busy",
+                "the gateway is reading too many requests; try again shortly",
             )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or_else(|| {
-                Refusal::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "gateway_busy",
-                    "the gateway is reading too many requests; try again shortly",
-                )
-            })?;
-            let path = request.uri().path().to_owned();
-            let accept = request.headers().get(ACCEPT).cloned();
-            let content_type = request.headers().get(CONTENT_TYPE).cloned();
-            let collected = tokio::time::timeout(
-                BODY_TIMEOUT,
-                Limited::new(request.into_body(), max).collect(),
+        })?;
+        let path = request.uri().path().to_owned();
+        let accept = request.headers().get(ACCEPT).cloned();
+        let content_type = request.headers().get(CONTENT_TYPE).cloned();
+        let collected = tokio::time::timeout(
+            BODY_TIMEOUT,
+            Limited::new(request.into_body(), max).collect(),
+        )
+        .await
+        .map_err(|_| {
+            Refusal::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "body_timeout",
+                "the request body didn't arrive in time",
             )
-            .await
-            .map_err(|_| {
-                Refusal::new(
-                    StatusCode::REQUEST_TIMEOUT,
-                    "body_timeout",
-                    "the request body didn't arrive in time",
-                )
-            })?
-            .map_err(|_| too_large())?;
-            drop(reading);
-            Ok(Received {
-                path,
-                accept,
-                content_type,
-                budget: (share, budget),
-                body: collected.to_bytes(),
-            })
-        };
-        // Written to the audit log, since the request never opens.
-        read.await
-            .inspect_err(|refusal: &Refusal| self.control.refused_before_open(key, refusal.code))
+        })?
+        .map_err(|_| too_large())?;
+        drop(reading);
+        Ok(Received {
+            path,
+            accept,
+            content_type,
+            budget: (share, budget),
+            body: collected.to_bytes(),
+        })
     }
 
     /// Sends the request to its engine, and counts each answer it gives; a refusal it returns is
@@ -1036,8 +1049,7 @@ impl Gateway {
             content_type,
             mut budget,
             body,
-        } = self.read(&key, user, request, MAX_BODY).await?;
-        let audited = |refusal: &Refusal| self.control.refused_before_open(&key, refusal.code);
+        } = self.read(user, request, MAX_BODY).await?;
         // A form moves in, so only its parts stay held; a JSON body is checked in place.
         let json;
         let checked = if route == Route::Transcriptions {
@@ -1047,19 +1059,16 @@ impl Gateway {
         } else {
             json = body;
             fields::check(route, &json)
-        }
-        .inspect_err(audited)?;
+        }?;
         let requested = checked.model.clone();
         let agent = checked.tools;
-        let model = Name::new(requested.as_str())
-            .map_err(|_| {
-                Refusal::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_model",
-                    "the model name isn't valid",
-                )
-            })
-            .inspect_err(audited)?;
+        let model = Name::new(requested.as_str()).map_err(|_| {
+            Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_model",
+                "the model name isn't valid",
+            )
+        })?;
         let opened = self.control.open_request(&key, Some(&model))?;
         let guard = Opened {
             control: self.control.clone(),
@@ -1074,20 +1083,17 @@ impl Gateway {
                 "the model's engine for this key isn't ready; try again shortly",
             )
         };
-        // Only engines of the key's own label are candidates, so this names nothing beyond them.
-        let busy = |message: String| {
-            self.metrics.request(route.as_str(), tags, "engine_busy");
-            refused(
-                &Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message),
-                route == Route::Messages,
-            )
-        };
+        // Only engines of the key's own label are candidates, so a busy refusal names nothing beyond them.
         let (candidate, admitted, running) = match self.admit(&opened.session, &opened.candidates) {
-            Placed::Nowhere => return Err(not_ready()),
+            Placed::Nowhere => return Err(guard.refuse(not_ready())),
             Placed::Busy => {
-                return Ok(busy(format!(
-                    "every engine serving {requested} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
-                    self.engine_parallel
+                return Err(guard.refuse(Refusal::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "engine_busy",
+                    format!(
+                        "every engine serving {requested} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
+                        self.engine_parallel
+                    ),
                 )));
             }
             Placed::Admitted {
@@ -1110,9 +1116,17 @@ impl Gateway {
             .await
         {
             Ok(running) => running,
-            Err(message) => return Ok(busy(message)),
+            Err(message) => {
+                return Err(guard.refuse(Refusal::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "engine_busy",
+                    message,
+                )));
+            }
         };
-        let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
+        let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
+            return Err(guard.refuse(not_ready()));
+        };
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
         self.remember(opened.session, engine.deployment.clone());
@@ -1129,14 +1143,14 @@ impl Gateway {
                     })
                     .boxed(),
             )
-            .map_err(|_| not_ready())?;
+            .map_err(|_| not_ready().audited())?;
         let unreachable = |code, message: &str| {
             tracing::warn!(
                 deployment = engine.deployment,
                 code,
                 "an engine didn't answer"
             );
-            Refusal::new(StatusCode::BAD_GATEWAY, code, message)
+            Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
         let cold = !self.loaded.lock().engines.contains(&engine.deployment);
         let response =
@@ -1165,7 +1179,8 @@ impl Gateway {
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
                 "the model's engine refused the gateway; an operator needs to check it",
-            ));
+            )
+            .audited());
         }
         let succeeded = parts.status.is_success();
         if succeeded {
@@ -1631,7 +1646,7 @@ mod tests {
     use futures::stream::{self, StreamExt};
     use http::header::SET_COOKIE;
     use http_body_util::{Empty, StreamBody};
-    use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeStatus};
+    use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeSpec, NodeStatus};
     use k8s_openapi::api::discovery::v1::{
         Endpoint, EndpointConditions, EndpointPort, EndpointSlice,
     };
@@ -1667,7 +1682,7 @@ mod tests {
 
     /// What a log writer has written so far.
     #[derive(Clone, Default)]
-    struct Captured(Arc<StdMutex<Vec<u8>>>);
+    pub(super) struct Captured(Arc<StdMutex<Vec<u8>>>);
 
     impl io::Write for Captured {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -1683,7 +1698,7 @@ mod tests {
     /// A JSON log of this thread's events to `writer`, while the guards live. Tracing caches each
     /// callsite's interest from whichever thread hits it first, as other tests' threads do with no
     /// subscriber: a second dispatcher keeps it per event, and the rebuild drops what's cached.
-    fn log_json<W>(writer: W) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard)
+    pub(super) fn log_json<W>(writer: W) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard)
     where
         W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
     {
@@ -1796,12 +1811,13 @@ mod tests {
         (control, sessions_writer, engines)
     }
 
-    /// Control with an engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a
-    /// behind a Service of its own at the returned listener, and `people`: each a name, the one
-    /// label they're cleared for, and their keys there.
+    /// Control with an engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a,
+    /// cordoned if `cordoned`, behind a Service of its own at the returned listener, and `people`:
+    /// each a name, the one label they're cleared for, and their keys there.
     fn world(
         labels: &[&str],
         people: &[(&str, &str, &[&str])],
+        cordoned: bool,
     ) -> (Control, Vec<tokio::net::TcpListener>) {
         let (users, mut users_writer) = reflector::store();
         let (sessions, mut sessions_writer) = reflector::store();
@@ -1830,8 +1846,12 @@ mod tests {
         for (i, label) in labels.iter().enumerate() {
             let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             engine.set_nonblocking(true).unwrap();
-            let (_, _, mut model, mut deployment, node, mut slice) =
+            let (_, _, mut model, mut deployment, mut node, mut slice) =
                 objects(engine.local_addr().unwrap().port());
+            node.spec = Some(NodeSpec {
+                unschedulable: Some(cordoned),
+                ..NodeSpec::default()
+            });
             engines.push(tokio::net::TcpListener::from_std(engine).unwrap());
             if i == 0 {
                 model.spec.approved_for = labels.iter().map(|l| (*l).to_owned()).collect();
@@ -4021,6 +4041,7 @@ mod tests {
         let (control, engines) = world(
             &["finance", "legal"],
             &[("alice", "finance", alice), ("bob", "legal", &["l8s-b"])],
+            false,
         );
         let gateway = Arc::new(Gateway::new(
             control,
@@ -4085,7 +4106,7 @@ mod tests {
             let mut people = holders;
             people.push(("dave", "finance", &["l8s-d"]));
             people.push(("bob", "legal", &["l8s-b"]));
-            let (control, engines) = world(&["finance", "legal"], &people);
+            let (control, engines) = world(&["finance", "legal"], &people, false);
             let gateway = Arc::new(Gateway::new(
                 control,
                 "lemonade-key".to_owned(),
@@ -4134,7 +4155,7 @@ mod tests {
             .collect();
         world_people.push(("dave", "finance", &["l8s-d"]));
         world_people.push(("bob", "legal", &["l8s-b"]));
-        let (control, engines) = world(&["finance", "legal"], &world_people);
+        let (control, engines) = world(&["finance", "legal"], &world_people, false);
         // Each person's real 200 KiB prompt: six would hold more than the whole budget.
         let budget: u32 = 1 << 20;
         let gateway = Arc::new(Gateway::new(
@@ -4253,6 +4274,238 @@ mod tests {
         assert!(line.contains(r#""l8s.reason":"operator_field""#), "{line}");
         assert!(line.contains(r#""l8s.decision":"forbid""#), "{line}");
         assert!(line.contains("gen_ai.conversation.id"), "{line}");
+    }
+
+    /// Asserts that what `logged` holds past its first `at` bytes has one audit line that
+    /// forbids, for `code`, and moves `at` past it.
+    pub(super) fn forbade_once(logged: &Captured, at: &mut usize, code: &str) {
+        let text = logged.0.lock().unwrap().clone();
+        let lines: Vec<Value> = String::from_utf8_lossy(&text[*at..])
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["fields"]["l8s.decision"] == "forbid")
+            .collect();
+        *at = text.len();
+        assert_eq!(lines.len(), 1, "{code}: {lines:?}");
+        assert_eq!(lines[0]["fields"]["l8s.reason"], code, "{lines:?}");
+    }
+
+    /// The code a refusal names, in the shape `OpenAI` clients parse or as a JSON-RPC error's message.
+    pub(super) async fn refusal_code(response: Response<Body>) -> String {
+        assert!(!response.status().is_success(), "{}", response.status());
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        refusal["error"]["code"].as_str().map_or_else(
+            || {
+                refusal["error"]["message"]
+                    .as_str()
+                    .and_then(|m| m.split(':').next())
+                    .unwrap()
+                    .to_owned()
+            },
+            str::to_owned,
+        )
+    }
+
+    #[test]
+    fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let mut walked = Vec::new();
+        let mut at = 0;
+        let mut check = |code: String, expected: &str| {
+            assert_eq!(code, expected);
+            forbade_once(&logged, &mut at, expected);
+            walked.push(expected.to_owned());
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (control, _sessions, _engine) = control();
+            let gateway = Arc::new(
+                Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
+                    .with_waits(HEADERS_TIMEOUT, Duration::from_millis(100)),
+            );
+            let send = |request| gateway.clone().handle(request);
+            let path = "/v1/chat/completions";
+            for (body, code) in [
+                (
+                    r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#,
+                    "operator_field",
+                ),
+                (r#"{"model": "#, "invalid_json"),
+                (r#"{"messages": []}"#, "missing_model"),
+                (r#"{"model": "Qwen 3", "messages": []}"#, "invalid_model"),
+                (
+                    r#"{"model": "Other", "messages": []}"#,
+                    "no_deployment_for_label",
+                ),
+            ] {
+                check(
+                    refusal_code(send(chat(KEY, path, body)).await.unwrap()).await,
+                    code,
+                );
+            }
+            let past = Request::post(path)
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(CONTENT_LENGTH, MAX_BODY + 1)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            check(
+                refusal_code(send(past).await.unwrap()).await,
+                "body_too_large",
+            );
+            let tools = Request::post("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Full::new(Bytes::from_static(b"{}")))
+                .unwrap();
+            check(
+                refusal_code(send(tools).await.unwrap()).await,
+                "tools_not_enabled",
+            );
+
+            // After the request opens: admission full, the slot wait, and the waiting share.
+            gateway.engines.lock().insert(
+                "engine-finance".to_owned(),
+                (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0))),
+            );
+            check(
+                refusal_code(send(chat(KEY, path, CHAT)).await.unwrap()).await,
+                "engine_busy",
+            );
+            gateway.engines.lock().insert(
+                "engine-finance".to_owned(),
+                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0))),
+            );
+            check(
+                refusal_code(send(chat(KEY, path, CHAT)).await.unwrap()).await,
+                "engine_busy",
+            );
+            let _share = gateway.waiting_room("finance", usize::MAX);
+            check(
+                refusal_code(send(chat(KEY, path, CHAT)).await.unwrap()).await,
+                "engine_busy",
+            );
+        });
+        assert_eq!(walked.len(), 10, "{walked:?}");
+    }
+
+    #[test]
+    fn every_refusal_of_a_session_beyond_its_clearance_or_at_an_unready_engine_writes_one_audit_line()
+     {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let mut at = 0;
+        let mut check = |code: String, expected: &str| {
+            assert_eq!(code, expected);
+            forbade_once(&logged, &mut at, expected);
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (control, mut sessions, _engine) = control();
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            let send = |request| gateway.clone().handle(request);
+            let path = "/v1/chat/completions";
+            // A session beyond its person's clearance.
+            let (_, mut beyond, ..) = objects(0);
+            beyond.metadata.name = Some(String::from(KeyHash::of(OTHER_KEY)));
+            beyond.metadata.uid = Some("uid-beyond".to_owned());
+            beyond.spec.label = vec!["finance".to_owned(), "legal".to_owned()];
+            sessions.apply_watcher_event(&watcher::Event::Apply(beyond));
+            check(
+                refusal_code(send(chat(OTHER_KEY, path, CHAT)).await.unwrap()).await,
+                "label_exceeds_clearance",
+            );
+            let models = Request::get("/v1/models")
+                .header(AUTHORIZATION, format!("Bearer {OTHER_KEY}"))
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            check(
+                refusal_code(send(models).await.unwrap()).await,
+                "label_exceeds_clearance",
+            );
+
+            // An engine on a cordoned node.
+            let (cordoned, _engines) = world(&["finance"], &[("bob", "finance", &[KEY])], true);
+            let gateway = Arc::new(Gateway::new(
+                cordoned,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            check(
+                refusal_code(gateway.handle(chat(KEY, path, CHAT)).await.unwrap()).await,
+                "not_ready",
+            );
+        });
+    }
+
+    #[test]
+    fn every_refusal_after_a_wait_for_a_body_or_the_budget_writes_one_audit_line_naming_its_code() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let mut at = 0;
+        let mut check = |code: String, expected: &str| {
+            assert_eq!(code, expected);
+            forbade_once(&logged, &mut at, expected);
+        };
+        let paused = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        paused.block_on(async {
+            let gateway = Arc::new(Gateway::new(
+                control().0,
+                "lemonade-key".to_owned(),
+                128,
+                IDLE,
+                PARALLEL,
+            ));
+            let stalled = || {
+                Request::post("/v1/chat/completions")
+                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                    .header(CONTENT_LENGTH, 10)
+                    .body(StreamBody::new(stream::pending::<
+                        Result<Frame<Bytes>, Infallible>,
+                    >()))
+                    .unwrap()
+            };
+            check(
+                refusal_code(gateway.clone().handle(stalled()).await.unwrap()).await,
+                "body_timeout",
+            );
+            let held = Arc::new(Semaphore::new(0));
+            gateway.user_shares.lock().insert(
+                "uid-alice".to_owned(),
+                (Arc::clone(&held), Arc::new(Semaphore::new(USER_READS))),
+            );
+            check(
+                refusal_code(gateway.clone().handle(stalled()).await.unwrap()).await,
+                "user_bodies_busy",
+            );
+            gateway.user_shares.lock().clear();
+            let _budget = gateway.body_budget.clone().acquire_many_owned(128).await;
+            check(
+                refusal_code(gateway.clone().handle(stalled()).await.unwrap()).await,
+                "gateway_busy",
+            );
+        });
     }
 
     fn chat(key: &str, path: &str, body: &'static str) -> Request<Full<Bytes>> {

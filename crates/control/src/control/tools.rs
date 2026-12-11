@@ -94,7 +94,8 @@ impl Control {
     /// clearance, as for listing models. Returns the label.
     pub fn check_tools(&self, key: &KeyHash) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
-        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
+        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))
+            .inspect_err(|denial| Audit::of("tools_listed", &holder).write(Err(denial)))?;
         Ok(holder.label)
     }
 

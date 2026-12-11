@@ -574,8 +574,9 @@ impl Control {
         let (candidates, unready) = match self.candidates(&holder, model) {
             Ok(found) => found,
             Err(refused) => {
-                if let Some(denial) = &refused.denial {
-                    audit.write(Err(denial));
+                match &refused.denial {
+                    Some(denial) => audit.write(Err(denial)),
+                    None => audit.write_reason(Some("not_ready")),
                 }
                 return Err(refused);
             }
@@ -647,8 +648,12 @@ impl Control {
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
-        let models: BTreeSet<ListedModel> = self
-            .candidates(&holder, None)?
+        let candidates = self.candidates(&holder, None).inspect_err(|refused| {
+            if let Some(denial) = &refused.denial {
+                Audit::of("models_listed", &holder).write(Err(denial));
+            }
+        })?;
+        let models: BTreeSet<ListedModel> = candidates
             .0
             .into_iter()
             .map(|c| ListedModel {
@@ -809,6 +814,27 @@ impl Control {
     /// Ends a request opened under `key` that didn't complete, started or not, without checking
     /// it again, and whatever has become of its session.
     pub fn fail_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
+        self.end_unfinished(key, request, "request_failed", None)
+    }
+
+    /// Ends a request opened under `key` that the gateway refused for `code` once it had opened,
+    /// as for a full engine, whatever has become of its session.
+    pub fn refuse_request(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        code: &'static str,
+    ) -> Result<(), ErrorReply> {
+        self.end_unfinished(key, request, "request_refused", Some(code))
+    }
+
+    fn end_unfinished(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        action: &'static str,
+        reason: Option<&str>,
+    ) -> Result<(), ErrorReply> {
         let mut requests = self.inner.requests.lock();
         if requests
             .open
@@ -818,7 +844,7 @@ impl Control {
             return Err(Denial::UnknownRequest.into());
         }
         if let Some(ended) = requests.open.remove(&request) {
-            Audit::ended("request_failed", request, &ended).write(Ok(()));
+            Audit::ended(action, request, &ended).write_reason(reason);
         }
         Ok(())
     }

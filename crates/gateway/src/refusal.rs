@@ -18,6 +18,10 @@ pub struct Refusal {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// Whether the audit trail holds this refusal's line already, as control writes one for each
+    /// decision it refuses, or needs none, as for an engine that failed a request that ends as
+    /// failed.
+    pub audited: bool,
 }
 
 impl Refusal {
@@ -26,6 +30,15 @@ impl Refusal {
             status,
             code,
             message: message.into(),
+            audited: false,
+        }
+    }
+
+    #[must_use]
+    pub fn audited(self) -> Self {
+        Self {
+            audited: true,
+            ..self
         }
     }
 
@@ -55,6 +68,13 @@ impl Refusal {
 
 impl From<ErrorReply> for Refusal {
     fn from(reply: ErrorReply) -> Self {
+        Self::decided(&reply).audited()
+    }
+}
+
+impl Refusal {
+    /// The refusal for control's `reply`.
+    fn decided(reply: &ErrorReply) -> Self {
         let reason = reply.denial.as_ref().map(Denial::reason);
         let unauthenticated = reply.code == ErrorCode::InvalidApiKey
             || matches!(
@@ -227,7 +247,7 @@ mod tests {
             ErrorReply::from(Denial::SessionClosed),
             ErrorReply::from(Denial::UserRevoked),
         ] {
-            assert_eq!(Refusal::from(reply), Refusal::invalid_key());
+            assert_eq!(Refusal::from(reply), Refusal::invalid_key().audited());
         }
     }
 }
