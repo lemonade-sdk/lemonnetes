@@ -37,7 +37,7 @@ sizes: findings.md, section 1. */}}
 {{- $ubatch := include "l8s.ubatch" (list . $engine) | atoi }}
 {{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
 {{- $memory = add $memory (div (add (mul $ubatch (add (mul (required (printf "model %s needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's compute buffer. %s" .name $engine.name $measure) .computeKiBPerToken) 1024) (mul ($engine.ctxSize | default 0) 2))) 1048575) 1048576) }}
-{{- /* The most llama-server held beyond its weights, KV cache, recurrent state, and compute buffers: findings.md, section 1. */}}
+{{- /* The most llama-server held beyond its weights, KV cache, recurrent state, and output and compute buffers: findings.md, section 1. */}}
 {{- $memory = add $memory 27 }}
 {{- if hasKey .checkpoints "mmproj" }}
 {{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds engine %s's vision projector's compute buffer. %s" .name $engine.name $measure) .computeMiB) }}

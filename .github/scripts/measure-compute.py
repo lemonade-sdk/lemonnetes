@@ -5,12 +5,12 @@ gives an engine, at two contexts, and reads llama.cpp's own sched_reserve line. 
 the compute buffer is n_ubatch x (computeKiBPerToken + 2 B per token of context, the mask), so the two
 contexts must agree on computeKiBPerToken. The KV cache that grows with the context gives
 kvCacheKiBPerToken, where the model doesn't set it, and the rest, such as sliding-window layers', is
-fixed per slot, as is a hybrid model's recurrent state: kvCacheMiBPerSlot. A vision model's projector
-has a compute buffer of its own, fixed per engine: computeMiB. It prints the fields for a models
-entry, with weightsMiB from the files where the model doesn't set it. It also prints how far each
-engine process's anonymous memory and mapped weights, once loaded, exceed its weightsMiB, KV cache,
-recurrent state, and compute buffers, which the chart counts per engine; the chart's per-engine 27 MiB
-must cover these, the output buffer among them.
+fixed per slot, as are a hybrid model's recurrent state and the output buffer: kvCacheMiBPerSlot. A
+vision model's projector has a compute buffer of its own, fixed per engine: computeMiB. It prints the
+fields for a models entry, with weightsMiB from the files where the model doesn't set it. It also
+prints how far each engine process's anonymous memory and mapped weights, once loaded, exceed its
+weightsMiB, KV cache, recurrent state, and output and compute buffers, which the chart counts per
+engine; the chart's per-engine 27 MiB must cover these.
 Downloads go to --cache, each file checked against its pin.
 """
 
@@ -38,6 +38,7 @@ NUMBER = re.compile(r"-(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?")
 COMPUTE = re.compile(r"sched_reserve:\s+CPU compute buffer size =\s+([\d.]+) MiB")
 KV = re.compile(r"llama_kv_cache:\s+CPU KV buffer size =\s+([\d.]+) MiB")
 RECURRENT = re.compile(r"llama_memory_recurrent:\s+CPU RS buffer size =\s+([\d.]+) MiB")
+OUTPUT = re.compile(r"llama_context:\s+CPU\s+output buffer size =\s+([\d.]+) MiB")
 PROJECTOR = re.compile(r"mtmd_context:\s+CPU compute buffer size =\s+([\d.]+) MiB")
 REPACK = re.compile(r"load_tensors:\s+CPU_REPACK model buffer size =\s+([\d.]+) MiB")
 MAPPED = re.compile(r"load_tensors:\s+CPU_Mapped model buffer size =\s+([\d.]+) MiB")
@@ -217,6 +218,7 @@ def measure(binary: pathlib.Path, command: list[str]) -> dict[str, float]:
         "mapped": 0.0,
         "kv": 0.0,
         "recurrent": 0.0,
+        "output": 0.0,
         "projector": 0.0,
     }
     try:
@@ -231,6 +233,8 @@ def measure(binary: pathlib.Path, command: list[str]) -> dict[str, float]:
                 found["kv"] += float(match.group(1))
             if match := RECURRENT.search(line):
                 found["recurrent"] += float(match.group(1))
+            if match := OUTPUT.search(line):
+                found["output"] += float(match.group(1))
             if match := PROJECTOR.search(line):
                 found["projector"] += float(match.group(1))
             if LOADED.search(line):
@@ -354,7 +358,7 @@ def main() -> None:
             kib = found["compute"] * 1024 / ubatch - context * 2 / 1024
             per_token.append(kib)
             slot = (
-                found["kv"] + found["recurrent"]
+                found["kv"] + found["recurrent"] + found["output"]
             ) / args.parallel - kv_per_token * context / 1024
             per_slot.append(slot)
             # Mapped pages stay in use; the file pages a repack read are page cache the kernel may reclaim.
@@ -364,6 +368,7 @@ def main() -> None:
                 - weights
                 - found["kv"]
                 - found["recurrent"]
+                - found["output"]
                 - found["compute"]
                 - found["projector"]
             )
@@ -371,9 +376,10 @@ def main() -> None:
                 f"{name}: llama.cpp {build}, ctxSize {context}, {args.parallel} slots, n_ubatch {ubatch}: "
                 f"compute {found['compute']:.2f} MiB ({kib:.2f} KiB per ubatch token beyond the mask), "
                 f"KV {found['kv']:.0f} MiB, recurrent state {found['recurrent']:.2f} MiB, "
+                f"output {found['output']:.2f} MiB, "
                 f"projector compute {found['projector']:.2f} MiB, weights repacked {found['repack']:.0f} and mapped "
                 f"{found['mapped']:.0f} MiB, process RssAnon {found['RssAnon']:.0f} MiB; RssAnon and mapped weights "
-                f"are {beyond:.0f} MiB beyond weightsMiB {weights}, KV, recurrent state, and compute buffers"
+                f"are {beyond:.0f} MiB beyond weightsMiB {weights}, KV, recurrent state, and output and compute buffers"
             )
         if max(per_token) - min(per_token) > 1:
             raise SystemExit(

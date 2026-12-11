@@ -27,8 +27,8 @@ const CPU_CONTEXT: u64 = 4096;
 const DEVICE_CONTEXT: u64 = 16384;
 /// The recipes whose engines take a context, as the chart's.
 const CONTEXT_RECIPES: [&str; 4] = ["llamacpp", "llamacpp-hrx", "vllm", "flm"];
-/// The most llama-server held on the CPU beyond its weights, KV cache, and compute buffer, which
-/// templates/deployment.yaml adds per engine: docs/findings.md.
+/// The most llama-server held on the CPU beyond its weights, KV cache, recurrent state, and output and
+/// compute buffers, which templates/deployment.yaml adds per engine: docs/findings.md.
 const LLAMA_SERVER_MIB: u64 = 27;
 
 /// A model in the chart's catalog.yaml.
@@ -332,7 +332,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             thousands(weights),
             thousands(own),
             if context {
-                format!("{} MiB of KV cache, ", thousands(kv))
+                format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv))
             } else {
                 String::new()
             },
@@ -1105,7 +1105,7 @@ mod tests {
     #[test]
     fn the_cpu_s_memory_matches_the_chart_s_request() {
         // tests/deployment_test.yaml's CPU case: engines of Qwen3-0.6B-GGUF at 4,096 and 8,192 tokens,
-        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 17,671 MiB for.
+        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 17,683 MiB for.
         let catalog = repository_s();
         let model = |name: &str| catalog.models.iter().find(|m| m.name == name).unwrap();
         let engines: u64 = [
@@ -1125,16 +1125,16 @@ mod tests {
         .iter()
         .map(|name| model(name).weights)
         .sum();
-        assert_eq!(512 + files + engines, 17671);
-        // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,595 MiB.
+        assert_eq!(512 + files + engines, 17683);
+        // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,599 MiB.
         assert_eq!(
             model("Qwen3-30B-A3B-Instruct-2507-GGUF").cpu_mib(4096, catalog.parallel),
-            Some([16575, 1536, 397])
+            Some([16575, 1540, 397])
         );
-        // Its recurrent state and projector: 512 + 22,183 for the files + these, 46,048 MiB.
+        // Its recurrent state and projector: 512 + 22,183 for the files + these, 46,052 MiB.
         assert_eq!(
             model("Qwen3.6-35B-A3B-GGUF").cpu_mib(4096, catalog.parallel),
-            Some([22183, 572, 598])
+            Some([22183, 576, 598])
         );
         assert_eq!(
             model("Qwen3-Coder-Next-GGUF").cpu_mib(4096, catalog.parallel),
@@ -1148,7 +1148,7 @@ mod tests {
         for part in [
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
-            "an engine of 4 slots of 4,096 tokens adds 7,182 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,304 MiB of KV cache, and 114 MiB of compute buffer and working memory\n",
+            "an engine of 4 slots of 4,096 tokens adds 7,186 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,308 MiB of KV cache and per-slot buffers, and 114 MiB of compute buffer and working memory\n",
             "an engine of 4 slots of 16,384 tokens takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
         ] {
             assert!(text.contains(part), "{text}");

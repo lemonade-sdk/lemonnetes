@@ -5,7 +5,7 @@ models:
     recipe: llamacpp
     weightsMiB: 365
     kvCacheKiBPerToken: 112
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 57
     checkpoints:
       main:

@@ -26,7 +26,7 @@ models:
     recipe: llamacpp
     weightsMiB: 365
     kvCacheKiBPerToken: 112
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 57
     labels: [chat, reasoning]
     checkpoints:
@@ -88,7 +88,7 @@ models:
     recipe: llamacpp
     weightsMiB: 2382
     kvCacheKiBPerToken: 144
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 165
     labels: [chat, tool-calling]
     checkpoints:
@@ -111,7 +111,7 @@ models:
     recipe: llamacpp
     weightsMiB: 16575
     kvCacheKiBPerToken: 96
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 177
     moe: true
     labels: [chat, tool-calling]
@@ -124,7 +124,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17698
     kvCacheKiBPerToken: 96
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 177
     moe: true
     labels: [chat, coding, tool-calling, hot]
@@ -170,7 +170,7 @@ models:
     recipe: llamacpp
     weightsMiB: 3187
     kvCacheKiBPerToken: 20
-    kvCacheMiBPerSlot: 174
+    kvCacheMiBPerSlot: 175
     computeKiBPerToken: 174
     computeMiB: 122
     labels: [chat, vision]
@@ -343,7 +343,7 @@ models:
     recipe: llamacpp
     weightsMiB: 2377
     kvCacheKiBPerToken: 128
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 157
     labels: [chat]
     checkpoints:
@@ -492,7 +492,7 @@ models:
     recipe: llamacpp
     weightsMiB: 1966
     kvCacheKiBPerToken: 112
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 157
     labels: [chat]
     checkpoints:
@@ -728,7 +728,7 @@ models:
     recipe: llamacpp
     weightsMiB: 22183
     kvCacheKiBPerToken: 20
-    kvCacheMiBPerSlot: 63
+    kvCacheMiBPerSlot: 64
     computeKiBPerToken: 153
     computeMiB: 249
     moe: true
@@ -855,7 +855,7 @@ models:
     recipe: llamacpp
     weightsMiB: 610
     kvCacheKiBPerToken: 112
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 57
     labels: [embeddings]
     checkpoints:
@@ -887,7 +887,7 @@ models:
     recipe: llamacpp
     weightsMiB: 607
     kvCacheKiBPerToken: 0
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     computeKiBPerToken: 41
     labels: [reranking]
     checkpoints:
@@ -919,7 +919,7 @@ models:
     recipe: llamacpp
     weightsMiB: 60451
     kvCacheKiBPerToken: 36
-    kvCacheMiBPerSlot: 81
+    kvCacheMiBPerSlot: 82
     computeKiBPerToken: 196
     moe: true
     labels: [chat, hot, reasoning, tool-calling]
@@ -932,7 +932,7 @@ models:
     recipe: llamacpp
     weightsMiB: 11549
     kvCacheKiBPerToken: 24
-    kvCacheMiBPerSlot: 54
+    kvCacheMiBPerSlot: 55
     computeKiBPerToken: 196
     moe: true
     labels: [chat, hot, reasoning, tool-calling]

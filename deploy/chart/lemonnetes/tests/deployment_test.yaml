@@ -437,12 +437,12 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots, a compute buffer of
-      # 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 33 + 27, 365 + 3,584 + 37 + 27, and
-      # 2,382 + 2,304 + 87 + 27; kokoro's 338 + 2,706.
+      # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots and 1 MiB per slot,
+      # a compute buffer of 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 4 + 33 + 27,
+      # 365 + 3,584 + 4 + 37 + 27, and 2,382 + 2,304 + 4 + 87 + 27; kokoro's 338 + 2,706.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 17671Mi
+          value: 17683Mi
 
   - it: on the CPU, refuses an engine whose model has no weightsMiB, rather than request too little memory
     template: deployment.yaml
@@ -506,11 +506,11 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512, the model's files 607, and the engine's weights 607, no KV cache, a compute buffer of
+      # 512, the model's files 607, and the engine's weights 607, no KV cache, 1 MiB per slot, a compute buffer of
       # 2,048 × (41 KiB + 2 B × 2,048) = 90, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 1843Mi
+          value: 1847Mi
 
   - it: on the CPU, refuses a llama.cpp model without computeKiBPerToken, naming the script that measures it
     template: deployment.yaml
@@ -562,11 +562,11 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state 63 × 4,
-      # a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
+      # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state and
+      # output buffer 64 × 4, a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 46048Mi
+          value: 46052Mi
 
   - it: on the CPU, sizes a mixture of experts' compute buffer by its batch of 2,048
     template: deployment.yaml
@@ -580,11 +580,11 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, a compute buffer of
-      # 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
+      # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, 1 MiB per slot, a compute
+      # buffer of 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 35595Mi
+          value: 35599Mi
 
   - it: serves a catalog model not measured on the CPU on a device, with engineMemoryMiB per engine
     template: deployment.yaml
