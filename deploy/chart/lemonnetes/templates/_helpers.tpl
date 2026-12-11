@@ -562,6 +562,20 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
+{{- /* Lemonade adds these sections' arguments to every model's, so they'd change each engine's batch, slots,
+or caches past what the chart sets and sizes Lemonade's memory by. */}}
+{{- range $section := list "llamacpp" "hrx" }}
+{{- range $key, $value := get ($root.Values.settings | default dict) $section | default dict }}
+{{- if or (eq $key "args") (hasSuffix "_args" $key) }}
+{{- $flags := include "l8s.llamaArgs" (toString $value) | fromJson }}
+{{- range $flag := list "-b" "--batch-size" "-ub" "--ubatch-size" "-np" "--parallel" "--cache-ram" "-cram" "--cache-idle-slots" }}
+{{- if hasKey $flags $flag }}
+{{- fail (printf "settings.%s.%s sets %s, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead" $section $key $flag) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* Lemonade's auto picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds even on the CPU. */}}
 {{- $cpu := ternary (dict "whispercpp" (dict "backend" "cpu") "sdcpp" (dict "backend" "cpu")) (dict) (eq .backend "cpu") }}
 {{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
@@ -686,7 +700,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $labels := $model.labels | default list }}
 {{- $noBatchSet := not (or (hasKey $flags "-b") (hasKey $flags "--batch-size") (hasKey $flags "-ub") (hasKey $flags "--ubatch-size")) }}
 {{- if and $noBatchSet (or (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $model.moe) }}
-{{- $ubatch := include "l8s.ubatch" (list $model $engine) }}
+{{- $ubatch := include "l8s.ubatch" (list $model $engine $root.Values.engineParallel) }}
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
@@ -730,14 +744,17 @@ is llama-server's default, which a request's own fields override. */}}
 {{- end }}
 {{- end }}
 
-{{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0): the model's own -ub, at most its -b,
-or llama.cpp's default 512; with neither set, an embedding or reranking engine's ctxSize, or a mixture of
-experts' 2048, the batch l8s.files gives them. */}}
+{{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0) with (index . 2) slots, as
+llama.cpp b12973 sets it: the model's own -ub, else 512, and -b, else 2048, or with neither, the batch
+l8s.files gives an embedding or reranking engine, its ctxSize, or a mixture of experts, 2048. llama-server
+lowers an embedding model's -b to its -ub, and a causal model's to its whole context, and the ubatch is at
+most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- define "l8s.ubatch" -}}
 {{- $model := index . 0 }}
 {{- $engine := index . 1 }}
 {{- $flags := include "l8s.llamaArgs" $model | fromJson }}
 {{- $labels := $model.labels | default list }}
+{{- $embedding := ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
 {{- $sizes := dict }}
 {{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
 {{- if hasKey $flags $flag }}
@@ -745,26 +762,33 @@ experts' 2048, the batch l8s.files gives them. */}}
 {{- $_ := set $sizes $size (max (get $sizes $size | default 0) (ternary (atoi $value) 0 (regexMatch "^[0-9]+$" $value))) }}
 {{- end }}
 {{- end }}
+{{- $batch := 2048 }}
+{{- $ubatch := 512 }}
 {{- if $sizes }}
-{{- $ubatch := get $sizes "ubatch" | default 512 }}
-{{- with get $sizes "batch" }}
-{{- $ubatch = min $ubatch . }}
-{{- end }}
-{{- $ubatch }}
-{{- else if ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
-{{- int $engine.ctxSize }}
+{{- $batch = get $sizes "batch" | default 2048 }}
+{{- $ubatch = get $sizes "ubatch" | default 512 }}
+{{- else if $embedding }}
+{{- $batch = int $engine.ctxSize }}
+{{- $ubatch = int $engine.ctxSize }}
 {{- else if $model.moe }}
-{{- 2048 }}
-{{- else }}
-{{- 512 }}
+{{- $ubatch = 2048 }}
 {{- end }}
+{{- if $embedding }}
+{{- $batch = min $batch $ubatch }}
+{{- else }}
+{{- $batch = min $batch (mul ($engine.ctxSize | default 0) (index . 2)) }}
+{{- end }}
+{{- min $batch $ubatch }}
 {{- end }}
 
-{{- /* Model (.)'s llama-server arguments as Lemonade v2026.50.10's parse_custom_args and
+{{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
 build_custom_args_map read them, as JSON: each flag, without an =value, to its last occurrence's values.
 Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
 {{- define "l8s.llamaArgs" -}}
-{{- $args := get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe | default "") | default "" }}
+{{- $args := . }}
+{{- if not (kindIs "string" .) }}
+{{- $args = get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe | default "") | default "" }}
+{{- end }}
 {{- $tokens := list }}
 {{- $current := "" }}
 {{- $quote := "" }}

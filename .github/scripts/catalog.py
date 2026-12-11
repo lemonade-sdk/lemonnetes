@@ -7,9 +7,9 @@ the download Job checks each against its pin, so a file this gets wrong fails th
 serving unpinned. A run records what it read in catalog-inputs.json, and --offline writes the catalog from
 that record alone. The record also keeps two maps a run doesn't fetch. The measured map holds what can't be
 read from a file: an engine's memory on the CPU beyond its weights and KV cache, from measure-compute.py or
-findings.md, by the pin of the main checkpoint's largest file; a run keeps the entries whose pin it still
-uses, so a new file drops its measurement. The cards map is a reviewed reading of each model's card: its
-recommended sampling, and whether it always thinks.
+findings.md, by the pin of the main checkpoint's largest file, with every pin it was measured with. An entry
+holds only while a model's pins are all those, so a new file of any role drops its measurement. The cards
+map is a reviewed reading of each model's card: its recommended sampling, and whether it always thinks.
 """
 
 import argparse
@@ -134,6 +134,7 @@ class Inputs:
         }
         self.listed: dict[str, dict[str, list] | None] = {}
         self.used: set[tuple[str, str]] = set()
+        self.measured: set[str] = set()
 
     def read(self, section: str, key: str):
         if key not in self.recorded[section]:
@@ -223,11 +224,10 @@ class Inputs:
     def write(self, path: pathlib.Path) -> None:
         """The record, one entry a line: each repository's pinned files with their size and pin,
         and its other GGUF files, which Lemonade chooses a variant among, by name alone."""
-        pins = {self.listed[repo][path][1] for repo, path in self.used}
         self.recorded["measured"] = {
             pin: sizes
             for pin, sizes in self.recorded["measured"].items()
-            if pin in pins
+            if pin in self.measured
         }
         self.recorded["repositories"] = {
             repo: None
@@ -512,9 +512,15 @@ def entry(name: str, model: dict, inputs: Inputs, slots: int) -> tuple[dict, str
         "recipe": recipe,
         "weightsMiB": -(-size // (1 << 20)),
     }
-    for key, value in inputs.recorded["measured"].get(largest[1], {}).items():
-        if key in MEASURED:
-            written[key] = value
+    measured = inputs.recorded["measured"].get(largest[1], {})
+    # A measurement holds only for the files it was taken with: a new pin of any role, such as an
+    # mmproj's, drops it.
+    pins = sorted({pin for role in pinned.values() for pin in role["files"].values()})
+    if measured.get("pins") == pins:
+        inputs.measured.add(largest[1])
+        for key, value in measured.items():
+            if key in MEASURED:
+                written[key] = value
     note = ""
     if recipe == "llamacpp":
         kv = 0

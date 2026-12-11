@@ -52,17 +52,40 @@ def test_arguments_split_as_lemonade_splits_them(text: str, tokens: list[str]) -
 
 
 @pytest.mark.parametrize(
-    ("text", "ubatch"),
+    ("text", "given"),
     [
-        ('"-ub" 2048', 2048),
-        ("-ub  2048", 2048),
-        ("--ubatch-size=1024 -b 256", 256),
-        ("-b '4096'", 512),
-        ("--temp 0.6 --top-p 0.95", None),
-        ("--logit-bias 15043-1 -ub 1024", 1024),
+        ('"-ub" 2048 -b  4096', {"-ub": ["2048"], "-b": ["4096"]}),
+        (
+            "--ubatch-size=1024 -ub 256 -ub 512",
+            {"--ubatch-size": ["1024"], "-ub": ["512"]},
+        ),
+        (
+            "--temp -0.5 --logit-bias 15043 -1",
+            {"--temp": ["-0.5"], "--logit-bias": ["15043", "-1"]},
+        ),
     ],
 )
-def test_the_batch_comes_from_the_model_s_own_arguments(
-    text: str, ubatch: int | None
+def test_each_flag_keeps_its_last_values_as_lemonade_maps_them(
+    text: str, given: dict[str, list[str]]
 ) -> None:
-    assert measure_compute.own_ubatch(measure_compute.custom_args(text)) == ubatch
+    assert measure_compute.flags(measure_compute.custom_args(text)) == given
+
+
+def test_the_batch_is_llama_cpp_s_own_after_it_caps_it() -> None:
+    line = "[4096] 0.11.666.656 I llama_context: n_ubatch              = 2048\n"
+    assert measure_compute.UBATCH.search(line).group(1) == "2048"
+
+
+@pytest.mark.parametrize(
+    ("model", "reason"),
+    [
+        ({"checkpoints": {"main": {}, "draft": {}}}, "a draft model"),
+        ({"checkpoints": {"main": {}}, "labels": ["chat", "mtp"]}, "the mtp label"),
+        ({"checkpoints": {"main": {}}, "labels": ["dflash"]}, "the dflash label"),
+        ({"checkpoints": {"main": {}, "mmproj": {}}, "labels": ["vision"]}, None),
+    ],
+)
+def test_a_model_lemonade_decodes_speculatively_is_refused(
+    model: dict, reason: str | None
+) -> None:
+    assert measure_compute.speculative(model) == reason

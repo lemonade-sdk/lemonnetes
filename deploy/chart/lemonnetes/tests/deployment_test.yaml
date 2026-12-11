@@ -739,6 +739,67 @@ tests:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 3191Mi
 
+  - it: on the CPU, caps a model's own -ub at llama.cpp's default batch of 2,048 when it sets no -b
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: -ub 4096
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3191Mi
+
+  - it: refuses a batch in Lemonade's settings for every llama.cpp model, past what the chart sizes each engine by
+    template: download.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      settings:
+        llamacpp:
+          cpu_args: -b 4096 -ub 4096
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: -fa on
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_args sets -b, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead"
+
   - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
     template: download.yaml
     documentIndex: 0

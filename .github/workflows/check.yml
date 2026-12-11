@@ -810,6 +810,10 @@ jobs:
           # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
           "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
+      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
+        shell: pwsh
+        run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
+
       - name: Start Kubernetes in Rancher Desktop
         id: start-rancher-desktop
         timeout-minutes: 20

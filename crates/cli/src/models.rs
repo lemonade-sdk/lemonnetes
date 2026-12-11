@@ -188,7 +188,8 @@ impl Entry {
         if !["llamacpp", "llamacpp-hrx"].contains(&self.recipe.as_str()) {
             return Some([self.weights, kv, self.compute?]);
         }
-        // l8s.ubatch's batch, for a catalog model, which sets no -ub.
+        // l8s.ubatch's batch, for a catalog model, which sets no -ub: a causal model's is at most its
+        // whole context.
         let ubatch = if self
             .labels
             .iter()
@@ -196,9 +197,9 @@ impl Entry {
         {
             context
         } else if self.moe {
-            2048
+            2048.min(context * parallel)
         } else {
-            512
+            512.min(context * parallel)
         };
         let compute = (ubatch * (self.compute_per_token? * 1024 + 2 * context)).div_ceil(1 << 20);
         // A vision model's projector has its own compute buffer, which computeMiB holds.
