@@ -4,7 +4,7 @@
   "tui": "default",
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
-  "allowedMcpServers": [{ "serverName": "l8s" }],
+  "allowedMcpServers": [{ "serverUrl": "https://*/mcp" }],
   "allowManagedPermissionRulesOnly": true,
   "strictPluginOnlyCustomization": ["skills", "agents", "hooks"],
   "strictKnownMarketplaces": [],
