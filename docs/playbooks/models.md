@@ -40,9 +40,9 @@ l8s install --values models.yaml
 
 Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet:
 
-1. Before every upgrade or rollback, even one that changes no model, a Job stops Lemonade, ending what it serves, and waits for its pod to go. A first install creates Lemonade stopped.
+1. After a first install, and before every upgrade or rollback, even one that changes no model, a Job stops Lemonade, ending what it serves, and waits for its pod to go.
 2. The download Job takes Lemonade's devices and volume, runs Lemonade to download the models the volume lacks and their engine builds, and checks that each pinned model has exactly the pinned files, each matching its pin.
-3. Helm applies the release, and a last Job starts Lemonade, whose pod checks the pins again before serving each model.
+3. Lemonade starts again: at an upgrade or rollback, as Helm applies the release, so Helm's `--wait` waits for it; after an install, through a last Job. Its pod checks the pins again before serving each model.
 
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.

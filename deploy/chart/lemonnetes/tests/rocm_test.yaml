@@ -182,14 +182,14 @@ tests:
           path: metadata.name
           value: lemonade-stop
 
-  - it: on a first install, starts every host, and keeps a stop for a rollback to it
+  - it: on a first install, stops the building host for its build, and starts every host
     template: scale.yaml
     asserts:
       - hasDocuments:
           count: 6
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: pre-upgrade,pre-rollback
+          value: post-install,pre-upgrade,pre-rollback
         documentSelector:
           path: metadata.name
           value: lemonade-stop
@@ -248,7 +248,7 @@ tests:
           value: Role
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: post-install,post-upgrade,post-rollback
+          value: post-install,post-rollback
         template: scale.yaml
         documentSelector:
           path: metadata.name

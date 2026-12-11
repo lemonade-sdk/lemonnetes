@@ -398,7 +398,7 @@ tests:
       - failedTemplate:
           errorPattern: "additional properties 'excludedCIDRs' not allowed"
 
-  - it: stops Lemonade before an upgrade or rollback, and waits for its pod to go
+  - it: stops Lemonade before a download, after an install and before an upgrade or rollback, and waits for its pod to go
     template: scale.yaml
     documentIndex: 4
     asserts:
@@ -410,7 +410,7 @@ tests:
       - equal:
           path: metadata.annotations
           value:
-            helm.sh/hook: pre-upgrade,pre-rollback
+            helm.sh/hook: post-install,pre-upgrade,pre-rollback
             helm.sh/hook-weight: "-10"
             helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
       - equal:
@@ -429,7 +429,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
 
-  - it: starts Lemonade after an install, upgrade, or rollback, once its download is done
+  - it: starts Lemonade after an install or rollback, once its download is done; an upgrade's Deployment starts it
     template: scale.yaml
     documentIndex: 5
     asserts:
@@ -439,7 +439,7 @@ tests:
       - equal:
           path: metadata.annotations
           value:
-            helm.sh/hook: post-install,post-upgrade,post-rollback
+            helm.sh/hook: post-install,post-rollback
             helm.sh/hook-weight: "10"
             helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
       - matchRegex:
@@ -522,20 +522,21 @@ tests:
           count: 0
         template: scale.yaml
 
-  - it: creates Lemonade stopped on an install with models, which the Jobs start once the download is done
+  - it: sets one replica on an install with models, whose pod waits for the download the Jobs stop and start it around
     template: deployment.yaml
     asserts:
       - equal:
           path: spec.replicas
-          value: 0
+          value: 1
 
-  - it: leaves Lemonade's count to the Jobs on an upgrade
+  - it: sets one replica on an upgrade too, so Helm starts Lemonade after the download, and its --wait sees it run
     template: deployment.yaml
     release:
       upgrade: true
     asserts:
-      - notExists:
+      - equal:
           path: spec.replicas
+          value: 1
 
   - it: runs Lemonade without models, on an install or an upgrade, since no Job starts it after a failed download
     template: deployment.yaml

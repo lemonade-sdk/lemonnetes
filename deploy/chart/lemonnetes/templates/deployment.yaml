@@ -60,13 +60,9 @@ metadata:
     l8s.lemonade-server.ai/host: {{ . }}
     {{- end }}
 spec:
-  {{- /* With models, Helm leaves the count to the Jobs that stop and start Lemonade around a download, and a first install
-  starts it after its download. Without models, no Job starts it again, even after a failed download, so Helm does. */}}
-  {{- if not .Values.models }}
+  {{- /* Every revision sets one, so after an upgrade's or a rollback's download Helm itself starts Lemonade again,
+  and its --wait sees it run. An install's pod waits for the download, which a Job stops it for and starts it after. */}}
   replicas: 1
-  {{- else if .Release.IsInstall }}
-  replicas: 0
-  {{- end }}
   strategy:
     type: Recreate
   # Kubernetes can't change a Deployment's selector, so an upgrade needs these labels unchanged.

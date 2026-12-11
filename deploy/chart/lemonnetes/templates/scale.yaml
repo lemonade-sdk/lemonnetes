@@ -1,6 +1,7 @@
 {{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
-download's pod can hold its devices, and start it again after. With hosts, the download needs no
-host's devices, so only a host that builds for its GPU family stops. */}}
+download's pod can hold its devices; the Deployment's own count starts it again on an upgrade, and a Job
+after an install or a rollback. With hosts, the download needs no host's devices, so only a host that
+builds for its GPU family stops. */}}
 {{- define "l8s.scaleJob" -}}
 {{- $root := index . 0 }}
 {{- $replicas := index . 1 }}
@@ -21,7 +22,7 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: {{ ternary "pre-upgrade,pre-rollback" "post-install,post-upgrade,post-rollback" (eq $replicas 0) }}
+    helm.sh/hook: {{ ternary "post-install,pre-upgrade,pre-rollback" "post-install,post-rollback" (eq $replicas 0) }}
     helm.sh/hook-weight: {{ ternary "-10" "10" (eq $replicas 0) | quote }}
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
@@ -115,8 +116,7 @@ spec:
 {{- $deployments = append $deployments .name }}
 {{- end }}
 {{- /* Every revision starts every host, so a rollback to one that built nothing brings back a host that a
-later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it,
-which runs its build Job again. */}}
+later failed build left stopped. */}}
 {{- $stop := $lemonades }}
 {{- if .Values.hosts }}
 {{- $stop = list }}

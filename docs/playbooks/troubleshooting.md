@@ -69,6 +69,8 @@ helm -n lemonade rollback lemonade 3
 
 A failed `lemonade-stop` Job's log says why.
 
+**`helm rollback --wait` to a revision v0.1.0-alpha's chart made times out with "Service lemonade-lemonade has no ready endpoint".** That revision leaves Lemonade stopped until a Job that runs after Helm's wait starts it. Roll back to it without `--wait`, which ends with Lemonade serving.
+
 **Lemonade says it's in offline mode.** It serves only declared models, and refuses `lemonade pull`. [Declare the model](models.md#declare-models).
 
 **`helm install --wait` fails with "PVC is not Bound".** Install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:

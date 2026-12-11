@@ -191,6 +191,25 @@ runs:
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum -c "$RUNNER_TEMP/keys.sha256"
 
+    - name: Upgrades with Helm's --wait and --rollback-on-failure, with the engine builds unchanged and changed, end deployed with Lemonade serving
+      if: inputs.upgrade-from && contains(fromJSON('["all", "upgrade"]'), inputs.suites)
+      shell: bash
+      run: |
+        source .github/scripts/annotate-failures.sh 'upgrade with --wait'
+        # A llama.cpp backend setting changes the engine builds the download Job installs; null removes it, changing them back.
+        for change in "" "--set settings.llamacpp.backend=cpu" "--set settings.llamacpp.backend=null"; do
+          for mode in --wait --rollback-on-failure; do
+            read -ra extra <<< "$change"
+            echo "== helm upgrade ${change:-with the same values} $mode"
+            helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values "${extra[@]}" "$mode" --timeout 15m
+            status=$(helm -n lemonade status lemonade -o json | jq -r .info.status)
+            ready=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.status.readyReplicas}')
+            echo "The release is $status, with ${ready:-no} ready Lemonade."
+            [ "$status" = deployed ] && [ "$ready" = 1 ]
+            kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
+          done
+        done
+
     - name: Install the PodMonitor and PrometheusRule CRDs, then create the gateway's monitor, alerts, and dashboard with the dashboards playbook's command
       if: inputs.upgrade-from
       shell: bash
