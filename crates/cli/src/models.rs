@@ -687,6 +687,64 @@ async fn serving(
 /// `lemonade load` options that take llama-server's arguments.
 const LLAMA_SERVER_ARGS: [&str; 3] = ["--llamacpp-args", "--hrx-args", "--rocmfpx-args"];
 
+/// llama-server's arguments in `text` as Lemonade v2026.50.10's `custom_args.h` reads them, as the
+/// chart's l8s.llamaArgs does: split on spaces, with quotes grouping and dropping out, then each flag,
+/// without an `=value`, to its last occurrence's values.
+pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    for c in text.chars() {
+        match quote {
+            None if c == '"' || c == '\'' => quote = Some(c),
+            Some(q) if c == q => quote = None,
+            None if c == ' ' => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    let mut flags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut last = None;
+    for token in tokens {
+        if token.starts_with('-') && !negative_number(&token) {
+            let (flag, values) = match token.split_once('=') {
+                Some((flag, value)) => (flag.to_owned(), vec![value.to_owned()]),
+                None => (token, Vec::new()),
+            };
+            flags.insert(flag.clone(), values);
+            last = Some(flag);
+        } else if let Some(values) = last.as_ref().and_then(|flag| flags.get_mut(flag)) {
+            values.push(token);
+        }
+    }
+    flags
+}
+
+/// Whether `token` is a negative number, which `custom_args.h` takes as a value, not a flag.
+fn negative_number(token: &str) -> bool {
+    let Some(number) = token.strip_prefix('-') else {
+        return false;
+    };
+    let (mantissa, exponent) = match number.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (number, None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    whole.bytes().all(|b| b.is_ascii_digit())
+        && fraction.bytes().all(|b| b.is_ascii_digit())
+        && !(whole.is_empty() && fraction.is_empty())
+        && exponent.is_none_or(|e| {
+            let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 /// Refuses `lemonade load` options whose llama-server arguments set what the chart refuses in a
 /// model's `llamacpp_args` or `hrx_args`: llama-server's slots, or its host-memory prompt cache,
 /// quoted or not.
@@ -701,20 +759,19 @@ pub fn check_load(model: &str, options: &[String]) -> Result<(), String> {
             }
             _ => continue,
         };
-        for flag in args.split_whitespace() {
-            let flag = flag.strip_prefix(['"', '\'']).unwrap_or(flag);
-            let flag = flag.split_once('=').map_or(flag, |(flag, _)| flag);
-            let flag = flag.strip_suffix(['"', '\'']).unwrap_or(flag);
-            if ["--parallel", "-np"].contains(&flag) {
-                return Err(format!(
-                    "l8s models load {model} sets llama-server's slots; set engineParallel instead"
-                ));
-            }
-            if ["--cache-ram", "-cram", "--cache-idle-slots"].contains(&flag) {
-                return Err(format!(
-                    "l8s models load {model} sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)"
-                ));
-            }
+        let flags = llama_server_flags(args);
+        if ["--parallel", "-np"].iter().any(|f| flags.contains_key(*f)) {
+            return Err(format!(
+                "l8s models load {model} sets llama-server's slots; set engineParallel instead"
+            ));
+        }
+        if ["--cache-ram", "-cram", "--cache-idle-slots"]
+            .iter()
+            .any(|f| flags.contains_key(*f))
+        {
+            return Err(format!(
+                "l8s models load {model} sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)"
+            ));
         }
     }
     Ok(())
@@ -1274,6 +1331,47 @@ mod tests {
             check(&["--rocmfpx-args", "--cache-ram 2048"]),
             Err(cache.into())
         );
+        assert_eq!(
+            check(&["--llamacpp-args", "-fa  on  \"-np\"  2"]),
+            Err(slots.into())
+        );
+        assert_eq!(
+            check(&["--llamacpp-args", "--override-kv 'x=str:--parallel 2'"]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn llama_server_s_args_split_as_lemonade_splits_them() {
+        let flags = |text: &str| -> Vec<(String, Vec<String>)> {
+            llama_server_flags(text).into_iter().collect()
+        };
+        let pair = |flag: &str, values: &[&str]| {
+            (
+                flag.to_owned(),
+                values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(flags("\"-ub\" 2048"), [pair("-ub", &["2048"])]);
+        assert_eq!(flags("-fa  off"), [pair("-fa", &["off"])]);
+        assert_eq!(flags("-fa \"off\""), [pair("-fa", &["off"])]);
+        assert_eq!(
+            flags("--ubatch-size=1024 -b  4096 -ub 512"),
+            [
+                pair("--ubatch-size", &["1024"]),
+                pair("-b", &["4096"]),
+                pair("-ub", &["512"])
+            ]
+        );
+        assert_eq!(
+            flags("--temp -0.5 --override-kv 'a=str:b c' -n -1e3"),
+            [
+                pair("--override-kv", &["a=str:b c"]),
+                pair("--temp", &["-0.5"]),
+                pair("-n", &["-1e3"])
+            ]
+        );
+        assert_eq!(flags("-ub 256 -ub 1024"), [pair("-ub", &["1024"])]);
     }
 
     #[test]
