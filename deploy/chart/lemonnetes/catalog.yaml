@@ -1,12 +1,14 @@
 # .github/scripts/catalog.py writes this from Lemonade v2026.50.10's suggested models on the recipes CI serves, and
 # Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every
 # file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole
-# context, or a comment says why not.
+# context, or a comment says why not. thinking: optional marks a model whose chat template takes enable_thinking,
+# and always one whose card says it always thinks.
 models:
   - name: Muse-Glimmer-30B-GGUF
     recipe: llamacpp
     weightsMiB: 20370
     kvCacheKiBPerToken: 13
+    thinking: always
     labels: [chat, hot, tool-calling, vision, reasoning, llamacpp, dflash]
     checkpoints:
       main:
@@ -25,6 +27,7 @@ models:
     recipe: llamacpp
     weightsMiB: 365
     kvCacheKiBPerToken: 112
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -35,6 +38,7 @@ models:
     recipe: llamacpp
     weightsMiB: 1008
     kvCacheKiBPerToken: 112
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -45,6 +49,7 @@ models:
     recipe: llamacpp
     weightsMiB: 2266
     kvCacheKiBPerToken: 144
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -55,6 +60,7 @@ models:
     recipe: llamacpp
     weightsMiB: 5005
     kvCacheKiBPerToken: 144
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -65,6 +71,7 @@ models:
     recipe: llamacpp
     weightsMiB: 5005
     kvCacheKiBPerToken: 144
+    thinking: always
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -75,6 +82,7 @@ models:
     recipe: llamacpp
     weightsMiB: 8148
     kvCacheKiBPerToken: 160
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -96,6 +104,7 @@ models:
     weightsMiB: 16575
     kvCacheKiBPerToken: 96
     moe: true
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -140,6 +149,7 @@ models:
     weightsMiB: 21777
     kvCacheKiBPerToken: 6
     moe: true
+    thinking: optional
     labels: [chat]
     checkpoints:
       main:
@@ -151,6 +161,7 @@ models:
     weightsMiB: 24325
     kvCacheKiBPerToken: 7
     moe: true
+    thinking: optional
     labels: [chat, reasoning, tool-calling, mtp, hot]
     checkpoints:
       main:
@@ -176,6 +187,7 @@ models:
     weightsMiB: 17301
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: optional
     labels: [chat, hot, tool-calling, vision, llamacpp]
     checkpoints:
       main:
@@ -190,6 +202,7 @@ models:
     recipe: llamacpp
     weightsMiB: 18619
     kvCacheKiBPerToken: 80
+    thinking: optional
     labels: [chat, hot, tool-calling, vision, llamacpp]
     checkpoints:
       main:
@@ -204,6 +217,7 @@ models:
     recipe: llamacpp
     weightsMiB: 6959
     kvCacheKiBPerToken: 16
+    thinking: optional
     labels: [chat, tool-calling, vision, llamacpp]
     checkpoints:
       main:
@@ -219,6 +233,7 @@ models:
     weightsMiB: 17741
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: optional
     labels: [chat, hot, tool-calling, vision, llamacpp, mtp]
     checkpoints:
       main:
@@ -237,6 +252,7 @@ models:
     recipe: llamacpp
     weightsMiB: 19110
     kvCacheKiBPerToken: 80
+    thinking: optional
     labels: [chat, hot, tool-calling, vision, llamacpp, mtp]
     checkpoints:
       main:
@@ -255,6 +271,7 @@ models:
     recipe: llamacpp
     weightsMiB: 7403
     kvCacheKiBPerToken: 16
+    thinking: optional
     labels: [chat, tool-calling, llamacpp, vision, mtp]
     checkpoints:
       main:
@@ -273,6 +290,7 @@ models:
     recipe: llamacpp
     weightsMiB: 5692
     kvCacheKiBPerToken: 16
+    thinking: optional
     labels: [chat, tool-calling, vision, llamacpp]
     checkpoints:
       main:
@@ -287,6 +305,7 @@ models:
     recipe: llamacpp
     weightsMiB: 3903
     kvCacheKiBPerToken: 6
+    thinking: optional
     labels: [chat, tool-calling, vision, llamacpp]
     checkpoints:
       main:
@@ -362,6 +381,7 @@ models:
     weightsMiB: 4917
     kvCacheKiBPerToken: 12
     moe: true
+    thinking: always
     labels: [chat]
     checkpoints:
       main:
@@ -373,6 +393,7 @@ models:
     weightsMiB: 14188
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: always
     labels: [chat, reasoning, tool-calling]
     checkpoints:
       main:
@@ -383,6 +404,7 @@ models:
     recipe: llamacpp
     weightsMiB: 1049
     kvCacheKiBPerToken: 12
+    thinking: optional
     labels: [chat, reasoning, tool-calling]
     checkpoints:
       main:
@@ -393,6 +415,7 @@ models:
     recipe: llamacpp
     weightsMiB: 1411
     kvCacheKiBPerToken: 12
+    thinking: optional
     labels: [chat, reasoning, vision]
     checkpoints:
       main:
@@ -407,6 +430,7 @@ models:
     recipe: llamacpp
     weightsMiB: 636
     kvCacheKiBPerToken: 56
+    thinking: optional
     labels: [chat, reasoning, tool-calling, hot]
     checkpoints:
       main:
@@ -417,6 +441,7 @@ models:
     recipe: llamacpp
     weightsMiB: 3011
     kvCacheKiBPerToken: 144
+    thinking: optional
     labels: [chat, reasoning, tool-calling]
     checkpoints:
       main:
@@ -427,6 +452,7 @@ models:
     recipe: llamacpp
     weightsMiB: 5334
     kvCacheKiBPerToken: 144
+    thinking: optional
     labels: [chat, reasoning, tool-calling]
     checkpoints:
       main:
@@ -488,6 +514,7 @@ models:
     recipe: llamacpp
     weightsMiB: 1851
     kvCacheKiBPerToken: 72
+    thinking: optional
     labels: [chat]
     checkpoints:
       main:
@@ -579,6 +606,7 @@ models:
     recipe: llamacpp
     weightsMiB: 729
     kvCacheKiBPerToken: 12
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -593,6 +621,7 @@ models:
     recipe: llamacpp
     weightsMiB: 1915
     kvCacheKiBPerToken: 12
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -607,6 +636,7 @@ models:
     recipe: llamacpp
     weightsMiB: 3419
     kvCacheKiBPerToken: 32
+    thinking: optional
     labels: [chat, vision, tool-calling, hot]
     checkpoints:
       main:
@@ -621,6 +651,7 @@ models:
     recipe: llamacpp
     weightsMiB: 3494
     kvCacheKiBPerToken: 36
+    thinking: optional
     labels: [chat, vision, tool-calling, mtp]
     checkpoints:
       main:
@@ -635,6 +666,7 @@ models:
     recipe: llamacpp
     weightsMiB: 6566
     kvCacheKiBPerToken: 32
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -650,6 +682,7 @@ models:
     weightsMiB: 22070
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -665,6 +698,7 @@ models:
     weightsMiB: 74329
     kvCacheKiBPerToken: 24
     moe: true
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -682,6 +716,7 @@ models:
     weightsMiB: 75870
     kvCacheKiBPerToken: 26
     moe: true
+    thinking: optional
     labels: [chat, vision, tool-calling, mtp]
     checkpoints:
       main:
@@ -698,6 +733,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17690
     kvCacheKiBPerToken: 64
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -713,6 +749,7 @@ models:
     weightsMiB: 22183
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: optional
     labels: [chat, vision, tool-calling, hot]
     checkpoints:
       main:
@@ -728,6 +765,7 @@ models:
     weightsMiB: 35419
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: optional
     labels: [chat, vision, tool-calling, hot]
     checkpoints:
       main:
@@ -744,6 +782,7 @@ models:
     weightsMiB: 22653
     kvCacheKiBPerToken: 22
     moe: true
+    thinking: optional
     labels: [chat, vision, tool-calling, mtp]
     checkpoints:
       main:
@@ -759,6 +798,7 @@ models:
     weightsMiB: 17423
     kvCacheKiBPerToken: 16
     moe: true
+    thinking: always
     labels: [chat, vision, tool-calling, reasoning]
     checkpoints:
       main:
@@ -773,6 +813,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17682
     kvCacheKiBPerToken: 64
+    thinking: optional
     labels: [chat, vision, tool-calling]
     checkpoints:
       main:
@@ -787,6 +828,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17965
     kvCacheKiBPerToken: 68
+    thinking: optional
     labels: [chat, vision, tool-calling, mtp, hot]
     checkpoints:
       main:
@@ -801,6 +843,7 @@ models:
     recipe: llamacpp
     weightsMiB: 17726
     kvCacheKiBPerToken: 68
+    thinking: optional
     labels: [chat, reasoning, vision, tool-calling, mtp, hot]
     checkpoints:
       main:
@@ -897,6 +940,7 @@ models:
     weightsMiB: 60451
     kvCacheKiBPerToken: 36
     moe: true
+    thinking: always
     labels: [chat, hot, reasoning, tool-calling]
     checkpoints:
       main:
@@ -908,6 +952,7 @@ models:
     weightsMiB: 11549
     kvCacheKiBPerToken: 24
     moe: true
+    thinking: always
     labels: [chat, hot, reasoning, tool-calling]
     checkpoints:
       main:
@@ -919,6 +964,7 @@ models:
     weightsMiB: 64584
     kvCacheKiBPerToken: 184
     moe: true
+    thinking: optional
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -931,6 +977,7 @@ models:
     weightsMiB: 16709
     kvCacheKiBPerToken: 53
     moe: true
+    thinking: optional
     labels: [chat, tool-calling]
     checkpoints:
       main:
@@ -974,6 +1021,7 @@ models:
     recipe: llamacpp
     weightsMiB: 6392
     kvCacheKiBPerToken: 32
+    thinking: optional
     labels: [chat, coding, reasoning, tool-calling, vision]
     checkpoints:
       main:
@@ -989,6 +1037,7 @@ models:
     weightsMiB: 21569
     kvCacheKiBPerToken: 20
     moe: true
+    thinking: optional
     labels: [chat, coding, reasoning, tool-calling, vision]
     checkpoints:
       main:

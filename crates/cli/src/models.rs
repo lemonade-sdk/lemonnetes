@@ -41,7 +41,18 @@ pub struct Entry {
     pub kv_cache: Option<u64>,
     #[serde(default)]
     pub moe: bool,
+    pub thinking: Option<Thinking>,
     pub checkpoints: BTreeMap<String, Checkpoint>,
+}
+
+/// How a model thinks before it answers, as the catalog marks it.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Thinking {
+    /// Its chat template takes `enable_thinking`; its engines start without thinking.
+    Optional,
+    /// Its card says it always thinks.
+    Always,
 }
 
 #[derive(Deserialize)]
@@ -255,6 +266,21 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             text,
             "  A mixture of experts, whose engines take a batch of 2,048"
         );
+    }
+    match model.thinking {
+        Some(Thinking::Optional) => {
+            let _ = writeln!(
+                text,
+                "  Thinks only for a request with chat_template_kwargs {{\"enable_thinking\": true}}: its engines start with llama-server's --reasoning off"
+            );
+        }
+        Some(Thinking::Always) => {
+            let _ = writeln!(
+                text,
+                "  Thinks before every answer, which max_tokens counts"
+            );
+        }
+        None => {}
     }
     let _ = writeln!(text, "  Files, each pinned by its SHA-256:");
     let roles = model.checkpoints.iter().filter(|(role, _)| *role == "main");
@@ -1088,6 +1114,17 @@ mod tests {
         ] {
             assert!(text.contains(part), "{text}");
         }
+        assert!(
+            show(&repository_s(), "Qwen3-0.6B-GGUF").unwrap().contains(
+                "  Thinks only for a request with chat_template_kwargs {\"enable_thinking\": true}: its engines start with llama-server's --reasoning off\n"
+            )
+        );
+        assert!(
+            show(&repository_s(), "gpt-oss-20b-mxfp4-GGUF")
+                .unwrap()
+                .contains("  Thinks before every answer, which max_tokens counts\n")
+        );
+        assert!(!text.contains("Thinks"), "{text}");
         assert_eq!(
             show(&repository_s(), "Qwen3-5B").unwrap_err(),
             "Qwen3-5B isn't in the chart's catalog; l8s models catalog lists its models"

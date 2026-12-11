@@ -58,6 +58,9 @@
               "moe": {
                 "type": "boolean"
               },
+              "thinking": {
+                "enum": ["optional", "always"]
+              },
               "approvedFor": {
                 "type": "array",
                 "items": {

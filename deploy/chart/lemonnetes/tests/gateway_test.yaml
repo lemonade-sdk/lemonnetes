@@ -543,6 +543,52 @@ tests:
           path: data["model-0.json"]
           pattern: '"llamacpp_args": "-fa on --cache-ram 0"'
 
+  - it: starts a llamacpp model whose thinking is optional without thinking, before its own arguments, which may turn it back on
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - Qwen3-0.6B-GGUF
+        - name: own
+          recipe: llamacpp
+          thinking: optional
+          recipeOptions: {llamacpp_args: "--reasoning on"}
+          checkpoints:
+            main:
+              checkpoint: example/own-GGUF:Q4_0
+              files:
+                own.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        - name: fork
+          recipe: llamacpp-hrx
+          thinking: optional
+          checkpoints:
+            main:
+              checkpoint: example/fork-GGUF:Q4_0
+              files:
+                fork.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+        - gpt-oss-20b-mxfp4-GGUF
+      engines:
+        - {name: catalog, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 8192}
+        - {name: own, model: own, tags: [finance], ctxSize: 8192}
+        - {name: fork, model: fork, tags: [finance], ctxSize: 8192}
+        - {name: always, model: gpt-oss-20b-mxfp4-GGUF, tags: [finance], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "--reasoning off -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["model-0.json"]
+          pattern: '"llamacpp_args": "--reasoning off --cache-ram 0"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "--reasoning off --reasoning on -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"hrx_args": "-fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-3.json"]
+          pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
     template: download.yaml
     set:

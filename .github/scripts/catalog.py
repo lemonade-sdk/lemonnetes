@@ -2,7 +2,7 @@
 
 Each model Lemonade suggests on a recipe Lemonnetes checks gets every file's pin and size from Hugging
 Face's listing, and a GGUF model its expert count and KV cache per token from its header, which is what
-llama.cpp reads. Files resolve as Lemonade resolves them, and the download Job checks each against its
+llama.cpp reads, and whether it thinks from its chat template, or else from a reviewed reading of its card. Files resolve as Lemonade resolves them, and the download Job checks each against its
 pin, so a file this gets wrong fails the download rather than serving unpinned. A run records what
 it read in catalog-inputs.json, and --offline writes the catalog from that record alone.
 """
@@ -99,15 +99,18 @@ class Inputs:
     """What the catalog is written from: Lemonade's list, and each repository's files and GGUF
     headers, fetched and recorded, or with `recorded`, read back from a record."""
 
-    def __init__(self, recorded: dict | None) -> None:
-        self.live = recorded is None
-        self.recorded = recorded or {
-            "lemonade": "",
-            "models": {},
-            "repositories": {},
-            "headers": {},
-            "texts": {},
-        }
+    def __init__(self, recorded: dict, live: bool) -> None:
+        self.live = live
+        self.recorded = recorded
+        if live:
+            self.recorded |= {
+                "lemonade": "",
+                "models": {},
+                "repositories": {},
+                "headers": {},
+                "templates": {},
+                "texts": {},
+            }
         self.listed: dict[str, dict[str, list] | None] = {}
         self.used: set[tuple[str, str]] = set()
 
@@ -186,7 +189,15 @@ class Inputs:
                 if v is not None
                 and (k == "general.architecture" or k.startswith(f"{arch}."))
             }
+            # llama-server passes enable_thinking to every chat template, true unless --reasoning off.
+            self.recorded["templates"][key] = "enable_thinking" in (
+                metadata.get("tokenizer.chat_template") or ""
+            )
         return self.read("headers", key)
+
+    def switches_thinking(self, repo: str, path: str) -> bool:
+        """Whether the GGUF's chat template reads enable_thinking."""
+        return self.read("templates", f"{repo}:{path}")
 
     def write(self, path: pathlib.Path) -> None:
         """The record, one entry a line: each repository's pinned files with their size and pin,
@@ -202,7 +213,14 @@ class Inputs:
             for repo, files in sorted(self.listed.items())
         }
         lines = ["{", f'  "lemonade": {json.dumps(self.recorded["lemonade"])},']
-        for section in ("models", "repositories", "headers", "texts"):
+        for section in (
+            "models",
+            "repositories",
+            "headers",
+            "templates",
+            "texts",
+            "cards",
+        ):
             items = self.recorded[section].items()
             if section != "models":
                 items = sorted(items)
@@ -213,7 +231,7 @@ class Inputs:
             lines += [
                 f'  "{section}": {{',
                 ",\n".join(entries),
-                "  }" + ("" if section == "texts" else ","),
+                "  }" + ("" if section == "cards" else ","),
             ]
         path.write_text("\n".join(lines) + "\n}\n")
 
@@ -489,6 +507,12 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
             written["kvCacheKiBPerToken"] = -(-kv // 1024)
         if moe:
             written["moe"] = True
+        repo = pinned["main"]["checkpoint"].split(":", 1)[0]
+        if "chat" in model["labels"]:
+            if inputs.switches_thinking(repo, next(iter(pinned["main"]["files"]))):
+                written["thinking"] = "optional"
+            elif inputs.recorded["cards"].get(name, {}).get("always"):
+                written["thinking"] = "always"
     written["labels"] = model["labels"]
     if model.get("recipe_options"):
         written["recipeOptions"] = model["recipe_options"]
@@ -519,14 +543,15 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         f"# .github/scripts/catalog.py writes this from Lemonade {tag}'s suggested models on the recipes CI serves, and",
         "# Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every",
         "# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole",
-        "# context, or a comment says why not.",
+        "# context, or a comment says why not. thinking: optional marks a model whose chat template takes enable_thinking,",
+        "# and always one whose card says it always thinks.",
         "models:",
     ]
     for model, note in models:
         if note:
             lines.append(f"  # {note}")
         lines.append(f"  - name: {scalar(model['name'])}")
-        for key in ("recipe", "weightsMiB", "kvCacheKiBPerToken", "moe"):
+        for key in ("recipe", "weightsMiB", "kvCacheKiBPerToken", "moe", "thinking"):
             if key in model:
                 lines.append(f"    {key}: {scalar(model[key])}")
         lines.append(f"    labels: {flow(model['labels'])}")
@@ -567,7 +592,7 @@ def main() -> None:
         re.MULTILINE,
     ).group(1)
     tag = args.tag or pinned
-    inputs = Inputs(json.loads(args.inputs.read_text()) if args.offline else None)
+    inputs = Inputs(json.loads(args.inputs.read_text()), not args.offline)
     if args.offline and inputs.recorded["lemonade"] != tag:
         sys.exit(
             f"the catalog is for Lemonade {tag}, but the recorded inputs are Lemonade {inputs.recorded['lemonade']}'s: run catalog.py without --offline"

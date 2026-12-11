@@ -114,6 +114,22 @@ To configure Lemonade:
   - `l8s models load` refuses the same in `--llamacpp-args`, `--hrx-args`, or `--rocmfpx-args`, and adds `--cache-ram 0` after them, since they replace the chart's.
   - For a model an engine serves, `l8s models load` refuses `--llamacpp-args`, `--hrx-args`, `--rocmfpx-args`, and `--save-options` outright, since they'd replace the engine's. Set `recipeOptions.llamacpp_args` or `hrx_args`, and `engineParallel`, in values.
 
+## Thinking
+
+The catalog marks `thinking: optional` on a model whose chat template takes `enable_thinking`, as Qwen3's, Qwen3.5's, and Qwen3.6's do, and `thinking: always` on one whose card says it always thinks, such as gpt-oss. `l8s models show` says which. An engine of an optional model starts with llama-server's `--reasoning off`, so it answers at once, and a request turns thinking on for itself:
+
+```json
+{"chat_template_kwargs": {"enable_thinking": true}}
+```
+
+Other fields, measured on Qwen3-0.6B with Lemonade v2026.50.10, which the gateway passes on as they are:
+
+- `reasoning_effort: "none"` turns thinking off; `"high"` doesn't turn it on for a template that reads only `enable_thinking`.
+- Lemonade's own `enable_thinking: true` doesn't turn it on; Lemonade drops it. `enable_thinking: false` turns it off.
+- On `/v1/messages`, `thinking` turns it neither on nor off: Lemonade passes it on in a field llama-server ignores, so an optional model doesn't think there.
+
+A thinking answer counts its thinking in `max_tokens`, so give it room: on Qwen3.6-35B-A3B at 1,024 tokens, 16 of 30 answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)). For a model you declare, set `thinking: optional` to start it without thinking. `--reasoning on` in its `llamacpp_args` keeps thinking on.
+
 ## Size engines
 
 Each engine is a full copy of its model in GPU memory, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens. The gateway sends it that many at a time. Its prompt cache holds one conversation per slot. With more sessions taking turns than slots, a turn may process its whole conversation again.

@@ -306,6 +306,29 @@ def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
     assert "42" in text, events
 
 
+def test_a_thinking_model_answers_without_thinking_until_a_request_turns_it_on(
+    gateway, model, keys
+):
+    ask = {"model": model, "messages": ANSWER["messages"], "temperature": 0}
+    status, plain, _ = gateway.call(
+        "/v1/chat/completions", {**ask, "max_tokens": 32}, key=keys["finance"]
+    )
+    assert status == 200, plain
+    assert not plain["choices"][0]["message"].get("reasoning_content"), plain
+    assert "42" in plain["choices"][0]["message"]["content"], plain
+    status, thought, _ = gateway.call(
+        "/v1/chat/completions",
+        {
+            **ask,
+            "max_tokens": 128,
+            "chat_template_kwargs": {"enable_thinking": True},
+        },
+        key=keys["finance"],
+    )
+    assert status == 200, thought
+    assert thought["choices"][0]["message"].get("reasoning_content"), thought
+
+
 @pytest.mark.smoke
 def test_the_responses_api_answers_too(gateway, model, keys):
     status, response, headers = gateway.call(

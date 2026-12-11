@@ -582,7 +582,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
-{{- $_ := set $options $argsOption (join " " (compact (list $args "--cache-ram 0"))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" $model) $args "--cache-ram 0"))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" $model.name) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -647,7 +647,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $batch = "-b 2048 -ub 2048" }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" $model) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -662,6 +662,15 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $files "models.txt" (join "" $pinned) }}
 {{- end }}
 {{- toJson $files }}
+{{- end }}
+
+{{- /* The llama-server arguments a llamacpp model's own fields give, before its llamacpp_args, which
+override them: a model that takes enable_thinking starts without thinking, which a request's
+chat_template_kwargs turn on. */}}
+{{- define "l8s.modelArgs" -}}
+{{- if and (eq .recipe "llamacpp") (eq (.thinking | default "") "optional") }}
+{{- "--reasoning off" }}
+{{- end }}
 {{- end }}
 
 {{- /* Lemonade's saved settings override its defaults, so before Lemonade's pod starts it, a saved

@@ -52,6 +52,7 @@
     {
       "name": "Qwen3-0.6B",
       "recipe": "llamacpp",
+      "thinking": "optional",
       "checkpoints": {
         "main": {
           "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0",
