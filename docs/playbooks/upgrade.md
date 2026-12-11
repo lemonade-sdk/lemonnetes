@@ -60,7 +60,7 @@ curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/do
 
 It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models, as at any upgrade: on the CPU with Qwen3-0.6B-GGUF, the upgrade took 31 seconds, and the model answered again 34 seconds after it began.
 
-On Linux, a later `l8s install` without `--values` stops at the networks check. Add `--no-k3s` to it, or move to the new networks.
+On Linux, a later `l8s install` without `--values` stops at the networks check. Add `--no-k3s` to it, or move to the new networks. `l8s join` on a host with ufw on refuses too, since it lets through ufw only the new networks; with ufw off, it changes no rules.
 
 ## Move to the new networks
 
