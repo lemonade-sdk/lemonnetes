@@ -43,6 +43,7 @@ PROJECTOR = re.compile(r"mtmd_context:\s+CPU compute buffer size =\s+([\d.]+) Mi
 REPACK = re.compile(r"load_tensors:\s+CPU_REPACK model buffer size =\s+([\d.]+) MiB")
 MAPPED = re.compile(r"load_tensors:\s+CPU_Mapped model buffer size =\s+([\d.]+) MiB")
 LOADED = re.compile(r"server_run_i: model loaded|listening on")
+UBATCH = re.compile(r"llama_context: n_ubatch\s+=\s+(\d+)")
 
 
 def sha256(path: pathlib.Path) -> str:
@@ -165,8 +166,8 @@ def custom_args(text: str) -> list[str]:
     return tokens
 
 
-def own_ubatch(tokens: list[str]) -> int | None:
-    # The model's own -ub, at most its -b, or llama.cpp's 512 with only -b; None with neither.
+def flags(tokens: list[str]) -> dict[str, list[str]]:
+    # As Lemonade's build_custom_args_map: each flag, without an =value, to its last occurrence's values.
     given = {}
     flag = ""
     for token in tokens:
@@ -175,21 +176,7 @@ def own_ubatch(tokens: list[str]) -> int | None:
             given[flag] = [value] if equals else []
         elif flag:
             given[flag].append(token)
-    sizes = {}
-    for flag, size in (
-        ("-ub", "ubatch"),
-        ("--ubatch-size", "ubatch"),
-        ("-b", "batch"),
-        ("--batch-size", "batch"),
-    ):
-        if flag in given:
-            values = given[flag]
-            number = int(values[0]) if values and values[0].isdigit() else 0
-            sizes[size] = max(sizes.get(size, 0), number)
-    if not sizes:
-        return None
-    ubatch = sizes.get("ubatch") or 512
-    return min(ubatch, sizes["batch"]) if sizes.get("batch") else ubatch
+    return given
 
 
 def status(pid: int) -> dict[str, float]:
@@ -233,6 +220,8 @@ def measure(
                     found["mapped"] += float(match.group(1))
                 if match := COMPUTE.search(line):
                     found["compute"] = float(match.group(1))
+                if match := UBATCH.search(line):
+                    found["ubatch"] = int(match.group(1))
                 if match := KV.search(line):
                     found["kv"] += float(match.group(1))
                 if match := RECURRENT.search(line):
@@ -248,9 +237,9 @@ def measure(
     finally:
         process.kill()
         process.wait()
-    if "compute" not in found or "RssAnon" not in found:
+    if "compute" not in found or "ubatch" not in found or "RssAnon" not in found:
         raise SystemExit(
-            f"llama-server printed no compute buffer, or didn't load: {' '.join(command)}"
+            f"llama-server printed no compute buffer or n_ubatch, or didn't load: {' '.join(command)}"
         )
     return found
 
@@ -315,7 +304,7 @@ def main() -> None:
                 "",
             )
         )
-        own = own_ubatch(extra)
+        batch_set = {"-b", "--batch-size", "-ub", "--ubatch-size"} & flags(extra).keys()
         labels = model.get("labels", [])
         files_mib = math.ceil(
             sum(path.stat().st_size for role in paths.values() for path in role) / 2**20
@@ -343,27 +332,17 @@ def main() -> None:
                 command.append("--embeddings")
             if "reranking" in labels:
                 command.append("--reranking")
-            if own is not None:
-                ubatch = own
-            elif {"embeddings", "embedding", "reranking"} & set(labels):
-                ubatch = context
+            if not batch_set and {"embeddings", "embedding", "reranking"} & set(labels):
                 command += ["-b", str(context), "-ub", str(context)]
-            elif model.get("moe"):
-                ubatch = 2048
+            elif not batch_set and model.get("moe"):
                 command += ["-b", "2048", "-ub", "2048"]
-            else:
-                ubatch = 512
             command += extra
             if args.no_repack:
                 command.append("--no-repack")
             runs.append(
-                (
-                    context,
-                    ubatch,
-                    measure(binary, command, args.logs / f"{name}-{context}.log"),
-                )
+                (context, measure(binary, command, args.logs / f"{name}-{context}.log"))
             )
-        (low, _, first), (high, _, second) = runs
+        (low, first), (high, second) = runs
         # The KV cache grows with the context only in the layers that attend to all of it.
         measured_kv = (
             (second["kv"] - first["kv"]) * 1024 / ((high - low) * args.parallel)
@@ -371,7 +350,9 @@ def main() -> None:
         kv_per_token = model.get("kvCacheKiBPerToken", math.ceil(round(measured_kv, 2)))
         per_token = []
         per_slot = []
-        for context, ubatch, found in runs:
+        for context, found in runs:
+            # llama.cpp's own n_ubatch, after it caps the batch the arguments ask for.
+            ubatch = found["ubatch"]
             kib = found["compute"] * 1024 / ubatch - context * 2 / 1024
             per_token.append(kib)
             slot = (
@@ -406,7 +387,7 @@ def main() -> None:
             raise SystemExit(
                 f"{name}: the KV cache beyond kvCacheKiBPerToken differs across contexts: {per_slot}"
             )
-        projector = [found["projector"] for _, _, found in runs]
+        projector = [found["projector"] for _, found in runs]
         if "mmproj" in paths and (
             min(projector) == 0 or max(projector) - min(projector) > 1
         ):

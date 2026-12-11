@@ -644,7 +644,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $labels := $model.labels | default list }}
 {{- $noBatchSet := not (or (hasKey $flags "-b") (hasKey $flags "--batch-size") (hasKey $flags "-ub") (hasKey $flags "--ubatch-size")) }}
 {{- if and $noBatchSet (or (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $model.moe) }}
-{{- $ubatch := include "l8s.ubatch" (list $model $engine) }}
+{{- $ubatch := include "l8s.ubatch" (list $model $engine $root.Values.engineParallel) }}
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
@@ -665,14 +665,17 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- toJson $files }}
 {{- end }}
 
-{{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0): the model's own -ub, at most its -b,
-or llama.cpp's default 512; with neither set, an embedding or reranking engine's ctxSize, or a mixture of
-experts' 2048, the batch l8s.files gives them. */}}
+{{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0) with (index . 2) slots, as
+llama.cpp b12973 sets it: the model's own -ub, else 512, and -b, else 2048, or with neither, the batch
+l8s.files gives an embedding or reranking engine, its ctxSize, or a mixture of experts, 2048. llama-server
+lowers an embedding model's -b to its -ub, and a causal model's to its whole context, and the ubatch is at
+most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- define "l8s.ubatch" -}}
 {{- $model := index . 0 }}
 {{- $engine := index . 1 }}
 {{- $flags := include "l8s.llamaArgs" $model | fromJson }}
 {{- $labels := $model.labels | default list }}
+{{- $embedding := ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
 {{- $sizes := dict }}
 {{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
 {{- if hasKey $flags $flag }}
@@ -680,19 +683,23 @@ experts' 2048, the batch l8s.files gives them. */}}
 {{- $_ := set $sizes $size (max (get $sizes $size | default 0) (ternary (atoi $value) 0 (regexMatch "^[0-9]+$" $value))) }}
 {{- end }}
 {{- end }}
+{{- $batch := 2048 }}
+{{- $ubatch := 512 }}
 {{- if $sizes }}
-{{- $ubatch := get $sizes "ubatch" | default 512 }}
-{{- with get $sizes "batch" }}
-{{- $ubatch = min $ubatch . }}
-{{- end }}
-{{- $ubatch }}
-{{- else if ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
-{{- int $engine.ctxSize }}
+{{- $batch = get $sizes "batch" | default 2048 }}
+{{- $ubatch = get $sizes "ubatch" | default 512 }}
+{{- else if $embedding }}
+{{- $batch = int $engine.ctxSize }}
+{{- $ubatch = int $engine.ctxSize }}
 {{- else if $model.moe }}
-{{- 2048 }}
-{{- else }}
-{{- 512 }}
+{{- $ubatch = 2048 }}
 {{- end }}
+{{- if $embedding }}
+{{- $batch = min $batch $ubatch }}
+{{- else }}
+{{- $batch = min $batch (mul ($engine.ctxSize | default 0) (index . 2)) }}
+{{- end }}
+{{- min $batch $ubatch }}
 {{- end }}
 
 {{- /* Model (.)'s llama-server arguments as Lemonade v2026.50.10's parse_custom_args and
