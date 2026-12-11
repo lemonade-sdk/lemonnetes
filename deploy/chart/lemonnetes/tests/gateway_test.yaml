@@ -1273,3 +1273,48 @@ tests:
           value: l8s-lemonade-lemonade-5000
         template: gateway.yaml
         documentIndex: 3
+
+  - it: lets control read Lemonade's pods and ConfigMaps, and annotate and resize its pods, so an engine change never restarts Lemonade
+    template: gateway.yaml
+    documentIndex: 1
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "configmaps"]
+            verbs: ["list", "watch"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "pods/resize"]
+            verbs: ["patch"]
+
+  - it: leaves Lemonade's memory alone, with no size for control to resize it to, once values set its memory
+    template: configmap.yaml
+    set:
+      resources: {requests: {memory: 6Gi}}
+    asserts:
+      - notExists:
+          path: metadata.annotations
+
+  - it: lets control write to no pod but Lemonade's of this release, and to those only its annotation and memory request
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value: [{apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [pods, pods/resize]}]
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':lemonade-gateway'"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "labels\\['app.kubernetes.io/instance'\\] == 'lemonade' && .*labels\\['app.kubernetes.io/component'\\] == 'lemonade'"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: lemonade
+        documentSelector: {path: spec.policyName, value: l8s-lemonade-lemonade-lemonade-pods}

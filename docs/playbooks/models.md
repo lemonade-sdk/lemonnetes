@@ -130,7 +130,7 @@ Per token, in f16, counting only the layers that attend to the whole context:
 
 The other layers of the last four keep a fixed window or state per request, whatever the context.
 
-With the gateway, Lemonade's pod requests 512 MiB of host memory, plus `engineMemoryMiB` per engine. The default, 1,024, covers an engine on a device. On the CPU, weights and KV cache are host memory too, so the pod also requests:
+With the gateway, Lemonade's pod requests 512 MiB of host memory, plus `engineMemoryMiB` per engine. It starts at 512 MiB, and control resizes the request in place as engines come and go, without a restart (`kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].spec.containers[0].resources.requests.memory}'` shows it). The default, 1,024, covers an engine on a device. On the CPU, weights and KV cache are host memory too, so the pod also requests:
 
 - each model's `weightsMiB` once, however many engines share it;
 - each engine's `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`.

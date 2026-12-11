@@ -19,6 +19,11 @@ metadata:
   name: {{ $lemonade.config }}
   labels:
     {{- include "l8s.labels" $ | nindent 4 }}
+  {{- with include "l8s.memoryMiB" (list $ $lemonade) }}
+  {{- /* Control resizes Lemonade's pod to this, in place. */}}
+  annotations:
+    l8s.lemonade-server.ai/memory-mib: {{ . | quote }}
+  {{- end }}
 data:
   {{- omit $files "download.json" | toYaml | nindent 2 }}
 {{- end }}

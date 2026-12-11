@@ -698,6 +698,35 @@ else that picks a build; and changed, unless the last download Job succeeded wit
 {{- toJson (dict "list" $builds "key" $key "changed" (not (and $succeeded (eq $last $key)))) }}
 {{- end }}
 
+{{- /* With the gateway and no memory request or limit set, the memory a Lemonade's pod requests, in MiB: 512
+for Lemonade, engineMemoryMiB per engine, and on the CPU, each model's weights once, however many engines map
+them, and each engine's KV cache. Otherwise empty. */}}
+{{- define "l8s.memoryMiB" -}}
+{{- $root := index . 0 }}
+{{- $lemonade := index . 1 }}
+{{- $requests := ($root.Values.resources).requests | default dict }}
+{{- $limits := ($root.Values.resources).limits | default dict }}
+{{- if and $root.Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
+{{- $memory := add 512 (mul (len $lemonade.engines) $root.Values.engineMemoryMiB) }}
+{{- if or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
+{{- $models := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $models .name . }}
+{{- end }}
+{{- $weights := dict }}
+{{- range $lemonade.engines }}
+{{- $model := get $models .model }}
+{{- $_ := set $weights .model ($model.weightsMiB | default 0) }}
+{{- $memory = add $memory (div (add (mul ($model.kvCacheKiBPerToken | default 0) .ctxSize $root.Values.engineParallel) 1023) 1024) }}
+{{- end }}
+{{- range $weights }}
+{{- $memory = add $memory . }}
+{{- end }}
+{{- end }}
+{{- $memory }}
+{{- end }}
+{{- end }}
+
 {{- /* Lemonade's registrar, beside it in its pod: every 2 s, it registers each engine the ConfigMap lists that
 Lemonade lacks, once its model's files match their pins, and unloads each engine it registered that the ConfigMap no
 longer lists, once its open answers end. With surge, it adds before it unloads; otherwise an engine waits until those

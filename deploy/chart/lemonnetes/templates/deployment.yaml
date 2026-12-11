@@ -7,26 +7,11 @@
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
-memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. */}}
-{{- if and .Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
-{{- $memory := add 512 (mul (len $lemonade.engines) .Values.engineMemoryMiB) }}
-{{- /* On the CPU, host memory also holds each model's weights, once however many engines map them, and each engine's KV cache. */}}
-{{- if or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
-{{- $models := dict }}
-{{- range include "l8s.models" . | fromJsonArray }}
-{{- $_ := set $models .name . }}
-{{- end }}
-{{- $weights := dict }}
-{{- range $lemonade.engines }}
-{{- $model := get $models .model }}
-{{- $_ := set $weights .model ($model.weightsMiB | default 0) }}
-{{- $memory = add $memory (div (add (mul ($model.kvCacheKiBPerToken | default 0) .ctxSize $.Values.engineParallel) 1023) 1024) }}
-{{- end }}
-{{- range $weights }}
-{{- $memory = add $memory . }}
-{{- end }}
-{{- end }}
-{{- $_ := set $requests "memory" (printf "%dMi" $memory) }}
+memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. The pod starts at
+Lemonade's own, and control resizes it in place to its engines' need, from its ConfigMap, so a change of
+engines never restarts it. */}}
+{{- if include "l8s.memoryMiB" (list . $lemonade) }}
+{{- $_ := set $requests "memory" "512Mi" }}
 {{- end }}
 {{- /* With the gateway, a CPU request lifts Lemonade's CPU weight off the minimum that pods without one share. */}}
 {{- if and .Values.gateway.enabled (not (hasKey $requests "cpu")) (not (hasKey $limits "cpu")) }}

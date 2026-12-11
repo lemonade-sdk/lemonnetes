@@ -32,6 +32,14 @@ rules:
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
     verbs: ["list", "watch"]
+  # Lemonade's pods, which control tells of their ConfigMap's changes, and resizes to their engines;
+  # cluster.yaml's admission policy keeps these writes to Lemonade's pods.
+  - apiGroups: [""]
+    resources: ["pods", "configmaps"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/resize"]
+    verbs: ["patch"]
   {{- if .Values.tools.enabled }}
   # agentgateway's configuration, which the chart makes.
   - apiGroups: [""]

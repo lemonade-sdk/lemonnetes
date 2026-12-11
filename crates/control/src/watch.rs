@@ -28,6 +28,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::control::{CONDITION_TYPES, Control, Shown, Stores};
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
+use crate::lemonades;
 use crate::sync::Mutex;
 
 const FIELD_MANAGER: &str = "l8s-control";
@@ -292,6 +293,7 @@ impl Control {
         ));
         // And the engines each Lemonade has registered, as the gateway reads them.
         tasks.spawn(registered(control.clone(), deployments_trigger.clone()));
+        tasks.spawn(lemonades::tend(client.clone(), namespace.to_owned()));
         tasks.spawn(mirror(
             Api::<EndpointSlice>::namespaced(client.clone(), namespace),
             all().labels(SERVICE_SLICES),

@@ -376,7 +376,7 @@ tests:
               matchFields:
                 - {key: metadata.name, operator: In, values: [node-a]}
 
-  - it: requests memory for each engine, so it isn't the first pod a node short of memory evicts
+  - it: starts at 512 MiB for Lemonade and has control resize it to each engine's memory, so it isn't the first pod a node short of memory evicts and an engine change doesn't restart it
     template: deployment.yaml
     set:
       node: node-a
@@ -396,12 +396,16 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 2560Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "2560"
+        template: configmap.yaml
       - equal:
           path: spec.template.spec.priorityClassName
           value: l8s-lemonade-lemonade-100000
 
-  - it: on the CPU, also requests each catalog model's weights once, and each engine's KV cache for its slots
+  - it: on the CPU, also has control request each catalog model's weights once, and each engine's KV cache for its slots
     template: deployment.yaml
     set:
       node: node-a
@@ -419,9 +423,13 @@ tests:
       # 512 + 4 × 1,024, plus weights 365 + 2,382 + 338, plus KV 112 KiB × (4,096 + 8,192) × 4 and 144 KiB × 4,096 × 4.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 15373Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "15373"
+        template: configmap.yaml
 
-  - it: on a device, requests no weights or KV cache, which the device's memory holds
+  - it: on a device, has control request no weights or KV cache, which the device's memory holds
     template: deployment.yaml
     set:
       node: node-a
@@ -435,7 +443,11 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 1536Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "1536"
+        template: configmap.yaml
 
   - it: requests no memory of its own without the gateway, as before it
     template: deployment.yaml

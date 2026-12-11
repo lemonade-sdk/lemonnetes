@@ -50,16 +50,21 @@ tests:
           path: spec.template.spec.securityContext.supplementalGroups
         documentIndex: 1
 
-  - it: requests memory for the engines on each host only
-    template: deployment.yaml
+  - it: has control request memory for the engines on each host only
+    template: configmap.yaml
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 2560Mi
-        documentIndex: 0
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "2560"
+        documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "1536"
+        documentSelector: {path: metadata.name, value: lemonade-host-b-defaults}
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 1536Mi
+          value: 512Mi
+        template: deployment.yaml
         documentIndex: 1
 
   - it: checks a ROCm host's GPU family before Lemonade starts, with Lemonade's CPU, memory, and devices

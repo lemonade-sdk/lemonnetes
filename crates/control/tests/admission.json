@@ -66,6 +66,78 @@
           "Deny"
         ]
       }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "l8s-lemonade-pods"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "UPDATE"
+              ],
+              "resources": [
+                "pods",
+                "pods/resize"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "control",
+            "expression": "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':l8s-control'"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "has(oldObject.metadata.labels) && ['app.kubernetes.io/name', 'app.kubernetes.io/instance', 'app.kubernetes.io/component'].all(k, k in oldObject.metadata.labels) && oldObject.metadata.labels['app.kubernetes.io/name'] == 'l8s' && oldObject.metadata.labels['app.kubernetes.io/instance'] == 'l8s' && oldObject.metadata.labels['app.kubernetes.io/component'] == 'lemonade'",
+            "message": "control writes only to Lemonade's pods",
+            "reason": "Forbidden"
+          },
+          {
+            "expression": "(has(request.subResource) && request.subResource != '') || (object.spec == oldObject.spec && object.metadata.labels == oldObject.metadata.labels && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) && (!has(object.metadata.annotations) || object.metadata.annotations.all(k, k == 'l8s.lemonade-server.ai/defaults' || (has(oldObject.metadata.annotations) && k in oldObject.metadata.annotations && oldObject.metadata.annotations[k] == object.metadata.annotations[k]))) && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k == 'l8s.lemonade-server.ai/defaults' || (has(object.metadata.annotations) && k in object.metadata.annotations))))",
+            "message": "control changes only the annotation l8s.lemonade-server.ai/defaults on a Lemonade pod",
+            "reason": "Forbidden"
+          },
+          {
+            "expression": "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, c.name == 'lemonade' || oldObject.spec.containers.exists(o, o == c))",
+            "message": "control resizes only the lemonade container",
+            "reason": "Forbidden"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "l8s-lemonade-pods-lemonade"
+      },
+      "spec": {
+        "policyName": "l8s-lemonade-pods",
+        "validationActions": [
+          "Deny"
+        ],
+        "matchResources": {
+          "namespaceSelector": {
+            "matchLabels": {
+              "kubernetes.io/metadata.name": "lemonade"
+            }
+          }
+        }
+      }
     }
   ],
   "kind": "List"

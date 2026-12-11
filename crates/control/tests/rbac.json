@@ -74,6 +74,31 @@
             ""
           ],
           "resources": [
+            "pods",
+            "configmaps"
+          ],
+          "verbs": [
+            "list",
+            "watch"
+          ]
+        },
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods",
+            "pods/resize"
+          ],
+          "verbs": [
+            "patch"
+          ]
+        },
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
             "configmaps"
           ],
           "resourceNames": [
