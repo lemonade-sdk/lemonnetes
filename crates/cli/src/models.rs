@@ -789,6 +789,18 @@ pub fn check_load(model: &str, options: &[String]) -> Result<(), String> {
                     "l8s models load {model} sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)"
                 ));
             }
+            if [
+                "-kvu",
+                "--kv-unified",
+                "--kv-unified-per-slot",
+                "--slot-save-path",
+            ]
+            .contains(&flag)
+            {
+                return Err(format!(
+                    "l8s models load {model} sets llama-server's {flag}, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules"
+                ));
+            }
         }
     }
     Ok(())
@@ -1356,6 +1368,21 @@ mod tests {
             check(&["--hrx-args", "-fa on -cram=1024"]),
             Err(cache.into())
         );
+        for (args, flag) in [
+            ("--kv-unified", "--kv-unified"),
+            ("'-kvu'", "-kvu"),
+            ("--kv-unified-per-slot 8192", "--kv-unified-per-slot"),
+            ("\"--slot-save-path=/tmp\"", "--slot-save-path"),
+        ] {
+            assert_eq!(
+                check(&["--llamacpp-args", args]),
+                Err(format!(
+                    "l8s models load Qwen3-0.6B-GGUF sets llama-server's {flag}, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules"
+                )),
+                "{args}"
+            );
+        }
+        assert_eq!(check(&["--llamacpp-args", "--no-kv-unified"]), Ok(()));
         assert_eq!(
             check(&["--ctx-size", "8192", "--llamacpp-args=--cache-idle-slots"]),
             Err(cache.into())

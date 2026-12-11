@@ -671,6 +671,70 @@ tests:
       - failedTemplate:
           errorPattern: "engine agents sets thinking, but its model, Qwen3-4B-Instruct-2507-GGUF, isn't marked thinking: optional"
 
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, by name (--kv-unified)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-fa on --kv-unified"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified, which shares one KV cache across its slots or saves them to disk"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, by its short name (-kvu)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "\"-kvu\""}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's -kvu, which shares one KV cache across its slots or saves them to disk"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, in hrx_args (--kv-unified-per-slot)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp-hrx
+          recipeOptions: {hrx_args: "--kv-unified-per-slot 8192"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified-per-slot, which shares one KV cache across its slots or saves them to disk"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, with its value after = (--slot-save-path)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "'--slot-save-path=/tmp/slots'"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --slot-save-path, which shares one KV cache across its slots or saves them to disk"
+
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
     template: download.yaml
     set:
