@@ -297,6 +297,7 @@ jobs:
       - name: Tests
         run: |
           bash ../.github/scripts/cargo-test.sh --workspace --locked
+          bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_root_command_past_its_deadline_is_stopped_with_all_it_started
           bash ../.github/scripts/cargo-test.sh -p control --features shuttle --lib --locked
           bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --bins --locked
 
