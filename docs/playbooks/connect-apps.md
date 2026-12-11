@@ -66,7 +66,7 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
 
-3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
+3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. Sign-up then closes, and the admin adds other people in **Admin Panel**, **Users**. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
 
    ```bash
    kubectl -n open-webui port-forward svc/open-webui 8080:80 >/dev/null &
@@ -77,6 +77,9 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
 - **The URL and the key:** `openaiBaseApiUrl` is the `lemonade` install's address in the cluster, as `l8s connect` prints it, and the key comes from the `l8s-key` Secret. With `ENABLE_PERSISTENT_CONFIG` off, Open WebUI rereads both at each start, so a change in **Admin Settings** lasts until a restart. After each answer, it also asks the model, with the key, for the chat's title, tags, and follow-up questions.
 - **The certificate:** `AIOHTTP_CLIENT_SSL_CERT_FILE` names `ca.crt`, the gateway's CA alone, with verification on. Open WebUI's aiohttp connections, such as to models, sign-in providers, and webhooks, then trust only it. So do its MCP and other tool-server clients. Its other HTTP clients, such as the requests library some web loaders use, trust the bundle the policy names.
 - **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads. The image turns off telemetry, and `OLLAMA_BASE_URL` stops the search for Ollama. On kind, through startup, sign-in, and a chat, the pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Features that call outside services, such as web search, image generation, and outside sign-in, are off. The NetworkPolicy blocks them even if an admin turns them on.
+- **No images from elsewhere:** `CONTENT_SECURITY_POLICY` lets the browser load images and media only from Open WebUI. A model steered by a document or a tool can write a Markdown image whose URL carries the chat, and the browser, which no NetworkPolicy limits, would fetch it. Open WebUI has no setting to stop showing such images, so the header is the fix, and it works through a port-forward too. On kind, the browser fetched an answer's image from a listener in the cluster without the header. With it, Chromium refused the fetch, and chats still streamed.
+- **No code:** `ENABLE_TOOLS` and `ENABLE_FUNCTIONS` off refuse Python tools and functions, which would run in the pod, and `ENABLE_CODE_EXECUTION` and `ENABLE_CODE_INTERPRETER` off stop running an answer's code. MCP and OpenAPI tool servers, such as the gateway's [shared tools](shared-tools.md), stay on. `ENABLE_COMMUNITY_SHARING` off removes sharing chats to Open WebUI's community site.
+- **Accounts and chats:** `ENABLE_SIGNUP` off closes sign-up once the first account exists. `ENABLE_ADMIN_CHAT_ACCESS` and `ENABLE_ADMIN_EXPORT` off stop the admin reading or exporting other people's chats in Open WebUI. The admin can still set a person's password and sign in as them, which that person notices when their own password stops working. Anyone who can read the volume reads every chat.
 - **The network:** beside `l8s connect`'s NetworkPolicy, one that lets nothing reach the pod. A port-forward bypasses it.
 - **The pod:** no root, and a 2 GiB volume for its accounts and chats.
 

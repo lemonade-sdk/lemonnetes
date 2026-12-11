@@ -65,7 +65,7 @@ These are assumptions, not defenses; each states what follows if it fails.
 8. **Models are public.** Private models aren't supported.
 9. **Labels served by one Lemonade pod trust each other against a compromised engine** ([threats](#threats)).
 10. **The client chooses the label.** A request's label is its key's; Lemonnetes doesn't inspect content, and an answer carries no label once a client has it.
-11. **Clients fetch nothing an answer names without the person's action.** Lemonnetes can't enforce this: a client that fetches an answer's link or image URL automatically carries data to that server (the EchoLeak pattern, CVE-2025-32711), and rewriting links doesn't close it, since EchoLeak got past link redaction. Accepted.
+11. **Clients fetch nothing an answer names without the person's action.** Lemonnetes can't enforce this: a client that fetches an answer's link or image URL automatically carries data to that server (the EchoLeak pattern, CVE-2025-32711), and rewriting links doesn't close it, since EchoLeak got past link redaction. Accepted. Open WebUI, with the values Lemonnetes ships, loads images only from itself, so an answer's image URL reaches no other server ([how](playbooks/connect-apps.md#open-webui)).
 
 **Out of scope:** physical, firmware, and hardware attacks; confidential computing and engine attestation; a malicious cluster admin; people moving content between labels by hand; model behavior (jailbreaks and harmful or false output: Lemonnetes filters no content); client devices, and code an agent asks its person to run outside every sandbox; and side channels beyond the prompt cache and GPU local memory, such as CPU cache, power, and contention between labels on one GPU.
 

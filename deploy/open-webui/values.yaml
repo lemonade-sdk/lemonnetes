@@ -24,6 +24,27 @@ extraEnvVars:
   # Otherwise Open WebUI looks for Ollama at host.docker.internal when it starts.
   - name: OLLAMA_BASE_URL
     value: http://localhost:11434
+  # The browser loads images only from Open WebUI, so an answer's image URL can't carry the chat elsewhere.
+  - name: CONTENT_SECURITY_POLICY
+    value: "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+  # No Python tools, functions, or code runs in the pod or the browser; MCP and OpenAPI tool servers stay on.
+  - name: ENABLE_TOOLS
+    value: "false"
+  - name: ENABLE_FUNCTIONS
+    value: "false"
+  - name: ENABLE_CODE_EXECUTION
+    value: "false"
+  - name: ENABLE_CODE_INTERPRETER
+    value: "false"
+  - name: ENABLE_COMMUNITY_SHARING
+    value: "false"
+  # The first account can still sign up; the admin adds the others.
+  - name: ENABLE_SIGNUP
+    value: "false"
+  - name: ENABLE_ADMIN_CHAT_ACCESS
+    value: "false"
+  - name: ENABLE_ADMIN_EXPORT
+    value: "false"
 readinessProbe:
   httpGet:
     path: /health
