@@ -8,6 +8,8 @@ the nightly run check every pin against Hugging Face live.
 import importlib.util
 import pathlib
 
+import pytest
+
 SCRIPT = (
     pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "catalog-pins.py"
 )
@@ -44,6 +46,10 @@ INDEX_HEADERS = {
 INDEX_BODY = b'{\n    "model_name": "kokoro",\n    "model": "kokoro-v1.0.onnx",\n    "voices": "voices-v1.0.bin"\n}'
 
 
+def unread():
+    pytest.fail("read a file whose headers give its SHA-256")
+
+
 def edited(pin, **changes):
     return catalog_pins.Pin(
         **{
@@ -58,27 +64,41 @@ def edited(pin, **changes):
 
 
 def test_a_pin_matches_hugging_faces_answer_at_its_commit():
-    assert GGUF.refusal(GGUF_HEADERS, None) is None
-    assert INDEX.refusal(INDEX_HEADERS, INDEX_BODY) is None
+    assert GGUF.refusal(GGUF_HEADERS, unread) is None
+    assert INDEX.refusal(INDEX_HEADERS, lambda: INDEX_BODY) is None
 
 
 def test_a_pin_one_character_off_is_refused():
     off = edited(GGUF, sha256=GGUF.sha256[:-1] + "a")
-    assert "SHA-256 33bcc570" in off.refusal(GGUF_HEADERS, None)
+    assert "SHA-256 33bcc570" in off.refusal(GGUF_HEADERS, unread)
     off = edited(INDEX, sha256=INDEX.sha256[:-1] + "4")
-    assert "SHA-256 c2fb8a81" in off.refusal(INDEX_HEADERS, INDEX_BODY)
+    assert "SHA-256 c2fb8a81" in off.refusal(INDEX_HEADERS, lambda: INDEX_BODY)
 
 
 def test_another_size_or_commit_is_refused():
-    assert "bytes" in edited(GGUF, size=GGUF.size + 1).refusal(GGUF_HEADERS, None)
+    assert "bytes" in edited(GGUF, size=GGUF.size + 1).refusal(GGUF_HEADERS, unread)
     other = "0" * 40
-    assert "commit" in edited(GGUF, revision=other).refusal(GGUF_HEADERS, None)
+    assert "commit" in edited(GGUF, revision=other).refusal(GGUF_HEADERS, unread)
 
 
 def test_a_file_outside_lfs_is_checked_by_its_bytes_not_its_git_sha1():
-    assert "wasn't read" in INDEX.refusal(INDEX_HEADERS, None)
     changed = INDEX_BODY.replace(b"kokoro", b"kokorO", 1)
-    assert "SHA-256" in INDEX.refusal(INDEX_HEADERS, changed)
+    assert "SHA-256" in INDEX.refusal(INDEX_HEADERS, lambda: changed)
+
+
+def test_a_file_in_lfs_recorded_as_small_is_refused_by_its_headers_unread():
+    small = edited(GGUF, size=INDEX.size)
+    assert "382156480 bytes" in small.refusal(GGUF_HEADERS, unread)
+
+
+def test_a_file_outside_lfs_past_the_read_limit_is_refused(tmp_path):
+    big = tmp_path / "index.json"
+    big.write_bytes(b" " * (2 * catalog_pins.MAX_READ))
+    _, body = catalog_pins.HuggingFace().answer(
+        big.as_uri(), "GET", True, catalog_pins.MAX_READ + 1
+    )
+    assert len(body) == catalog_pins.MAX_READ + 1
+    assert "over" in INDEX.refusal(INDEX_HEADERS, lambda: body)
 
 
 def test_pins_read_each_used_file_with_the_commit_of_its_repository():

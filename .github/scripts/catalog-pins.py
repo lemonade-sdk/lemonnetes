@@ -2,13 +2,14 @@
 
 catalog.py pins each file by the SHA-256 Hugging Face's tree listing gives at a commit it records.
 This asks Hugging Face again through another path, the file's download URL at that commit, whose
-answer names the commit, the file's size, and, for a file in LFS, its SHA-256; a smaller file it
-downloads and hashes. With --base, it checks only the pins added or changed since that commit,
+answer names the commit, the file's size, and, for a file in LFS, its SHA-256; a file outside LFS,
+of 1 MiB at most, it downloads and hashes. With --base, it checks only the pins added or changed since that commit,
 prints each changed pin's commit for the reviewer, and refuses a new SHA-256 for a file that
 already had one, the swap of a file under its old name, unless catalog-reuploads.txt allows it.
 """
 
 import argparse
+import collections.abc
 import hashlib
 import json
 import os
@@ -26,6 +27,8 @@ ALLOWED = ROOT / ".github" / "catalog-reuploads.txt"
 FILE = "https://huggingface.co/{repo}/resolve/{revision}/{path}"
 COMMITS = "https://huggingface.co/api/models/{repo}/commits/{revision}"
 RETRIED = (429, 500, 502, 503, 504)
+# The most of a file outside LFS read to hash it: Hugging Face keeps any larger file in LFS.
+MAX_READ = 1 << 20
 
 
 class Pin:
@@ -44,14 +47,16 @@ class Pin:
     def __str__(self) -> str:
         return f"{self.repo}:{self.path}"
 
-    def refusal(self, headers: dict[str, str], body: bytes | None) -> str | None:
+    def refusal(
+        self, headers: dict[str, str], read: collections.abc.Callable[[], bytes]
+    ) -> str | None:
         """Why Hugging Face's answer for this file at its commit doesn't match the pin, if it
-        doesn't.
+        doesn't. A file in LFS is checked by the size and SHA-256 its headers give, without
+        reading it; one outside LFS, whose headers give its git blob's SHA-1, by its bytes.
 
         Args:
             headers: The answer's headers, by lowercase name.
-            body: The file, if it's small enough to read; one outside LFS has no SHA-256 in the
-                headers, which give its git blob's SHA-1.
+            read: Reads the file outside LFS, up to one byte past `MAX_READ`.
 
         Returns:
             The reason, or `None` when the commit, size, and SHA-256 all match.
@@ -63,11 +68,12 @@ class Pin:
         if len(linked) == 64:
             size = int(headers.get("x-linked-size", "-1"))
             sha256 = linked
-        elif body is not None:
+        else:
+            body = read()
+            if len(body) > MAX_READ:
+                return f"{self}: outside LFS, and over {MAX_READ} bytes, which Hugging Face keeps in LFS"
             size = len(body)
             sha256 = hashlib.sha256(body).hexdigest()
-        else:
-            return f"{self}: Hugging Face's answer names no SHA-256, and the file wasn't read"
         if size != self.size:
             return f"{self}: {size} bytes at {self.revision}, but pinned at {self.size}"
         if sha256 != self.sha256:
@@ -132,7 +138,7 @@ class HuggingFace:
         self.redirected = urllib.request.build_opener()
 
     def answer(
-        self, url: str, method: str, follow: bool
+        self, url: str, method: str, follow: bool, limit: int | None = None
     ) -> tuple[dict[str, str], bytes]:
         """The headers, by lowercase name, and body of the answer at `url`.
 
@@ -140,6 +146,7 @@ class HuggingFace:
             url: What to ask.
             method: HEAD or GET.
             follow: Whether to follow redirects; the first answer for a file carries its pin.
+            limit: The most of the body to read, if not all of it.
 
         Returns:
             The headers and the body.
@@ -151,7 +158,7 @@ class HuggingFace:
                 with opener.open(request, timeout=60) as answer:
                     return {
                         k.lower(): v for k, v in answer.headers.items()
-                    }, answer.read()
+                    }, answer.read(limit)
             except urllib.error.HTTPError as error:
                 if 300 <= error.code < 400:
                     return {k.lower(): v for k, v in error.headers.items()}, b""
@@ -184,8 +191,9 @@ class HuggingFace:
             if "x-repo-commit" in headers or not location.startswith("/"):
                 break
             url = urllib.parse.urljoin(url, location)
-        body = self.answer(url, "GET", follow=True)[1] if pin.size <= 1 << 20 else None
-        return pin.refusal(headers, body)
+        return pin.refusal(
+            headers, lambda: self.answer(url, "GET", True, MAX_READ + 1)[1]
+        )
 
     def commit(self, repo: str, revision: str) -> str:
         """A commit's title, authors, and date, for the reviewer.
