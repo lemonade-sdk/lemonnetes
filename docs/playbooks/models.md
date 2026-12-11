@@ -55,8 +55,8 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Recipes:** `recipe` is one of the [seven the chart accepts](../design.md#the-recipes-the-chart-accepts). With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
-  - Speech to text: `whispercpp`.
-  - Text to speech: `kokoro`.
+  - Speech to text: `whispercpp`, such as the catalog's `Whisper-Large-v3-Turbo`, or `Whisper-Tiny` for tests.
+  - Text to speech: `kokoro`, such as the catalog's `kokoro-v1`.
   - Images: `sd-cpp`.
 
   With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build.
