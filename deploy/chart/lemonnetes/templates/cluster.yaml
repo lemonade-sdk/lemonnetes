@@ -359,8 +359,8 @@ spec:
         && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k == 'l8s.lemonade-server.ai/defaults' || (has(object.metadata.annotations) && k in object.metadata.annotations))))
       message: control changes only the annotation l8s.lemonade-server.ai/defaults on a Lemonade pod
       reason: Forbidden
-    - expression: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, c.name == 'lemonade' || oldObject.spec.containers.exists(o, o == c))"
-      message: control resizes only the lemonade container
+    - expression: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name && (c.name != 'lemonade' ? o == c : (has(c.resources.limits) == has(o.resources.limits) && (!has(c.resources.limits) || c.resources.limits == o.resources.limits) && c.resources.requests.all(k, k == 'memory' || (k in o.resources.requests && o.resources.requests[k] == c.resources.requests[k])) && o.resources.requests.all(k, k == 'memory' || k in c.resources.requests)))))"
+      message: control resizes only the lemonade container's memory request
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

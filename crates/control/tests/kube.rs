@@ -1683,6 +1683,14 @@ async fn control_writes_only_its_annotation_and_memory_request_and_only_to_lemon
             .patch_subresource("resize", "other", &PatchParams::default(), &resized)
             .await
     ));
+    let cpu = Patch::Strategic(json!({"spec": {"containers": [
+        {"name": "lemonade", "resources": {"requests": {"cpu": "20m"}}},
+    ]}}));
+    assert!(refused(
+        as_control
+            .patch_subresource("resize", "lemonade", &PatchParams::default(), &cpu)
+            .await
+    ));
     for change in [
         json!({"metadata": {"labels": {"app.kubernetes.io/component": "gateway"}}}),
         json!({"metadata": {"annotations": {"other": "1"}}}),
