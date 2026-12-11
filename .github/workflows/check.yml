@@ -1112,13 +1112,16 @@ jobs:
             [ "$(k get node "$host" -o jsonpath='{.status.nodeInfo.kubeletVersion}')" = "$server" ]
           done
           busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
-          k run web --image="$busybox" --overrides='{"spec":{"nodeName":"host-3"}}' -- sh -c 'echo serving; echo from-host-3 > /tmp/index.html; exec httpd -f -p 8080 -h /tmp'
+          # The server's Pod Security admits only restricted pods in default.
+          restricted='"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}}'
+          container='"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}'
+          k run web --image="$busybox" --overrides="{\"spec\":{\"nodeName\":\"host-3\",$restricted,\"containers\":[{\"name\":\"web\",\"image\":\"$busybox\",$container,\"args\":[\"sh\",\"-c\",\"echo serving; echo from-host-3 > /tmp/index.html; exec httpd -f -p 8080 -h /tmp\"]}]}}"
           k wait --for=condition=Ready pod/web --timeout=3m
           ip=$(k get pod web -o jsonpath='{.status.podIP}')
           # WireGuard's keepalives from host-3 would let the other hosts' packets in as replies, so ufw must let in their own.
           docker exec l8s-join-host-3 iptables -I OUTPUT -p udp --dport 51820 -m conntrack --ctstate NEW -j DROP
           docker exec l8s-join-host-3 conntrack -D -p udp --dport 51820
-          k run client --image="$busybox" --restart=Never --overrides='{"spec":{"nodeName":"host-2"}}' -- wget -qO- -T 10 "http://$ip:8080/"
+          k run client --image="$busybox" --restart=Never --overrides="{\"spec\":{\"nodeName\":\"host-2\",$restricted,\"containers\":[{\"name\":\"client\",\"image\":\"$busybox\",$container,\"args\":[\"wget\",\"-qO-\",\"-T\",\"10\",\"http://$ip:8080/\"]}]}}"
           k wait --for=jsonpath='{.status.phase}'=Succeeded pod/client --timeout=3m
           [ "$(k logs client)" = from-host-3 ]
           [ "$(k logs web)" = serving ]

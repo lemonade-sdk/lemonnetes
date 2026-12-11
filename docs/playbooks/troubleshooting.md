@@ -82,10 +82,10 @@ On K3s's and kind's default storage, a volume binds when a pod first uses it: th
 
 **`l8s join` stops with "K3s's agent hasn't joined, and keeps trying".** The message names the log that says why, such as a join token that expired, or port 6443 closed between the hosts. The agent keeps trying, so once the port opens, the host joins. For an expired token, remove K3s as `l8s join` says when run again, make a new token on the K3s server, and join again.
 
-**The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check:
+**The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check, with a pod restricted Pod Security admits:
 
 ```bash
-kubectl run dns-check --rm -i --restart=Never --image=busybox:1.37 -- nslookup huggingface.co
+kubectl run dns-check --rm -i --restart=Never --image=busybox:1.37 --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"dns-check","image":"busybox:1.37","args":["nslookup","huggingface.co"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
 ```
 
 If some of the host's DNS servers, from `resolvectl status`, don't answer, point K3s at one that does, in `dns`:

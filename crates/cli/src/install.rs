@@ -23,13 +23,21 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
-/// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
-pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
+/// The kubelet's settings on every host, after K3s's CIS hardening guide: the kernel settings it
+/// needs checked rather than set; a PID cap per pod, so a fork bomb in an agent or a sandbox can't
+/// take the host's PIDs; the container runtime's seccomp profile for every pod; and only TLS
+/// ciphers with forward secrecy and authenticated encryption.
+pub const K3S_KUBELET: &str = "--protect-kernel-defaults --kubelet-arg=pod-max-pids=4096 --kubelet-arg=seccomp-default=true --kubelet-arg=tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305";
+/// The kernel settings the kubelet sets itself unless `--protect-kernel-defaults` has it only
+/// check them, all six, though K3s's hardening guide lists four.
+const KUBELET_SYSCTLS: &str = "vm.panic_on_oom=0\nvm.overcommit_memory=1\nkernel.panic=10\nkernel.panic_on_oops=1\nkernel.keys.root_maxkeys=1000000\nkernel.keys.root_maxbytes=25000000\n";
+const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
 /// The K3s server's own directory, which K3s keeps for root alone, and the files the API server
 /// reads there, at the paths K3s's hardening guide gives them.
 const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
 const K3S_AUDIT_LOG: &str = "/var/lib/rancher/k3s/server/logs/audit.log";
 const K3S_AUDIT_POLICY: &str = "/var/lib/rancher/k3s/server/audit.yaml";
+const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
 /// Each request's metadata, its user, verb, object, and answer's code, never a body, so a Secret's
 /// value never reaches the log; Leases, which every host and controller renews every few seconds,
 /// would crowd out the rest.
@@ -42,6 +50,33 @@ rules:
       - group: coordination.k8s.io
         resources: [leases]
   - level: Metadata
+";
+/// Restricted Pod Security in every namespace that doesn't set its own, but kube-system, where
+/// K3s's and the device plugin's pods run; and a cap on the events the API server takes.
+const ADMISSION: &str = "apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: PodSecurity
+    configuration:
+      apiVersion: pod-security.admission.config.k8s.io/v1
+      kind: PodSecurityConfiguration
+      defaults:
+        enforce: restricted
+        enforce-version: latest
+        audit: restricted
+        audit-version: latest
+        warn: restricted
+        warn-version: latest
+      exemptions:
+        namespaces: [kube-system]
+  - name: EventRateLimit
+    configuration:
+      apiVersion: eventratelimit.admission.k8s.io/v1alpha1
+      kind: Configuration
+      limits:
+        - type: Server
+          qps: 5000
+          burst: 20000
 ";
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
@@ -759,13 +794,19 @@ fn k3s_server_steps(settings: &Settings, before: Option<Step>) -> Vec<Step> {
             AUDIT_POLICY,
             "the API server's audit policy: each request's metadata, never its body; no Leases",
         ),
+        root_file(
+            K3S_ADMISSION,
+            "0600",
+            ADMISSION,
+            "admission: restricted Pod Security outside kube-system, and at most 5,000 events a second",
+        ),
     ];
     k3s_steps(
         settings,
         K3S_VERSION,
-        before.into_iter().chain(server_files),
+        before.into_iter().chain(kernel_steps()).chain(server_files),
         &[format!(
-            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} --kube-apiserver-arg=audit-policy-file={K3S_AUDIT_POLICY} --kube-apiserver-arg=audit-log-path={K3S_AUDIT_LOG} --kube-apiserver-arg=audit-log-maxage=30 --kube-apiserver-arg=audit-log-maxbackup=10 --kube-apiserver-arg=audit-log-maxsize=100 {K3S_NETWORKS}"
+            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry {K3S_KUBELET} --kube-apiserver-arg=enable-admission-plugins=NodeRestriction,EventRateLimit,DenyServiceExternalIPs --kube-apiserver-arg=admission-control-config-file={K3S_ADMISSION} --kube-apiserver-arg=audit-policy-file={K3S_AUDIT_POLICY} --kube-apiserver-arg=audit-log-path={K3S_AUDIT_LOG} --kube-apiserver-arg=audit-log-maxage=30 --kube-apiserver-arg=audit-log-maxbackup=10 --kube-apiserver-arg=audit-log-maxsize=100 --kube-apiserver-arg=service-account-extend-token-expiration=false --kube-controller-manager-arg=terminated-pod-gc-threshold=100 {K3S_NETWORKS}"
         )],
         None,
     )
@@ -784,6 +825,22 @@ pub fn root_file(
         shown: shown.into(),
     });
     Step::Run(run)
+}
+
+/// The kernel settings `K3S_KUBELET`'s kubelet checks, kept for every boot, then set.
+pub fn kernel_steps() -> [Step; 2] {
+    [
+        root_file(
+            KUBELET_SYSCTLS_FILE,
+            "0644",
+            KUBELET_SYSCTLS,
+            format!(
+                "the kernel settings the kubelet checks: {}",
+                KUBELET_SYSCTLS.trim_end().replace('\n', ", ")
+            ),
+        ),
+        Step::Run(Run::root(["sysctl", "-p", KUBELET_SYSCTLS_FILE])),
+    ]
 }
 
 /// Helm with `args`, on the cluster `settings` names, in `namespace`.
@@ -908,9 +965,31 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(written.contains(&(K3S_AUDIT_POLICY, AUDIT_POLICY.as_bytes().to_vec())));
-        assert!(flags.contains(&format!("audit-policy-file={K3S_AUDIT_POLICY} ")));
+        for (path, text, flag) in [
+            (K3S_AUDIT_POLICY, AUDIT_POLICY, "audit-policy-file"),
+            (K3S_ADMISSION, ADMISSION, "admission-control-config-file"),
+        ] {
+            assert!(
+                written.contains(&(path, text.as_bytes().to_vec())),
+                "{path}"
+            );
+            assert!(flags.contains(&format!("{flag}={path} ")), "{flags}");
+        }
+        assert!(
+            written
+                .iter()
+                .any(|(path, _)| *path == KUBELET_SYSCTLS_FILE)
+        );
         assert!(flags.contains(&format!("audit-log-path={K3S_AUDIT_LOG} ")));
+        let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
+        let plugins: Vec<&str> = admission["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|plugin| plugin["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(plugins, ["PodSecurity", "EventRateLimit"]);
+        assert!(flags.contains("enable-admission-plugins=NodeRestriction,EventRateLimit,"));
     }
 
     #[test]
@@ -918,7 +997,13 @@ mod tests {
         let playbook = include_str!("../../../docs/playbooks/several-hosts.md")
             .replace('\r', "")
             .replace("\n   ", "\n");
-        assert!(playbook.contains(AUDIT_POLICY));
+        for text in [AUDIT_POLICY, ADMISSION] {
+            assert!(playbook.contains(text), "{text}");
+        }
+        assert!(playbook.contains(&format!(
+            "printf '%s\\n' {} |",
+            KUBELET_SYSCTLS.trim_end().replace('\n', " ")
+        )));
         let installed = plan(
             &linux(),
             &Options::default(),

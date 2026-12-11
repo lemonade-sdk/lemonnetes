@@ -23,9 +23,10 @@ use x509_cert::der::Decode;
 
 use crate::config::Settings;
 use crate::install::{
-    K3S_PID_CAP, Os, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks, render_gid,
+    K3S_KUBELET, Os, check_ptrace_scope, k3s_network, k3s_steps, kernel_steps, on_k3s_networks,
+    render_gid, root_file,
 };
-use crate::plan::{Input, Plan, Run, Step};
+use crate::plan::{Plan, Run, Step};
 
 /// Where every host keeps the registry's configuration and CA, as several-hosts.md step 2 writes
 /// them on the K3s server.
@@ -499,40 +500,39 @@ pub fn plan(
     settings: &Settings,
 ) -> Result<Plan, String> {
     let server = registry_host(&token.registry)?;
-    let install = |path: &str, mode: &str, bytes: Vec<u8>, shown: String| {
-        let mut run = Run::root(["install", "-D", "-m", mode, "/dev/stdin", path]);
-        run.stdin = Some(Input::Bytes { bytes, shown });
-        Step::Run(run)
-    };
     let registry = &token.registry;
     let mut before = vec![
-        install(
+        root_file(
             REGISTRY_CA,
             "0644",
-            token.registry_ca.clone().into_bytes(),
+            token.registry_ca.clone(),
             format!(
                 "the registry's CA, SHA-256 {}",
                 hex::encode(digest(&SHA256, token.registry_ca.as_bytes()))
             ),
         ),
-        install(
+        root_file(
             REGISTRIES,
             "0644",
-            format!("mirrors:\n  \"*\":\n  \"{registry}\":\nconfigs:\n  \"{registry}\":\n    tls:\n      ca_file: {REGISTRY_CA}\n").into_bytes(),
-            format!("registries.yaml: pull from the other hosts, then from {registry} with that CA"),
+            format!(
+                "mirrors:\n  \"*\":\n  \"{registry}\":\nconfigs:\n  \"{registry}\":\n    tls:\n      ca_file: {REGISTRY_CA}\n"
+            ),
+            format!(
+                "registries.yaml: pull from the other hosts, then from {registry} with that CA"
+            ),
         ),
-        install(
+        root_file(
             TOKEN_FILE,
             "0600",
-            token.token.clone().into_bytes(),
+            token.token.clone(),
             "K3s's token, from the join token".to_owned(),
         ),
     ];
     if let Some(time_server) = time_server {
-        before.push(install(
+        before.push(root_file(
             TIMESYNCD,
             "0644",
-            format!("[Time]\nNTP={time_server}\n").into_bytes(),
+            format!("[Time]\nNTP={time_server}\n"),
             format!("timesyncd's NTP={time_server}"),
         ));
         before.push(Step::Run(Run::root([
@@ -567,6 +567,7 @@ pub fn plan(
             ]))
         }));
     }
+    before.extend(kernel_steps());
     let mut steps = k3s_steps(
         settings,
         &token.k3s,
@@ -574,7 +575,7 @@ pub fn plan(
         &[
             format!("K3S_URL=https://{server}:6443"),
             format!("K3S_TOKEN_FILE={TOKEN_FILE}"),
-            format!("INSTALL_K3S_EXEC=agent --node-name={name} --kubelet-arg={K3S_PID_CAP}"),
+            format!("INSTALL_K3S_EXEC=agent --node-name={name} {K3S_KUBELET}"),
         ],
         Some((JOIN_DEADLINE, JOIN_STUCK)),
     );
@@ -638,7 +639,7 @@ pub async fn join(
 mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
-    use crate::plan::golden;
+    use crate::plan::{Input, golden};
 
     const CA: &str = include_str!("../tests/fixtures/gateway.pem");
 

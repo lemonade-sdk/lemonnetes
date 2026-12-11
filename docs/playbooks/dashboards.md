@@ -13,7 +13,7 @@ The dashboard shows:
 
 Work in a clone of the repository at the release's tag, such as the one [Run the demo](agents-with-coder.md#run-the-demo) makes.
 
-If your cluster enforces the baseline or restricted Pod Security level by default, run `kubectl create namespace monitoring` and `kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged` first. node-exporter reads the host's `/proc` and `/sys`, which those levels forbid.
+If your cluster enforces the baseline or restricted Pod Security level by default, as K3s does where `l8s install` or the several-hosts playbook installs it, run `kubectl create namespace monitoring` and `kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged` first. node-exporter reads the host's `/proc` and `/sys`, which those levels forbid.
 
 Download both charts, and check each by its SHA-256:
 
