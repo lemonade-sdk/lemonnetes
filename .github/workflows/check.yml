@@ -631,11 +631,11 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh
           dir=$RUNNER_TEMP/playbook
-          # Each l8s install with Try it's flags, as the playbook says to rerun it.
+          # Issue new keys' l8s install with Try it's flags, as the playbook says to rerun it; upgrades with --values alone run as written.
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Point kubectl and Helm at the cluster" "$dir/kubeconfig" --language bash --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$dir/key" --language yaml --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$dir/key" --language bash --count 4 \
-            --replace 'l8s install ' "$INSTALL " --replace '<the key>' "\$key"
+            --replace '<the key>' "\$key"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Issue new keys" "$dir/new-keys" --language bash --count 1 --replace 'l8s install' "$INSTALL"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Run it without the gateway" "$dir/no-gateway" --language bash --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/models.md "## Declare models" "$dir/pins" --language bash --containing 'huggingface.co/api/models' --count 1
@@ -1570,8 +1570,7 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 \
-            --replace 'l8s install ' "$install" --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
             --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
 
