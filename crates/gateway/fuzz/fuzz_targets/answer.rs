@@ -1,7 +1,8 @@
 //! An engine's answer, as a compromised engine may send it: read whole, an answer the gateway
 //! renames is a JSON object naming only the client's model, and renames to itself. Streamed, in
-//! chunks its first byte sizes, it reads as it does in one piece, each line goes on as one line,
-//! and a renamed `data` line keeps its field and line ending.
+//! chunks its first byte sizes, it reads as it does in one piece, each line, ended by a carriage
+//! return, a line feed, or both, goes on as one line, and a renamed `data` line keeps its field and
+//! line ending.
 
 #![no_main]
 
@@ -12,6 +13,28 @@ use serde::de::IgnoredAny;
 use serde_json::Value;
 
 const MODEL: &str = "Qwen3-0.6B";
+
+/// A stream's lines, each with its ending, as the event stream format splits them: at a carriage
+/// return and a line feed together, or at either alone.
+fn lines(stream: &[u8]) -> Vec<&[u8]> {
+    let (mut lines, mut start, mut at) = (Vec::new(), 0, 0);
+    while at < stream.len() {
+        let end = match stream[at] {
+            b'\r' if stream.get(at + 1) == Some(&b'\n') => at + 2,
+            b'\r' | b'\n' => at + 1,
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        lines.push(&stream[start..end]);
+        (start, at) = (end, end);
+    }
+    if start < stream.len() {
+        lines.push(&stream[start..]);
+    }
+    lines
+}
 
 /// Checks an answer, or an event's data, that `with_model` renamed to `renamed`.
 fn renamed_well(renamed: &str) {
@@ -73,27 +96,35 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(whole.usage, chunked.usage);
     assert_eq!(whole.first_output.is_some(), chunked.first_output.is_some());
 
-    let sent: Vec<&[u8]> = answer.split_inclusive(|b| *b == b'\n').collect();
-    let passed: Vec<&[u8]> = once.split_inclusive(|b| *b == b'\n').collect();
+    let sent = lines(answer);
+    let passed = lines(&once);
     assert_eq!(sent.len(), passed.len(), "lines merged or split");
     for (sent, passed) in sent.into_iter().zip(passed) {
-        if sent == passed {
-            continue;
-        }
-        // The event stream format's line: its field, a colon and a space, its value, and its ending.
-        let text = sent.strip_suffix(b"\n").unwrap_or(sent);
-        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        // Its field, a colon and a space, its value, and its ending.
+        let text = [&b"\r\n"[..], b"\n", b"\r"]
+            .iter()
+            .find_map(|ending| sent.strip_suffix(*ending))
+            .unwrap_or(sent);
         let ending = &sent[text.len()..];
-        let value = text
-            .strip_prefix(b"data:")
-            .expect("a line besides data changed");
-        let value = value.strip_prefix(b" ").unwrap_or(value);
-        let head = &text[..text.len() - value.len()];
-        assert!(passed.starts_with(head) && passed.ends_with(ending));
-        let renamed = std::str::from_utf8(&passed[head.len()..passed.len() - ending.len()])
-            .expect("renamed data is text");
-        if fields::within_depth(value).is_ok() {
-            renamed_well(renamed);
-        }
+        let renamed = text.strip_prefix(b"data:").and_then(|value| {
+            let value = value.strip_prefix(b" ").unwrap_or(value);
+            let renamed = fields::with_model(value, MODEL)?;
+            if fields::within_depth(value).is_ok() {
+                renamed_well(&renamed);
+            }
+            Some(
+                [
+                    &text[..text.len() - value.len()],
+                    renamed.as_bytes(),
+                    ending,
+                ]
+                .concat(),
+            )
+        });
+        assert_eq!(
+            passed,
+            renamed.as_deref().unwrap_or(sent),
+            "a line went on otherwise than renamed or as it came"
+        );
     }
 });

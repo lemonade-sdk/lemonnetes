@@ -1221,6 +1221,8 @@ pub struct Events {
     model: String,
     /// The line being read.
     line: Vec<u8>,
+    /// Whether the last line ended at a carriage return, so a line feed next ends it too.
+    after_cr: bool,
     /// Whether the event being read ends an answer, once it has a field.
     event: Option<bool>,
     /// Whether the last event closed by its blank line ends an answer; one left open is
@@ -1237,6 +1239,7 @@ impl Events {
         Self {
             model,
             line: Vec::new(),
+            after_cr: false,
             event: None,
             ended: false,
             usage: Usage::default(),
@@ -1245,15 +1248,21 @@ impl Events {
     }
 
     /// Reads `bytes`, and gives back the lines they end, as they go on; `None` once a line is
-    /// longer than any answer read whole.
+    /// longer than any answer read whole. A line ends at a carriage return, a line feed, or both,
+    /// as the event stream format says.
     pub fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(self.line.len() + bytes.len());
-        for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+        for piece in bytes.split_inclusive(|byte| matches!(byte, b'\n' | b'\r')) {
+            if std::mem::take(&mut self.after_cr) && piece == b"\n" {
+                out.push(b'\n');
+                continue;
+            }
             self.line.extend_from_slice(piece);
             if self.line.len() > MAX_ANSWER {
                 return None;
             }
-            if piece.ends_with(b"\n") {
+            if let Some(&end @ (b'\n' | b'\r')) = piece.last() {
+                self.after_cr = end == b'\r';
                 self.take(&mut out, true);
             }
         }
@@ -1270,11 +1279,13 @@ impl Events {
     }
 
     /// Puts the line being read in `out`, its `data` with each `model` it names set to the
-    /// client's. A `closed` line, one its newline ended, also counts toward its event.
+    /// client's. A `closed` line, one its line ending ended, also counts toward its event.
     fn take(&mut self, out: &mut Vec<u8>, closed: bool) {
         let line = std::mem::take(&mut self.line);
-        let text = line.strip_suffix(b"\n").unwrap_or(&line);
-        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        let text = line
+            .strip_suffix(b"\n")
+            .or_else(|| line.strip_suffix(b"\r"))
+            .unwrap_or(&line);
         let (field, value) =
             text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
         let value = value.strip_prefix(b":").unwrap_or(value);
@@ -1409,7 +1420,10 @@ where
                         ping.as_mut().reset(Instant::now() + PING_EVERY);
                         // Polled once more, so the next ping wakes this body.
                         _ = ping.as_mut().poll(cx);
-                        if this.events.line.is_empty() && this.events.event.is_none() {
+                        if this.events.line.is_empty()
+                            && this.events.event.is_none()
+                            && !this.events.after_cr
+                        {
                             return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(PING)))));
                         }
                     }
@@ -3942,6 +3956,37 @@ data: {"type":"message_start","message":{"content":[]}}
         )])));
         assert!(matches!(body.frame().await, Some(Err(_))));
         assert_eq!(*ends.lock().unwrap(), [false]);
+    }
+
+    #[test]
+    fn a_carriage_return_ends_a_streamed_line_as_a_line_feed_does() {
+        for (chunks, out) in [
+            (
+                vec![
+                    "data: {\"model\":\"user.engine-finance\",\"usage\":{\"prompt_tokens\":3}}\rdata: [DONE]\r\r",
+                ],
+                "data: {\"model\":\"Qwen3-0.6B\",\"usage\":{\"prompt_tokens\":3}}\rdata: [DONE]\r\r",
+            ),
+            (
+                vec![
+                    "data: {\"model\":\"user.engine-finance\",\"usage\":{\"prompt_tokens\":3}}\r",
+                    "\ndata: [DONE]\r",
+                    "\n\r",
+                    "\n",
+                ],
+                "data: {\"model\":\"Qwen3-0.6B\",\"usage\":{\"prompt_tokens\":3}}\r\ndata: [DONE]\r\n\r\n",
+            ),
+        ] {
+            let mut events = Events::new("Qwen3-0.6B".to_owned());
+            let mut passed = Vec::new();
+            for chunk in &chunks {
+                passed.extend(events.read(chunk.as_bytes()).unwrap());
+            }
+            passed.extend(events.rest());
+            assert_eq!(String::from_utf8(passed).unwrap(), out, "{chunks:?}");
+            assert!(events.ended, "{chunks:?}");
+            assert_eq!(events.usage.prompt, Some(3), "{chunks:?}");
+        }
     }
 
     #[tokio::test]
