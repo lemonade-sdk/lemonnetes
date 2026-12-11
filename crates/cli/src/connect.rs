@@ -369,7 +369,7 @@ impl Request {
                             "{unsure}, so NetworkPolicy {namespace}/{NETWORK_POLICY} lets pods reach only cluster DNS, the gateway, and each other again; check the Secret, then run l8s connect again"
                         ),
                         Err(e) => format!(
-                            "{unsure}, and closing NetworkPolicy {namespace}/{NETWORK_POLICY} to the internet again failed: {e}; empty its egress rules now, which stops all egress from the namespace's pods, with kubectl -n {namespace} patch networkpolicy {NETWORK_POLICY} --type merge -p '{{\"spec\":{{\"egress\":[]}}}}'"
+                            "{unsure}, and closing NetworkPolicy {namespace}/{NETWORK_POLICY} to the internet again failed: {e}; empty its egress rules now, which stops all egress from the namespace's pods, with kubectl -n {namespace} patch networkpolicy {NETWORK_POLICY} --type json -p \"[{{op: add, path: /spec/egress, value: []}}]\""
                         ),
                     },
                 );
@@ -482,6 +482,8 @@ fn bundle(ca: &[u8]) -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use kube::api::DeleteParams;
 
     use crate::config::{Dirs, File, Flags};
 
@@ -639,5 +641,113 @@ mod tests {
             "{tagged}"
         );
         assert!(check(&held(stored(Some("lemonade")), session("bob", &[]))).is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_close_from_a_stale_read_leaves_the_policy_an_internet_run_opened_since() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let settings = Settings::resolve(
+            Flags {
+                kubeconfig: Some(kubeconfig.into()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: "config".into(),
+                cache: "cache".into(),
+            },
+        );
+        let client = settings.client(false).await.unwrap();
+        let namespace = format!("l8s-cli-close-{}", std::process::id());
+        let force = PatchParams::apply(FIELD_MANAGER).force();
+        let namespaces = Api::<Namespace>::all(client.clone());
+        namespaces
+            .patch(
+                &namespace,
+                &force,
+                &Patch::Apply(json!({
+                    "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}
+                })),
+            )
+            .await
+            .unwrap();
+        let request = Request {
+            namespace: namespace.clone(),
+            user: "alice".to_owned(),
+            label: vec!["finance".to_owned()],
+            expires: SignedDuration::from_hours(24),
+            secret: "l8s-key".to_owned(),
+            internet: false,
+        };
+        let target = KeySecret {
+            namespace: namespace.clone(),
+            name: "l8s-key".to_owned(),
+        };
+        let policies = Api::<NetworkPolicy>::namespaced(client.clone(), &namespace);
+        // Read missing, then made by an --internet run, as `open` applies it.
+        policies
+            .patch(
+                NETWORK_POLICY,
+                &force,
+                &Patch::Apply(&network_policy(&settings, Some("first"))),
+            )
+            .await
+            .unwrap();
+        let over_made = request
+            .close(&settings, &target, &policies, &force, None)
+            .await;
+        // Read open for a key that has since expired, then opened for a new one.
+        let stale = policies
+            .get(NETWORK_POLICY)
+            .await
+            .unwrap()
+            .resource_version();
+        policies
+            .patch(
+                NETWORK_POLICY,
+                &force,
+                &Patch::Apply(&network_policy(&settings, Some("second"))),
+            )
+            .await
+            .unwrap();
+        let over_opened = request
+            .close(&settings, &target, &policies, &force, stale)
+            .await;
+        let kept = policies.get(NETWORK_POLICY).await.unwrap();
+        let current = request
+            .close(
+                &settings,
+                &target,
+                &policies,
+                &force,
+                kept.resource_version(),
+            )
+            .await;
+        let closed = policies.get(NETWORK_POLICY).await.unwrap();
+        namespaces
+            .delete(&namespace, &DeleteParams::default())
+            .await
+            .unwrap();
+
+        let applied = |key| serde_json::from_value::<NetworkPolicy>(network_policy(&settings, key));
+        for refused in [&over_made, &over_opened] {
+            let refused = refused.as_ref().unwrap_err();
+            assert!(
+                refused.starts_with(&format!(
+                    "NetworkPolicy {namespace}/{NETWORK_POLICY} changed since l8s read it"
+                )),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            kept.annotations().get(INTERNET_FOR).map(String::as_str),
+            Some("second")
+        );
+        assert_eq!(kept.spec, applied(Some("second")).unwrap().spec);
+        assert_eq!(current, Ok(()));
+        assert!(closed.annotations().get(INTERNET_FOR).is_none());
+        assert_eq!(closed.spec, applied(None).unwrap().spec);
     }
 }

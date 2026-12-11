@@ -305,7 +305,9 @@ jobs:
         run: bash ../.github/scripts/cluster.sh kind
 
       - name: Control and the CLI against the API server
-        run: L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
+        run: |
+          L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
+          L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh -p cli --bins --locked -- --ignored
 
       - name: Licenses, advisories, and sources
         run: |
