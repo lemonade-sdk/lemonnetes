@@ -94,17 +94,20 @@ impl JoinToken {
             .token
             .strip_prefix("K10")
             .and_then(|t| t.split_once("::"));
-        let well_formed = k3s_token.is_some_and(|(hash, credentials)| {
+        let only = |text: &str, chars: &[u8]| text.bytes().all(|b| chars.contains(&b));
+        let well_formed = k3s_token.is_some_and(|(hash, bootstrap)| {
             hash.len() == 64
-                && hash.bytes().all(|b| b.is_ascii_hexdigit())
-                && !credentials.is_empty()
-                && credentials
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
+                && only(hash, b"0123456789abcdef")
+                && bootstrap.split_once('.').is_some_and(|(id, secret)| {
+                    id.len() == 6
+                        && secret.len() == 16
+                        && only(id, b"0123456789abcdefghijklmnopqrstuvwxyz")
+                        && only(secret, b"0123456789abcdefghijklmnopqrstuvwxyz")
+                })
         });
         if !well_formed {
             return Err(
-                "the join token's K3s token isn't one k3s token create makes: K10, the cluster CA's SHA-256, ::, and the token".to_owned(),
+                "the join token's K3s token isn't one k3s token create makes: K10, the cluster CA's SHA-256 in lowercase hex, ::, then a bootstrap token, 6 and 16 lowercase letters or digits joined by a dot".to_owned(),
             );
         }
         check_ca(token.registry_ca.as_bytes())?;
@@ -828,8 +831,21 @@ mod tests {
         }
         assert!(with("k3s", "v1.37.2").is_err());
         assert!(with("k3s", "v1.37.2+k3s1; reboot").is_err());
-        assert!(with("token", "K10abc::def").is_err());
-        assert!(with("token", &format!("K10{}::a b", "0a".repeat(32))).is_err());
+        let hash = "0a".repeat(32);
+        for refused in [
+            "K10abc::def".to_owned(),
+            format!("K10{hash}::a b"),
+            format!("K10{hash}::not-a-token"),
+            format!("K10{hash}::server:0123456789abcdef"),
+            format!("K10{hash}::ABCDEF.0123456789abcdef"),
+            format!("K10{hash}::abcde.0123456789abcdef"),
+            format!("K10{hash}::abcdef.0123456789abcdef0"),
+            format!("K10{hash}::abcdef_0123456789abcdef"),
+            format!("K10{}::abcdef.0123456789abcdef", "0A".repeat(32)),
+            "abcdef.0123456789abcdef".to_owned(),
+        ] {
+            assert!(with("token", &refused).is_err(), "{refused}");
+        }
         assert!(with("registryCa", "not a certificate").is_err());
         let key = format!("{CA}{}", include_str!("../tests/fixtures/gateway.key"));
         assert!(
