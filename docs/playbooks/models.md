@@ -10,7 +10,7 @@ l8s models show Llama-3.2-3B-Instruct-GGUF
 l8s models add Llama-3.2-3B-Instruct-GGUF
 ```
 
-`add` keeps the install's other models and settings, and upgrades it as `l8s install --values` does. With the chart's default engines, each chat model gets one, for keys with no tags. With `engines` declared, or with `--label`, `add` declares one for each new model, for keys with `--label`'s tags, or none. `--label` first writes the default engines into the install's values, so a model added later gets an engine only from `add` or `engines`. On [several hosts](several-hosts.md), an engine needs its host: `add` puts it on the only host, and with more, refuses, so declare it in values. `l8s models list` shows the install's models and engines.
+`add` keeps the install's other models and settings, and upgrades it as `l8s install --values` does. With the chart's default engines, each chat model gets one, for keys with no tags. With `engines` declared, or with `--label`, `add` declares one for each new model, for keys with `--label`'s tags, or none. `--label` first writes the default engines into the install's values, so a model added later gets an engine only from `add` or `engines`. On [several hosts](several-hosts.md), each engine runs on every host its tags trust. `l8s models list` shows the install's models and engines.
 
 A values file names catalog models too:
 
@@ -52,14 +52,14 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.
 - **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
 - **Fields:** `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and `computeMiB` size Lemonade's memory request on the CPU ([Size engines](#size-engines)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
-- **Recipes:** `recipe` is one of the [seven the chart accepts](../design.md#the-recipes-the-chart-accepts). With `hosts`, only `llamacpp` works.
+- **Recipes:** `recipe` is one of the [seven the chart accepts](../design.md#the-recipes-the-chart-accepts). With [several hosts](several-hosts.md), `llamacpp`, `whispercpp`, `kokoro`, and `sd-cpp` work.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
   - Speech to text: `whispercpp`.
   - Text to speech: `kokoro`.
   - Images: `sd-cpp`.
 
-  With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build.
+  With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build; with several hosts, each host's kind sets their backend.
 - **`vllm` and `flm` models have no `files`:** Lemonade lists a vLLM model as one snapshot directory, and FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
 - **Engine builds:** the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
 - **Pins:** name each file by its path in the repository. Pin every file a role loads, each shard of a split GGUF included. A `kokoro` model pins its `index.json`, and the `model` and `voices` files it names. Quote each pin, so YAML reads it as text.
@@ -73,7 +73,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run and each start of Lemonade. Network storage takes longer.
 - **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade stays stopped, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade` restores the previous models.
 
-  A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with `hosts`, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
+  A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with several hosts, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
 - **A model deleted through Lemonade's API** keeps its files, and Lemonade's pod from starting until an upgrade registers it again.
 - **Changing a model:** declared models never update on their own: Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. When an upgrade changes a model's checkpoint or recipe, in values or in the catalog, the download Job deletes its old registration, then downloads and checks the new files. A changed `source` fails the import, so give that model a new name.
 - **Removing a model** from `models` deletes its files at that upgrade, except files another model uses. With no models left, no Job runs, and the files stay until an upgrade declares one.
@@ -99,7 +99,7 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | `lemonade load` and unload | No: the gateway asks Lemonade to load each engine once it's ready | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
 | `lemonade pull` and update | No | No: [declare models](#declare-models) instead |
 | `lemonade delete` | No | No: the pod can't write the volume, so remove the model from `models` and upgrade |
-| `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` | With a `whispercpp`, `kokoro`, or `sd-cpp` model, on one host for now, uploads only, with bounds on each request's work | Yes |
+| `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` | With a `whispercpp`, `kokoro`, or `sd-cpp` model, uploads only, with bounds on each request's work | Yes |
 | Realtime transcription, image edits, and video | No | Not tried |
 
 To configure Lemonade:

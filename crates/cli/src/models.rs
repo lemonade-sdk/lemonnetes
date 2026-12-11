@@ -448,8 +448,8 @@ fn engine_name(model: &str, tags: &[String]) -> String {
 /// Adds `names` to the release's `values`, keeping the models and engines it has, and upgrades
 /// it as l8s install --values does: a Job downloads the new ones while Lemonade is stopped. With
 /// engines in `values`, or `tags`, each new model gets an engine for `tags`, as one already served
-/// gets one for new tags, on the release's host if `hosts` lists one, and refused if it lists
-/// several; otherwise the chart's default engines serve each chat model, for no tags.
+/// gets one for new tags, which with several hosts runs on every host its tags trust; otherwise
+/// the chart's default engines serve each chat model, for no tags.
 pub fn add(
     settings: &Settings,
     version: Option<&str>,
@@ -485,7 +485,6 @@ pub fn add(
         format!("models={}", Value::Array(models)),
     ];
     if !engines.is_empty() || !tags.is_empty() {
-        let hosts = array(values, "hosts");
         let mut tags = tags.to_vec();
         tags.sort();
         tags.dedup();
@@ -511,21 +510,7 @@ pub fn add(
                     settings.release
                 ));
             }
-            let host = match hosts.as_slice() {
-                [] => None,
-                [host] => host.get("node").cloned(),
-                _ => {
-                    return Err(format!(
-                        "release {} runs on several hosts, so an engine for {name} must name one; add the model and its engines, each with its host, to the release's values file, and upgrade with helm upgrade -f, as docs/playbooks/several-hosts.md shows",
-                        settings.release
-                    ));
-                }
-            };
-            let mut engine = json!({"name": engine, "model": name, "tags": tags});
-            if let (Some(host), Some(fields)) = (host, engine.as_object_mut()) {
-                fields.insert("host".to_owned(), host);
-            }
-            engines.push(engine);
+            engines.push(json!({"name": engine, "model": name, "tags": tags}));
         }
         set.extend([
             "--set-json".to_owned(),
@@ -1087,32 +1072,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn add_puts_a_new_engine_on_the_only_host_and_refuses_with_several() {
-        let engine = json!({"name": "qwen-1", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 8192, "host": "host-2"});
-        let one = json!({
-            "hosts": [{"node": "host-2", "backend": "vulkan"}],
+    fn add_leaves_a_new_engine_to_the_hosts_its_tags_trust_with_several_hosts() {
+        let values = json!({
+            "hostKinds": {"radeon-780m": {"backend": "vulkan"}},
             "models": ["Qwen3-4B-Instruct-2507-GGUF"],
-            "engines": [engine]
+            "engines": [{"name": "qwen", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 8192}]
         });
         let names = ["Qwen3-0.6B-GGUF".to_owned()];
-        let plan = add(&released(), None, &one, &repository_s(), &names, &[])
-            .unwrap()
-            .0
-            .to_string();
+        let plan = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names,
+            &["finance".to_owned()],
+        )
+        .unwrap()
+        .0
+        .to_string();
         assert!(
             plan.contains(
-                r#"{"host":"host-2","model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf","tags":[]}]"#
+                r#"{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#
             ),
             "{plan}"
-        );
-        let several = json!({
-            "hosts": [{"node": "host-2"}, {"node": "host-3"}],
-            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
-            "engines": [engine]
-        });
-        assert_eq!(
-            add(&released(), None, &several, &repository_s(), &names, &[]).unwrap_err(),
-            "release lemonade runs on several hosts, so an engine for Qwen3-0.6B-GGUF must name one; add the model and its engines, each with its host, to the release's values file, and upgrade with helm upgrade -f, as docs/playbooks/several-hosts.md shows"
         );
     }
 

@@ -79,7 +79,7 @@ spec:
       {{- if .Values.priority }}
       priorityClassName: {{ include "l8s.priorityClass" . }}
       {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, beside the registry, rather than on a workstation that may sleep.
       affinity:
         nodeAffinity:

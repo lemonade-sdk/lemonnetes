@@ -10,11 +10,11 @@ registry:
 zot:
   enabled: true
   nodeSelector: {kubernetes.io/hostname: server-a}
-hosts:
-  - node: host-a
+hostKinds:
+  gpu:
     devices: {amd.com/gpu: 1}
     deviceGroups: [992]
-  - node: host-b
+  cpu:
     backend: cpu
     devices: null
 models:
@@ -35,6 +35,7 @@ models:
     kvCacheKiBPerToken: 20
     computeKiBPerToken: 174
     kvCacheMiBPerSlot: 174
+    computeMiB: 122
     checkpoints:
       main:
         checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
@@ -45,6 +46,5 @@ models:
         files:
           mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 engines:
-  - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
-  - {name: qwen-b, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-b}
-  - {name: gemma-a, model: Gemma-3-4b, tags: [finance], ctxSize: 4096, host: host-a}
+  - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+  - {name: gemma, model: Gemma-3-4b, tags: [finance], ctxSize: 4096}

@@ -1044,7 +1044,7 @@ jobs:
           # K3s's built-in ServiceLB serves the gateway at its node's address.
           load-balancer: "true"
 
-      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, its engine on one of the hosts
+      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, its engine on both hosts
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh 'demo'

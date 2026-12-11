@@ -626,10 +626,10 @@ pub async fn join(
     plan.run(settings).await?;
     let groups = render_gid().map_or_else(
         |_| String::new(),
-        |gid| format!(", with deviceGroups: [{gid}], its render group"),
+        |gid| format!(" whose deviceGroups hold {gid}, its render group"),
     );
     eprintln!(
-        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts{groups}."
+        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; to make it a host, label it node-restriction.kubernetes.io/l8s-host-kind=<kind>, with a kind of the chart's hostKinds{groups}."
     );
     Ok(())
 }

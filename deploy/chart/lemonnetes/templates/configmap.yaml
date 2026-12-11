@@ -5,7 +5,7 @@
 {{- $only = append $only .model }}
 {{- end }}
 {{- end }}
-{{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+{{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend "host" $lemonade.host) | fromJson }}
 {{- if $i }}
 ---
 {{- end }}

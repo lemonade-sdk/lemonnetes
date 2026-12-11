@@ -4,10 +4,10 @@ Status: partly built, as [design.md](../design.md#several-hosts) describes and t
 
 ## The problem
 
-One host is a single point of failure, and its GPU memory caps the team: a Strix Halo's 62.5 GiB of GTT fits three Qwen3-30B-A3B engines taking 4 requests of 8,192 tokens each, since one took 19.4 GiB of GTT on the prototype (in Docker, one run). The chart's `hosts` serves more hosts behind one gateway, but leaves two questions:
+One host is a single point of failure, and its GPU memory caps the team: a Strix Halo's 62.5 GiB of GTT fits three Qwen3-30B-A3B engines taking 4 requests of 8,192 tokens each, since one took 19.4 GiB of GTT on the prototype (in Docker, one run). The chart's `hostKinds` serves more hosts behind one gateway, each trusted for tags by a cluster admin's labels, but leaves two questions:
 
-- Which hosts may serve which tags? A workstation's owner is root on it, and could read what it serves.
-- How does a host join and leave without an operator editing values?
+- Is a workstation's owner, who is root on it and could read what it serves, cleared for the tags it's trusted for?
+- How does a host leave, or a label take effect, without an operator running `helm upgrade`?
 
 ## The design
 
@@ -15,17 +15,15 @@ Each host joins and leaves with one command on the host, with no `helm upgrade`.
 
 ### Labels only an admin can set
 
-NodeRestriction stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so Lemonnetes keeps its placement facts there:
+NodeRestriction stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so Lemonnetes keeps its placement facts there. The chart reads two at each install and upgrade ([design.md](../design.md#several-hosts)): `l8s-host-kind`, which makes a Node a host of one of `hostKinds`, and `l8s-tag-<tag>`, which trusts it for a tag. Still to come:
 
 | Label | Meaning |
 | --- | --- |
-| `node-restriction.kubernetes.io/l8s-admitted` | The host is admitted |
-| `node-restriction.kubernetes.io/l8s-tag-<tag>` | The host may serve `<tag>`; an engine needs every tag of its label |
 | `node-restriction.kubernetes.io/l8s-trust-group` | The host's trust group, the hosts that may serve the same tags |
 | `node-restriction.kubernetes.io/l8s-owner` | The workstation's owner, a User |
 | `node-restriction.kubernetes.io/l8s-always-on` | A server: may run agents, and may serve tagged work with no owner |
 
-ModelDeployments place engines with a `nodeSelector` over these labels only; a CRD rule enforces the prefix.
+ModelDeployments place engines with a `nodeSelector` over these labels only, so a label takes effect without an upgrade; a CRD rule enforces the prefix.
 
 ### The owner's clearance
 
@@ -41,7 +39,7 @@ A host trusted for tags carries a taint only its trust group's engines tolerate,
 2. writes the conformance facts (below) and sysctl drop-ins (`kernel.yama.ptrace_scope` of 1 or more, and KSM off), and refuses a clock offset over 1 s;
 3. adds `--with-node-id` and the taint `l8s.lemonade-server.ai/unadmitted:NoSchedule` to K3s's agent.
 
-An admission policy requires that taint on every new Node, so nothing lands until an admin admits the host. Another refuses static pods in every Lemonnetes namespace, with a test that its list is complete; cluster-wide, it would refuse kubeadm's and RKE2's control-plane static pods.
+An admission policy requires that taint on every new Node, so nothing lands until an admin admits the host. Another already refuses static pods' mirrors in the release's namespace, its sandboxes', and those labeled `l8s.lemonade-server.ai/on-server`; still to come, a test that this list is complete. Cluster-wide, it would refuse kubeadm's and RKE2's control-plane static pods.
 
 ### Conformance
 
@@ -61,7 +59,7 @@ For a Strix Halo, the expected values start from AMD's ROCm 7.2 documentation: k
 
 - **The gateway, the registry, and the control plane** stay on the server, with a stable name through DNS or kube-vip.
 - **Engines** run on any admitted host trusted for every tag of their label; [engine pods](engine-pods.md) covers how they share a GPU.
-- **Coder, its workspaces, and agentgateway** run only on always-on hosts, and off the control-plane host once there are two.
+- **Coder, its workspaces, and agentgateway** run on the K3s server today; with more always-on hosts, on those only, and off the control-plane host once there are two.
 - **A Lemonade key per trust group,** in its own Secret, rotated when a host leaves the group.
 
 The gateway notices a lost host with its own check, as the prototype's did ([the evidence](#the-evidence)), before NotReady; [live cuts](live-cuts.md#honest-endings) end a sleeping host's streams, and `TCP_USER_TIMEOUT` bounds a request the host never acknowledges. A label with no ready engine gets a 503 that says why (every trusted host asleep, a host still pulling, or none trusted), not today's `not_ready`.
@@ -91,7 +89,7 @@ When it's down, so is the front door. If only K3s stops, the gateway serves from
 In CI, a K3s server and two K3s agents in containers, joined with a real token:
 
 - each host pulls only its trust group's images;
-- a self-labeled host gets no engine; a tag label beyond its owner's clearance is refused;
+- a tag label beyond its owner's clearance is refused;
 - the Job reaches the internet on 443, and Lemonade doesn't; only the gateway reaches Lemonade on another host;
 - pausing one host keeps a two-host label working, and a one-host label gets the descriptive 503, then recovers;
 - a host deletes its own Node, its streams end, and it can't delete another;

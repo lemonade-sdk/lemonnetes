@@ -11,7 +11,7 @@ use common::{
     deployment, endpoint_slice, key_hash, model, name, node, put, remove, session, user,
     user_with_uid,
 };
-use control::crd::{ServiceRef, User};
+use control::crd::{HOST_KIND_LABEL, ServiceRef, User};
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
 use k8s_openapi::api::discovery::v1::EndpointPort;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
@@ -698,6 +698,94 @@ async fn a_node_deleted_or_joined_again_refuses_its_requests() {
         denial(world.control.complete_request(&key_hash("key-b"), rejoined)),
         Denial::RequestCut
     );
+}
+
+/// Node-a, Ready, with `labels`.
+fn labeled(labels: &[(&str, &str)]) -> k8s_openapi::api::core::v1::Node {
+    let mut labeled = node(NODE, "uid-node-a", true, false);
+    labeled.meta_mut().labels = Some(
+        labels
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+    );
+    labeled
+}
+
+#[tokio::test]
+async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them() {
+    const KIND: (&str, &str) = (HOST_KIND_LABEL, "cpu");
+    const FINANCE: (&str, &str) = ("node-restriction.kubernetes.io/l8s-tag-finance", "true");
+    let mut world = World::new();
+    let mut placed = deployment(DEPLOYMENT, NODE, &["finance"]);
+    placed.spec.host_kind = Some("cpu".to_owned());
+    put(&mut world.deployments, placed);
+    let candidates = |world: &World| -> Vec<String> {
+        world
+            .control
+            .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+            .unwrap()
+            .candidates
+            .into_iter()
+            .map(|c| c.deployment)
+            .collect()
+    };
+
+    for labels in [
+        &[][..],
+        &[KIND][..],
+        &[FINANCE][..],
+        &[(HOST_KIND_LABEL, "gpu"), FINANCE][..],
+        &[KIND, (FINANCE.0, "yes")][..],
+    ] {
+        put(&mut world.nodes, labeled(labels));
+        assert_eq!(candidates(&world), [OTHER_DEPLOYMENT], "{labels:?}");
+    }
+
+    put(&mut world.nodes, labeled(&[KIND, FINANCE]));
+    assert_eq!(candidates(&world), [OTHER_DEPLOYMENT, DEPLOYMENT]);
+    let streaming = started(&world, "key-a", DEPLOYMENT);
+
+    // A cluster admin removes the tag: new work goes elsewhere, and the started request is cut,
+    // as a retag cuts it.
+    put(&mut world.nodes, labeled(&[KIND]));
+    assert_eq!(candidates(&world), [OTHER_DEPLOYMENT]);
+    let next = world
+        .control
+        .open_request(&key_hash("key-a"), None)
+        .unwrap()
+        .request;
+    let refused = world
+        .control
+        .dispatch(&key_hash("key-a"), next, &name(DEPLOYMENT));
+    assert_eq!(refused.clone().unwrap_err().code, ErrorCode::Denied);
+    let untrusted = Denial::NodeNotTrusted {
+        node: NODE.to_owned(),
+    };
+    assert_eq!(denial(refused), untrusted);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), streaming)
+        ),
+        untrusted
+    );
+
+    // The same name joined again, by someone holding a join token, carries no admin's label.
+    remove(&mut world.nodes, labeled(&[KIND, FINANCE]));
+    put(
+        &mut world.nodes,
+        node(NODE, "uid-node-a-again", true, false),
+    );
+    assert_eq!(candidates(&world), [OTHER_DEPLOYMENT]);
+}
+
+#[tokio::test]
+async fn an_engine_not_placed_by_host_labels_ignores_its_nodes_labels() {
+    let mut world = World::new();
+    put(&mut world.nodes, labeled(&[(HOST_KIND_LABEL, "cpu")]));
+    started(&world, "key-a", DEPLOYMENT);
 }
 
 #[tokio::test]

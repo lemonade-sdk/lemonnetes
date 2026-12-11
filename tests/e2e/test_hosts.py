@@ -1,5 +1,6 @@
-"""Several hosts: a label on two hosts takes the idler one and keeps each session on its own, and
-each host gets its models from the registry or another host, checked against their pins."""
+"""Several hosts: a host serves the tags a cluster admin's node labels trust it for, a label on two
+hosts takes the idler one and keeps each session on its own, and each host gets its models and
+builds from the registry or another host, checked against their pins."""
 
 import json
 import os
@@ -13,6 +14,9 @@ from conftest import Lemonade, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
+TRUSTED = "k3d-l8s-agent-0"
+UNTRUSTED = "k3d-l8s-agent-1"
+TAG_LABEL = "node-restriction.kubernetes.io/l8s-tag-"
 REGISTRY = f"{SERVER}:30500"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
@@ -71,6 +75,38 @@ def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     granted = grants()[before:]
     assert len(granted) == 1, granted
     return answer, granted[0]["k8s.node.name"]
+
+
+def placed() -> dict[str, set[str]]:
+    """The nodes each engine's ModelDeployments place it on, by the engine's name."""
+    found: dict[str, set[str]] = {}
+    for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]:
+        engine = item["metadata"]["name"].removeprefix("lemonade-").rsplit("-", 1)[0]
+        found.setdefault(engine, set()).add(item["spec"]["node"])
+    return found
+
+
+def upgrade(*args: str) -> None:
+    """Upgrades the release with its values, and `args`, and waits for every host's Lemonade."""
+    subprocess.run(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--timeout",
+            "20m",
+            *args,
+        ],
+        check=True,
+    )
+    for lemonade in kubectl(
+        "get", "deploy", "-l", "app.kubernetes.io/component=lemonade", "-o", "name"
+    ).split():
+        kubectl("rollout", "status", lemonade, "--timeout=10m")
 
 
 def scale(node: str, replicas: int) -> None:
@@ -142,6 +178,131 @@ def zot_gets(digest: str, client: str) -> int:
         ):
             count += 1
     return count
+
+
+@pytest.mark.smoke
+def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
+    assert placed() == {
+        "public": {TRUSTED, UNTRUSTED},
+        **{
+            engine: {TRUSTED}
+            for engine in [
+                "finance",
+                "finance-legal",
+                "embeddings",
+                "rerank",
+                "transcriptions",
+                "speech",
+            ]
+        },
+    }
+    # NodeRestriction refuses a node's own credential a label under its prefix, so a host can't trust itself.
+    trusted = subprocess.run(
+        [
+            "docker",
+            "exec",
+            UNTRUSTED,
+            "kubectl",
+            "--kubeconfig",
+            "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+            "label",
+            "node",
+            UNTRUSTED,
+            f"{TAG_LABEL}finance=true",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert trusted.returncode != 0, trusted.stdout
+    assert "is not allowed to modify labels" in trusted.stderr, trusted.stderr
+
+
+@pytest.mark.smoke
+def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemonade(
+    gateway,
+):
+    """A host's root can run a static pod, but its mirror Pod is refused, so no NetworkPolicy
+    takes it for the gateway."""
+    lemonade = json.loads(
+        kubectl(
+            "get",
+            "pods",
+            "-l",
+            f"l8s.lemonade-server.ai/host={TRUSTED}",
+            "-o",
+            "json",
+        )
+    )["items"][0]["status"]["podIP"]
+    manifest = "/var/lib/rancher/k3s/agent/pod-manifests/l8s-probe.yaml"
+    probe = f"""apiVersion: v1
+kind: Pod
+metadata:
+  name: l8s-probe
+  namespace: lemonade
+  labels:
+    app.kubernetes.io/name: l8s
+    app.kubernetes.io/instance: lemonade
+    app.kubernetes.io/component: gateway
+spec:
+  containers:
+    - name: probe
+      image: {pinned("docker.io/library/busybox")}
+      command: [sh, -c, "while true; do wget -q -T 5 -O /dev/null http://{lemonade}:13305/live && echo REACHED || echo BLOCKED; sleep 2; done"]
+"""
+    subprocess.run(
+        ["docker", "exec", "-i", UNTRUSTED, "sh", "-c", f"cat > {manifest}"],
+        input=probe,
+        text=True,
+        check=True,
+    )
+    try:
+        deadline = time.monotonic() + 180
+        lines: list[str] = []
+        while len(lines) < 3:
+            assert time.monotonic() < deadline, "the static pod never ran"
+            time.sleep(2)
+            lines = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    UNTRUSTED,
+                    "sh",
+                    "-c",
+                    'id=$(crictl ps --name probe -q | head -n 1); [ -z "$id" ] || crictl logs $id',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.split()
+        assert set(lines) == {"BLOCKED"}, lines
+        assert not kubectl("get", "pods", "-o", "name").count("l8s-probe")
+    finally:
+        subprocess.run(["docker", "exec", UNTRUSTED, "rm", "-f", manifest], check=True)
+
+
+@pytest.mark.smoke
+def test_a_host_mounts_each_recipes_build_from_the_registry(gateway):
+    deployment = json.loads(
+        kubectl("get", "deploy", f"lemonade-{TRUSTED}", "-o", "json")
+    )
+    builds = {
+        volume["name"]: volume["image"]["reference"].rsplit(":", 1)[0]
+        for volume in deployment["spec"]["template"]["spec"]["volumes"]
+        if volume["name"].startswith("build-")
+    }
+    assert builds == {
+        f"build-{recipe}": f"{REGISTRY}/l8s/builds/{recipe}/cpu"
+        for recipe in ["kokoro", "llamacpp", "whispercpp"]
+    }
+    untrusted = json.loads(
+        kubectl("get", "deploy", f"lemonade-{UNTRUSTED}", "-o", "json")
+    )
+    assert [
+        volume["name"]
+        for volume in untrusted["spec"]["template"]["spec"]["volumes"]
+        if volume["name"].startswith("build-")
+    ] == ["build-llamacpp"]
 
 
 @pytest.mark.smoke
@@ -494,28 +655,15 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
             "model": "Qwen3-Embedding-0.6B-GGUF",
             "tags": [],
             "ctxSize": 2048,
-            "host": "k3d-l8s-agent-1",
         },
     ]
-    subprocess.run(
-        [
-            "helm",
-            "-n",
-            "lemonade",
-            "upgrade",
-            "lemonade",
-            str(CHART),
-            "--reset-then-reuse-values",
-            "--timeout",
-            "20m",
-            "--set-json",
-            f"models={json.dumps(models)}",
-            "--set-json",
-            f"engines={json.dumps(engines)}",
-        ],
-        check=True,
+    upgrade(
+        "--set-json",
+        f"models={json.dumps(models)}",
+        "--set-json",
+        f"engines={json.dumps(engines)}",
     )
-    kubectl("rollout", "status", "deploy/lemonade-k3d-l8s-agent-1", "--timeout=10m")
+    assert placed()["embed"] == {TRUSTED, UNTRUSTED}
     added = [
         name
         for name in available()
@@ -526,3 +674,38 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
         "True",
         "InRegistry",
     )
+
+
+def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and_one_removed_takes_them_off(
+    gateway,
+):
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 2048}
+    kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal=true")
+    try:
+        upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
+        assert placed()["legal"] == {TRUSTED, UNTRUSTED}
+        status, answer, _ = gateway.call(
+            "/v1/chat/completions",
+            {
+                "model": "Qwen3-0.6B",
+                "messages": [{"role": "user", "content": "Say yes."}],
+                "max_tokens": 4,
+            },
+            key=os.environ["KEY_LEGAL"],
+            timeout=300,
+        )
+        assert status == 200, answer
+    finally:
+        kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
+    upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
+    assert placed()["legal"] == {TRUSTED}
+    upgrade("--set-json", f"engines={json.dumps(values['engines'])}")
+    assert "legal" not in placed()

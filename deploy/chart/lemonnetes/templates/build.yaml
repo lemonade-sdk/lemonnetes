@@ -1,11 +1,19 @@
-{{- /* With hosts, a ROCm build holds a runtime for one GPU family, and Lemonade installs it only
-where it sees such a GPU, so this Job installs it on a host of that family, holding its GPU while
-that host's Lemonade is stopped, then packs and pushes it like the download Job. */}}
-{{- if .Values.hosts }}
+{{- /* With hostKinds, ROCm builds hold a runtime for one GPU family, and Lemonade installs them only
+where it sees such a GPU, so this Job installs a family's on a host of that family, holding its GPU
+while that host's Lemonade is stopped, then packs and pushes them like the download Job. */}}
+{{- if .Values.hostKinds }}
+{{- $images := include "l8s.images" . | fromJson }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}
 {{- $lemonade := .builder }}
 {{- $family := trimPrefix "rocm-" .build }}
-{{- $path := (get (include "l8s.images" $ | fromJson).builds .build).path }}
+{{- $paths := list }}
+{{- $installs := list }}
+{{- range .builds }}
+{{- $paths = append $paths (get $images.builds .).path }}
+{{- with (get $images.builds .).install }}
+{{- $installs = append $installs . }}
+{{- end }}
+{{- end }}
 {{- with $ }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 ---
@@ -54,12 +62,15 @@ spec:
             - -c
             - |
               set -eu
-              path={{ $path }}
-              code=$(curl -q -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-connrefused --cacert /etc/l8s-registry/ca.crt \
-                -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-                "https://l8s-registry.{{ .Release.Namespace }}.svc:5000/v2/${path%:*}/manifests/${path##*:}") ||
-                { echo "l8s: the registry didn't answer for $path"; exit 1; }
-              [ "$code" != 200 ] || { echo "l8s: the registry has $path"; exit 0; }
+              missing=
+              for path in {{ $paths | join " " }}; do
+                code=$(curl -q -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-connrefused --cacert /etc/l8s-registry/ca.crt \
+                  -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+                  "https://l8s-registry.{{ .Release.Namespace }}.svc:5000/v2/${path%:*}/manifests/${path##*:}") ||
+                  { echo "l8s: the registry didn't answer for $path"; exit 1; }
+                [ "$code" = 200 ] || missing=yes
+              done
+              [ -n "$missing" ] || { echo "l8s: the registry has every ROCm build of {{ $family }}"; exit 0; }
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
@@ -69,11 +80,13 @@ spec:
                 perl -MJSON::PP -0777 -ne 'print join(" ", map { $_->{family} } @{decode_json($_)->{devices}{amd_gpu} // []})')
               for family in ${families:-none}; do
                 [ "$family" = {{ $family }} ] || {
-                  echo "l8s: host {{ $lemonade.node }}'s GPUs are ${families:-none Lemonade sees}, but its family in values is {{ $family }}; a ROCm host's GPUs must all be of one family"
+                  echo "l8s: host {{ $lemonade.node }}'s GPUs are ${families:-none Lemonade sees}, but its kind, {{ $lemonade.kind }}, has the family {{ $family }} in hostKinds; a ROCm host's GPUs must all be of one family"
                   exit 2
                 }
               done
-              lemonade backends install llamacpp:rocm || { echo "l8s: Lemonade didn't install llamacpp's build rocm on {{ $lemonade.node }}"; exit 1; }
+              for build in {{ $installs | join " " }}; do
+                lemonade backends install "$build" || { echo "l8s: Lemonade didn't install $build on {{ $lemonade.node }}"; exit 1; }
+              done
               {{- include "l8s.pack" (list . (printf "build-%s.txt" $lemonade.build)) | nindent 14 }}
           env:
             - name: HOME
@@ -97,7 +110,7 @@ spec:
       containers:
         {{- include "l8s.pushContainer" . | nindent 8 }}
       volumes:
-        {{- /* The build, unpacked and packed, takes twice its size here: about 26 GB for TheRock's. */}}
+        {{- /* The builds, unpacked and packed, take twice their size here: about 26 GB for TheRock's. */}}
         - name: data
           emptyDir: {}
         - name: defaults

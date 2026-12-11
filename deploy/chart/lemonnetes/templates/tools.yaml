@@ -49,6 +49,17 @@ spec:
       labels:
         {{- include "l8s.agentgatewaySelectorLabels" . | nindent 8 }}
     spec:
+      {{- if .Values.hostKinds }}
+      # On the server: it carries every label's tool arguments and results, which a workstation's root could read.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchFields:
+                  - key: metadata.name
+                    operator: In
+                    values: [{{ .Values.node | quote }}]
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -169,7 +180,7 @@ spec:
     spec:
       serviceAccountName: {{ $runner }}
       enableServiceLinks: false
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
       affinity:
         nodeAffinity:

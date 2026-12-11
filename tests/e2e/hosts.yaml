@@ -1,6 +1,7 @@
-# Several hosts in CI: a k3d server and two agents, each agent a host serving on the CPU. A label
-# on both agents tests the spread; the finance labels test routing to one host each. The embeddings and
-# rerank engines serve the models of engines.json, which the job installs before this file.
+# Several hosts in CI: a k3d server and two agents, each agent a host serving on the CPU. The job labels
+# agent-0 trusted for finance and legal, and agent-1 for no tag: the public engine tests the spread over
+# both, and the tagged engines run on agent-0 alone. Their models are engines.json's, which the job
+# installs before this file.
 node: k3d-l8s-server-0
 backend: cpu
 devices: null
@@ -13,15 +14,15 @@ zot:
     kubernetes.io/hostname: k3d-l8s-server-0
   pvc:
     storage: 5Gi
-hosts:
-  - node: k3d-l8s-agent-0
-  - node: k3d-l8s-agent-1
+hostKinds:
+  cpu: {}
 engines:
-  - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192, host: k3d-l8s-agent-0}
-  - {name: finance-legal, model: Qwen3-0.6B, tags: [finance, legal], ctxSize: 4096, host: k3d-l8s-agent-1}
-  - {name: public-0, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: k3d-l8s-agent-0}
-  - {name: public-1, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: k3d-l8s-agent-1}
-  - {name: embeddings, model: nomic-embed-text-v1-GGUF, tags: [finance], ctxSize: 2048, host: k3d-l8s-agent-0}
-  - {name: rerank, model: jina-reranker-v1-tiny-en-GGUF, tags: [finance], ctxSize: 2048, host: k3d-l8s-agent-1}
+  - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
+  - {name: finance-legal, model: Qwen3-0.6B, tags: [finance, legal], ctxSize: 4096}
+  - {name: public, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+  - {name: embeddings, model: nomic-embed-text-v1-GGUF, tags: [finance], ctxSize: 2048}
+  - {name: rerank, model: jina-reranker-v1-tiny-en-GGUF, tags: [finance], ctxSize: 2048}
+  - {name: transcriptions, model: Whisper-Tiny, tags: [finance]}
+  - {name: speech, model: kokoro-v1, tags: [finance]}
 gateway:
   idleTimeoutSeconds: 2

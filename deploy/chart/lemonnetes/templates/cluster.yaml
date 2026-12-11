@@ -157,7 +157,7 @@ spec:
       {{- with $sandbox.runtimeClassName }}
       runtimeClassName: {{ . }}
       {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, beside the code runner, so model-written code never runs on a workstation.
       affinity:
         nodeAffinity:
@@ -327,4 +327,80 @@ spec:
     namespaceSelector:
       matchLabels:
         l8s.lemonade-server.ai/gateway-ca: "true"
+---
+# A node creates no pod but the mirror of a static pod, so refusing those keeps a host's root from running
+# a pod here with the gateway's labels, which every host's Lemonade admits, or another component's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-no-node-pods
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  validations:
+    - expression: "!('system:nodes' in request.userInfo.groups)"
+      message: a node's static pods may not run in Lemonnetes's namespaces
+      reason: Forbidden
+{{- range $i, $selector := list (dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "In" "values" (list .Release.Namespace (include "l8s.sandboxNamespace" .))))) (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true")) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-no-node-pods-{{ $i }}
+  labels:
+    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-no-node-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      {{- toYaml $selector | nindent 6 }}
+{{- end }}
+{{- if .Values.hostKinds }}
+---
+# With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its
+# workspaces' are, hold people's keys, so they run on the server, never on a workstation whose root reads them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-on-server
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    # A pod's nodeSelector is one atomic map, so this replaces it.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: '[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": {{ .Values.node | quote }}}}]'
+{{- range $i, $labels := list (dict "l8s.lemonade-server.ai/gateway-ca" "true") (dict "l8s.lemonade-server.ai/on-server" "true") }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-on-server-{{ $i }}
+  labels:
+    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-on-server
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{- toYaml $labels | nindent 8 }}
+{{- end }}
+{{- end }}
 {{- end }}

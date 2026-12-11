@@ -37,7 +37,6 @@ deploy/coder/demo.sh --distribution k3s
 - **`--distribution`:** `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`, `minikube`, `k3d`, or `rancher-desktop`.
 - **`--release`:** the release the demo installs, or adds its gateway and engine to, `lemonade` by default. The script changes a release it didn't install, such as the README's, only when you name it here, which is your consent.
 - **`--namespace`:** that release's namespace, `lemonade` by default.
-- **`--host`:** on [several hosts](several-hosts.md), the agents' engine's host, the release's first by default.
 - **`--build`:** builds the gateway's image and the `l8s` CLI from the clone, and installs its chart with them, in place of the release's.
 
 The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, or at a new release's tag, running it again continues from what's there. It:
