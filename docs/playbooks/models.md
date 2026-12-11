@@ -47,7 +47,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.
 - **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
-- **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU ([Size engines](#size-engines)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
+- **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU, and `ctxSize` is an engine's default context on a device ([Size engines](#size-engines)). `thinking`, `sampling`, and `thinkingSampling` set how its engines start ([Thinking and sampling](#thinking-and-sampling)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
 - **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
@@ -147,7 +147,15 @@ Each engine is a full copy of its model in GPU memory, with KV cache for `engine
 | Qwen3-4B-Instruct-2507, Q4_K_M | about 3.9 GiB | about 1.1 GiB | about 7.3 GiB | about 8 |
 | Qwen3-30B-A3B-Instruct-2507, Q4_K_M | about 18.3 GiB | about 0.75 GiB | about 20.6 GiB | 3 |
 
-KV cache is computed from each model's attention layers, KV heads, and head size. An engine without a `ctxSize`, as each default engine, gets 16,384 on a device and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is about 9,500 tokens.
+KV cache is computed from each model's attention layers, KV heads, and head size. An engine without a `ctxSize`, as each default engine, gets its model's `ctxSize` on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is about 9,500 tokens, and with the agents template's answer cap, Claude Code passed its tasks without compacting at 32,768 and 65,536 ([findings](../findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)).
+
+The catalog gives a chat model a `ctxSize` of 65,536, or else 32,768, where three checks pass, and `l8s models show` gives it:
+
+- The engine's 4 slots hold at most 9,216 MiB of KV cache, what 16,384 tokens give Qwen3-4B. A model whose KV cache per token is small, as with sliding-window or recurrent layers, passes.
+- The model was trained on that context, by its GGUF's `context_length`.
+- The engine, its weights and KV cache with 2,048 MiB to spare, fits the smallest of an R9700's 32,624 MiB of VRAM and a Strix Halo's 64,000 MiB of GTT that it fit at 16,384. On an R9700, llama.cpp took 937 and 1,036 MiB beyond weights and KV cache, for Qwen3-30B-A3B and Qwen3.6-35B-A3B at 65,536 tokens. A model that fits neither at 16,384, as gpt-oss-120b and Qwen3.5-122B-A10B, keeps 16,384.
+
+These fits are derived from the catalog's sizes, not measured at the longer contexts. On the CPU, the memory request is unchanged.
 
 `l8s models show` gives a catalog model's f16 KV cache per token, in the layers that attend to the whole context, and an engine's memory on the CPU and a GPU. Other layers keep a fixed window or state per request.
 

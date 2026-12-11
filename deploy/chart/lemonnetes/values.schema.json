@@ -55,6 +55,10 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "ctxSize": {
+                "type": "integer",
+                "minimum": 512
+              },
               "moe": {
                 "type": "boolean"
               },

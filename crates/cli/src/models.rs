@@ -39,6 +39,9 @@ pub struct Entry {
     pub weights: u64,
     #[serde(rename = "kvCacheKiBPerToken")]
     pub kv_cache: Option<u64>,
+    /// Each slot's context on a device, where the chart's default differs.
+    #[serde(rename = "ctxSize")]
+    pub ctx_size: Option<u64>,
     #[serde(default)]
     pub moe: bool,
     pub thinking: Option<Thinking>,
@@ -253,7 +256,9 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
             Some(kv) => gib(model.weights + kv + catalog.engine_memory),
             None => format!("over {}", gib(model.weights + catalog.engine_memory)),
         };
-        let gpu = match model.kv_cache_mib(DEVICE_CONTEXT, catalog.parallel) {
+        let gpu = match model
+            .kv_cache_mib(model.ctx_size.unwrap_or(DEVICE_CONTEXT), catalog.parallel)
+        {
             Some(kv) if CONTEXT_RECIPES.contains(&model.recipe.as_str()) => gib(model.weights + kv),
             _ => format!("over {}", gib(model.weights)),
         };
@@ -269,7 +274,7 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
     let mut text = table(&rows);
     let _ = writeln!(
         text,
-        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens. On a GPU: the GPU memory an engine of {} slots of {} tokens takes. l8s models show <name> gives each part.",
+        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens. On a GPU: the GPU memory an engine of {} slots takes at its default context, the model's own or {} tokens. l8s models show <name> gives each part.",
         catalog.parallel,
         thousands(CPU_CONTEXT),
         catalog.parallel,
@@ -368,11 +373,12 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
         thousands(weights),
         thousands(memory),
     );
-    let (least, cache, size) = kv(DEVICE_CONTEXT);
+    let context = model.ctx_size.unwrap_or(DEVICE_CONTEXT);
+    let (least, cache, size) = kv(context);
     let _ = writeln!(
         text,
-        "  On a GPU, an engine of {parallel} slots of {} tokens takes {least}{} MiB of the GPU's memory: {} MiB of weights, a copy per engine, and {cache}",
-        thousands(DEVICE_CONTEXT),
+        "  On a GPU, an engine of {parallel} slots of {} tokens, its default, takes {least}{} MiB of the GPU's memory: {} MiB of weights, a copy per engine, and {cache}",
+        thousands(context),
         thousands(weights + size),
         thousands(weights),
     );
@@ -1152,12 +1158,13 @@ mod tests {
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
             "an engine of 4 slots of 4,096 tokens adds 5,710 MiB to Lemonade's memory request: 2,382 MiB of weights, which engines of one model share, 2,304 MiB of KV cache, and engineMemoryMiB's 1,024 MiB\n",
-            "an engine of 4 slots of 16,384 tokens takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
+            "an engine of 4 slots of 16,384 tokens, its default, takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
         ] {
             assert!(text.contains(part), "{text}");
         }
         let thinking = show(&repository_s(), "Qwen3.6-35B-A3B-GGUF").unwrap();
         for part in [
+            "  On a GPU, an engine of 4 slots of 65,536 tokens, its default, takes 27,303 MiB of the GPU's memory: 22,183 MiB of weights, a copy per engine, and 5,120 MiB of KV cache\n",
             "  Thinks only for a request with chat_template_kwargs {\"enable_thinking\": true}: its engines start with llama-server's --reasoning off\n",
             "  Sampling its engines start with, from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5\n",
             "  Its card's sampling for a request that turns thinking on: temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 1.5\n",

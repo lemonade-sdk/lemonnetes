@@ -19,13 +19,13 @@
 {{- end }}
 
 {{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
-chat, for the public label. An engine of a recipe that takes a context, and sets none, gets one that
-holds an agent's first request on a device, 16,384, whose four slots take at most 9 GiB of KV cache
-for most catalog models; on the CPU, where that cache takes host memory, 4,096. An engine on one of
-hosts takes its host's backend and devices. */}}
+chat, for the public label. An engine of a recipe that takes a context, and sets none, gets its
+model's ctxSize on a device, or else 16,384, which holds an agent's first request, and whose four
+slots take at most 9 GiB of KV cache for most catalog models; on the CPU, where that cache takes host
+memory, 4,096. An engine on one of hosts takes its host's backend and devices. */}}
 {{- define "l8s.engines" -}}
-{{- $ctxSize := ternary 4096 16384 (or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson))) }}
-{{- $hostCtxSizes := dict }}
+{{- $onCPU := or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson)) }}
+{{- $hostsOnCPU := dict }}
 {{- range .Values.hosts }}
 {{- $devices := list }}
 {{- range $name, $count := .devices }}
@@ -33,16 +33,18 @@ hosts takes its host's backend and devices. */}}
 {{- $devices = append $devices $name }}
 {{- end }}
 {{- end }}
-{{- $_ := set $hostCtxSizes .node (ternary 4096 16384 (or (eq (.backend | default $.Values.backend) "cpu") (empty $devices))) }}
+{{- $_ := set $hostsOnCPU .node (or (eq (.backend | default $.Values.backend) "cpu") (empty $devices)) }}
 {{- end }}
-{{- $recipes := dict }}
+{{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
-{{- $_ := set $recipes .name .recipe }}
+{{- $_ := set $models .name . }}
 {{- end }}
 {{- $engines := list }}
 {{- range .Values.engines }}
-{{- if and (not (hasKey . "ctxSize")) (has (get $recipes .model) (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
-{{- $engines = append $engines (merge (dict "ctxSize" (get $hostCtxSizes (.host | default "") | default $ctxSize)) .) }}
+{{- $model := get $models .model | default dict }}
+{{- if and (not (hasKey . "ctxSize")) (has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
+{{- $cpu := ternary (get $hostsOnCPU (.host | default "")) $onCPU (hasKey $hostsOnCPU (.host | default "")) }}
+{{- $engines = append $engines (merge (dict "ctxSize" (ternary 4096 ($model.ctxSize | default 16384) $cpu)) .) }}
 {{- else }}
 {{- $engines = append $engines . }}
 {{- end }}
@@ -56,7 +58,7 @@ hosts takes its host's backend and devices. */}}
 {{- if or (ne $name .name) (gt (len $name) 40) (regexMatch "-[0-9a-f]{6}$" $name) }}
 {{- $name = printf "%s-%s" ($name | trunc 33 | trimSuffix "-") (sha256sum .name | trunc 6) }}
 {{- end }}
-{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" $ctxSize) }}
+{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" (ternary 4096 (.ctxSize | default 16384) $onCPU)) }}
 {{- end }}
 {{- end }}
 {{- end }}

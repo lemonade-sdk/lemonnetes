@@ -934,6 +934,41 @@ tests:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 65536,'
 
+  - it: on a device, gives an engine that sets no context its model's ctxSize, as a default engine, and on the CPU 4096
+    template: configmap.yaml
+    set:
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      models: [Qwen3.6-35B-A3B-GGUF, Qwen3.6-27B-GGUF, Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: moe, model: Qwen3.6-35B-A3B-GGUF, tags: [finance]}
+        - {name: dense, model: Qwen3.6-27B-GGUF, tags: [finance]}
+        - {name: small, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance]}
+        - {name: set, model: Qwen3.6-35B-A3B-GGUF, tags: [legal], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 262144,'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"ctx_size": 131072,'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"ctx_size": 65536,'
+      - matchRegex:
+          path: data["engine-3.json"]
+          pattern: '"ctx_size": 32768,'
+
+  - it: on the CPU, gives an engine of a model with its own ctxSize 4096, as a default engine
+    template: configmap.yaml
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines: null
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384,'
+
   - it: refuses a model whose own arguments set the engines' slots
     template: download.yaml
     set:
