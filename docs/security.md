@@ -226,3 +226,20 @@ Two boundaries have nothing holding them: the host's root and the pods on it, an
 - what clients fetch from the URLs in answers;
 - a workstation owner reading and altering what the workstation serves, for labels they're cleared for;
 - a malicious cluster admin.
+
+## When something goes wrong
+
+Cut first, then look. [Audit lines](design.md#audit) name people and keys by UID, and closing a key deletes its Session, so note its UID before you close it. Run these as a member of `l8s:operators`, as `l8s key` does.
+
+**A key leaks.** `l8s key list` gives its ID, the key's SHA-256. Note its Session's UID, then close it:
+
+```bash
+kubectl -n lemonade get session <ID> -o jsonpath='{.metadata.uid}{"\n"}'
+l8s key close <ID>
+```
+
+The gateway refuses its next request with `invalid_api_key`; a streamed answer already under way runs to its end. A key in a Secret takes `l8s key rotate --secret <namespace>/<name>`, then a restart of the pods that read it. `l8s user remove alice` closes every key alice holds. `kubectl -n lemonade logs deploy/lemonade-gateway | grep <UID>` then lists what the key did: each request, with its model, engine, and node, and each tool call's tool. Nothing says who used the key, since audit lines carry no client address, or what they sent or read, since nothing keeps content, and lines older than the log's rotation are gone without a log collector.
+
+**A workspace or its agent seems steered or compromised.** Close its key and delete its Secret, as [Give a person an agent](playbooks/agents-with-coder.md#give-a-person-an-agent) shows, then `coder stop <workspace>`, which removes its pod and keeps its home volume to look through. Check its audit lines as above, and, before it runs again, the files a steered agent leaves for the next run, such as `.claude/settings.local.json` and `CLAUDE.md`. Nothing records the commands it ran or the tools it called inside the workspace, or what its DNS lookups carried out. If it may have escaped its container, which shares the host's kernel, treat the host as compromised.
+
+**A host seems compromised.** `kubectl cordon <node>` stops new requests to its engines at once, with `not_ready`; streamed answers already under way finish. Then take the host off the network. Its Lemonade pod held both of Lemonade's keys, so replace them as [Issue new keys](playbooks/lemonade-on-kubernetes.md#issue-new-keys) says. Audit lines with its `k8s.node.name` list the Sessions whose requests it served, whose conversations it could read. What it did with them, and whether it served changed images to other hosts, can't be known. If it's the K3s server, every Secret and conversation was exposed ([assumption 1](#what-it-trusts)).
