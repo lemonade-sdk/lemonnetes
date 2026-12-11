@@ -420,7 +420,8 @@ jobs:
           fi
           git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
           mkdir "$RUNNER_TEMP/base"
-          git archive "v$latest" "$CHART" | tar -x -C "$RUNNER_TEMP/base"
+          # The release's own test models, which its chart's schema takes.
+          git archive "v$latest" "$CHART" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
           echo "chart=$RUNNER_TEMP/base/$CHART" >> "$GITHUB_OUTPUT"
 
       - &download-build
