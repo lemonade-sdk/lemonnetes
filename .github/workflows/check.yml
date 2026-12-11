@@ -306,7 +306,9 @@ jobs:
         run: bash ../.github/scripts/cluster.sh kind
 
       - name: Control and the CLI against the API server
-        run: L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
+        run: |
+          L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
+          L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh -p cli --bins --locked -- --ignored
 
       - name: Licenses, advisories, and sources
         run: |
@@ -437,6 +439,23 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'demo'
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+
+      - name: The demo again while alice's key closes, which gives her workspace a new key
+        if: matrix.shard == 'apps'
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh 'demo again'
+          secret=$(kubectl -n agents get secrets -o name | grep -m1 '^secret/l8s-key-')
+          key_id() { kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1; }
+          old=$(key_id)
+          # A finalizer keeps the Session as it closes, as one can stay a while after it closes or expires.
+          kubectl -n lemonade patch sessions.l8s.lemonade-server.ai "$old" --type=merge -p '{"metadata": {"finalizers": ["ci.l8s.lemonade-server.ai/hold"]}}'
+          kubectl -n lemonade delete sessions.l8s.lemonade-server.ai "$old" --wait=false
+          bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+          new=$(key_id)
+          kubectl -n lemonade patch sessions.l8s.lemonade-server.ai "$old" --type=json -p '[{"op": "remove", "path": "/metadata/finalizers"}]'
+          echo "alice's workspace key was $old, closing, and is now $new."
+          [ "$new" != "$old" ]
 
       - name: The Connect apps playbook's Open WebUI as written, an answer through its API, and what its pod reaches
         if: matrix.shard == 'apps'
