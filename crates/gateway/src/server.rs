@@ -61,11 +61,14 @@ const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 const ENGINE_WAITING: usize = 32;
 /// How far back an engine's longest wait for a slot reaches, as the dashboard's 5-minute lines do.
 const LONGEST_WAIT_WINDOW: Duration = Duration::from_secs(300);
-/// The most of the body budget one key holds: a quarter, so one key's stalled bodies leave the
-/// rest to everyone else.
-const KEY_SHARE: u32 = 4;
-/// Bodies one key may be reading at once.
-const KEY_READS: usize = 16;
+/// The most of the body budget one person holds, across all their keys: a quarter, so one
+/// person's stalled bodies leave the rest to everyone else.
+const USER_SHARE: u32 = 4;
+/// Bodies one person may be reading at once, across all their keys.
+const USER_READS: usize = 16;
+/// The most of the body budget one label's requests waiting for a slot hold: a quarter, so a
+/// queue behind one label's busy engines leaves the rest to the other labels.
+const WAITING_SHARE: u32 = 4;
 /// Sessions whose last engine the gateway keeps; past this, it forgets the least recently used.
 const STICKY_SESSIONS: usize = 1024;
 /// How long Lemonade gets to serve its metrics, within Prometheus's 10 s scrape timeout.
@@ -169,10 +172,14 @@ pub struct Gateway {
     control: Control,
     lemonade_key: String,
     /// Bytes of request bodies held at once, from before one is read until it's sent on: each
-    /// takes twice its `Content-Length`, or `MAX_BODY`, for the body as read and as sent.
+    /// takes twice its `Content-Length`, or `MAX_BODY`, while it's read and checked, then the
+    /// size of the body sent on.
     body_budget: Arc<Semaphore>,
     body_budget_size: u32,
-    key_shares: Mutex<HashMap<KeyHash, KeyShare>>,
+    /// By `User` UID.
+    user_shares: Mutex<HashMap<String, UserShare>>,
+    /// By label: the bytes its requests waiting for a slot hold.
+    waiting_shares: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// How long a streamed answer may be silent before it ends as not whole.
     idle_timeout: Duration,
     /// How long an answer that isn't streamed gets until its headers, and a Messages API stream
@@ -347,8 +354,8 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// A key's share of the body budget, and its reads in flight.
-type KeyShare = (Arc<Semaphore>, Arc<Semaphore>);
+/// A person's share of the body budget, and their reads in flight.
+type UserShare = (Arc<Semaphore>, Arc<Semaphore>);
 
 /// Where a request's candidates left it.
 enum Placed {
@@ -364,7 +371,7 @@ enum Placed {
     },
 }
 
-/// A request body as read, with the shares of the byte budget, its key's and the gateway's, it
+/// A request body as read, with the shares of the byte budget, its person's and the gateway's, it
 /// holds until it's sent.
 struct Received {
     path: String,
@@ -477,7 +484,8 @@ impl Gateway {
             lemonade_key,
             body_budget: Arc::new(Semaphore::new(body_budget as usize)),
             body_budget_size: body_budget,
-            key_shares: Mutex::default(),
+            user_shares: Mutex::default(),
+            waiting_shares: Mutex::default(),
             idle_timeout,
             headers_timeout: HEADERS_TIMEOUT,
             slot_wait: SLOT_WAIT,
@@ -605,6 +613,57 @@ impl Gateway {
         self.sticky
             .lock()
             .remember(session, deployment, STICKY_SESSIONS);
+    }
+
+    /// One of `running`'s slots, for a request to `deployment`: at once if one is free, or else
+    /// within the slot wait if the requests waiting at `tags` have room for its `bytes`.
+    /// Otherwise, why not, for an `engine_busy` refusal naming `requested`.
+    async fn slot(
+        &self,
+        deployment: &str,
+        tags: &str,
+        bytes: usize,
+        running: Arc<Semaphore>,
+        requested: &str,
+    ) -> Result<OwnedSemaphorePermit, String> {
+        let _waiting = Waiting::begin(self, deployment);
+        if let Ok(slot) = Arc::clone(&running).try_acquire_owned() {
+            return Ok(slot);
+        }
+        let Some(_room) = self.waiting_room(tags, bytes) else {
+            return Err("the requests waiting for engines at this key's label hold all the memory they may; try again shortly".to_owned());
+        };
+        if let Ok(Ok(slot)) = tokio::time::timeout(self.slot_wait, running.acquire_owned()).await {
+            return Ok(slot);
+        }
+        tracing::warn!(
+            deployment,
+            seconds = self.slot_wait.as_secs(),
+            "a request waited the slot wait for an engine that stayed full"
+        );
+        Err(format!(
+            "the engine serving {requested} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+            self.slot_wait.as_secs(),
+            self.engine_parallel
+        ))
+    }
+
+    /// Room for `bytes` in the share of the byte budget that requests at `tags` waiting for a
+    /// slot hold, if it has that much left.
+    fn waiting_room(&self, tags: &str, bytes: usize) -> Option<OwnedSemaphorePermit> {
+        let size = (self.body_budget_size / WAITING_SHARE).max(1);
+        let share = {
+            let mut shares = self.waiting_shares.lock();
+            shares.retain(|_, share| Arc::strong_count(share) > 1);
+            Arc::clone(
+                shares
+                    .entry(tags.to_owned())
+                    .or_insert_with(|| Arc::new(Semaphore::new(size as usize))),
+            )
+        };
+        share
+            .try_acquire_many_owned(u32::try_from(bytes).unwrap_or(u32::MAX).min(size))
+            .ok()
     }
 
     /// The answer on the metrics port, with no key: the gateway's own metrics at `GET /metrics`,
@@ -791,8 +850,8 @@ impl Gateway {
         let Some(key) = key else {
             return Ok(unauthenticated(&Refusal::invalid_key()));
         };
-        let label = match self.control.check_key(&key) {
-            Ok(label) => label,
+        let (user, label) = match self.control.check_key(&key) {
+            Ok(holder) => (holder.user, holder.label),
             Err(reply) => return Ok(unauthenticated(&reply.into())),
         };
         let tags = label::tags(&label);
@@ -800,9 +859,12 @@ impl Gateway {
             Served::Models => self
                 .models(&key)
                 .inspect(|_| self.metrics.request(name, &tags, "ok")),
-            Served::Engine(route) => self.forward(route, key, &tags, arrived, request).await,
+            Served::Engine(route) => {
+                self.forward(route, key, &user, &tags, arrived, request)
+                    .await
+            }
             Served::Tools => {
-                let response = self.call_tools(key, &label, request).await;
+                let response = self.call_tools(key, &user, &label, request).await;
                 let outcome = match response.extensions().get::<mcp::Refused>() {
                     Some(refused) => refused.0,
                     None if response.status().is_success() => "ok",
@@ -834,11 +896,13 @@ impl Gateway {
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
 
-    /// Reads the body, of at most `max` bytes, once `key`'s share of the byte budget and the
-    /// budget itself have room for it, and `key` reads fewer than `KEY_READS` bodies.
+    /// Reads the body, of at most `max` bytes, once the share of the byte budget of `user`, who
+    /// holds `key`, and the budget itself have room for it, and `user` reads fewer than
+    /// `USER_READS` bodies.
     async fn read<B>(
         &self,
         key: &KeyHash,
+        user: &str,
         request: Request<B>,
         max: usize,
     ) -> Result<Received, Refusal>
@@ -863,43 +927,43 @@ impl Gateway {
                     .ok_or_else(too_large)?,
                 None => max,
             };
-            let share_size = (self.body_budget_size / KEY_SHARE).max(1);
+            let share_size = (self.body_budget_size / USER_SHARE).max(1);
             let (share, reads) = {
-                let mut shares = self.key_shares.lock();
-                // A key's entry goes once nothing holds or awaits its permits.
+                let mut shares = self.user_shares.lock();
+                // A person's entry goes once nothing holds or awaits its permits.
                 shares.retain(|_, (share, reads)| {
                     Arc::strong_count(share) > 1 || Arc::strong_count(reads) > 1
                 });
                 shares
-                    .entry(*key)
+                    .entry(user.to_owned())
                     .or_insert_with(|| {
                         (
                             Arc::new(Semaphore::new(share_size as usize)),
-                            Arc::new(Semaphore::new(KEY_READS)),
+                            Arc::new(Semaphore::new(USER_READS)),
                         )
                     })
                     .clone()
             };
             let wanted = u32::try_from(length.saturating_mul(2)).unwrap_or(u32::MAX);
             let deadline = Instant::now() + BODY_TIMEOUT;
-            let key_busy = || {
+            let user_busy = || {
                 Refusal::new(
                     StatusCode::TOO_MANY_REQUESTS,
-                    "key_bodies_busy",
-                    "this key is sending too many request bodies at once; try again once one is read",
+                    "user_bodies_busy",
+                    "this key's person is sending too many request bodies at once, across their keys; try again once one is read",
                 )
             };
             let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
                 .await
                 .ok()
                 .and_then(Result::ok)
-                .ok_or_else(key_busy)?;
+                .ok_or_else(user_busy)?;
             let share =
                 tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
                     .await
                     .ok()
                     .and_then(Result::ok)
-                    .ok_or_else(key_busy)?;
+                    .ok_or_else(user_busy)?;
             let budget = tokio::time::timeout_at(
                 deadline,
                 self.body_budget
@@ -952,6 +1016,7 @@ impl Gateway {
         &self,
         route: Route,
         key: KeyHash,
+        user: &str,
         tags: &str,
         arrived: Instant,
         request: Request<B>,
@@ -964,9 +1029,9 @@ impl Gateway {
             path,
             accept,
             content_type,
-            budget,
+            mut budget,
             body,
-        } = self.read(&key, request, MAX_BODY).await?;
+        } = self.read(&key, user, request, MAX_BODY).await?;
         let audited = |refusal: &Refusal| self.control.refused_before_open(&key, refusal.code);
         // A form moves in, so only its parts stay held; a JSON body is checked in place.
         let json;
@@ -1026,30 +1091,26 @@ impl Gateway {
                 running,
             } => (candidate, place, running),
         };
-        let waiting = Waiting::begin(self, &candidate.deployment);
-        let Ok(Ok(running)) = tokio::time::timeout(self.slot_wait, running.acquire_owned()).await
-        else {
-            drop(waiting);
-            tracing::warn!(
-                deployment = candidate.deployment,
-                seconds = self.slot_wait.as_secs(),
-                "a request waited the slot wait for an engine that stayed full"
-            );
-            return Ok(busy(format!(
-                "the engine serving {requested} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
-                self.slot_wait.as_secs(),
-                self.engine_parallel
-            )));
+        // Built before the wait, so a body padded with whitespace holds only what goes on.
+        let sent = Bytes::from(checked.body_for(&format!("user.{}", candidate.deployment)));
+        let sent_type = checked.content_type();
+        drop(checked);
+        drop(json);
+        let held = sent.len().max(1);
+        for permit in [&mut budget.0, &mut budget.1] {
+            drop(permit.split(permit.num_permits().saturating_sub(held)));
+        }
+        let running = match self
+            .slot(&candidate.deployment, tags, held, running, &requested)
+            .await
+        {
+            Ok(running) => running,
+            Err(message) => return Ok(busy(message)),
         };
-        drop(waiting);
         let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
         self.remember(opened.session, engine.deployment.clone());
-        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment)));
-        let sent_type = checked.content_type();
-        drop(checked);
-        drop(json);
         let upstream = Request::post(format!("http://{}{path}", engine.endpoint))
             .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
             .header(CONTENT_TYPE, sent_type)
@@ -1677,6 +1738,98 @@ mod tests {
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
         (control, sessions_writer, engines)
+    }
+
+    /// Control with an engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a
+    /// behind a Service of its own at the returned listener, and `people`: each a name, the one
+    /// label they're cleared for, and their keys there.
+    fn world(
+        labels: &[&str],
+        people: &[(&str, &str, &[&str])],
+    ) -> (Control, Vec<tokio::net::TcpListener>) {
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let (models, mut models_writer) = reflector::store();
+        let (deployments, mut deployments_writer) = reflector::store();
+        let (nodes, mut nodes_writer) = reflector::store();
+        let (endpoint_slices, mut endpoint_slices_writer) = reflector::store();
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+                tools: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        );
+        let mut engines = Vec::new();
+        for (i, label) in labels.iter().enumerate() {
+            let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            engine.set_nonblocking(true).unwrap();
+            let (_, _, mut model, mut deployment, node, mut slice) =
+                objects(engine.local_addr().unwrap().port());
+            engines.push(tokio::net::TcpListener::from_std(engine).unwrap());
+            if i == 0 {
+                model.spec.approved_for = labels.iter().map(|l| (*l).to_owned()).collect();
+                put(&mut models_writer, model);
+                put(&mut nodes_writer, node);
+            }
+            let service = format!("lemonade-{label}");
+            deployment.metadata = meta(&format!("engine-{label}"));
+            deployment.spec.trusted_for = vec![(*label).to_owned()];
+            deployment.spec.engine_service = Some(ServiceRef {
+                name: service.clone(),
+            });
+            slice.metadata = ObjectMeta {
+                labels: Some(BTreeMap::from([(
+                    "kubernetes.io/service-name".to_owned(),
+                    service.clone(),
+                )])),
+                ..meta(&format!("{service}-abcde"))
+            };
+            put(&mut deployments_writer, deployment);
+            put(&mut endpoint_slices_writer, slice);
+        }
+        for (name, label, keys) in people {
+            let user = User {
+                metadata: meta(name),
+                spec: UserSpec {
+                    clearance: vec![(*label).to_owned()],
+                },
+            };
+            for key in *keys {
+                put(
+                    &mut sessions_writer,
+                    Session {
+                        metadata: ObjectMeta {
+                            owner_references: user.owner_ref(&()).map(|owner| vec![owner]),
+                            ..meta(&String::from(KeyHash::of(key)))
+                        },
+                        spec: SessionSpec {
+                            label: vec![(*label).to_owned()],
+                            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+                        },
+                    },
+                );
+            }
+            put(&mut users_writer, user);
+        }
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        (control, engines)
     }
 
     /// Control before its watches have listed anything, so it can't decide.
@@ -3512,7 +3665,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read_and_is_counted_while_held()
     {
-        // A body takes twice its length, as read and as sent: 64 bytes fill 128.
+        // A body takes twice its length while it's read: 64 bytes fill 128.
         let gateway = Arc::new(Gateway::new(
             control().0,
             "lemonade-key".to_owned(),
@@ -3569,9 +3722,71 @@ mod tests {
         assert_eq!(held().await.as_deref(), Some("0"));
     }
 
+    /// A chat request under `key` with `body`, and its `Content-Length`.
+    fn sized(key: &str, body: impl Into<Bytes>) -> Request<Full<Bytes>> {
+        let body = body.into();
+        Request::post("/v1/chat/completions")
+            .header(AUTHORIZATION, format!("Bearer {key}"))
+            .header(CONTENT_LENGTH, body.len())
+            .body(Full::new(body))
+            .unwrap()
+    }
+
+    /// Fills `engine`'s slots with requests under `key` that it takes and never answers, and
+    /// returns them with their sockets.
+    async fn fill(
+        gateway: &Arc<Gateway>,
+        engine: &tokio::net::TcpListener,
+        key: &str,
+    ) -> Vec<(
+        tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
+        tokio::net::TcpStream,
+    )> {
+        let mut held = Vec::new();
+        for _ in 0..PARALLEL {
+            let call = tokio::spawn(gateway.clone().handle(chat(
+                key,
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            held.push((call, socket));
+        }
+        held
+    }
+
+    /// The requests waiting for a slot of `engine`.
+    fn waiting(gateway: &Gateway, engine: &str) -> usize {
+        gateway
+            .waits
+            .lock()
+            .get(engine)
+            .map_or(0, |w| w.waiting.values().sum())
+    }
+
+    /// Answers a request `engine` takes, and returns its client's status.
+    async fn answered(
+        call: tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
+        engine: &tokio::net::TcpListener,
+    ) -> StatusCode {
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the request never reached its engine")
+            .unwrap();
+        received(&mut socket).await;
+        let response = tokio::spawn(answer(call, socket));
+        response.await.unwrap();
+        StatusCode::OK
+    }
+
     #[tokio::test]
-    async fn one_keys_stalled_bodies_hold_at_most_its_share_and_another_keys_request_goes_on() {
-        let (control, _sessions, engines) = hosts(2);
+    async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
+        let alice: &[&str] = &["l8s-a1", "l8s-a2", "l8s-a3", "l8s-a4"];
+        let (control, engines) = world(
+            &["finance", "legal"],
+            &[("alice", "finance", alice), ("bob", "legal", &["l8s-b"])],
+        );
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
@@ -3579,18 +3794,16 @@ mod tests {
             IDLE,
             PARALLEL,
         ));
-        let engines: Vec<tokio::net::TcpListener> = engines
-            .into_iter()
-            .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
-            .collect();
-        // Eight bodies that say 16 MiB and never arrive: 256 MiB, twice the budget.
-        let stalled: Vec<_> = (0..8)
-            .map(|_| {
+        // Two bodies per key that say 16 MiB and never arrive: 256 MiB, twice the budget.
+        let stalled: Vec<_> = alice
+            .iter()
+            .chain(alice)
+            .map(|key| {
                 let body = StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
                 tokio::spawn(
                     gateway.clone().handle(
                         Request::post("/v1/chat/completions")
-                            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                            .header(AUTHORIZATION, format!("Bearer {key}"))
                             .header(CONTENT_LENGTH, 16 << 20)
                             .body(body)
                             .unwrap(),
@@ -3602,18 +3815,133 @@ mod tests {
         assert_eq!(
             gateway.body_budget.available_permits(),
             (128 << 20) - (32 << 20),
-            "one key holds a quarter"
+            "alice holds a quarter, whichever keys she sends with"
         );
-        let (call, _, socket) = tokio::time::timeout(
-            Duration::from_secs(5),
-            chat_on(&gateway, &engines, OTHER_KEY),
-        )
-        .await
-        .expect("another key's request waited");
-        answer(call, socket).await;
+        let victim = tokio::spawn(gateway.clone().handle(chat(
+            "l8s-b",
+            "/v1/chat/completions",
+            CHAT,
+        )));
+        assert_eq!(answered(victim, &engines[1]).await, StatusCode::OK);
         for request in stalled {
             request.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_leave_other_labels_alone()
+     {
+        let keys: &[&str] = &["l8s-c1", "l8s-c2", "l8s-c3", "l8s-c4"];
+        // The report's request, padded with spaces to 16 MiB: it reads as 32 MiB, but sends 94 bytes.
+        let mut padded =
+            br#"{"model":"Qwen3-0.6B","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#
+                .to_vec();
+        padded.resize(16 << 20, b' ');
+        let padded = Bytes::from(padded);
+        // From one person's four keys, as in the report, whose share lets one read at a time; and
+        // from four people.
+        let one: Vec<(&str, &str, &[&str])> = vec![("carol", "finance", keys)];
+        let four: Vec<(&str, &str, &[&str])> = ["carol", "erin", "frank", "grace"]
+            .into_iter()
+            .zip(keys)
+            .map(|(name, key)| (name, "finance", std::slice::from_ref(key)))
+            .collect();
+        for (holders, waiters) in [(one, 1), (four, keys.len())] {
+            let mut people = holders;
+            people.push(("dave", "finance", &["l8s-d"]));
+            people.push(("bob", "legal", &["l8s-b"]));
+            let (control, engines) = world(&["finance", "legal"], &people);
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                128 << 20,
+                IDLE,
+                PARALLEL,
+            ));
+            let _fillers = fill(&gateway, &engines[0], "l8s-d").await;
+            let holders: Vec<_> = keys
+                .iter()
+                .map(|key| tokio::spawn(gateway.clone().handle(sized(key, padded.clone()))))
+                .collect();
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while waiting(&gateway, "engine-finance") < waiters {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the padded requests didn't wait for a slot");
+            let held = (128 << 20) - gateway.body_budget.available_permits();
+            assert!(held < 1024, "{waiters} waiting hold {held} bytes");
+            let victim = tokio::spawn(gateway.clone().handle(chat(
+                "l8s-b",
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            let started = Instant::now();
+            assert_eq!(answered(victim, &engines[1]).await, StatusCode::OK);
+            assert!(started.elapsed() < Duration::from_secs(1));
+            for holder in holders {
+                holder.abort();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_waiting_at_one_label_hold_at_most_a_quarter_and_the_next_is_told_to_retry() {
+        let people: Vec<(String, String)> = (0..6)
+            .map(|n| (format!("person-{n}"), format!("l8s-p{n}")))
+            .collect();
+        let keys: Vec<[&str; 1]> = people.iter().map(|(_, key)| [key.as_str()]).collect();
+        let mut world_people: Vec<(&str, &str, &[&str])> = people
+            .iter()
+            .zip(&keys)
+            .map(|((name, _), key)| (name.as_str(), "finance", key.as_slice()))
+            .collect();
+        world_people.push(("dave", "finance", &["l8s-d"]));
+        world_people.push(("bob", "legal", &["l8s-b"]));
+        let (control, engines) = world(&["finance", "legal"], &world_people);
+        // Each person's real 200 KiB prompt: six would hold more than the whole budget.
+        let budget: u32 = 1 << 20;
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            budget,
+            IDLE,
+            PARALLEL,
+        ));
+        let _fillers = fill(&gateway, &engines[0], "l8s-d").await;
+        let prompt = format!(
+            r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
+            "a".repeat(200 << 10)
+        );
+        let first = tokio::spawn(gateway.clone().handle(sized(&people[0].1, prompt.clone())));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(&gateway, "engine-finance") < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        for (_, key) in &people[1..] {
+            let refused = tokio::time::timeout(
+                Duration::from_secs(5),
+                gateway.clone().handle(sized(key, prompt.clone())),
+            )
+            .await
+            .expect("told at once")
+            .unwrap();
+            assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(refused.headers()[RETRY_AFTER], "1");
+            let body = refused.into_body().collect().await.unwrap().to_bytes();
+            let refusal: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(refusal["error"]["code"], "engine_busy");
+        }
+        assert_eq!(waiting(&gateway, "engine-finance"), 1);
+        let held = budget as usize - gateway.body_budget.available_permits();
+        assert!(held <= budget as usize / 4, "{held}");
+        let victim = tokio::spawn(gateway.clone().handle(sized("l8s-b", prompt.clone())));
+        assert_eq!(answered(victim, &engines[1]).await, StatusCode::OK);
+        first.abort();
     }
 
     #[test]

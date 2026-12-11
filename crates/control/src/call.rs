@@ -69,6 +69,13 @@ pub struct Candidate {
     pub endpoint: String,
 }
 
+/// Who holds a key: the `User`, by UID, and the session's label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyHolder {
+    pub user: String,
+    pub label: Label,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestOpened {
     pub request: u64,

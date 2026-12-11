@@ -13,7 +13,9 @@ use policy::{Denial, Label};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::call::{Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened};
+use crate::call::{
+    Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
+};
 use crate::crd::{Model, ModelDeployment, Session, Tool, User};
 use crate::sync::Mutex;
 use crate::watch::api_failure;
@@ -538,10 +540,13 @@ impl Control {
         ]
     }
 
-    /// Whether `key` holds a live session whose `User` still exists, and the session's label;
-    /// decides nothing else.
-    pub fn check_key(&self, key: &KeyHash) -> Result<Label, ErrorReply> {
-        self.holder(key).map(|holder| holder.label)
+    /// Whether `key` holds a live session whose `User` still exists, and who holds it; decides
+    /// nothing else.
+    pub fn check_key(&self, key: &KeyHash) -> Result<KeyHolder, ErrorReply> {
+        self.holder(key).map(|holder| KeyHolder {
+            user: holder.user.uid().unwrap_or_default(),
+            label: holder.label,
+        })
     }
 
     /// Records that a request under `key` was refused with `code` before it opened, as for its

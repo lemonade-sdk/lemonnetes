@@ -63,7 +63,7 @@ const CONNECTIONS_PER_SOURCE: usize = 64;
 /// has as many slots.
 const ENGINE_PARALLEL: usize = 4;
 /// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
-/// twice, as read and as sent on, and is never parsed into more.
+/// twice while it's read and checked, then as sent on, and is never parsed into more.
 const BODY_BUDGET: u32 = 128 << 20;
 /// Lemonade sends `: ping` every second while a chat completions or Responses stream is open,
 /// prefill included, so a minute of silence means it's gone.
