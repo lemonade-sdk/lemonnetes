@@ -1,8 +1,11 @@
 //! What `l8s status` reads live: each host's GPU memory and its engines in Lemonade, from
-//! Lemonade's pod or node-exporter, and each engine's requests, from the gateway's metrics.
+//! Lemonade's pod or node-exporter, and each engine's requests, from the gateway's metrics; and the
+//! GPU memory `l8s install` gives the chart, from its own host.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Pod;
@@ -39,6 +42,59 @@ for path in models health; do
   printf '%s %s\n' "$path" "$(curl -q -sf -m 5 -H "Authorization: Bearer $LEMONADE_API_KEY" "http://127.0.0.1:13305/api/v1/$path" | tr -d '\n')"
 done
 "#;
+
+/// The graphics core versions amdgpu flags as an APU, as `amdgpu_discovery.c` in Linux 6.18 lists them.
+const APU_GRAPHICS_CORES: [(u64, u64, u64); 15] = [
+    (9, 1, 0),
+    (9, 2, 2),
+    (9, 3, 0),
+    (10, 1, 3),
+    (10, 1, 4),
+    (10, 3, 1),
+    (10, 3, 3),
+    (10, 3, 6),
+    (10, 3, 7),
+    (11, 0, 1),
+    (11, 0, 4),
+    (11, 5, 0),
+    (11, 5, 1),
+    (11, 5, 2),
+    (11, 5, 3),
+];
+
+/// The GPU memory engines on this host take, in MiB, from amdgpu's files under `sysfs`, the ones
+/// `LEMONADE_SCRIPT` reads: GTT on an APU whose VRAM is the smaller, where amdgpu's KFD puts
+/// device memory and RADV reports GTT as the device's, else VRAM; with several GPUs, the smallest,
+/// since Lemonade's pod may get any; `None` without an amdgpu GPU.
+pub fn gpu_memory_mib(sysfs: &Path) -> Option<u64> {
+    fs::read_dir(sysfs.join("class/drm"))
+        .ok()?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            entry
+                .file_name()
+                .to_str()?
+                .strip_prefix("card")?
+                .parse::<u32>()
+                .ok()?;
+            let device = entry.path().join("device");
+            let read = |file: &str| -> Option<u64> {
+                fs::read_to_string(device.join(file))
+                    .ok()?
+                    .trim()
+                    .parse()
+                    .ok()
+            };
+            let vram = read("mem_info_vram_total")?;
+            let gtt = read("mem_info_gtt_total")?;
+            let core = ["major", "minor", "revision"]
+                .map(|part| read(&format!("ip_discovery/die/0/GC/0/{part}")));
+            let apu = matches!(core, [Some(major), Some(minor), Some(revision)]
+                if APU_GRAPHICS_CORES.contains(&(major, minor, revision)));
+            Some(if apu && vram < gtt { gtt } else { vram } >> 20)
+        })
+        .min()
+}
 
 /// Bytes of one kind of GPU memory in use, of the total.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -212,12 +268,7 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             .and_then(|o| o.get("llamacpp_args"))
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let flags = crate::models::llama_server_flags(args);
-        let slots = ["--parallel", "-np"]
-            .iter()
-            .find_map(|f| flags.get(*f))
-            .and_then(|values| values.first())
-            .and_then(|n| n.parse().ok());
+        let slots = crate::models::llama_server_slots(args);
         let context = total.map(|total| total / slots.filter(|s| *s > 0).unwrap_or(1));
         let loaded = loaded.contains(&id);
         engines.insert(
@@ -546,6 +597,14 @@ mod tests {
                 loaded: false
             })
         );
+        let both = parse_lemonade(
+            "models {\"data\": [{\"id\": \"user.lemonade-finance-1\", \"recipe_options\": {\"ctx_size\": 16384, \"llamacpp_args\": \"--cache-ram 0 --parallel 2 -np 4\"}}]}\nhealth {\"all_models_loaded\": []}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            both.engines.get("lemonade-finance-1").and_then(|e| e.slots),
+            Some(4)
+        );
         let quoted = parse_lemonade(
             r#"models {"data": [{"id": "user.lemonade-finance-1", "recipe_options": {"ctx_size": 16384, "llamacpp_args": "--cache-ram 0 \"--parallel\"  2"}}]}
 health {"all_models_loaded": []}
@@ -612,6 +671,22 @@ health {"all_models_loaded": []}
             })
         );
         assert_eq!(queues.len(), 1);
+    }
+
+    #[test]
+    fn gpu_memory_is_an_apu_s_gtt_else_vram_and_the_smallest_gpu_s() {
+        let sysfs = |host: &str| {
+            gpu_memory_mib(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(host),
+            )
+        };
+        assert_eq!(sysfs("sysfs-strix-halo"), Some(64_042));
+        assert_eq!(sysfs("sysfs-r9700"), Some(32_624));
+        assert_eq!(sysfs("sysfs-strix-halo-carve-out"), Some(98_304));
+        assert_eq!(sysfs("sysfs-w7900-and-780m"), Some(32_000));
+        assert_eq!(sysfs("sysfs-none"), None);
     }
 
     #[test]

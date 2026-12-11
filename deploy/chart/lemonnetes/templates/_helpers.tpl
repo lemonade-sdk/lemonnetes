@@ -10,7 +10,34 @@
 {{- if not (hasKey $catalog .) }}
 {{- fail (printf "models names %s, which isn't in the chart's catalog.yaml, whose names are Lemonade's own; l8s models catalog lists them, or declare it with its pins, as the playbook's Declare models section shows" .) }}
 {{- end }}
-{{- $models = append $models (get $catalog .) }}
+{{- $entry := get $catalog . }}
+{{- /* A bot writes the catalog, so a catalog model gives its engines only the arguments these allow:
+the sampling fields the chart turns into llama-server's flags, thinking, a context, and in its
+recipe's arguments, only the flags listed here. */}}
+{{- $flags := list "--diffusion-fa" "--offload-to-cpu" }}
+{{- range $option, $args := $entry.recipeOptions | default dict }}
+{{- if hasSuffix "_args" $option }}
+{{- range splitList " " (toString $args) | compact }}
+{{- if not (has . $flags) }}
+{{- fail (printf "the chart's catalog gives model %s %s in %s, which isn't among the arguments the chart takes from its catalog: %s" $entry.name . $option (join ", " $flags)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $field := list "sampling" "thinkingSampling" }}
+{{- range $name, $value := get $entry $field | default dict }}
+{{- if not (and (has $name (list "temperature" "top_p" "top_k" "min_p" "presence_penalty")) (or (kindIs "float64" $value) (kindIs "int64" $value) (kindIs "int" $value))) }}
+{{- fail (printf "the chart's catalog gives model %s %s.%s: %v, but its sampling takes only numbers for temperature, top_p, top_k, min_p, and presence_penalty" $entry.name $field $name $value) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not (has ($entry.thinking | default "optional") (list "optional" "always")) }}
+{{- fail (printf "the chart's catalog gives model %s thinking: %v, but thinking is optional or always" $entry.name $entry.thinking) }}
+{{- end }}
+{{- if and (hasKey $entry "ctxSize") (not (kindIs "float64" $entry.ctxSize)) (not (kindIs "int64" $entry.ctxSize)) (not (kindIs "int" $entry.ctxSize)) }}
+{{- fail (printf "the chart's catalog gives model %s ctxSize: %v, which isn't a number of tokens" $entry.name $entry.ctxSize) }}
+{{- end }}
+{{- $models = append $models $entry }}
 {{- else }}
 {{- $models = append $models . }}
 {{- end }}
@@ -19,13 +46,13 @@
 {{- end }}
 
 {{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
-chat, for the public label. An engine of a recipe that takes a context, and sets none, gets one that
-holds an agent's first request on a device, 16,384, whose four slots take at most 9 GiB of KV cache
-for most catalog models; on the CPU, where that cache takes host memory, 4,096. An engine on one of
-hosts takes its host's backend and devices. */}}
+chat, for the public label. An engine of a recipe that takes a context, and sets none, gets its
+model's ctxSize on a device, or else 16,384, which holds an agent's first request, and whose four
+slots take at most 9 GiB of KV cache for most catalog models; on the CPU, where that cache takes host
+memory, 4,096. An engine on one of hosts takes its host's backend and devices. */}}
 {{- define "l8s.engines" -}}
-{{- $ctxSize := ternary 4096 16384 (or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson))) }}
-{{- $hostCtxSizes := dict }}
+{{- $onCPU := or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson)) }}
+{{- $hostsOnCPU := dict }}
 {{- range .Values.hosts }}
 {{- $devices := list }}
 {{- range $name, $count := .devices }}
@@ -33,16 +60,18 @@ hosts takes its host's backend and devices. */}}
 {{- $devices = append $devices $name }}
 {{- end }}
 {{- end }}
-{{- $_ := set $hostCtxSizes .node (ternary 4096 16384 (or (eq (.backend | default $.Values.backend) "cpu") (empty $devices))) }}
+{{- $_ := set $hostsOnCPU .node (or (eq (.backend | default $.Values.backend) "cpu") (empty $devices)) }}
 {{- end }}
-{{- $recipes := dict }}
+{{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
-{{- $_ := set $recipes .name .recipe }}
+{{- $_ := set $models .name . }}
 {{- end }}
 {{- $engines := list }}
 {{- range .Values.engines }}
-{{- if and (not (hasKey . "ctxSize")) (has (get $recipes .model) (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
-{{- $engines = append $engines (merge (dict "ctxSize" (get $hostCtxSizes (.host | default "") | default $ctxSize)) .) }}
+{{- $model := get $models .model | default dict }}
+{{- if and (not (hasKey . "ctxSize")) (has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
+{{- $cpu := ternary (get $hostsOnCPU (.host | default "")) $onCPU (hasKey $hostsOnCPU (.host | default "")) }}
+{{- $engines = append $engines (merge (dict "ctxSize" (ternary 4096 ($model.ctxSize | default 16384) $cpu)) .) }}
 {{- else }}
 {{- $engines = append $engines . }}
 {{- end }}
@@ -56,7 +85,7 @@ hosts takes its host's backend and devices. */}}
 {{- if or (ne $name .name) (gt (len $name) 40) (regexMatch "-[0-9a-f]{6}$" $name) }}
 {{- $name = printf "%s-%s" ($name | trunc 33 | trimSuffix "-") (sha256sum .name | trunc 6) }}
 {{- end }}
-{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" $ctxSize) }}
+{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" (ternary 4096 (.ctxSize | default 16384) $onCPU)) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -144,7 +173,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
+{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
 {{- if not .Values.gateway.enabled }}
 {{- fail "hosts needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
@@ -154,6 +183,9 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- end }}
 {{- if not .Values.registry.address }}
 {{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
+{{- end }}
+{{- if .Values.gpuMemoryMiB }}
+{{- fail "gpuMemoryMiB is one host's GPU memory; with hosts, set each host's gpuMemoryMiB instead" }}
 {{- end }}
 {{- if not .Values.zot.enabled }}
 {{- fail "with hosts, set zot.enabled=true: the download and ROCm build Jobs push each host's models and build there" }}
@@ -262,7 +294,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $on = append $on . }}
 {{- end }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "engines" $on) }}
+{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "gpuMemoryMiB" (.gpuMemoryMiB | default 0) "engines" $on) }}
 {{- end }}
 {{- end }}
 {{- toJson $lemonades }}
@@ -531,14 +563,19 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
 {{- /* Lemonade adds these sections' arguments to every model's, so they'd change each engine's batch, slots,
-or caches past what the chart sets and sizes Lemonade's memory by. */}}
+flash attention, or caches past what the chart sets and sizes Lemonade's memory by, or share their KV cache. */}}
 {{- range $section := list "llamacpp" "hrx" }}
 {{- range $key, $value := get ($root.Values.settings | default dict) $section | default dict }}
 {{- if or (eq $key "args") (hasSuffix "_args" $key) }}
 {{- $flags := include "l8s.llamaArgs" (toString $value) | fromJson }}
-{{- range $flag := list "-b" "--batch-size" "-ub" "--ubatch-size" "-np" "--parallel" "--cache-ram" "-cram" "--cache-idle-slots" }}
+{{- range $flag := list "-b" "--batch-size" "-ub" "--ubatch-size" "-np" "--parallel" "-fa" "--flash-attn" "--cache-ram" "-cram" "--cache-idle-slots" }}
 {{- if hasKey $flags $flag }}
 {{- fail (printf "settings.%s.%s sets %s, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead" $section $key $flag) }}
+{{- end }}
+{{- end }}
+{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
+{{- if hasKey $flags $flag }}
+{{- fail (printf "settings.%s.%s sets llama-server's %s, which Lemonade adds to every model's arguments, and which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $section $key $flag) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -596,8 +633,13 @@ or caches past what the chart sets and sizes Lemonade's memory by. */}}
 {{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
+{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
+{{- if hasKey $flags $flag }}
+{{- fail (printf "model %s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $model.name $flag) }}
+{{- end }}
+{{- end }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
-{{- $_ := set $options $argsOption (join " " (compact (list $args "--cache-ram 0"))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model false)) $args "--cache-ram 0"))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" $model.name) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -644,6 +686,11 @@ or caches past what the chart sets and sizes Lemonade's memory by. */}}
 {{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") (hasKey $flags "--cache-idle-slots") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
+{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
+{{- if hasKey $flags $flag }}
+{{- fail (printf "model %s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $model.name $flag) }}
+{{- end }}
+{{- end }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
 {{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
@@ -662,7 +709,10 @@ or caches past what the chart sets and sizes Lemonade's memory by. */}}
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
+{{- if and $engine.thinking (ne ($model.thinking | default "") "optional") }}
+{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
+{{- end }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -679,6 +729,26 @@ or caches past what the chart sets and sizes Lemonade's memory by. */}}
 {{- toJson $files }}
 {{- end }}
 
+{{- /* The llama-server arguments a llamacpp model's own fields give, before its llamacpp_args, which
+override them: a model that takes enable_thinking starts without thinking, which a request's
+chat_template_kwargs turn on, unless its engine thinks, (index . 1); and its sampling for that mode
+is llama-server's default, which a request's own fields override. */}}
+{{- define "l8s.modelArgs" -}}
+{{- $model := index . 0 }}
+{{- $thinks := index . 1 }}
+{{- if eq $model.recipe "llamacpp" }}
+{{- $args := list }}
+{{- if and (eq ($model.thinking | default "") "optional") (not $thinks) }}
+{{- $args = append $args "--reasoning off" }}
+{{- end }}
+{{- $flags := dict "temperature" "--temp" "top_p" "--top-p" "top_k" "--top-k" "min_p" "--min-p" "presence_penalty" "--presence-penalty" }}
+{{- range $field, $value := ternary ($model.thinkingSampling | default $model.sampling) $model.sampling $thinks }}
+{{- $args = append $args (printf "%s %v" (get $flags $field) $value) }}
+{{- end }}
+{{- join " " $args }}
+{{- end }}
+{{- end }}
+
 {{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0) with (index . 2) slots, as
 llama.cpp b12973 sets it: the model's own -ub, else 512, and -b, else 2048, or with neither, the batch
 l8s.files gives an embedding or reranking engine, its ctxSize, or a mixture of experts, 2048. llama-server
@@ -692,16 +762,19 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- $embedding := ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
 {{- $sizes := dict }}
 {{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
-{{- if hasKey $flags $flag }}
-{{- $value := first (get $flags $flag) | default "" | toString }}
-{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (ternary (atoi $value) 0 (regexMatch "^[0-9]+$" $value))) }}
+{{- $value := first (get $flags $flag | default list) | default "" | toString }}
+{{- if regexMatch "^[0-9]+$" $value }}
+{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (atoi $value)) }}
 {{- end }}
 {{- end }}
 {{- $batch := 2048 }}
 {{- $ubatch := 512 }}
 {{- if $sizes }}
 {{- $batch = get $sizes "batch" | default 2048 }}
-{{- $ubatch = get $sizes "ubatch" | default 512 }}
+{{- if hasKey $sizes "ubatch" }}
+{{- /* llama.cpp reads -ub 0 as the batch. */}}
+{{- $ubatch = get $sizes "ubatch" | default $batch }}
+{{- end }}
 {{- else if $embedding }}
 {{- $batch = int $engine.ctxSize }}
 {{- $ubatch = int $engine.ctxSize }}
@@ -717,7 +790,8 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- end }}
 
 {{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
-build_custom_args_map read them, as JSON: each flag, without an =value, to its last occurrence's values.
+build_custom_args_map read them, as JSON: each flag, without an =value and with a long option's underscores
+as dashes, to its last occurrence's values.
 Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
 {{- define "l8s.llamaArgs" -}}
 {{- $args := . }}
@@ -750,6 +824,10 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- if and (hasPrefix "-" .) (not (regexMatch "^-([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?$" .)) }}
 {{- $parts := splitn "=" 2 . }}
 {{- $flag = $parts._0 }}
+{{- /* llama.cpp reads a long option's underscores as dashes, so --batch_size is --batch-size. */}}
+{{- if hasPrefix "--" $flag }}
+{{- $flag = replace "_" "-" $flag }}
+{{- end }}
 {{- $_ := set $flags $flag (ternary (list $parts._1) (list) (contains "=" .)) }}
 {{- else if $flag }}
 {{- $_ := set $flags $flag (append (get $flags $flag) .) }}

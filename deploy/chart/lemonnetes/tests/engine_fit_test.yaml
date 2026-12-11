@@ -1,0 +1,170 @@
+suite: engines fit the GPU's memory
+templates:
+  - deployment.yaml
+  - configmap.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  node: host-1
+  deviceGroups: [992]
+  gateway:
+    enabled: true
+    image: ghcr.io/example/l8s-gateway:dev
+    apiServer: {cidrs: [192.0.2.1/32], ports: [6443]}
+tests:
+  - it: installs two engines that fit a Strix Halo's GTT
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      models: [Qwen3-Coder-30B-A3B-Instruct-GGUF, Qwen3.6-35B-A3B-GGUF]
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: refuses engines past a Strix Halo's GTT, naming the host, the total, the limit, and each engine
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      models: [Qwen3.6-35B-A3B-GGUF, gpt-oss-120b-mxfp-GGUF, Qwen3-Coder-30B-A3B-Instruct-GGUF]
+    asserts:
+      - failedTemplate:
+          errorMessage: "the engines on host host-1 take 119096 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 29095 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
+
+  - it: refuses gpt-oss-120b alone at the defaults on a Strix Halo
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      models: [gpt-oss-120b-mxfp-GGUF]
+    asserts:
+      - failedTemplate:
+          errorPattern: "take 64619 MiB of GPU memory, more than its gpuMemoryMiB, 64042:"
+
+  - it: fits gpt-oss-120b on a Strix Halo with 3 slots
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      engineParallel: 3
+      models: [gpt-oss-120b-mxfp-GGUF]
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: fits gpt-oss-120b on a Strix Halo with 4 slots at a ctxSize of 12,032
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      models: [gpt-oss-120b-mxfp-GGUF]
+      engines:
+        - {name: gpt-oss, model: gpt-oss-120b-mxfp-GGUF, tags: [], ctxSize: 12032}
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: refuses gpt-oss-120b on a Strix Halo with 4 slots at a ctxSize of 12,288
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      models: [gpt-oss-120b-mxfp-GGUF]
+      engines:
+        - {name: gpt-oss, model: gpt-oss-120b-mxfp-GGUF, tags: [], ctxSize: 12288}
+    asserts:
+      - failedTemplate:
+          errorPattern: "take 64043 MiB of GPU memory, more than its gpuMemoryMiB, 64042: gpt-oss 64043 MiB,"
+
+  - it: installs one engine within an R9700's VRAM
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 32624
+      models: [Qwen3.6-35B-A3B-GGUF]
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: refuses a second engine past an R9700's VRAM, counting gpt-oss-20b's KV cache per slot
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 32624
+      models: [Qwen3.6-35B-A3B-GGUF, gpt-oss-20b-mxfp4-GGUF]
+    asserts:
+      - failedTemplate:
+          errorPattern: "the engines on host host-1 take 48544 MiB of GPU memory, more than its gpuMemoryMiB, 32624: qwen3-6-35b-a3b-gguf-98c881 29095 MiB, gpt-oss-20b-mxfp4-gguf-[0-9a-f]{6} 19449 MiB,"
+
+  - it: refuses two engines past an R9700's VRAM at the defaults
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 32624
+      models: [Qwen3.6-35B-A3B-GGUF, Qwen3-4B-Instruct-2507-GGUF]
+    asserts:
+      - failedTemplate:
+          errorPattern: "take 42233 MiB of GPU memory, more than its gpuMemoryMiB, 32624:"
+
+  - it: fits the same two with a smaller ctxSize and fewer slots
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 32624
+      engineParallel: 2
+      models: [Qwen3.6-35B-A3B-GGUF, Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: qwen-a3b, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 8192}
+        - {name: qwen-4b, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192}
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: counts engineOverheadMiB per engine
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 10542
+      engineOverheadMiB: 1535
+      models: [Gemma-3-4b-it-GGUF]
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: counts an engine without a context at its weights and engineOverheadMiB
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 3085
+      models: [Whisper-Large-v3-Turbo]
+      engines:
+        - {name: whisper, model: Whisper-Large-v3-Turbo, tags: []}
+    asserts:
+      - failedTemplate:
+          errorPattern: "take 3086 MiB of GPU memory, more than its gpuMemoryMiB, 3085: whisper 3086 MiB,"
+
+  - it: needs a served model's sizes on a device
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 64042
+      models:
+        - name: my-model
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/my-model-GGUF:Q4_0
+              files:
+                my-model-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model my-model needs weightsMiB, its files' size: the check against gpuMemoryMiB counts engine my-model's weights"
+
+  - it: checks nothing without gpuMemoryMiB, as on a cluster l8s didn't install
+    template: deployment.yaml
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF, gpt-oss-120b-mxfp-GGUF, Qwen3-Coder-30B-A3B-Instruct-GGUF]
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: checks nothing on the CPU
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 1
+      backend: cpu
+      devices: {amd.com/gpu: 0}
+      deviceGroups: null
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - hasDocuments:
+          count: 1

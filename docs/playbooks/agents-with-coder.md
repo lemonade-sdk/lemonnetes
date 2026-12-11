@@ -66,12 +66,14 @@ engines:
     model: Qwen3.6-35B-A3B-GGUF
     tags: []
     ctxSize: 131072
+    thinking: true
 engineParallel: 2
 ```
 
 Then run the script again with `--release lemonade`. It downloads the model's 23.3 GB within its 30-minute timeout.
 
 - **Slots:** one interactive Claude Code session needs two. Its side requests, such as titles and checks, share the engine with its turns. At two slots of 131,072, Claude Code finished the demo's task in 3 of 3 runs without compacting, in about 27.3 GiB of GPU memory ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). The gateway holds requests beyond the slots, and refuses one that waits 300 seconds (`gateway.slotWaitSeconds`) with 429 `engine_busy`. Each slot takes another `ctxSize` of KV cache in GPU memory. `demo.yaml`'s small CPU model keeps one slot of 32,768, within a CPU runner's memory.
+- **Thinking:** `thinking: true` keeps the engine thinking, as it was when Claude Code passed its tasks, with its card's sampling for thinking. The model's other engines start without it ([Thinking and sampling](models.md#thinking-and-sampling)), and Claude Code's `/v1/messages` can't turn it on.
 - **Another model:** take its pins as in [Declare models](models.md#declare-models). Give the engine a `ctxSize` of 32,768 or more. Claude Code's first request holds about 9,500 tokens of instructions and tools.
 - **The answer cap:** Claude Code keeps room for its answer inside its context. So the template's `max_output_tokens` caps each answer at an eighth of the engine's `ctxSize`, at most 8,192 tokens. Without the cap, Claude Code compacts until it stops with "Autocompact is thrashing" ([why](../design.md#claude-codes-settings)).
 - **The prompt cache:** a turn reuses the engine's cache while the conversation holds a slot ([findings](../findings.md#coder-hosted-claude-code-in-a-restricted-container-with-no-lemonnetes-code-and-the-shared-prompt-cache-cut-a-repeated-calls-first-token-from-10150-s-to-0041-s)). With more people taking turns than slots, a turn processes its whole conversation again. People with the same tags share the cache, with what that lets them infer ([security.md](../security.md#threats)).

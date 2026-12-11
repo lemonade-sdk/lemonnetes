@@ -47,6 +47,7 @@ fn requests_racing_for_the_last_places_take_one_on_each_engine_and_no_more() {
             model_created: None,
             node: format!("node-{i}"),
             endpoint: format!("192.0.2.{}:8000", i + 1),
+            thinking: None,
         })
         .collect();
     let mut config = Config::new();

@@ -4,6 +4,28 @@
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
 {{- with $ }}
+{{- /* The gateway loads every engine at once, so on a device, their sizes together must fit the host's GPU memory. */}}
+{{- if and $lemonade.gpuMemoryMiB $lemonade.devices (ne $lemonade.backend "cpu") }}
+{{- $models := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $_ := set $models .name . }}
+{{- end }}
+{{- $total := 0 }}
+{{- $sizes := list }}
+{{- range $engine := $lemonade.engines }}
+{{- with get $models $engine.model }}
+{{- $size := add (required (printf "model %s needs weightsMiB, its files' size: the check against gpuMemoryMiB counts engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB) $.Values.engineOverheadMiB }}
+{{- if $engine.ctxSize }}
+{{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: the check against gpuMemoryMiB counts engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) (mul (.kvCacheMiBPerSlot | default 0) $.Values.engineParallel) }}
+{{- end }}
+{{- $total = add $total $size }}
+{{- $sizes = append $sizes (printf "%s %d MiB" $engine.name $size) }}
+{{- end }}
+{{- end }}
+{{- if gt (int $total) (int $lemonade.gpuMemoryMiB) }}
+{{- fail (printf "the engines on %s take %d MiB of GPU memory, more than its gpuMemoryMiB, %d: %s, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines" (ternary (printf "host %s" $lemonade.node) "this host" (ne $lemonade.node "")) (int $total) (int $lemonade.gpuMemoryMiB) (join ", " $sizes)) }}
+{{- end }}
+{{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
@@ -29,7 +51,7 @@ sizes: findings.md, section 1. */}}
 {{- end }}
 {{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
 {{- $flags := include "l8s.llamaArgs" . | fromJson }}
-{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "0" "false")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "0" "false")) }}
+{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
 {{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
 {{- end }}
 {{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}

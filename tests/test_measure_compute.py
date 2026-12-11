@@ -55,6 +55,7 @@ def test_arguments_split_as_lemonade_splits_them(text: str, tokens: list[str]) -
     ("text", "given"),
     [
         ('"-ub" 2048 -b  4096', {"-ub": ["2048"], "-b": ["4096"]}),
+        ("--batch_size 4096 -cram 0", {"--batch-size": ["4096"], "-cram": ["0"]}),
         (
             "--ubatch-size=1024 -ub 256 -ub 512",
             {"--ubatch-size": ["1024"], "-ub": ["512"]},
@@ -89,3 +90,17 @@ def test_a_model_lemonade_decodes_speculatively_is_refused(
     model: dict, reason: str | None
 ) -> None:
     assert measure_compute.speculative(model) == reason
+
+
+def test_a_flag_s_value_goes_apart_since_llama_server_reads_no_equals() -> None:
+    tokens = measure_compute.custom_args(
+        "--ubatch-size=1024 --override-kv a=str:b --temp -0.5"
+    )
+    assert measure_compute.launched(tokens) == [
+        "--ubatch-size",
+        "1024",
+        "--override-kv",
+        "a=str:b",
+        "--temp",
+        "-0.5",
+    ]
