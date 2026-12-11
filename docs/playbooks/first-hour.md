@@ -94,7 +94,7 @@ Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   3.2 GiB     7.
 Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   5.6 GiB     11.4 GiB       chat, tool-calling
 ```
 
-Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade stops while it downloads, so requests fail until it's back, which took under two minutes here. It's done when the command returns:
+Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downloads. Once the command returns, a request for the new model waits at the gateway until Lemonade has registered it:
 
 ```bash
 l8s models add Qwen3-0.6B-GGUF
