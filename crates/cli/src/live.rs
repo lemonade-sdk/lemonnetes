@@ -55,6 +55,20 @@ pub struct Card {
     pub gtt: Option<Pool>,
 }
 
+impl Card {
+    /// The GPU memory engines may take on this card, in MiB, as the chart's `gpuMemoryMiB`: its
+    /// VRAM once that's 8 GiB or more, as on a discrete GPU, else the GTT it maps, less 2 GiB for
+    /// the rest of the host.
+    pub fn engine_memory_mib(&self) -> Option<u64> {
+        let pool = match (self.vram, self.gtt) {
+            (Some(vram), _) if vram.total >= 8 << 30 => vram,
+            (_, Some(gtt)) => gtt,
+            _ => return None,
+        };
+        Some((pool.total >> 20).saturating_sub(2048))
+    }
+}
+
 /// An engine as its host's Lemonade registered it: each request's context and the slots, from
 /// its `ctx_size` and llama-server's `--parallel`, and whether it's loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -493,6 +507,35 @@ async fn get(pods: &Api<Pod>, pod: &str, port: u16, path: &str) -> Result<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engines_may_take_8_gib_or_more_of_vram_else_the_gtt_less_2_gib() {
+        let card = |vram: u64, gtt: u64| Card {
+            name: "card1".to_owned(),
+            vram: Some(Pool {
+                used: 0,
+                total: vram,
+            }),
+            gtt: Some(Pool {
+                used: 0,
+                total: gtt,
+            }),
+        };
+        // A Strix Halo with 512 MiB of VRAM, and a Radeon AI PRO R9700.
+        assert_eq!(
+            card(536_870_912, 67_153_870_848).engine_memory_mib(),
+            Some(61_994)
+        );
+        assert_eq!(card(32 << 30, 64 << 30).engine_memory_mib(), Some(30_720));
+        assert_eq!(card(8 << 30, 1 << 30).engine_memory_mib(), Some(6144));
+        assert_eq!(card(1 << 30, 1 << 30).engine_memory_mib(), Some(0));
+        let unread = Card {
+            name: "card0".to_owned(),
+            vram: None,
+            gtt: None,
+        };
+        assert_eq!(unread.engine_memory_mib(), None);
+    }
 
     #[test]
     fn a_strix_halos_lemonade_gives_its_gtt_and_each_engines_context_slots_and_load() {

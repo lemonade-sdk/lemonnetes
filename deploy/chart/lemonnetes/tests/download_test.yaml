@@ -9,12 +9,15 @@ release:
   name: lemonade
   namespace: lemonade
 set:
+  gpuMemoryMiB: 32768
   devices: null
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]
   models:
     - name: Qwen3-0.6B
       recipe: llamacpp
+      weightsMiB: 365
+      kvCacheKiBPerToken: 112
       checkpoints:
         main:
           checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0

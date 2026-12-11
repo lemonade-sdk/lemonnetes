@@ -122,7 +122,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
+{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" .Values.gpuMemoryMiB "engines" $engines) }}
 {{- else }}
 {{- if not .Values.gateway.enabled }}
 {{- fail "hosts needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
@@ -240,7 +240,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $on = append $on . }}
 {{- end }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "engines" $on) }}
+{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "gpuMemoryMiB" (.gpuMemoryMiB | default $.Values.gpuMemoryMiB) "engines" $on) }}
 {{- end }}
 {{- end }}
 {{- toJson $lemonades }}
@@ -725,6 +725,30 @@ them, and each engine's KV cache. Otherwise empty. */}}
 {{- end }}
 {{- $memory }}
 {{- end }}
+{{- end }}
+
+{{- /* On a device, the GPU memory each of a Lemonade's engines may take, in MiB, by its name in Lemonade, as JSON: its
+model's weights, its KV cache for engineParallel slots of its ctxSize, and 1,536 MiB for the rest, a margin until a lab measures it.
+On the CPU, none. */}}
+{{- define "l8s.engineSizes" -}}
+{{- $root := index . 0 }}
+{{- $lemonade := index . 1 }}
+{{- $sizes := dict }}
+{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices)) }}
+{{- $models := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $models .name . }}
+{{- end }}
+{{- range $engine := $lemonade.engines }}
+{{- $model := get $models $engine.model }}
+{{- $size := add 1536 (required (printf "model %s needs weightsMiB, its files' size: engine %s on a GPU counts it against gpuMemoryMiB. Name a catalog model, or see the models playbook's Size engines section" $model.name $engine.name) $model.weightsMiB) }}
+{{- if $engine.ctxSize }}
+{{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: engine %s on a GPU counts its KV cache against gpuMemoryMiB. Name a catalog model, or see the models playbook's Size engines section" $model.name $engine.name) $model.kvCacheKiBPerToken) $engine.ctxSize $root.Values.engineParallel) 1023) 1024) }}
+{{- end }}
+{{- $_ := set $sizes (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) (dict "engine" $engine.name "model" $engine.model "mib" $size) }}
+{{- end }}
+{{- end }}
+{{- toJson $sizes }}
 {{- end }}
 
 {{- /* Lemonade's registrar, beside it in its pod: every 2 s, it registers each engine the ConfigMap lists that

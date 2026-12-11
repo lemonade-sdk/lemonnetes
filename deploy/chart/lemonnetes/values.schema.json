@@ -162,6 +162,10 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          "gpuMemoryMiB": {
+            "type": ["integer", "null"],
+            "minimum": 1
           }
         }
       }
@@ -210,6 +214,10 @@
     "engineMemoryMiB": {
       "type": "integer",
       "minimum": 0
+    },
+    "gpuMemoryMiB": {
+      "type": ["integer", "null"],
+      "minimum": 1
     },
     "drainSeconds": {
       "type": "integer",
