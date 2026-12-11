@@ -641,10 +641,9 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $batch := "" }}
 {{- $labels := $model.labels | default list }}
 {{- $noBatchSet := not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args) }}
-{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $noBatchSet }}
-{{- $batch = printf "-b %d -ub %d" (int $engine.ctxSize) (int $engine.ctxSize) }}
-{{- else if and $model.moe $noBatchSet }}
-{{- $batch = "-b 2048 -ub 2048" }}
+{{- if and $noBatchSet (or (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $model.moe) }}
+{{- $ubatch := include "l8s.ubatch" (list $model $engine) }}
+{{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
 {{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
@@ -662,6 +661,32 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $files "models.txt" (join "" $pinned) }}
 {{- end }}
 {{- toJson $files }}
+{{- end }}
+
+{{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0): the model's own -ub, at most its -b,
+or llama.cpp's default 512; with neither set, an embedding or reranking engine's ctxSize, or a mixture of
+experts' 2048, the batch l8s.files gives them. */}}
+{{- define "l8s.ubatch" -}}
+{{- $model := index . 0 }}
+{{- $engine := index . 1 }}
+{{- $args := get ($model.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe) | default "" }}
+{{- $labels := $model.labels | default list }}
+{{- if regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args }}
+{{- $ubatch := 512 }}
+{{- with regexFind "(^|\\s)(-ub|--ubatch-size)[ =][0-9]+" $args }}
+{{- $ubatch = regexFind "[0-9]+$" . | atoi }}
+{{- end }}
+{{- with regexFind "(^|\\s)(-b|--batch-size)[ =][0-9]+" $args }}
+{{- $ubatch = min $ubatch (regexFind "[0-9]+$" . | atoi) }}
+{{- end }}
+{{- $ubatch }}
+{{- else if ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
+{{- int $engine.ctxSize }}
+{{- else if $model.moe }}
+{{- 2048 }}
+{{- else }}
+{{- 512 }}
+{{- end }}
 {{- end }}
 
 {{- /* Lemonade's saved settings override its defaults, so before Lemonade's pod starts it, a saved

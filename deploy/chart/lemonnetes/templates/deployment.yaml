@@ -9,22 +9,46 @@
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
 memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. */}}
 {{- if and .Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
-{{- $memory := add 512 (mul (len $lemonade.engines) .Values.engineMemoryMiB) }}
-{{- /* On the CPU, host memory also holds each model's weights, once however many engines map them, and each engine's KV cache. */}}
+{{- $memory := 512 }}
 {{- if or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
+{{- /* On the CPU, the pod's memory holds each model's files once, in the page cache, and each engine its
+own copy of its weights, which llama.cpp repacks, its KV cache, and its compute buffer, all from the model's
+sizes: findings.md, section 1. */}}
 {{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $models .name . }}
 {{- end }}
-{{- $weights := dict }}
-{{- range $lemonade.engines }}
-{{- $model := get $models .model }}
-{{- $_ := set $weights .model ($model.weightsMiB | default 0) }}
-{{- $memory = add $memory (div (add (mul ($model.kvCacheKiBPerToken | default 0) .ctxSize $.Values.engineParallel) 1023) 1024) }}
+{{- $files := dict }}
+{{- range $engine := $lemonade.engines }}
+{{- with get $models $engine.model }}
+{{- $weights := required (printf "model %s needs weightsMiB, its files' size: on the CPU, Lemonade's memory request holds engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB }}
+{{- $_ := set $files .name $weights }}
+{{- $memory = add $memory $weights }}
+{{- if $engine.ctxSize }}
+{{- $memory = add $memory (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) }}
 {{- end }}
-{{- range $weights }}
+{{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
+{{- $args := get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe) | default "" }}
+{{- if regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?[ =](off|0|false)(\\s|$)" $args }}
+{{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
+{{- end }}
+{{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
+{{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $.Values.engineParallel) }}
+{{- $ubatch := include "l8s.ubatch" (list . $engine) | atoi }}
+{{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
+{{- $memory = add $memory (div (add (mul $ubatch (add (mul (required (printf "model %s needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's compute buffer. %s" .name $engine.name $measure) .computeKiBPerToken) 1024) (mul ($engine.ctxSize | default 0) 2))) 1048575) 1048576) }}
+{{- /* The most llama-server held beyond its weights, KV cache, and compute buffer: findings.md, section 1. */}}
+{{- $memory = add $memory 27 }}
+{{- else }}
+{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $files }}
 {{- $memory = add $memory . }}
 {{- end }}
+{{- else }}
+{{- $memory = add $memory (mul (len $lemonade.engines) .Values.engineMemoryMiB) }}
 {{- end }}
 {{- $_ := set $requests "memory" (printf "%dMi" $memory) }}
 {{- end }}

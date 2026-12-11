@@ -1256,6 +1256,8 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
     images = {
         "name": "SD-Turbo-GGUF",
         "recipe": "sd-cpp",
+        "weightsMiB": 1930,
+        "computeMiB": 1808,
         "recipeOptions": {"sd-cpp_backend": "cpu"},
         "checkpoints": {
             "main": {
