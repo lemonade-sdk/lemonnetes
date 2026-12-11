@@ -187,6 +187,8 @@ Then it runs each CLI on its platform.
 
 Weekly, and whenever `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, with every value set and with several hosts. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab. Releases scan their images as they build them, and the weekly scan checks the latest release's. A pull request that changes those values fails on such a vulnerability. [trivyignore.yaml](trivyignore.yaml) lists the exceptions, each until its `expired_at`, about 30 days after it's added.
 
+Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) scores the repository's supply-chain practices, lists what it finds on the **Security** tab, and publishes the score to the [Scorecard API](https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes), which the README's badge shows.
+
 ### Run the checks yourself
 
 You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.2, Python 3.12, `jq`, and `openssl`, and no GPU. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name.
