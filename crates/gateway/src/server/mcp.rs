@@ -581,6 +581,7 @@ mod tests {
                     "approvedFor": ["finance"],
                     "isolation": "perCall",
                     "tools": ["run"],
+                    "descriptions": {"run": "Runs code."},
                 },
             }))
             .unwrap();

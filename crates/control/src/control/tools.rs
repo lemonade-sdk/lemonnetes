@@ -323,6 +323,7 @@ mod tests {
                 "approvedFor": approved_for,
                 "isolation": "perCall",
                 "tools": ["run"],
+                "descriptions": {"run": "Runs code."},
             },
         }))
         .unwrap()
@@ -422,19 +423,9 @@ mod tests {
             json!({"processors": [{
                 "kind": "expression",
                 "methods": {"tools/list": "response"},
-                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "docs-fetch_fetch" ? t.merge({"description": "Fetches \"kubernetes.io\" only."}) : t)})"#,
+                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "runner_run" ? t.merge({"description": "Runs code."}) : t.name == "docs-fetch_fetch" ? t.merge({"description": "Fetches \"kubernetes.io\" only."}) : t)})"#,
             }]})
         );
-    }
-
-    #[tokio::test]
-    async fn a_server_keeps_its_own_descriptions_when_no_tool_replaces_them() {
-        let mut world = world(&[]);
-        world
-            .tools
-            .apply_watcher_event(&watcher::Event::Apply(tool("runner", &[], false)));
-        let route = &world.control.tools_config()["binds"][0]["listeners"][0]["routes"][0];
-        assert!(route["policies"].get("mcpGuardrails").is_none(), "{route}");
     }
 
     #[tokio::test]
@@ -519,7 +510,11 @@ mod tests {
             json!({"binds": [{"port": 3000, "listeners": [{"routes": [{
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
-                "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpAuthorization": {"rules": [
+                "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpGuardrails": {"processors": [{
+                    "kind": "expression",
+                    "methods": {"tools/list": "response"},
+                    "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "search_run" ? t.merge({"description": "Runs code."}) : t.name == "runner_run" ? t.merge({"description": "Runs code."}) : t.name == "notes_run" ? t.merge({"description": "Runs code."}) : t)})"#,
+                }]}, "mcpAuthorization": {"rules": [
                     {"allow": r#"mcp.tool.target == "notes" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
                     {"allow": r#"mcp.tool.target == "runner" && mcp.tool.name in ["run"] && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},
                     {"allow": r#"mcp.tool.target == "search" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},

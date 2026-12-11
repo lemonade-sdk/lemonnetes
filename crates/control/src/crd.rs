@@ -260,6 +260,8 @@ impl JsonSchema for Files {
 )]
 #[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools")
     .message("only descriptions change: create a new Tool"))]
+#[x_kube(validation = Rule::new("self.tools.all(t, t in self.descriptions)")
+    .message("descriptions needs one for each tool in tools"))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolSpec {
     /// The tool's MCP server, speaking MCP's streamable HTTP.
@@ -277,9 +279,8 @@ pub struct ToolSpec {
     /// lists and calls no other, so a tool the server adds later needs a new Tool.
     #[schemars(with = "ToolNames")]
     pub tools: Vec<String>,
-    /// Descriptions that replace the server's own, by the server's name for each tool, such as
-    /// `fetch`, so a model reads what this install lets the tool do.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Descriptions for each tool in `tools`, by the server's name, which a model reads in place
+    /// of the server's own, so a server can't change what an approved tool says.
     #[schemars(with = "Descriptions")]
     pub descriptions: BTreeMap<String, String>,
 }
