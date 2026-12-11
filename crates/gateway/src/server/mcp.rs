@@ -171,9 +171,10 @@ fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
     Ok(Message { id, tool, empty })
 }
 
-/// The code of a refusal the gateway answered itself, for the requests counter.
+/// The code of a refusal the gateway answered itself, for the requests counter, and whether the
+/// audit trail holds its line already.
 #[derive(Clone, Copy)]
-pub(super) struct Refused(pub(super) &'static str);
+pub(super) struct Refused(pub(super) &'static str, pub(super) bool);
 
 /// A refusal as a JSON-RPC error, with `id` if the message had one.
 fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<super::Body> {
@@ -196,7 +197,9 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<super:
             .headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from(seconds));
     }
-    response.extensions_mut().insert(Refused(refusal.code));
+    response
+        .extensions_mut()
+        .insert(Refused(refusal.code, refusal.audited));
     response
 }
 
@@ -342,7 +345,8 @@ impl Gateway {
                     refusal.status,
                     refusal.code,
                     "this key may not use the tools",
-                );
+                )
+                .audited();
             }
             return refused(refusal.status, &refusal, &Value::Null);
         }
@@ -386,7 +390,7 @@ impl Gateway {
         };
         let unreachable = |code, message: &str| {
             tracing::warn!(code, "agentgateway didn't answer");
-            let refusal = Refusal::new(StatusCode::BAD_GATEWAY, code, message);
+            let refusal = Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited();
             refused(refusal.status, &refusal, &id)
         };
         let response =
@@ -443,7 +447,7 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let received = self
-            .read(key, user, request, MAX_MESSAGE)
+            .read(user, request, MAX_MESSAGE)
             .await
             .map_err(|refusal| Box::new(refused(refusal.status, &refusal, &Value::Null)))?;
         let message = check(&received.body)
@@ -483,7 +487,8 @@ impl Gateway {
             });
             let body = json!({"jsonrpc": "2.0", "id": message.id, "result": result});
             let mut busy = full(StatusCode::OK, "application/json", body.to_string());
-            busy.extensions_mut().insert(Refused("too_many_tool_calls"));
+            busy.extensions_mut()
+                .insert(Refused("too_many_tool_calls", false));
             return Err(Box::new(busy));
         };
         Ok((received.body, message.id, Some(held)))
@@ -857,6 +862,84 @@ mod tests {
             assert!(message.starts_with(code), "{message}");
         }
         assert!(received.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_code() {
+        let logged = super::super::tests::Captured::default();
+        let seen = logged.clone();
+        let _logging = super::super::tests::log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut at = 0;
+        runtime.block_on(async {
+            let (gateway, _received) = gateway(StatusCode::OK).await;
+            gateway
+                .clone()
+                .handle(post(KEY, None, INITIALIZE))
+                .await
+                .unwrap();
+            let tools = gateway.tools.as_ref().unwrap();
+            let _running = [
+                tools.admit(&KeyHash::of(OTHER_KEY)).unwrap(),
+                tools.admit(&KeyHash::of(OTHER_KEY)).unwrap(),
+            ];
+            let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner","arguments":{}}}"#;
+            for (key, session, body, code) in [
+                (
+                    KEY,
+                    None,
+                    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_web"}}"#,
+                    "internet_tool_public_only",
+                ),
+                (
+                    KEY,
+                    None,
+                    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"absent_tool"}}"#,
+                    "unknown_tool",
+                ),
+                (
+                    KEY,
+                    None,
+                    r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#,
+                    "batch_not_served",
+                ),
+                (
+                    KEY,
+                    None,
+                    r#"{"jsonrpc":"2.0","id":1,"method":"resources/read"}"#,
+                    "method_not_served",
+                ),
+                (KEY, None, r#"{"id":1,"method":"ping"}"#, "invalid_message"),
+                (KEY, Some("session-9"), INITIALIZE, "session_not_found"),
+                (OTHER_KEY, Some("session-1"), INITIALIZE, "session_of_another_key"),
+                (NARROWED_KEY, None, INITIALIZE, "label_exceeds_clearance"),
+            ] {
+                let response = gateway
+                    .clone()
+                    .handle(post(key, session, body))
+                    .await
+                    .unwrap();
+                let message = answer(response).await.1["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                assert!(message.starts_with(code), "{message}");
+                super::super::tests::forbade_once(&logged, &mut at, code);
+            }
+            let busy = gateway
+                .clone()
+                .handle(post(OTHER_KEY, None, call))
+                .await
+                .unwrap();
+            assert_eq!(
+                busy.extensions().get::<Refused>().map(|r| r.0),
+                Some("too_many_tool_calls")
+            );
+            super::super::tests::forbade_once(&logged, &mut at, "too_many_tool_calls");
+        });
     }
 
     #[tokio::test]
