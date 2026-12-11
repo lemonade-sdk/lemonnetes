@@ -575,6 +575,166 @@ tests:
           path: data["model-0.json"]
           pattern: '"llamacpp_args": "-fa on --cache-ram 0"'
 
+  - it: starts a llamacpp model whose thinking is optional without thinking, and with its sampling, before its own arguments, which override them
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - Qwen3-0.6B-GGUF
+        - name: own
+          recipe: llamacpp
+          thinking: optional
+          sampling: {temperature: 0.6, top_k: 20}
+          recipeOptions: {llamacpp_args: "--reasoning on --temp 0.2"}
+          checkpoints:
+            main:
+              checkpoint: example/own-GGUF:Q4_0
+              files:
+                own.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        - name: fork
+          recipe: llamacpp-hrx
+          thinking: optional
+          sampling: {temperature: 0.6}
+          checkpoints:
+            main:
+              checkpoint: example/fork-GGUF:Q4_0
+              files:
+                fork.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+        - gpt-oss-20b-mxfp4-GGUF
+      engines:
+        - {name: catalog, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 8192}
+        - {name: own, model: own, tags: [finance], ctxSize: 8192}
+        - {name: fork, model: fork, tags: [finance], ctxSize: 8192}
+        - {name: always, model: gpt-oss-20b-mxfp4-GGUF, tags: [finance], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "--reasoning off --min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["model-0.json"]
+          pattern: '"llamacpp_args": "--reasoning off --min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 --cache-ram 0"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "--reasoning off --temp 0.6 --top-k 20 --reasoning on --temp 0.2 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"hrx_args": "-fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-3.json"]
+          pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+
+  - it: gives a Model whose thinking is optional its card's sampling for each mode, for the gateway to add to a request that turns thinking on or off
+    template: engines.yaml
+    documentIndex: 0
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines:
+        - {name: chat, model: Qwen3.6-35B-A3B-GGUF, tags: [finance], ctxSize: 8192}
+    asserts:
+      - equal:
+          path: spec.thinking
+          value: optional
+      - equal:
+          path: spec.sampling
+          value: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5}
+      - equal:
+          path: spec.thinkingSampling
+          value: {temperature: 1, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 1.5}
+
+  - it: keeps thinking on for an engine that sets thinking, with its model's sampling for thinking
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF, SmolLM3-3B-GGUF]
+      engines:
+        - {name: agents, model: Qwen3.6-35B-A3B-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
+        - {name: chat, model: Qwen3.6-35B-A3B-GGUF, tags: [legal], ctxSize: 8192}
+        - {name: small, model: SmolLM3-3B-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "--min-p 0 --presence-penalty 1.5 --temp 1 --top-k 20 --top-p 0.95 -b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "--reasoning off --min-p 0 --presence-penalty 1.5 --temp 0.7 --top-k 20 --top-p 0.8 -b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"llamacpp_args": "--temp 0.6 --top-p 0.95 -fa on --cache-ram 0 --parallel 4"'
+
+  - it: refuses an engine that sets thinking for a model whose thinking isn't optional
+    template: download.yaml
+    set:
+      models: [Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: agents, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine agents sets thinking, but its model, Qwen3-4B-Instruct-2507-GGUF, isn't marked thinking: optional"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, by name (--kv-unified)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-fa on --kv-unified"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified, which shares one KV cache across its slots or saves them to disk"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, by its short name (-kvu)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "\"-kvu\""}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's -kvu, which shares one KV cache across its slots or saves them to disk"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, in hrx_args (--kv-unified-per-slot)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp-hrx
+          recipeOptions: {hrx_args: "--kv-unified-per-slot 8192"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified-per-slot, which shares one KV cache across its slots or saves them to disk"
+
+  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, with its value after = (--slot-save-path)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "'--slot-save-path=/tmp/slots'"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --slot-save-path, which shares one KV cache across its slots or saves them to disk"
+
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
     template: download.yaml
     set:
@@ -845,13 +1005,13 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
-          pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 -b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"llamacpp_args": "-ub 512 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-2.json"]
-          pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 -fa on --cache-ram 0 --parallel 4"'
 
   - it: keeps a model's own flash attention setting, by either flag, instead of adding -fa on
     template: download.yaml
@@ -955,6 +1115,41 @@ tests:
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 65536,'
+
+  - it: on a device, gives an engine that sets no context its model's ctxSize, as a default engine, and on the CPU 4096
+    template: configmap.yaml
+    set:
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      models: [Qwen3.6-35B-A3B-GGUF, Qwen3.6-27B-GGUF, Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: moe, model: Qwen3.6-35B-A3B-GGUF, tags: [finance]}
+        - {name: dense, model: Qwen3.6-27B-GGUF, tags: [finance]}
+        - {name: small, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance]}
+        - {name: set, model: Qwen3.6-35B-A3B-GGUF, tags: [legal], ctxSize: 8192}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 262144,'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"ctx_size": 131072,'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"ctx_size": 65536,'
+      - matchRegex:
+          path: data["engine-3.json"]
+          pattern: '"ctx_size": 32768,'
+
+  - it: on the CPU, gives an engine of a model with its own ctxSize 4096, as a default engine
+    template: configmap.yaml
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines: null
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384,'
 
   - it: refuses a model whose own arguments set the engines' slots
     template: download.yaml

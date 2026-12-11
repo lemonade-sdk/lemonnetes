@@ -13,8 +13,10 @@ use policy::{Denial, Label};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::call::{Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened};
-use crate::crd::{Model, ModelDeployment, Session, Tool, User};
+use crate::call::{
+    Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
+};
+use crate::crd::{Model, ModelDeployment, Session, Thinking, Tool, User};
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -131,6 +133,7 @@ struct Engine {
     node_uid: Option<String>,
     /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
+    thinking: Option<ThinkingSwitch>,
 }
 
 impl Candidate {
@@ -141,6 +144,7 @@ impl Candidate {
             model_created: engine.model_created,
             node: engine.node,
             endpoint,
+            thinking: engine.thinking,
         }
     }
 }
@@ -362,6 +366,14 @@ impl Control {
             });
         }
         let node_seen = self.get(&self.inner.stores.nodes, &spec.node);
+        let fields = |sampling| match serde_json::to_value(sampling) {
+            Ok(serde_json::Value::Object(fields)) => fields,
+            _ => serde_json::Map::new(),
+        };
+        let thinking = (model.spec.thinking == Some(Thinking::Optional)).then(|| ThinkingSwitch {
+            off: fields(&model.spec.sampling),
+            on: fields(&model.spec.thinking_sampling),
+        });
         Ok(Engine {
             name: deployment.name_any(),
             uid: deployment.uid(),
@@ -372,6 +384,7 @@ impl Control {
             node: spec.node.clone(),
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
+            thinking,
         })
     }
 

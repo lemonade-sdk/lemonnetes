@@ -94,6 +94,18 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 - **Limits:** one draft model at two lengths. `-fa on` decoded within 1% of the build's unnamed default (−0.4% on Qwen3-4B, +0.8% on Qwen3-30B-A3B), and on Qwen3-4B prefilled 2.3% slower (2,040 against 2,087 tok/s), within the 1.5–2.3% the thread, priority, poll, and CPU-mask flags showed; on b12633 it matched the default (`auto`) within 0.15%. The batch size wasn't measured on gpt-oss-120b or Qwen3-Coder-30B-A3B, both marked `moe: true`.
 - **Grade:** replicated for `-b 2048 -ub 2048` on Qwen3-30B-A3B, across two builds, and seen on gpt-oss-20b and Qwen3.6-35B-A3B; one session otherwise.
 
+### On an R9700, Qwen3.6-35B-A3B answered as accurately with thinking off as on, in three tasks, with 5 to 29 times fewer output tokens
+
+- **Device:** a Radeon AI PRO R9700 (gfx1201, 32 GB of VRAM).
+- **Evidence:** the same prompts and seeds in three arms, scored against ground truth: Qwen3.6-35B-A3B thinking, its default; the same with `chat_template_kwargs: {"enable_thinking": false}`; and Qwen3-30B-A3B-Instruct-2507, which never thinks. Each arm used its card's sampling.
+  - A blueprint's step that extracts a JSON filter, 10 prompts with 3 seeds each: thinking off and Instruct-2507 were right in 30 of 30. Thinking on was right in 29 of 30 at `max_tokens` 8,192, and in 14 of 30 at the blueprint's own 1,024, where 16 answers ran out of tokens while thinking.
+  - GSM8K, 100 items at `max_tokens` 8,192: 95 right with thinking off, 95 with Instruct-2507, and 88 with thinking on (exact McNemar p = 0.016 against off). 7 of thinking's 12 misses ran out of tokens.
+  - IFEval, 100 prompts, prompt-level strict: 85 off, 85 on (p = 1), and 84 with Instruct-2507.
+  - Thinking took 5 times the output tokens on GSM8K, 9 times on IFEval, and 29 times on the blueprint's step.
+- **Conditions:** Lemonade v2026.50.10, llama.cpp b12973 on Vulkan, slots of 16,384 tokens, 4 at once; Qwen3.6-35B-A3B at UD-Q4_K_XL and Instruct-2507 at Q4_K_M; 2026-12-10.
+- **Limits:** the tasks sit near the ceiling of a 30B-class model without thinking. Harder reasoning, competition math, code, agents' tool use, and long contexts weren't measured, nor thinking at its card's 32,768-token output. Each item ran once per arm, and differences under about 7 points aren't resolved.
+- **Grade:** one session.
+
 ## 2. What happens when agents and people share one host?
 
 ### Busy agents slow the engine even when they move no memory, and more when they do

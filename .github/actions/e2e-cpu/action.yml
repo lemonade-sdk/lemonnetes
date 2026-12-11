@@ -390,7 +390,7 @@ runs:
         kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
         kubectl -n lemonade get modeldeployments
         if [ "$SLOW" = true ]; then markers=""; else markers="not slow"; fi
-        files=(tests/e2e/test_gateway.py)
+        files=(tests/e2e/test_gateway.py tests/e2e/test_formats.py)
         tools=(tests/e2e/test_tools.py)
         options=(--backend cpu --model Qwen3-0.6B --gateway "$url")
         if [ "$HOSTS" = true ]; then

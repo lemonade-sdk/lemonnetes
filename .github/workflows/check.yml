@@ -100,6 +100,28 @@ jobs:
           docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart \
             l8s-workspace-tools helm unittest lemonnetes
+          # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
+          # renders, and a catalog changed to give any other is refused.
+          names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
+          rendered=(--set gateway.enabled=false --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
+            --set "gateway.apiServer.ports={6443}" --set-json "models=$names")
+          helm template lemonade deploy/chart/lemonnetes "${rendered[@]}" > /dev/null
+          for change in \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).recipeOptions.llamacpp_args = "--kv-unified"' \
+            '(.models[] | select(.name == "Qwen-Image-GGUF")).recipeOptions.sdcpp_args = "--diffusion-fa --slot-save-path /tmp"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.repeat_last_n = 0' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.temperature = "0.7 --kv-unified"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).thinking = "--kv-unified"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).ctxSize = "8192 --kv-unified"'; do
+            changed=$(mktemp -d)
+            cp -r deploy/chart/lemonnetes "$changed/"
+            yq -i "$change" "$changed/lemonnetes/catalog.yaml"
+            if helm template lemonade "$changed/lemonnetes" "${rendered[@]}" > /dev/null 2> "$changed/error"; then
+              echo "a catalog changed by $change rendered"
+              exit 1
+            fi
+            grep -F "the chart's catalog gives model" "$changed/error"
+          done
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
           # the stack's recording rules; the dashboard's tests must use its queries word for word.
           prometheus=$(grep -om1 'quay.io/prometheus/prometheus:[^ ]*' .github/pins/Dockerfile)

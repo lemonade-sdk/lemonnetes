@@ -306,6 +306,50 @@ def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
     assert "42" in text, events
 
 
+@pytest.mark.parametrize(
+    ("path", "asked", "thinks"),
+    [
+        ("/v1/chat/completions", {}, False),
+        (
+            "/v1/chat/completions",
+            {"chat_template_kwargs": {"enable_thinking": True}},
+            True,
+        ),
+        ("/v1/chat/completions", {"reasoning_effort": "high"}, True),
+        ("/v1/chat/completions", {"reasoning_effort": "none"}, False),
+        ("/v1/chat/completions", {"reasoning_effort": "minimal"}, False),
+        (
+            "/v1/chat/completions",
+            {
+                "reasoning_effort": "high",
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+            False,
+        ),
+        ("/v1/responses", {}, False),
+        ("/v1/responses", {"reasoning": {"effort": "high"}}, True),
+        ("/v1/responses", {"reasoning": {"effort": "none"}}, False),
+    ],
+)
+def test_a_thinking_model_thinks_only_for_a_request_that_asks(
+    gateway, model, keys, path, asked, thinks
+):
+    question = ANSWER["messages"][0]["content"]
+    if path == "/v1/responses":
+        body = {"input": question, "max_output_tokens": 128}
+    else:
+        body = {"messages": ANSWER["messages"], "max_tokens": 128}
+    status, answer, _ = gateway.call(
+        path, {"model": model, "temperature": 0, **body, **asked}, key=keys["finance"]
+    )
+    assert status == 200, answer
+    if path == "/v1/responses":
+        reasoned = any(item["type"] == "reasoning" for item in answer["output"])
+    else:
+        reasoned = bool(answer["choices"][0]["message"].get("reasoning_content"))
+    assert reasoned == thinks, answer
+
+
 @pytest.mark.smoke
 def test_the_responses_api_answers_too(gateway, model, keys):
     status, response, headers = gateway.call(
@@ -507,28 +551,98 @@ def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, k
     assert "42" in answered["content"][0]["text"], answered
 
 
+# Filler for a long prompt: about 10 tokens a repetition.
+FILLER = "The quick brown fox jumps over the lazy dog. "
+
+
+def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
+    """A prompt the finance engine's answer takes at least `seconds` to start, as a client times it.
+
+    A host's prefill rate decides how long a prompt takes, so the filler is sized from each try's
+    time to its whole one-token answer, at most three tries, within the engine's slot. Each prompt
+    starts with a new random prefix, so no slot's cache holds it, and the time a client sees is
+    the prefill and a little more.
+
+    Args:
+        gateway: The gateway.
+        model: The model, which the finance engine serves.
+        key: A finance key.
+        seconds: The wait the prompt must cause, at least.
+
+    Returns:
+        The prompt's filler, which takes about as long behind any other random prefix.
+    """
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout
+    )
+    slot = min(
+        engine["ctxSize"]
+        for engine in values["engines"]
+        if engine["model"] == model and engine["tags"] == ["finance"]
+    )
+    repetitions = 100
+    for _ in range(3):
+        filler = FILLER * repetitions
+        started = time.monotonic()
+        status, answer, _ = gateway.call(
+            "/v1/chat/completions",
+            {
+                "model": model,
+                "max_tokens": 1,
+                "messages": [
+                    {"role": "user", "content": f"{os.urandom(8).hex()} {filler}"}
+                ],
+            },
+            key=key,
+            timeout=FIRST_USE,
+        )
+        took = time.monotonic() - started
+        assert status == 200, answer
+        if took >= seconds:
+            return filler
+        tokens = answer["usage"]["prompt_tokens"]
+        # Prefill slows as the prompt grows, so this rate errs long.
+        wanted = math.ceil(repetitions * seconds / took * 1.2)
+        room = int((slot - 256) * repetitions / tokens)
+        assert repetitions < room, (
+            f"the finance engine answered {tokens} tokens in {took:.2f} s, "
+            f"and its {slot}-token slot holds no prompt that takes {seconds} s"
+        )
+        repetitions = min(wanted, room)
+    raise AssertionError(
+        f"no prompt of three tries took {seconds} s: the last {took:.2f} s"
+    )
+
+
 def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
-    long_prompt = "The quick brown fox jumps over the lazy dog. " * 300
+    idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
+    filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
     body = {
         "model": model,
-        "messages": [{"role": "user", "content": long_prompt + "Say yes."}],
+        "messages": [
+            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
+        ],
         "max_tokens": 4,
         "enable_thinking": False,
     }
     started = time.monotonic()
     _, events, first_content, _ = stream(gateway, body, keys["finance"])
     assert events[-1] == b"[DONE]", events[-3:]
-    assert first_content - started > float(idle), (first_content - started, idle)
+    assert first_content - started > idle, (first_content - started, idle)
 
 
 def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
-    filler = "The quick brown fox jumps over the lazy dog. " * 300
+    idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
+    filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
     body = {
         "model": model,
         "max_tokens": 4,
@@ -555,7 +669,7 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
                 first_event = time.monotonic()
     assert "ping" in events, events
     assert events[-1] == "message_stop", events
-    assert first_event - started > float(idle), (first_event - started, idle)
+    assert first_event - started > idle, (first_event - started, idle)
 
 
 def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
@@ -936,6 +1050,12 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
         ("/v1/chat/completions", "n_cache_reuse", 256, "operator_field"),
         ("/v1/responses", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "llamacpp_args", "--threads 1", "operator_field"),
+        (
+            "/v1/chat/completions",
+            "chat_template_kwargs",
+            {"preserve_thinking": True},
+            "template_argument",
+        ),
         ("/v1/responses", "previous_response_id", "resp_1", "stored_state"),
         ("/v1/responses", "conversation", "conv_1", "stored_state"),
         ("/v1/responses", "input", [{"id": "msg_1"}], "stored_state"),

@@ -29,7 +29,7 @@ tests:
       models: [Qwen3.6-35B-A3B-GGUF, gpt-oss-120b-mxfp-GGUF, Qwen3-Coder-30B-A3B-Instruct-GGUF]
     asserts:
       - failedTemplate:
-          errorMessage: "the engines on host host-1 take 115256 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 25255 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
+          errorMessage: "the engines on host host-1 take 119096 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 29095 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
 
   - it: refuses gpt-oss-120b alone at the defaults on a Strix Halo
     template: deployment.yaml
@@ -88,7 +88,7 @@ tests:
       models: [Qwen3.6-35B-A3B-GGUF, gpt-oss-20b-mxfp4-GGUF]
     asserts:
       - failedTemplate:
-          errorPattern: "the engines on host host-1 take 40096 MiB of GPU memory, more than its gpuMemoryMiB, 32624: qwen3-6-35b-a3b-gguf-98c881 25255 MiB, gpt-oss-20b-mxfp4-gguf-[0-9a-f]{6} 14841 MiB,"
+          errorPattern: "the engines on host host-1 take 48544 MiB of GPU memory, more than its gpuMemoryMiB, 32624: qwen3-6-35b-a3b-gguf-98c881 29095 MiB, gpt-oss-20b-mxfp4-gguf-[0-9a-f]{6} 19449 MiB,"
 
   - it: refuses two engines past an R9700's VRAM at the defaults
     template: deployment.yaml
@@ -97,7 +97,7 @@ tests:
       models: [Qwen3.6-35B-A3B-GGUF, Qwen3-4B-Instruct-2507-GGUF]
     asserts:
       - failedTemplate:
-          errorPattern: "take 38393 MiB of GPU memory, more than its gpuMemoryMiB, 32624:"
+          errorPattern: "take 42233 MiB of GPU memory, more than its gpuMemoryMiB, 32624:"
 
   - it: fits the same two with a smaller ctxSize and fewer slots
     template: deployment.yaml
@@ -115,7 +115,7 @@ tests:
   - it: counts engineOverheadMiB per engine
     template: deployment.yaml
     set:
-      gpuMemoryMiB: 6702
+      gpuMemoryMiB: 10542
       engineOverheadMiB: 1535
       models: [Gemma-3-4b-it-GGUF]
     asserts:

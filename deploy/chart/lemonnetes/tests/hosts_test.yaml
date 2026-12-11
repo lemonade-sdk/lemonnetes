@@ -196,6 +196,23 @@ tests:
           pattern: '"ctx_size": 16384'
         documentIndex: 1
 
+  - it: gives an engine that sets no context its model's ctxSize on a host with a device, and 4096 on the CPU
+    template: configmap.yaml
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines:
+        - {name: qwen-a, model: Qwen3.6-35B-A3B-GGUF, tags: [], host: host-a}
+        - {name: qwen-b, model: Qwen3.6-35B-A3B-GGUF, tags: [], host: host-b}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 262144'
+        documentIndex: 0
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+        documentIndex: 1
+
   - it: gives an engine on a host with a device 16384, under a top-level CPU backend
     template: configmap.yaml
     set:

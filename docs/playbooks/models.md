@@ -51,7 +51,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.
 - **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
-- **Fields:** `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and `computeMiB` size Lemonade's memory request on the CPU, and the first three, the check against a host's GPU memory on a device ([Size engines](#size-engines)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
+- **Fields:** `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and `computeMiB` size Lemonade's memory request on the CPU, and the first three, the check against a host's GPU memory on a device; `ctxSize` is an engine's default context on a device ([Size engines](#size-engines)). `thinking`, `sampling`, and `thinkingSampling` set how its engines start ([Thinking and sampling](#thinking-and-sampling)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
 - **Recipes:** `recipe` is one of the [seven the chart accepts](../design.md#the-recipes-the-chart-accepts). With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
@@ -114,9 +114,37 @@ To configure Lemonade:
   - Every `llamacpp` and `llamacpp-hrx` model runs with `--cache-ram 0` after its own arguments, with or without the gateway ([why](../design.md#llamacpps-host-memory-cache-off)).
   - Every `llamacpp` and `llamacpp-hrx` engine also gets `-fa on`, unless the model sets flash attention itself ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)).
   - An `embeddings` or `reranking` model's engine also gets `-b` and `-ub` of its `ctxSize`. llama-server can't split one input across batches, and otherwise refuses one past 512 tokens. A `moe: true` model gets `-b 2048 -ub 2048` instead, which sped up mixture-of-experts models' prefill in the same findings. A model that sets either keeps its own.
-  - The chart refuses `--cache-ram` in any model's `llamacpp_args` or `hrx_args`, and slots or `--cache-idle-slots`, quoted or not, in a model an engine serves.
+  - The chart refuses `--cache-ram`, `--kv-unified` (`-kvu`), `--kv-unified-per-slot`, and `--slot-save-path` in any model's `llamacpp_args` or `hrx_args`, and slots or `--cache-idle-slots`, quoted or not, in a model an engine serves ([why](../design.md#llamacpps-host-memory-cache-off)).
   - `l8s models load` refuses the same in `--llamacpp-args`, `--hrx-args`, or `--rocmfpx-args`, and adds `--cache-ram 0` after them, since they replace the chart's.
   - For a model an engine serves, `l8s models load` refuses `--llamacpp-args`, `--hrx-args`, `--rocmfpx-args`, and `--save-options` outright, since they'd replace the engine's. Set `recipeOptions.llamacpp_args` or `hrx_args`, and `engineParallel`, in values.
+
+## Thinking and sampling
+
+The catalog marks `thinking: optional` on a model whose chat template takes `enable_thinking`, as Qwen3's, Qwen3.5's, and Qwen3.6's do, and `thinking: always` on one whose card says it always thinks, such as gpt-oss, or gives no reliable way to turn thinking off. LFM3's card says turning it off "can be inconsistent, especially for reasoning-heavy tasks", and K2-Horizon's gives no off switch, so both keep thinking on, though their templates take `enable_thinking`: the evidence that answers without thinking are as accurate covers Qwen3.6 only. `l8s models show` says which. An engine of an optional model starts with llama-server's `--reasoning off`, so it answers at once, and a request turns thinking on for itself:
+
+```json
+{"chat_template_kwargs": {"enable_thinking": true}}
+```
+
+The gateway takes no other key in `chat_template_kwargs` ([why](../design.md#field-rules-per-route)). A request can ask by its reasoning effort too. For an optional model, the gateway sets `enable_thinking` from it, unless the request sets `chat_template_kwargs` itself, and adds the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out:
+
+| Route | Field | Thinking |
+| --- | --- | --- |
+| `/v1/chat/completions` | `reasoning_effort` | Off for `none` or `minimal`, on for any other |
+| `/v1/responses` | `reasoning.effort` | The same |
+| `/v1/messages` | `thinking` | Stays off |
+
+Without the gateway, llama-server turns thinking off for an effort of `none`, but never on. On `/v1/messages`, Lemonade v2026.50.10 builds a new request, which carries `thinking` in a field llama-server ignores and no `chat_template_kwargs`, so a request there can't turn thinking on. Lemonade's own `enable_thinking: false` turns it off, and `enable_thinking: true` doesn't turn it on, since Lemonade drops it. These were measured on Qwen3-0.6B.
+
+A thinking answer counts its thinking in `max_tokens`, so give it room: on Qwen3.6-35B-A3B at 1,024 tokens, 16 of 30 answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)). An engine that sets `thinking: true` keeps thinking on, with its model's `thinkingSampling`, for clients that can't turn it on, such as Claude Code on `/v1/messages`; a request's effort of `none` still turns it off. The chart refuses it on a model that isn't `thinking: optional`. For a model you declare, set `thinking: optional` to start its engines without thinking.
+
+A catalog model's `sampling` is its card's recommended `temperature`, `top_p`, `top_k`, `min_p`, and `presence_penalty` for the mode its engines start in, and `thinkingSampling` the card's set for thinking, which the gateway adds to a request that turns thinking on. A `llamacpp` model's `sampling` becomes llama-server's defaults, and a request's own fields override each. `l8s models show` gives both, and [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links each card at the revision read. Lemonade's own defaults for a model's architecture, where Lemonade v2026.50.10 has them, such as Qwen3.5's thinking set, fill in each field `sampling` leaves out, and then the GGUF's own or llama.cpp's.
+
+- llama.cpp applies `presence_penalty` over the last 64 tokens, the prompt's included (`repeat_last_n`).
+- The cards' `repetition_penalty` isn't carried: llama.cpp's covers the same 64 tokens, and Hugging Face's the whole sequence.
+- Where a card gives a set for text and one for images, as Qwen3-VL's, Qwen3.5-0.8B's, and Qwen3.5-2B's do, the catalog takes the text set.
+
+A bot writes the catalog, so the chart takes from a catalog model only `thinking`, `sampling`, `thinkingSampling` of those five numbers, and `ctxSize` of a number, which it turns into `--reasoning`, `--temp`, `--top-p`, `--top-k`, `--min-p`, and `--presence-penalty`; and in its recipe's arguments, only `--diffusion-fa` and `--offload-to-cpu`. It refuses any other at render, such as `--kv-unified` or `--slot-save-path`. A model you declare in values keeps its own arguments, under the rules above.
 
 ## Size engines
 
@@ -129,7 +157,15 @@ Each engine is a full copy of its model in GPU memory, with KV cache for `engine
 | Qwen3-4B-Instruct-2507, Q4_K_M | about 3.9 GiB | about 1.1 GiB | about 7.3 GiB | about 8 |
 | Qwen3-30B-A3B-Instruct-2507, Q4_K_M | about 18.3 GiB | about 0.75 GiB | about 20.6 GiB | 3 |
 
-KV cache is computed from each model's attention layers, KV heads, and head size. An engine without a `ctxSize`, as each default engine, gets 16,384 on a device and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is about 9,500 tokens.
+KV cache is computed from each model's attention layers, KV heads, and head size. An engine without a `ctxSize`, as each default engine, gets its model's `ctxSize` on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is about 9,500 tokens, and with the agents template's answer cap, Claude Code passed its tasks without compacting at 32,768 and 65,536 ([findings](../findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)).
+
+The catalog gives a chat model a `ctxSize` of 65,536, or else 32,768, where three checks pass, and `l8s models show` gives it:
+
+- The engine's 4 slots hold at most 9,216 MiB of KV cache, what 16,384 tokens give Qwen3-4B. A model whose KV cache per token is small, as with sliding-window or recurrent layers, passes.
+- The model was trained on that context, by its GGUF's `context_length`.
+- The engine, its weights and KV cache with 2,048 MiB to spare, fits the smallest of an R9700's 32,624 MiB of VRAM and a Strix Halo's 64,000 MiB of GTT that it fit at 16,384. On an R9700, llama.cpp took 937 and 1,036 MiB beyond weights and KV cache, for Qwen3-30B-A3B and Qwen3.6-35B-A3B at 65,536 tokens. A model that fits neither at 16,384, as gpt-oss-120b and Qwen3.5-122B-A10B, keeps 16,384.
+
+These fits are derived from the catalog's sizes, not measured at the longer contexts. On the CPU, the memory request is unchanged.
 
 `l8s models show` gives a catalog model's f16 KV cache per token, in the layers that attend to the whole context, and an engine's memory on the CPU and a GPU. Other layers keep a fixed window or state per request.
 
@@ -151,10 +187,10 @@ The gateway loads every engine at once, so on a device, the chart checks that ea
 - `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, where the model has it, as on the CPU;
 - `engineOverheadMiB`, 1,536 by default, for its compute buffer and working memory. No GPU measurement in [findings](../findings.md) ran with the chart's `-fa on` and batch sizes, so every model gets it.
 
-`l8s models show` gives that size for a catalog model at a `ctxSize` of 16,384. If a host's engines take more than `gpuMemoryMiB`, Helm stops the install or upgrade before it changes the release, with a message such as:
+`l8s models show` gives that size for a catalog model at its default `ctxSize`. If a host's engines take more than `gpuMemoryMiB`, Helm stops the install or upgrade before it changes the release, with a message such as:
 
 ```text
-the engines on host host-1 take 115256 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 25255 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines
+the engines on host host-1 take 119096 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 29095 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines
 ```
 
 Serve fewer engines on that host, give them a smaller `ctxSize`, or lower `engineParallel`. For example, gpt-oss-120b-mxfp-GGUF alone takes 64,619 MiB at the defaults, more than a Strix Halo's 64,042. It fits at an `engineParallel` of 3, taking 63,961 MiB at the default `ctxSize`, or with 4 slots at a `ctxSize` of 12,032, taking 64,007.
