@@ -316,7 +316,9 @@ jobs:
         run: bash ../.github/scripts/cluster.sh kind
 
       - name: Control and the CLI against the API server
-        run: L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
+        run: |
+          L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh --workspace --locked --test kube -- --ignored
+          L8S_KUBECONFIG=$KUBECONFIG bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster
 
       - name: Licenses, advisories, and sources
         run: |
@@ -768,6 +770,10 @@ jobs:
           'C:\Program Files\Rancher Desktop\resources\resources\win32\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
           "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
+        shell: pwsh
+        run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
 
       - name: Start Kubernetes in Rancher Desktop
         id: start-rancher-desktop
