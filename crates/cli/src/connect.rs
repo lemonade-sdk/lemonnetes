@@ -89,12 +89,12 @@ impl Request {
         };
         let namespace = &self.namespace;
         let (url, ca) = gateway(own.clone(), settings).await?;
-        let secret = KeySecret {
+        let target = KeySecret {
             namespace: namespace.clone(),
             name: self.secret.clone(),
         };
-        let held = issuer.held(&secret).await?;
-        self.check(settings, &secret, &held)?;
+        let held = issuer.held(&target).await?;
+        self.check(settings, &target, &held)?;
         let mut apply = PatchParams::apply(FIELD_MANAGER);
         apply.dry_run = dry_run;
         let namespaces = Api::<Namespace>::all(own);
@@ -132,7 +132,7 @@ impl Request {
             if dry_run { "Would apply" } else { "Applied" }
         );
         if existed || !dry_run {
-            self.fill(&issuer, settings, &ca, &secret, held, apply)
+            self.fill(&issuer, settings, &ca, &target, held, apply)
                 .await?;
         } else {
             create_key(
@@ -145,7 +145,7 @@ impl Request {
             )
             .await?;
             eprintln!(
-                "Would then apply ConfigMap {namespace}/{BUNDLE} and NetworkPolicy {namespace}/{NETWORK_POLICY}, and issue a key to {} into Secret {secret}.",
+                "Would then apply ConfigMap {namespace}/{BUNDLE} and NetworkPolicy {namespace}/{NETWORK_POLICY}, and issue a key to {} into Secret {target}.",
                 self.user
             );
         }
@@ -155,14 +155,14 @@ impl Request {
         Ok(format!(
             "env:\n  - name: OPENAI_BASE_URL\n    value: {url}\n  - name: L8S_MCP_URL\n    value: {}/mcp\n  - name: OPENAI_API_KEY\n    valueFrom:\n      secretKeyRef: {{name: {}, key: key}}\n",
             url.trim_end_matches("/v1"),
-            secret.name
+            target.name
         ))
     }
 
-    /// Refuses what `secret` holds unless it's no key, or a key this install can check: a live key
+    /// Refuses what `target` holds unless it's no key, or a key this install can check: a live key
     /// of the User's at the label asked for, or one this install issued that has since closed or
     /// expired.
-    fn check(&self, settings: &Settings, secret: &KeySecret, held: &Held) -> Result<(), String> {
+    fn check(&self, settings: &Settings, target: &KeySecret, held: &Held) -> Result<(), String> {
         if let Some(session) = &held.live {
             let mut kept = session.spec.label.clone();
             kept.sort();
@@ -170,7 +170,7 @@ impl Request {
             asked.sort();
             if holder(session) != self.user || kept != asked {
                 return Err(format!(
-                    "Secret {secret} holds {}'s live key at {}: l8s key close {} closes it, or pass --secret with another name",
+                    "Secret {target} holds {}'s live key at {}: l8s key close {} closes it, or pass --secret with another name",
                     holder(session),
                     tags(&kept),
                     session.name_any()
@@ -184,12 +184,12 @@ impl Request {
                 Some(from) => {
                     let id = String::from(KeyHash::of(String::from_utf8_lossy(&key.0).trim()));
                     return Err(format!(
-                        "Secret {secret} holds a key from the install in {from}, which this one can't check: close it with l8s -n {from} key close {id}, then delete the Secret, or pass --secret with another name"
+                        "Secret {target} holds a key from the install in {from}, which this one can't check: close it with l8s -n {from} key close {id}, then delete the Secret, or pass --secret with another name"
                     ));
                 }
                 None => {
                     return Err(format!(
-                        "Secret {secret} holds a key no install is recorded as issuing, which l8s can't check: delete the Secret, or pass --secret with another name"
+                        "Secret {target} holds a key no install is recorded as issuing, which l8s can't check: delete the Secret, or pass --secret with another name"
                     ));
                 }
             }
@@ -197,7 +197,7 @@ impl Request {
         Ok(())
     }
 
-    /// Puts a live key in `secret`, keeping the one `held` there, which `run` checked, or writing a
+    /// Puts a live key in `target`, keeping the one `held` there, which `run` checked, or writing a
     /// new one that fails if the Secret changed since, so of two runs at once, one stops before it
     /// applies its policy. Then it applies the namespace's CA bundle and network policy. With
     /// `--internet`, it checks that the Secret still holds that key after the policy opens, and
@@ -208,7 +208,7 @@ impl Request {
         issuer: &Issuer,
         settings: &Settings,
         ca: &[u8],
-        secret: &KeySecret,
+        target: &KeySecret,
         held: Held,
         apply: PatchParams,
     ) -> Result<(), String> {
@@ -216,7 +216,7 @@ impl Request {
         let key = match held.live {
             Some(session) => {
                 eprintln!(
-                    "Secret {secret} keeps its live key, expiring at {}; l8s key rotate --secret {secret} replaces it.",
+                    "Secret {target} keeps its live key, expiring at {}; l8s key rotate --secret {target} replaces it.",
                     session.spec.expires_at.0
                 );
                 session.name_any()
@@ -224,7 +224,7 @@ impl Request {
             None => String::from(KeyHash::of(
                 &issuer
                     .write(
-                        secret,
+                        target,
                         held.secret,
                         &self.user,
                         self.label.clone(),
@@ -274,7 +274,7 @@ impl Request {
             .await
             .map_err(|e| format!("applying NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"))?;
         if self.internet && !issuer.dry_run {
-            let now = issuer.held(secret).await?;
+            let now = issuer.held(target).await?;
             if now.live.map(|s| s.name_any()) != Some(key) {
                 return Err(
                     match policies
@@ -286,10 +286,10 @@ impl Request {
                         .await
                     {
                         Ok(_) => format!(
-                            "Secret {secret} changed while l8s connect ran, so NetworkPolicy {namespace}/{NETWORK_POLICY} lets pods reach only cluster DNS, the gateway, and each other again; check the Secret, then run l8s connect again"
+                            "Secret {target} changed while l8s connect ran, so NetworkPolicy {namespace}/{NETWORK_POLICY} lets pods reach only cluster DNS, the gateway, and each other again; check the Secret, then run l8s connect again"
                         ),
                         Err(e) => format!(
-                            "Secret {secret} changed while l8s connect ran, and closing NetworkPolicy {namespace}/{NETWORK_POLICY} to the internet again failed, so delete it now: {e}"
+                            "Secret {target} changed while l8s connect ran, and closing NetworkPolicy {namespace}/{NETWORK_POLICY} to the internet again failed, so delete it now: {e}"
                         ),
                     },
                 );
@@ -491,7 +491,7 @@ mod tests {
             secret: "l8s-key".to_owned(),
             internet: true,
         };
-        let secret = KeySecret {
+        let target = KeySecret {
             namespace: "demo-app".to_owned(),
             name: "l8s-key".to_owned(),
         };
@@ -520,7 +520,7 @@ mod tests {
             )
         };
         let held = |secret, live| Held { secret, live };
-        let check = |h: &Held| request.check(&settings, &secret, h);
+        let check = |h: &Held| request.check(&settings, &target, h);
         assert_eq!(check(&held(None, None)), Ok(()));
         assert_eq!(check(&held(stored(Some("lemonade")), None)), Ok(()));
         assert_eq!(
