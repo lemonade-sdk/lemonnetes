@@ -12,6 +12,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **`whispercpp`, `kokoro`, and `sd-cpp` across hosts:** when a team needs them ([#84](https://github.com/lemonade-sdk/lemonnetes/issues/84)).
 - **Several CPU architectures:** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope:** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
+- **Registry reads over mutual TLS:** hosts pull from zot with their K3s client certificates, since reads need no credential; when a team serves private models ([proposal](docs/proposals/several-hosts.md#open-questions)).
 - **More for several hosts:** admin-set trust and owner labels, with the owner's consent; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; and the registry's egress capped. When hosts join without an operator, or a workstation joins ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34), [proposal](docs/proposals/several-hosts.md)).
 - **Several kinds of hosts:** discrete GPUs, GPUs told apart by family, routing by measured speed, and NPU nodes once a DRA driver supports them; when a host has GPUs of two families (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Models larger than one host:** split by layers over llama.cpp's RPC back end, which has no authentication and [must never run on an open network](https://github.com/ggml-org/llama.cpp/tree/master/tools/rpc), so on a private network; when a team needs one.
@@ -56,7 +57,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 ## Windows
 
 - **Windows hosts natively:** `k3s.exe` nodes running Lemonade as a HostProcess pod, then the GPU and NPU on Windows 11; when native K3s nodes on Windows pass CI ([#82](https://github.com/lemonade-sdk/lemonnetes/issues/82)).
-- **More Windows Kubernetes distributions tested:** K3s in WSL2, Docker Desktop, Podman Desktop, and minikube; when a team asks ([#83](https://github.com/lemonade-sdk/lemonnetes/issues/83)).
+- **More Windows Kubernetes distributions tested:** Docker Desktop, Podman Desktop, and minikube; when a team asks ([#83](https://github.com/lemonade-sdk/lemonnetes/issues/83)).
 
 ## Operations
 
