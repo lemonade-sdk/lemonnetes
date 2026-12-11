@@ -6,6 +6,8 @@
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [{ "serverName": "l8s" }],
   "allowManagedPermissionRulesOnly": true,
+  "strictPluginOnlyCustomization": ["skills", "agents", "hooks"],
+  "strictKnownMarketplaces": [],
   "permissions": {
     "disableBypassPermissionsMode": "disable"
   }

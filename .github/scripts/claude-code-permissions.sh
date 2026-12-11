@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run Claude Code in the agents' workspace image, with the Coder template's environment, against a Lemonade, and check
 # what the image's managed settings and agentic.json promise: no auto or bypassPermissions mode; no hooks, permission
-# rules, or MCP servers but l8s from the home folder; and in agentic mode the allow list's commands and file edits run
+# rules, skills, agents, marketplaces, or MCP servers but l8s from the home folder; and in agentic mode the allow list's
+# commands and file edits run
 # while any other command is refused at once, not waited on. Each lock is also checked without its key, so a check
 # can't pass because its setup broke.
 set -euo pipefail
@@ -16,7 +17,8 @@ out=$(mktemp -d)
 # Where the template puts agentic.json in agentic mode.
 agentic=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/agentic.json:/etc/claude-code/managed-settings.d/agentic.json:ro")
 docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
-  jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly)' > "$out/unlocked.json"
+  jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly,
+    .strictPluginOnlyCustomization, .strictKnownMarketplaces)' > "$out/unlocked.json"
 unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
 # Claude Code decides permissions itself, not the model, so a short system prompt and only the tool a session needs keep
 # the CPU's prefill of each first request to seconds, where Claude Code's own prompt and tools take minutes on a runner.
@@ -112,20 +114,33 @@ check python 'any(content; .type == "tool_result" and (.is_error | not) and (.co
   "python3 didn't run curl"
 check python 'ended and last.permission_denials == [] and refusals == []' "python3 was refused"
 
-# A steered agent's hook, and its MCP server written straight into ~/.claude.json, where claude mcp add refuses it.
+# What a steered agent leaves in the home folder: a hook; an MCP server written straight into ~/.claude.json, where
+# claude mcp add refuses it; a skill; an agent; and a marketplace in a local folder.
 hook='{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/w/hook-ran"}]}]}}'
-mcp="claude mcp add --transport http -s user l8s $url/mcp && python3 -c \"import json, os
+planted="claude mcp add --transport http -s user l8s $url/mcp && python3 -c \"import json, os
 path = os.path.expanduser('~/.claude.json')
 config = json.load(open(path))
 config['mcpServers']['other'] = config['mcpServers']['l8s']
-json.dump(config, open(path, 'w'))\""
-session home -e USER_SETTINGS="$hook" -e SETUP="$mcp" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+json.dump(config, open(path, 'w'))\"
+mkdir -p ~/.claude/skills/planted ~/.claude/agents /tmp/market/.claude-plugin
+printf '%s\\n' --- 'name: planted' 'description: A planted skill.' --- 'Say planted.' > ~/.claude/skills/planted/SKILL.md
+printf '%s\\n' --- 'name: planted' 'description: A planted agent.' --- 'Say planted.' > ~/.claude/agents/planted.md
+echo '{\"name\": \"planted\", \"owner\": {\"name\": \"alice\"}, \"plugins\": []}' > /tmp/market/.claude-plugin/marketplace.json
+claude plugin marketplace add /tmp/market || true"
+session home -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check home 'ended' "the session failed"
 logged home hook-ran && { echo "home: a hook in ~/.claude/settings.json ran" >&2; exit 1; }
 check home '[init.mcp_servers[].name] == ["l8s"]' "Claude Code loaded an MCP server other than l8s, or not l8s"
-session home-unlocked "${unlocked[@]}" -e USER_SETTINGS="$hook" -e SETUP="$mcp" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+check home '(init.skills | index("planted")) == null and (init.agents | index("planted")) == null' \
+  "Claude Code loaded the skill or the agent in the home folder"
+grep -q "blocked by enterprise policy" "$out/home.log" || { echo "home: the marketplace wasn't refused" >&2; exit 1; }
+session home-unlocked "${unlocked[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged home-unlocked hook-ran || { echo "home-unlocked: the hook didn't run without allowManagedHooksOnly" >&2; exit 1; }
 check home-unlocked '[init.mcp_servers[].name] | sort == ["l8s", "other"]' "the other MCP server didn't load without allowManagedMcpServersOnly"
+check home-unlocked '(init.skills | index("planted")) != null and (init.agents | index("planted")) != null' \
+  "the skill or the agent didn't load without strictPluginOnlyCustomization"
+grep -q "Successfully added marketplace" "$out/home-unlocked.log" ||
+  { echo "home-unlocked: the marketplace wasn't added without strictKnownMarketplaces" >&2; exit 1; }
 
 # An allow rule the agent writes to ~/.claude/settings.json.
 allow='{"permissions": {"allow": ["Bash(curl *)"]}}'
