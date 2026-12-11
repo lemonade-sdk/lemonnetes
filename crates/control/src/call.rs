@@ -69,6 +69,14 @@ pub struct Candidate {
     pub endpoint: String,
 }
 
+/// Where a completing request's answer is: already sent, as a stream's goes out as it comes, or
+/// held until the request completes, and withheld if it no longer passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Sent,
+    Held,
+}
+
 /// Who holds a key: the `User`, by UID, and the session's label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyHolder {

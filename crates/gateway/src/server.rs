@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::{Candidate, Control, KeyHash, Name};
+use control::{Answer, Candidate, Control, KeyHash, Name};
 use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
     RETRY_AFTER,
@@ -395,11 +395,12 @@ struct Opened {
 }
 
 impl Opened {
-    /// Ends the request, and refuses if its session may no longer use what it ran on.
-    fn complete(mut self) -> Result<(), Refusal> {
+    /// Ends the request, whose `answer` is sent or held, and refuses if its session may no longer
+    /// use what it ran on.
+    fn complete(mut self, answer: Answer) -> Result<(), Refusal> {
         self.open = false;
         self.control
-            .complete_request(&self.key, self.request)
+            .complete_request(&self.key, self.request, answer)
             .map_err(Refusal::from)
     }
 }
@@ -1193,7 +1194,7 @@ impl Gateway {
                 let (outcome, passed) = match (succeeded, ended.whole) {
                     (false, _) => ("engine_error", Ok(())),
                     (true, false) => ("cut", Ok(())),
-                    (true, true) => match guard.complete() {
+                    (true, true) => match guard.complete(Answer::Sent) {
                         Ok(()) => ("ok", Ok(())),
                         Err(refusal) => {
                             tracing::debug!(
@@ -1255,7 +1256,7 @@ impl Gateway {
             drop((admitted, running));
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
-                guard.complete()?;
+                guard.complete(Answer::Held)?;
             }
             let outcome = if succeeded { "ok" } else { "engine_error" };
             self.metrics.request(route.as_str(), tags, outcome);
@@ -2570,6 +2571,81 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(!String::from_utf8_lossy(&body).contains("42"), "{body:?}");
+    }
+
+    #[test]
+    fn the_audit_says_whether_an_answer_ending_after_its_keys_close_was_delivered_or_withheld() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for streamed in [true, false] {
+                let (control, mut sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let body: &'static [u8] = if streamed {
+                    br#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#
+                } else {
+                    br#"{"model": "Qwen3-0.6B", "messages": []}"#
+                };
+                let call = tokio::spawn(
+                    gateway.handle(
+                        Request::post("/v1/chat/completions")
+                            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                            .body(Full::new(Bytes::from_static(body)))
+                            .unwrap(),
+                    ),
+                );
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                sessions.apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+                let (media, answer) = if streamed {
+                    (
+                        "text/event-stream",
+                        "data: {\"choices\": [{\"delta\": {\"content\": \"lighthouse\"}}]}\n\ndata: [DONE]\n\n",
+                    )
+                } else {
+                    (
+                        "application/json",
+                        r#"{"model": "x", "choices": [{"message": {"content": "lighthouse"}}]}"#,
+                    )
+                };
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                            answer.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let response = call.await.unwrap().unwrap();
+                let read = response.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    String::from_utf8_lossy(&read).contains("lighthouse"),
+                    streamed,
+                    "{read:?}"
+                );
+            }
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let completed: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["fields"]["l8s.action"] == "request_completed")
+            .collect();
+        assert_eq!(completed.len(), 2, "{text}");
+        for (line, answer) in completed.iter().zip(["delivered", "withheld"]) {
+            let fields = &line["fields"];
+            assert_eq!(fields["l8s.decision"], "forbid", "{line}");
+            assert_eq!(fields["l8s.reason"], "session_closed", "{line}");
+            assert_eq!(fields["l8s.answer"], answer, "{line}");
+        }
+        assert!(!text.contains("lighthouse"), "{text}");
     }
 
     #[tokio::test]

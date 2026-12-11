@@ -7,6 +7,7 @@ mod common;
 use common::{
     Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, remove, session, user,
 };
+use control::Answer;
 use kube::ResourceExt;
 use policy::Denial;
 
@@ -27,7 +28,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     let after_dispatch = captured.audit();
     world
         .control
-        .complete_request(&key_hash("key-a"), opened.request)
+        .complete_request(&key_hash("key-a"), opened.request, Answer::Held)
         .unwrap();
     let after_complete = captured.audit();
     let refused = world
@@ -46,7 +47,11 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     let bob = user("bob", &["finance"]);
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::SessionClosed
     );
     let after_end = captured.audit();
@@ -81,6 +86,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     }
     assert_eq!(granted["l8s.request"], opened.request);
     assert_eq!(after_complete[2]["l8s.action"], "request_completed");
+    assert_eq!(after_complete[2]["l8s.answer"], "delivered");
     assert!(matches!(
         denial(refused),
         Denial::NoDeploymentForLabel { .. }
@@ -94,12 +100,53 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
         ("l8s.reason", "session_closed"),
         ("user.id", bob.uid().unwrap().as_str()),
         ("gen_ai.conversation.id", "session-key-b"),
+        ("l8s.answer", "withheld"),
     ] {
         assert_eq!(ended[field], value, "{field} in {ended}");
     }
     assert_eq!(ended["l8s.request"], bobs);
 
+    a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(&mut world, &captured);
+
     for who in ["alice", "bob"] {
         assert!(!captured.text().contains(who), "{}", captured.text());
+    }
+}
+
+/// An answer sent as it came, as a stream's is, whose session closed before its end: refused, but
+/// delivered.
+fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
+    world: &mut World,
+    captured: &Captured,
+) {
+    let streamed = world
+        .control
+        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .unwrap()
+        .request;
+    world
+        .control
+        .dispatch(&key_hash("key-a"), streamed, &name(DEPLOYMENT))
+        .unwrap();
+    remove(
+        &mut world.sessions,
+        session("key-a", &user("alice", &["finance", "legal"]), &["finance"]),
+    );
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), streamed, Answer::Sent)
+        ),
+        Denial::SessionClosed
+    );
+    let sent = captured.audit().pop().unwrap();
+    for (field, value) in [
+        ("l8s.action", "request_completed"),
+        ("l8s.decision", "forbid"),
+        ("l8s.reason", "session_closed"),
+        ("l8s.answer", "delivered"),
+    ] {
+        assert_eq!(sent[field], value, "{field} in {sent}");
     }
 }

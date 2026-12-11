@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::call::{
-    Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
+    Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
 };
 use crate::crd::{Model, ModelDeployment, Session, Tool, User};
 use crate::sync::Mutex;
@@ -775,10 +775,15 @@ impl Control {
         }
     }
 
-    /// Ends a started request opened under `key`, and returns whether its session could still
-    /// use it. A completion or a failure ends a request once: the other finds it gone.
-    /// Ending needs neither a live session nor a current cache.
-    pub fn complete_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
+    /// Ends a started request opened under `key`, whose `answer` is sent or held, and returns
+    /// whether its session could still use it. A completion or a failure ends a request once: the
+    /// other finds it gone. Ending needs neither a live session nor a current cache.
+    pub fn complete_request(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        answer: Answer,
+    ) -> Result<(), ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let checked = match requests.open.get(&request) {
             Some(r) if r.session == String::from(*key) => match r.started {
@@ -791,7 +796,12 @@ impl Control {
             _ => return Err(Denial::UnknownRequest.into()),
         };
         if let Some(ended) = requests.open.remove(&request) {
-            Audit::ended("request_completed", request, &ended).write(checked.as_ref().copied());
+            let delivered = answer == Answer::Sent || checked.is_ok();
+            Audit {
+                answer: Some(if delivered { "delivered" } else { "withheld" }),
+                ..Audit::ended("request_completed", request, &ended)
+            }
+            .write(checked.as_ref().copied());
         }
         checked.map_err(ErrorReply::from)
     }
@@ -964,7 +974,8 @@ impl Control {
 }
 
 /// One audit line, `l8s.decision` on target `audit`, written before the reply. It names
-/// people and sessions by UID, never by name, and carries no content.
+/// people and sessions by UID, never by name, and carries no content: of a completed request's
+/// answer, only whether it was delivered or withheld.
 #[derive(Default)]
 struct Audit<'a> {
     action: &'static str,
@@ -976,6 +987,7 @@ struct Audit<'a> {
     deployment: Option<&'a str>,
     node: Option<&'a str>,
     tool: Option<&'a str>,
+    answer: Option<&'static str>,
 }
 
 impl<'a> Audit<'a> {
@@ -1028,6 +1040,7 @@ impl<'a> Audit<'a> {
                 l8s.deployment = self.deployment,
                 k8s.node.name = self.node,
                 gen_ai.tool.name = self.tool,
+                l8s.answer = self.answer,
             }
         );
     }
