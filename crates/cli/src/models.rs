@@ -1120,8 +1120,13 @@ mod tests {
         .map(|name| model(name).weights)
         .sum();
         assert_eq!(512 + files + engines, 17671);
+        // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,595 MiB.
         assert_eq!(
             model("Qwen3-30B-A3B-Instruct-2507-GGUF").cpu_mib(4096, catalog.parallel),
+            Some([16575, 1536, 397])
+        );
+        assert_eq!(
+            model("Qwen3.6-35B-A3B-GGUF").cpu_mib(4096, catalog.parallel),
             None
         );
     }

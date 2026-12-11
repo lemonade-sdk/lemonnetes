@@ -111,6 +111,8 @@ models:
     recipe: llamacpp
     weightsMiB: 16575
     kvCacheKiBPerToken: 96
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 177
     moe: true
     labels: [chat, tool-calling]
     checkpoints:
@@ -922,6 +924,8 @@ models:
     recipe: llamacpp
     weightsMiB: 11549
     kvCacheKiBPerToken: 24
+    kvCacheMiBPerSlot: 54
+    computeKiBPerToken: 196
     moe: true
     labels: [chat, hot, reasoning, tool-calling]
     checkpoints:

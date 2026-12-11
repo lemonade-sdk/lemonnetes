@@ -537,18 +537,36 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine small's compute buffer. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
 
-  - it: on the CPU, refuses a catalog model not yet measured there, as the large ones aren't
+  - it: on the CPU, refuses a catalog model not yet measured there
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models: [Qwen3.6-35B-A3B-GGUF]
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3.6-35B-A3B-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-6-35b-a3b-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+
+  - it: on the CPU, sizes a mixture of experts' compute buffer by its batch of 2,048
     template: deployment.yaml
     set:
       node: node-a
       devices: null
       backend: cpu
       models: [Qwen3-30B-A3B-Instruct-2507-GGUF]
+      engines:
+        - {name: moe, model: Qwen3-30B-A3B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-30B-A3B-Instruct-2507-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-30b-a3b-instruct-2507-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+      # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, a compute buffer of
+      # 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 35595Mi
 
   - it: serves a catalog model not measured on the CPU on a device, with engineMemoryMiB per engine
     template: deployment.yaml
@@ -556,7 +574,7 @@ tests:
       node: node-a
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
-      models: [gpt-oss-20b-mxfp4-GGUF]
+      models: [gpt-oss-120b-mxfp-GGUF]
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
