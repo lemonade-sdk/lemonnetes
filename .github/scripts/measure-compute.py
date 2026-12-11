@@ -33,9 +33,8 @@ VERSIONS = "https://raw.githubusercontent.com/lemonade-sdk/lemonade/{tag}/src/cp
 RELEASE = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{build}"
 ASSET = "llama-{build}-bin-ubuntu-x64.tar.gz"
 FILE = "https://huggingface.co/{repo}/resolve/main/{path}"
-BATCH = re.compile(r"(^|\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\s|=|$)")
-UBATCH = re.compile(r"(?:^|\s)(?:-ub|--ubatch-size)[ =](\d+)")
-NBATCH = re.compile(r"(?:^|\s)(?:-b|--batch-size)[ =](\d+)")
+# A token Lemonade's build_custom_args_map reads as a negative number, not a flag.
+NUMBER = re.compile(r"-(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?")
 COMPUTE = re.compile(r"sched_reserve:\s+CPU compute buffer size =\s+([\d.]+) MiB")
 KV = re.compile(r"llama_kv_cache:\s+CPU KV buffer size =\s+([\d.]+) MiB")
 RECURRENT = re.compile(r"llama_memory_recurrent:\s+CPU RS buffer size =\s+([\d.]+) MiB")
@@ -132,15 +131,64 @@ def declared(paths: list[pathlib.Path]) -> dict[str, dict]:
     return models
 
 
-def files(model: dict, cache: pathlib.Path) -> dict[str, pathlib.Path]:
+def files(model: dict, cache: pathlib.Path) -> dict[str, list[pathlib.Path]]:
     paths = {}
     for role, checkpoint in model["checkpoints"].items():
         repo = checkpoint["checkpoint"].split(":")[0]
-        for path, pin in checkpoint["files"].items():
-            paths[role] = download(
-                FILE.format(repo=repo, path=path), cache / repo / path, pin
-            )
+        # A split model's shards sort with its first, the one llama.cpp loads, at the front.
+        paths[role] = sorted(
+            download(FILE.format(repo=repo, path=path), cache / repo / path, pin)
+            for path, pin in checkpoint["files"].items()
+        )
     return paths
+
+
+def custom_args(text: str) -> list[str]:
+    # As Lemonade v2026.50.10's parse_custom_args splits a model's llama-server arguments.
+    tokens = []
+    current = ""
+    quote = ""
+    for char in text:
+        if not quote and char in "\"'":
+            quote = char
+        elif quote and char == quote:
+            quote = ""
+        elif not quote and char == " ":
+            if current:
+                tokens.append(current)
+            current = ""
+        else:
+            current += char
+    if current:
+        tokens.append(current)
+    return tokens
+
+
+def own_ubatch(tokens: list[str]) -> int | None:
+    # The model's own -ub, at most its -b, or llama.cpp's 512 with only -b; None with neither.
+    given = {}
+    flag = ""
+    for token in tokens:
+        if token.startswith("-") and not NUMBER.fullmatch(token):
+            flag, equals, value = token.partition("=")
+            given[flag] = [value] if equals else []
+        elif flag:
+            given[flag].append(token)
+    sizes = {}
+    for flag, size in (
+        ("-ub", "ubatch"),
+        ("--ubatch-size", "ubatch"),
+        ("-b", "batch"),
+        ("--batch-size", "batch"),
+    ):
+        if flag in given:
+            values = given[flag]
+            number = int(values[0]) if values and values[0].isdigit() else 0
+            sizes[size] = max(sizes.get(size, 0), number)
+    if not sizes:
+        return None
+    ubatch = sizes.get("ubatch") or 512
+    return min(ubatch, sizes["batch"]) if sizes.get("batch") else ubatch
 
 
 def status(pid: int) -> dict[str, float]:
@@ -244,20 +292,25 @@ def main() -> None:
             )
         paths = files(model, args.cache)
         options = model.get("recipeOptions", {})
-        extra = options.get(
-            {"llamacpp": "llamacpp_args", "llamacpp-hrx": "hrx_args"}[model["recipe"]],
-            "",
+        extra = custom_args(
+            options.get(
+                {"llamacpp": "llamacpp_args", "llamacpp-hrx": "hrx_args"}[
+                    model["recipe"]
+                ],
+                "",
+            )
         )
+        own = own_ubatch(extra)
         labels = model.get("labels", [])
         files_mib = math.ceil(
-            sum(path.stat().st_size for path in paths.values()) / 2**20
+            sum(path.stat().st_size for role in paths.values() for path in role) / 2**20
         )
         weights = model.get("weightsMiB", files_mib)
         runs = []
         for context in args.contexts:
             command = [
                 "-m",
-                str(paths["main"]),
+                str(paths["main"][0]),
                 "--ctx-size",
                 str(context * args.parallel),
             ]
@@ -270,17 +323,13 @@ def main() -> None:
                 "0",
             ]
             if "mmproj" in paths:
-                command += ["--mmproj", str(paths["mmproj"])]
+                command += ["--mmproj", str(paths["mmproj"][0])]
             if "embeddings" in labels or "embedding" in labels:
                 command.append("--embeddings")
             if "reranking" in labels:
                 command.append("--reranking")
-            if BATCH.search(extra):
-                ubatch = (
-                    int(UBATCH.search(extra).group(1)) if UBATCH.search(extra) else 512
-                )
-                if found := NBATCH.search(extra):
-                    ubatch = min(ubatch, int(found.group(1)))
+            if own is not None:
+                ubatch = own
             elif {"embeddings", "embedding", "reranking"} & set(labels):
                 ubatch = context
                 command += ["-b", str(context), "-ub", str(context)]
@@ -289,7 +338,7 @@ def main() -> None:
                 command += ["-b", "2048", "-ub", "2048"]
             else:
                 ubatch = 512
-            command += extra.split()
+            command += extra
             if args.no_repack:
                 command.append("--no-repack")
             runs.append((context, ubatch, measure(binary, command)))

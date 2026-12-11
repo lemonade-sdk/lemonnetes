@@ -653,6 +653,116 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B turns flash attention off"
 
+  - it: on the CPU, refuses flash attention off quoted, as Lemonade unquotes it
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: '-fa "off"'
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B turns flash attention off"
+
+  - it: on the CPU, refuses flash attention off after two spaces, as Lemonade splits it
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: --flash-attn  off
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B turns flash attention off"
+
+  - it: on the CPU, reads the model's own -ub however Lemonade reads it, quoted or after two spaces
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: '"-ub" 2048 -b  2048'
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3191Mi
+
+  - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: own-moe
+          recipe: llamacpp
+          moe: true
+          recipeOptions:
+            llamacpp_args: '"-ub" 1024 -fa  "on"'
+          checkpoints:
+            main:
+              checkpoint: example/own-moe-GGUF:Q4_0
+              files:
+                own-moe.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: moe, model: own-moe, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "\\"-ub\\" 1024 -fa  \\"on\\" --cache-ram 0 --parallel 4"'
+
   - it: on the CPU, sizes the compute buffer by the model's own -ub, at most its -b, and each slot's fixed KV cache
     template: deployment.yaml
     set:
