@@ -1,7 +1,8 @@
 # .github/scripts/catalog.py writes this from Lemonade v2026.50.10's suggested models on the recipes CI serves, and
 # Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every
 # file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole
-# context, or a comment says why not.
+# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from
+# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them.
 models:
   - name: Muse-Glimmer-30B-GGUF
     recipe: llamacpp
@@ -25,6 +26,8 @@ models:
     recipe: llamacpp
     weightsMiB: 365
     kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 57
     labels: [chat, reasoning]
     checkpoints:
       main:
@@ -85,6 +88,8 @@ models:
     recipe: llamacpp
     weightsMiB: 2382
     kvCacheKiBPerToken: 144
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 165
     labels: [chat, tool-calling]
     checkpoints:
       main:
@@ -161,6 +166,8 @@ models:
     recipe: llamacpp
     weightsMiB: 3187
     kvCacheKiBPerToken: 20
+    kvCacheMiBPerSlot: 174
+    computeKiBPerToken: 174
     labels: [chat, vision]
     checkpoints:
       main:
@@ -331,6 +338,8 @@ models:
     recipe: llamacpp
     weightsMiB: 2377
     kvCacheKiBPerToken: 128
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 157
     labels: [chat]
     checkpoints:
       main:
@@ -478,6 +487,8 @@ models:
     recipe: llamacpp
     weightsMiB: 1966
     kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 157
     labels: [chat]
     checkpoints:
       main:
@@ -836,6 +847,8 @@ models:
     recipe: llamacpp
     weightsMiB: 610
     kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 57
     labels: [embeddings]
     checkpoints:
       main:
@@ -866,6 +879,8 @@ models:
     recipe: llamacpp
     weightsMiB: 607
     kvCacheKiBPerToken: 0
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 41
     labels: [reranking]
     checkpoints:
       main:
@@ -1002,6 +1017,7 @@ models:
   - name: Whisper-Tiny
     recipe: whispercpp
     weightsMiB: 75
+    computeMiB: 80
     labels: [transcription, realtime-transcription]
     checkpoints:
       main:
@@ -1047,6 +1063,7 @@ models:
   - name: Whisper-Large-v3-Turbo
     recipe: whispercpp
     weightsMiB: 1550
+    computeMiB: 188
     labels: [transcription, realtime-transcription, hot]
     checkpoints:
       main:
@@ -1186,6 +1203,7 @@ models:
   - name: kokoro-v1
     recipe: kokoro
     weightsMiB: 338
+    computeMiB: 2706
     labels: [tts]
     checkpoints:
       main:
