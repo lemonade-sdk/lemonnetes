@@ -53,11 +53,11 @@ const VERSION: HeaderName = HeaderName::from_static("mcp-protocol-version");
 /// A checked message: its id, for a refusal's reply, and the tool a `tools/call` names, by the
 /// prefix agentgateway gives each tool's name.
 #[derive(Debug, PartialEq)]
-struct Message {
-    id: Value,
-    tool: Option<String>,
+pub struct Message {
+    pub id: Value,
+    pub tool: Option<String>,
     /// For a list the gateway answers itself, its result's empty list.
-    empty: Option<&'static str>,
+    pub empty: Option<&'static str>,
 }
 
 /// A JSON-RPC id, which is a string or a number: a client's id of any other shape is refused,
@@ -101,7 +101,7 @@ fn invalid(message: &str) -> Refusal {
 /// 2025-06-18 revision, and a batch would carry several calls past one decision. Only its
 /// top-level fields and a call's tool name are read, so a body takes no more memory than itself.
 /// A refusal comes with the message's id, if it had one.
-fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
+pub fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
     fields::within_depth(body).map_err(|refusal| (refusal, Value::Null))?;
     if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') {
         let refusal = Refusal::new(

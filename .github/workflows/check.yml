@@ -1473,7 +1473,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [fields, form, headers]
+        target: [answer, fields, form, headers, mcp]
     env:
       # cargo-fuzz needs a nightly Rust for its sanitizers.
       FUZZ_TOOLCHAIN: nightly-2026-12-01

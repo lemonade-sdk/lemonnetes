@@ -34,7 +34,7 @@ use crate::label;
 use crate::metrics::{self, EngineLoad, MODELS, Metrics, Scrape, TOOLS};
 use crate::refusal::Refusal;
 
-mod mcp;
+pub mod mcp;
 mod preload;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -1216,7 +1216,7 @@ impl Gateway {
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
 /// answer, as `data: [DONE]` and Anthropic's `message_stop` do and an `error` event doesn't. Each
 /// line goes on once it's whole, naming only the model the client asked for.
-struct Events {
+pub struct Events {
     /// The model as the client named it.
     model: String,
     /// The line being read.
@@ -1225,16 +1225,28 @@ struct Events {
     event: Option<bool>,
     /// Whether the last event closed by its blank line ends an answer; one left open is
     /// discarded, as the event stream format says.
-    ended: bool,
-    usage: Usage,
+    pub ended: bool,
+    pub usage: Usage,
     /// When the first event that carries generated output went on.
-    first_output: Option<Instant>,
+    pub first_output: Option<Instant>,
 }
 
 impl Events {
+    /// A stream's reader, for a client that asked for `model`.
+    pub fn new(model: String) -> Self {
+        Self {
+            model,
+            line: Vec::new(),
+            event: None,
+            ended: false,
+            usage: Usage::default(),
+            first_output: None,
+        }
+    }
+
     /// Reads `bytes`, and gives back the lines they end, as they go on; `None` once a line is
     /// longer than any answer read whole.
-    fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+    pub fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(self.line.len() + bytes.len());
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
             self.line.extend_from_slice(piece);
@@ -1246,6 +1258,15 @@ impl Events {
             }
         }
         Some(out)
+    }
+
+    /// The line a stream's end left open, as it goes on.
+    pub fn rest(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if !self.line.is_empty() {
+            self.take(&mut out, false);
+        }
+        out
     }
 
     /// Puts the line being read in `out`, its `data` with each `model` it names set to the
@@ -1311,14 +1332,7 @@ impl<B> Tracked<B> {
             idle_timeout,
             idle: Box::pin(tokio::time::sleep(idle_timeout)),
             ping: pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY))),
-            events: Events {
-                model,
-                line: Vec::new(),
-                event: None,
-                ended: false,
-                usage: Usage::default(),
-                first_output: None,
-            },
+            events: Events::new(model),
         }
     }
 
@@ -1349,10 +1363,7 @@ where
             match Pin::new(&mut self.inner).poll_frame(cx) {
                 Poll::Ready(None) => {
                     self.finish(true);
-                    let mut rest = Vec::new();
-                    if !self.events.line.is_empty() {
-                        self.events.take(&mut rest, false);
-                    }
+                    let rest = self.events.rest();
                     return Poll::Ready(
                         (!rest.is_empty()).then(|| Ok(Frame::data(Bytes::from(rest)))),
                     );
@@ -1369,9 +1380,7 @@ where
                     // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                     if self.inner.is_end_stream() {
                         self.finish(true);
-                        if !self.events.line.is_empty() {
-                            self.events.take(&mut out, false);
-                        }
+                        out.extend(self.events.rest());
                     } else {
                         let deadline = Instant::now() + self.idle_timeout;
                         self.idle.as_mut().reset(deadline);
