@@ -4,8 +4,8 @@
 # context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from
 # catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them. thinking:
 # optional marks a model whose chat template takes enable_thinking, and always one whose card says it always
-# thinks. sampling is the card's for how its engines start, and thinkingSampling its card's for a request that
-# turns thinking on; catalog-inputs.json links each card.
+# thinks or gives no reliable way off. sampling is the card's for how its engines start, and thinkingSampling
+# its card's for a request that turns thinking on; catalog-inputs.json links each card.
 models:
   - name: Muse-Glimmer-30B-GGUF
     recipe: llamacpp
@@ -471,7 +471,7 @@ models:
     weightsMiB: 1049
     kvCacheKiBPerToken: 12
     ctxSize: 65536
-    thinking: optional
+    thinking: always
     labels: [chat, reasoning, tool-calling]
     sampling: {temperature: 0.1, top_k: 50}
     checkpoints:
@@ -484,7 +484,7 @@ models:
     weightsMiB: 1411
     kvCacheKiBPerToken: 12
     ctxSize: 65536
-    thinking: optional
+    thinking: always
     labels: [chat, reasoning, vision]
     sampling: {temperature: 0.1, top_p: 1.0, top_k: 50, min_p: 0.0}
     checkpoints:
@@ -501,9 +501,9 @@ models:
     weightsMiB: 636
     kvCacheKiBPerToken: 56
     ctxSize: 32768
-    thinking: optional
+    thinking: always
     labels: [chat, reasoning, tool-calling, hot]
-    thinkingSampling: {temperature: 0.6, top_p: 0.95}
+    sampling: {temperature: 0.6, top_p: 0.95}
     checkpoints:
       main:
         checkpoint: IFM/K2-Horizon-0.9B-GGUF:K2-Horizon-1B-Q4_K_M.gguf
@@ -513,9 +513,9 @@ models:
     recipe: llamacpp
     weightsMiB: 3011
     kvCacheKiBPerToken: 144
-    thinking: optional
+    thinking: always
     labels: [chat, reasoning, tool-calling]
-    thinkingSampling: {temperature: 1.0, top_p: 0.95}
+    sampling: {temperature: 1.0, top_p: 0.95}
     checkpoints:
       main:
         checkpoint: IFM/K2-Horizon-3.7B-GGUF:K2-Horizon-4B-Q4_K_M.gguf
@@ -525,9 +525,9 @@ models:
     recipe: llamacpp
     weightsMiB: 5334
     kvCacheKiBPerToken: 144
-    thinking: optional
+    thinking: always
     labels: [chat, reasoning, tool-calling]
-    thinkingSampling: {temperature: 1.0, top_p: 0.95}
+    sampling: {temperature: 1.0, top_p: 0.95}
     checkpoints:
       main:
         checkpoint: IFM/K2-Horizon-7B-GGUF:K2-Horizon-7B-Q4_K_M.gguf

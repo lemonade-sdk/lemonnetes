@@ -350,7 +350,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
         Some(Thinking::Always) => {
             let _ = writeln!(
                 text,
-                "  Thinks before every answer, which max_tokens counts"
+                "  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off"
             );
         }
         None => {}
@@ -1251,7 +1251,7 @@ mod tests {
         assert!(
             show(&repository_s(), "gpt-oss-20b-mxfp4-GGUF")
                 .unwrap()
-                .contains("  Thinks before every answer, which max_tokens counts\n")
+                .contains("  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off\n")
         );
         assert!(!text.contains("Thinks"), "{text}");
         assert!(text.contains("from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0\n"), "{text}");

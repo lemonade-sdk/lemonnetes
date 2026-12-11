@@ -120,7 +120,7 @@ To configure Lemonade:
 
 ## Thinking and sampling
 
-The catalog marks `thinking: optional` on a model whose chat template takes `enable_thinking`, as Qwen3's, Qwen3.5's, and Qwen3.6's do, and `thinking: always` on one whose card says it always thinks, such as gpt-oss. `l8s models show` says which. An engine of an optional model starts with llama-server's `--reasoning off`, so it answers at once, and a request turns thinking on for itself:
+The catalog marks `thinking: optional` on a model whose chat template takes `enable_thinking`, as Qwen3's, Qwen3.5's, and Qwen3.6's do, and `thinking: always` on one whose card says it always thinks, such as gpt-oss, or gives no reliable way to turn thinking off. LFM3's card says turning it off "can be inconsistent, especially for reasoning-heavy tasks", and K2-Horizon's gives no off switch, so both keep thinking on, though their templates take `enable_thinking`: the evidence that answers without thinking are as accurate covers Qwen3.6 only. `l8s models show` says which. An engine of an optional model starts with llama-server's `--reasoning off`, so it answers at once, and a request turns thinking on for itself:
 
 ```json
 {"chat_template_kwargs": {"enable_thinking": true}}

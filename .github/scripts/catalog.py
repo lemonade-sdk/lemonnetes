@@ -560,10 +560,11 @@ def entry(name: str, model: dict, inputs: Inputs, slots: int) -> tuple[dict, str
         repo = pinned["main"]["checkpoint"].split(":", 1)[0]
         card = inputs.recorded["cards"].get(name, {})
         if "chat" in model["labels"]:
-            if inputs.switches_thinking(repo, next(iter(pinned["main"]["files"]))):
-                written["thinking"] = "optional"
-            elif card.get("always"):
+            # A card that says it always thinks, or gives no reliable way off, wins over the template.
+            if card.get("always"):
                 written["thinking"] = "always"
+            elif inputs.switches_thinking(repo, next(iter(pinned["main"]["files"]))):
+                written["thinking"] = "optional"
             # Engines start without thinking where they can, so with the card's set for that mode.
             optional = written.get("thinking") == "optional"
             chosen = {
@@ -607,8 +608,8 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         "# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from",
         "# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them. thinking:",
         "# optional marks a model whose chat template takes enable_thinking, and always one whose card says it always",
-        "# thinks. sampling is the card's for how its engines start, and thinkingSampling its card's for a request that",
-        "# turns thinking on; catalog-inputs.json links each card.",
+        "# thinks or gives no reliable way off. sampling is the card's for how its engines start, and thinkingSampling",
+        "# its card's for a request that turns thinking on; catalog-inputs.json links each card.",
         "models:",
     ]
     for model, note in models:
