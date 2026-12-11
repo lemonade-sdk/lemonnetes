@@ -551,28 +551,95 @@ def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, k
     assert "42" in answered["content"][0]["text"], answered
 
 
+# Filler for a long prompt: about 10 tokens a repetition.
+FILLER = "The quick brown fox jumps over the lazy dog. "
+
+
+def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
+    """A prompt the finance engine takes at least `seconds` to read, by its own timings.
+
+    A host's prefill rate decides how long a prompt takes, so the filler is sized from the rate
+    each try measured, at most three tries, within the engine's slot. Each prompt starts with a
+    new random prefix, so no slot's cache holds it.
+
+    Args:
+        gateway: The gateway.
+        model: The model, which the finance engine serves.
+        key: A finance key.
+        seconds: The prefill the prompt must take, at least.
+
+    Returns:
+        The prompt's filler, which takes about as long behind any other random prefix.
+    """
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout
+    )
+    slot = min(
+        engine["ctxSize"]
+        for engine in values["engines"]
+        if engine["model"] == model and engine["tags"] == ["finance"]
+    )
+    repetitions = 100
+    for _ in range(3):
+        filler = FILLER * repetitions
+        status, answer, _ = gateway.call(
+            "/v1/chat/completions",
+            {
+                "model": model,
+                "max_tokens": 1,
+                "messages": [
+                    {"role": "user", "content": f"{os.urandom(8).hex()} {filler}"}
+                ],
+            },
+            key=key,
+            timeout=FIRST_USE,
+        )
+        assert status == 200, answer
+        timings = answer["timings"]
+        if timings["prompt_ms"] >= seconds * 1000:
+            return filler
+        # Prefill slows as the prompt grows, so this rate errs long.
+        wanted = math.ceil(repetitions * seconds * 1000 / timings["prompt_ms"] * 1.2)
+        room = int((slot - 256) * repetitions / timings["prompt_n"])
+        assert repetitions < room, (
+            f"the finance engine read {timings['prompt_n']} tokens in {timings['prompt_ms']:.0f} ms, "
+            f"and its {slot}-token slot holds no prompt that takes {seconds} s"
+        )
+        repetitions = min(wanted, room)
+    raise AssertionError(
+        f"no prompt of three tries took {seconds} s to read: {timings}"
+    )
+
+
 def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
-    long_prompt = "The quick brown fox jumps over the lazy dog. " * 300
+    idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
+    filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
     body = {
         "model": model,
-        "messages": [{"role": "user", "content": long_prompt + "Say yes."}],
+        "messages": [
+            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
+        ],
         "max_tokens": 4,
         "enable_thinking": False,
     }
     started = time.monotonic()
     _, events, first_content, _ = stream(gateway, body, keys["finance"])
     assert events[-1] == b"[DONE]", events[-3:]
-    assert first_content - started > float(idle), (first_content - started, idle)
+    assert first_content - started > idle, (first_content - started, idle)
 
 
 def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
-    filler = "The quick brown fox jumps over the lazy dog. " * 300
+    idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
+    filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
     body = {
         "model": model,
         "max_tokens": 4,
@@ -599,7 +666,7 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
                 first_event = time.monotonic()
     assert "ping" in events, events
     assert events[-1] == "message_stop", events
-    assert first_event - started > float(idle), (first_event - started, idle)
+    assert first_event - started > idle, (first_event - started, idle)
 
 
 def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
