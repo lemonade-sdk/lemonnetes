@@ -25,6 +25,24 @@ pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
 /// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
 pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
+/// The K3s server's own directory, which K3s keeps for root alone, and the files the API server
+/// reads there, at the paths K3s's hardening guide gives them.
+const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
+const K3S_AUDIT_LOG: &str = "/var/lib/rancher/k3s/server/logs/audit.log";
+const K3S_AUDIT_POLICY: &str = "/var/lib/rancher/k3s/server/audit.yaml";
+/// Each request's metadata, its user, verb, object, and answer's code, never a body, so a Secret's
+/// value never reaches the log; Leases, which every host and controller renews every few seconds,
+/// would crowd out the rest.
+const AUDIT_POLICY: &str = "apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  - level: None
+    resources:
+      - group: coordination.k8s.io
+        resources: [leases]
+  - level: Metadata
+";
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
@@ -382,15 +400,7 @@ pub fn plan(
             Step::Run(import)
         });
         steps.push(Step::K3sNetworks);
-        steps.extend(k3s_steps(
-            settings,
-            K3S_VERSION,
-            import,
-            &[format!(
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
-            )],
-            None,
-        ));
+        steps.extend(k3s_server_steps(settings, import));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(kubeconfig.clone());
@@ -731,6 +741,51 @@ pub fn k3s_steps(
     steps
 }
 
+/// K3s's install script, as root, for the K3s server, with `before` it, such as an image for K3s
+/// to import, and the files its kubelet and API server read.
+fn k3s_server_steps(settings: &Settings, before: Option<Step>) -> Vec<Step> {
+    let server_files = [
+        Step::Run(Run::root([
+            "install",
+            "-d",
+            "-m",
+            "0700",
+            K3S_SERVER,
+            &format!("{K3S_SERVER}/logs"),
+        ])),
+        root_file(
+            K3S_AUDIT_POLICY,
+            "0600",
+            AUDIT_POLICY,
+            "the API server's audit policy: each request's metadata, never its body; no Leases",
+        ),
+    ];
+    k3s_steps(
+        settings,
+        K3S_VERSION,
+        before.into_iter().chain(server_files),
+        &[format!(
+            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} --kube-apiserver-arg=audit-policy-file={K3S_AUDIT_POLICY} --kube-apiserver-arg=audit-log-path={K3S_AUDIT_LOG} --kube-apiserver-arg=audit-log-maxage=30 --kube-apiserver-arg=audit-log-maxbackup=10 --kube-apiserver-arg=audit-log-maxsize=100 {K3S_NETWORKS}"
+        )],
+        None,
+    )
+}
+
+/// Root writes `text` to `path` with `mode`, which the plan names as `shown`.
+pub fn root_file(
+    path: &str,
+    mode: &str,
+    text: impl Into<String>,
+    shown: impl Into<String>,
+) -> Step {
+    let mut run = Run::root(["install", "-D", "-m", mode, "/dev/stdin", path]);
+    run.stdin = Some(Input::Bytes {
+        bytes: text.into().into_bytes(),
+        shown: shown.into(),
+    });
+    Step::Run(run)
+}
+
 /// Helm with `args`, on the cluster `settings` names, in `namespace`.
 pub fn helm(
     settings: &Settings,
@@ -808,6 +863,86 @@ mod tests {
                 .unwrap()
                 .0,
         );
+    }
+
+    #[test]
+    fn the_audit_log_never_takes_a_body() {
+        let policy: Value = serde_saphyr::from_str(AUDIT_POLICY).unwrap();
+        let rules = policy["rules"].as_array().unwrap();
+        assert_eq!(rules.last().unwrap()["level"], "Metadata");
+        for rule in rules {
+            assert!(
+                ["None", "Metadata"].contains(&rule["level"].as_str().unwrap()),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_api_server_reads_the_files_the_install_writes_before_k3s_starts() {
+        let steps = plan(
+            &linux(),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .0;
+        let k3s = steps
+            .iter()
+            .position(|step| matches!(step, Step::Run(run) if run.stdin_sha256.is_some()))
+            .unwrap();
+        let Step::Run(install) = &steps[k3s] else {
+            unreachable!()
+        };
+        let flags = install.argv.join(" ");
+        let written: Vec<(&str, Vec<u8>)> = steps[..k3s]
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run(Run {
+                    argv,
+                    stdin: Some(Input::Bytes { bytes, .. }),
+                    ..
+                }) => Some((argv.last()?.as_str(), bytes.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(written.contains(&(K3S_AUDIT_POLICY, AUDIT_POLICY.as_bytes().to_vec())));
+        assert!(flags.contains(&format!("audit-policy-file={K3S_AUDIT_POLICY} ")));
+        assert!(flags.contains(&format!("audit-log-path={K3S_AUDIT_LOG} ")));
+    }
+
+    #[test]
+    fn the_playbook_s_k3s_server_is_hardened_as_the_install_s() {
+        let playbook = include_str!("../../../docs/playbooks/several-hosts.md")
+            .replace('\r', "")
+            .replace("\n   ", "\n");
+        assert!(playbook.contains(AUDIT_POLICY));
+        let installed = plan(
+            &linux(),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        let (_, exec) = installed.split_once("'INSTALL_K3S_EXEC=").unwrap();
+        let (exec, _) = exec.split_once('\'').unwrap();
+        for flag in exec.split(' ') {
+            let (key, value) = flag.split_once('=').unwrap_or((flag, "true"));
+            let key = key.trim_start_matches("--");
+            let set = match key {
+                "kubelet-arg" | "kube-apiserver-arg" | "kube-controller-manager-arg" => {
+                    playbook.contains(&format!("  - {value}\n"))
+                        || playbook.contains(&format!("{key}: [{value}]"))
+                }
+                "disable" => playbook.contains(&format!("{key}: [{value}]")),
+                _ => playbook.contains(&format!("\n{key}: {value}\n")),
+            };
+            assert!(set, "{flag}");
+        }
     }
 
     #[test]

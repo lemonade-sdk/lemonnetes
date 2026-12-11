@@ -41,10 +41,22 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Write its config file, and download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
+   Write its config file, with the API server's audit policy, as `l8s install` writes it ([what](../security.md#the-clusters-own-hardening)). Then download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
 
    ```bash
    node=host-1
+   sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+   sudo install -m 600 /dev/stdin /var/lib/rancher/k3s/server/audit.yaml <<EOF
+   apiVersion: audit.k8s.io/v1
+   kind: Policy
+   omitStages: [RequestReceived]
+   rules:
+     - level: None
+       resources:
+         - group: coordination.k8s.io
+           resources: [leases]
+     - level: Metadata
+   EOF
    sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF
    node-name: $node
    disable: [traefik]
@@ -52,6 +64,12 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    flannel-backend: wireguard-native
    secrets-encryption: true
    kubelet-arg: [pod-max-pids=4096]
+   kube-apiserver-arg:
+     - audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml
+     - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+     - audit-log-maxage=30
+     - audit-log-maxbackup=10
+     - audit-log-maxsize=100
    cluster-cidr: 198.18.0.0/16
    service-cidr: 198.19.0.0/17
    cluster-dns: 198.19.0.10
