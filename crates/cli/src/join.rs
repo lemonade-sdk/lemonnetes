@@ -628,8 +628,11 @@ pub async fn join(
         |_| String::new(),
         |gid| format!(", with deviceGroups: [{gid}], its render group"),
     );
+    let memory = crate::live::gpu_memory_mib(Path::new("/sys")).map_or_else(String::new, |mib| {
+        format!(", and gpuMemoryMiB: {mib}, its GPU memory")
+    });
     eprintln!(
-        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts{groups}."
+        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts{groups}{memory}."
     );
     Ok(())
 }
