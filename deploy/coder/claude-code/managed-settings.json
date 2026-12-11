@@ -10,6 +10,10 @@
   "strictKnownMarketplaces": [],
   "autoMemoryEnabled": false,
   "claudeMdExcludes": ["/home/coder/.claude/CLAUDE.md", "/home/coder/.claude/rules/**"],
+  "env": {
+    "CLAUDE_ENV_FILE": "/etc/claude-code/git-env.sh",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"
+  },
   "permissions": {
     "disableBypassPermissionsMode": "disable"
   }

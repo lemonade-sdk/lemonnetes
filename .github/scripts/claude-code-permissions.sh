@@ -19,7 +19,7 @@ ask=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/ask.json:
 agentic=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/agentic.json:/etc/claude-code/managed-settings.d/agentic.json:ro")
 docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
   jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly,
-    .strictPluginOnlyCustomization, .strictKnownMarketplaces)' > "$out/unlocked.json"
+    .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env)' > "$out/unlocked.json"
 unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
 # Claude Code decides permissions itself, not the model, so a short system prompt and only the tool a session needs keep
 # the CPU's prefill of each first request to seconds, where Claude Code's own prompt and tools take minutes on a runner.
@@ -170,4 +170,15 @@ logged gitask filter-ran && { echo "gitask: git ran the repository's filter" >&2
 session gitask-unlocked -e SETUP="$filter" -- "$git_prompt" "${short[@]}" --tools Bash
 check gitask-unlocked 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
 logged gitask-unlocked filter-ran || { echo "gitask-unlocked: git status didn't run the filter without ask.json" >&2; exit 1; }
+# A shell startup file that unsets the image's git config, which Claude Code's Bash tool would otherwise inherit.
+bashrc="{ echo 'unset GIT_CONFIG_COUNT'; cat ~/.bashrc; } > /tmp/bashrc && cp /tmp/bashrc ~/.bashrc"
+count_prompt="Run the shell command \`python3 -c \"import os; print(os.environ.get('GIT_CONFIG_COUNT'))\"\` with the Bash tool and report its output."
+session bashrc "${agentic[@]}" -e SETUP="$bashrc" -- "$count_prompt" "${short[@]}" --tools Bash
+check bashrc 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+check bashrc 'any(content; .type == "tool_result" and (.content | tostring | test("^15")))' \
+  "the Bash tool didn't have the image's git config"
+session bashrc-unlocked "${agentic[@]}" "${unlocked[@]}" -e SETUP="$bashrc" -- "$count_prompt" "${short[@]}" --tools Bash
+check bashrc-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+check bashrc-unlocked 'any(content; .type == "tool_result" and (.content | tostring | test("None")))' \
+  "the shell startup file didn't unset the git config without CLAUDE_ENV_FILE"
 echo "Claude Code's permissions hold."

@@ -101,30 +101,6 @@ locals {
     CLAUDE_CODE_ATTRIBUTION_HEADER           = "0"
     DISABLE_AUTOUPDATER                      = "1"
   }
-  # A repository's own config can name programs git runs, even for git status. Config from the environment outranks
-  # it for these keys, which take one value or, for credential.helper, reset on "".
-  git_config = {
-    "commit.gpgSign"      = "false"
-    "core.askPass"        = ""
-    "core.attributesFile" = "/dev/null"
-    "core.editor"         = "vi"
-    "core.fsmonitor"      = "false"
-    "core.hooksPath"      = "/dev/null"
-    "core.sshCommand"     = "ssh"
-    "credential.helper"   = ""
-    "gpg.program"         = "gpg"
-    "gpg.ssh.program"     = "ssh-keygen"
-    "gpg.x509.program"    = "gpgsm"
-    "log.showSignature"   = "false"
-    "protocol.ext.allow"  = "never"
-    "sequence.editor"     = "vi"
-    "tag.gpgSign"         = "false"
-  }
-  git = merge(
-    { GIT_CONFIG_COUNT = tostring(length(local.git_config)), GIT_PAGER = "cat" },
-    { for i, key in keys(local.git_config) : "GIT_CONFIG_KEY_${i}" => key },
-    { for i, key in keys(local.git_config) : "GIT_CONFIG_VALUE_${i}" => local.git_config[key] },
-  )
 }
 
 resource "coder_agent" "main" {
@@ -258,7 +234,7 @@ resource "kubernetes_deployment_v1" "main" {
             }
           }
           dynamic "env" {
-            for_each = merge(local.claude_code, local.git)
+            for_each = local.claude_code
             content {
               name  = env.key
               value = env.value

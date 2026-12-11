@@ -37,4 +37,25 @@ RUN curl -fsSL -o /tmp/claude.tgz https://registry.npmjs.org/@anthropic-ai/claud
 # Root's, so the agent can't widen its own permissions. ask.json or agentic.json applies only where the template, for
 # the workspace's mode, puts it among the managed settings.
 COPY managed-settings.json ask.json agentic.json /etc/claude-code/
+# A repository's own config can name programs git runs, even for git status. Config from the environment outranks it
+# for these keys, which take one value or, for credential.helper, reset on "". The managed settings' CLAUDE_ENV_FILE
+# sets them again before each command Claude Code runs, so a shell startup file can't unset them there.
+ENV GIT_PAGER=cat \
+  GIT_CONFIG_COUNT=15 \
+  GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false \
+  GIT_CONFIG_KEY_1=core.askPass GIT_CONFIG_VALUE_1="" \
+  GIT_CONFIG_KEY_2=core.attributesFile GIT_CONFIG_VALUE_2=/dev/null \
+  GIT_CONFIG_KEY_3=core.editor GIT_CONFIG_VALUE_3=vi \
+  GIT_CONFIG_KEY_4=core.fsmonitor GIT_CONFIG_VALUE_4=false \
+  GIT_CONFIG_KEY_5=core.hooksPath GIT_CONFIG_VALUE_5=/dev/null \
+  GIT_CONFIG_KEY_6=core.sshCommand GIT_CONFIG_VALUE_6=ssh \
+  GIT_CONFIG_KEY_7=credential.helper GIT_CONFIG_VALUE_7="" \
+  GIT_CONFIG_KEY_8=gpg.program GIT_CONFIG_VALUE_8=gpg \
+  GIT_CONFIG_KEY_9=gpg.ssh.program GIT_CONFIG_VALUE_9=ssh-keygen \
+  GIT_CONFIG_KEY_10=gpg.x509.program GIT_CONFIG_VALUE_10=gpgsm \
+  GIT_CONFIG_KEY_11=log.showSignature GIT_CONFIG_VALUE_11=false \
+  GIT_CONFIG_KEY_12=protocol.ext.allow GIT_CONFIG_VALUE_12=never \
+  GIT_CONFIG_KEY_13=sequence.editor GIT_CONFIG_VALUE_13=vi \
+  GIT_CONFIG_KEY_14=tag.gpgSign GIT_CONFIG_VALUE_14=false
+RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER)=)/export \1/p' > /etc/claude-code/git-env.sh
 USER 1000:1000
