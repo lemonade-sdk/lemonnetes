@@ -11,7 +11,7 @@ This page states what Lemonnetes protects, from whom, what it trusts, and what r
 - **The host's root sees everything.** Cluster admins are root on the host, and a workstation's owner is a cluster admin in effect.
 - **Agents are contained, not isolated.** Their hardened containers reach only the gateway, Coder, and DNS, but share the host's kernel and hold their person's key.
 - **A tool serves only labels it's approved for, and the code runner runs each call in its own sandbox,** a container with no network, deleted after the call, that shares the host's kernel. The docs fetcher serves public sessions only, and the network lets it reach only the hosts an operator lists.
-- **Revocation stops new requests at once, not answers already streaming.**
+- **Revocation stops new requests at once, not streamed answers already under way.**
 
 **The stated risks that matter most,** each in [the table](#the-risks-at-a-glance) with what closes it:
 
