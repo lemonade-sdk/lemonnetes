@@ -911,6 +911,7 @@ pub fn is_local(chart: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
@@ -1223,15 +1224,20 @@ mod tests {
     #[cfg(unix)]
     impl UnreachableCluster {
         fn new() -> Self {
+            static MADE: AtomicUsize = AtomicUsize::new(0);
             let port = TcpListener::bind("127.0.0.1:0")
                 .unwrap()
                 .local_addr()
                 .unwrap()
                 .port();
-            let path = std::env::temp_dir().join(format!(
-                "l8s-install-unreachable-{}.yaml",
-                std::process::id()
+            // A directory of its own, since tests in one process run several at once.
+            let dir = std::env::temp_dir().join(format!(
+                "l8s-install-unreachable-{}-{}",
+                std::process::id(),
+                MADE.fetch_add(1, Ordering::Relaxed)
             ));
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join("kubeconfig.yaml");
             fs::write(
                 &path,
                 format!(
@@ -1257,7 +1263,9 @@ mod tests {
     #[cfg(unix)]
     impl Drop for UnreachableCluster {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+            if let Some(dir) = self.0.parent() {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
     }
 
