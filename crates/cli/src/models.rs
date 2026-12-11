@@ -112,10 +112,16 @@ impl Entry {
             512
         };
         let compute = (ubatch * (self.compute_per_token? * 1024 + 2 * context)).div_ceil(1 << 20);
+        // A vision model's projector has its own compute buffer, which computeMiB holds.
+        let projector = if self.checkpoints.contains_key("mmproj") {
+            self.compute?
+        } else {
+            0
+        };
         Some([
             self.weights,
             kv + self.kv_cache_slot? * parallel,
-            compute + LLAMA_SERVER_MIB,
+            compute + LLAMA_SERVER_MIB + projector,
         ])
     }
 }

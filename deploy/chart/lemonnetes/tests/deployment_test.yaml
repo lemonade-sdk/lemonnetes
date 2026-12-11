@@ -688,6 +688,36 @@ tests:
       - failedTemplate:
           errorPattern: "model Whisper-Tiny needs computeMiB: on the CPU, Lemonade's memory request holds what engine speech's process takes beyond its weights"
 
+  - it: on the CPU, refuses a llama.cpp vision model without computeMiB, its projector's compute buffer
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Gemma-3-4b
+          recipe: llamacpp
+          weightsMiB: 3187
+          kvCacheKiBPerToken: 20
+          computeKiBPerToken: 174
+          kvCacheMiBPerSlot: 174
+          checkpoints:
+            main:
+              checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+              files:
+                gemma-3-4b-it-Q4_K_M.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            mmproj:
+              checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
+              files:
+                mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      engines:
+        - {name: vision, model: Gemma-3-4b, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Gemma-3-4b needs computeMiB: on the CPU, Lemonade's memory request holds engine vision's vision projector's compute buffer\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+
   - it: needs no model sizes once resources sets Lemonade's memory
     template: deployment.yaml
     set:

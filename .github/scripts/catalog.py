@@ -54,8 +54,9 @@ SHARED_CACHE_DRAFTS = {"gemma4-assistant"}
 # src/models: every nth one beside sliding-window layers, or beside recurrent ones.
 SLIDING_PERIOD = {"gemma3": 6, "gpt-oss": 2, "muse-glimmer": 4, "phi3": 1}
 FULL_ATTENTION_INTERVAL = {"qwen3next": 4}
-# Sizes measured on the CPU, which the measured map holds: llama.cpp's compute buffer per batch token and
-# fixed KV cache per slot, or another engine's memory beyond its weights.
+# Sizes measured on the CPU, which the measured map holds: llama.cpp's compute buffer per batch token, fixed
+# KV cache and recurrent state per slot, and a vision projector's compute buffer, or another engine's memory
+# beyond its weights.
 MEASURED = ("kvCacheMiBPerSlot", "computeKiBPerToken", "computeMiB")
 # Lemonade's quantization token, from src/cpp/server/hf_variants.cpp.
 QUANT = re.compile(

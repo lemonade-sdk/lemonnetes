@@ -43,6 +43,7 @@ tests:
           kvCacheKiBPerToken: 20
           computeKiBPerToken: 174
           kvCacheMiBPerSlot: 174
+          computeMiB: 200
           labels: [vision]
           recipeOptions:
             ctx_size: 8192
