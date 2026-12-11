@@ -118,10 +118,10 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
-   models: [Qwen3-4B-Instruct-2507]
+   models: [Qwen3-4B-Instruct-2507-GGUF]
    engines:
-     - {name: qwen-1, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-2}
-     - {name: qwen-2, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-3}
+     - {name: qwen-1, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192, host: host-2}
+     - {name: qwen-2, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192, host: host-3}
    ```
 
 6. Copy `tls.crt`, `tls.key`, and `ca.crt` to the K3s server. On your computer, delete `tls.key` and `tls.csr`. On the K3s server, give zot its key and certificate in a Secret, delete `tls.key` there too, and install the chart:

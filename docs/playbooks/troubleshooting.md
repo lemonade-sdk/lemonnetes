@@ -107,7 +107,7 @@ l8s forward --port 13309
 **A small model takes most of the GPU's memory.** Lemonade sizes the context itself. On a Strix Halo, Qwen3-4B-Instruct-2507 got 262,144 tokens and about 39 GiB, against under 4 GiB with `--ctx-size 8192`. To try a size first:
 
 ```bash
-l8s models load Qwen3-4B-Instruct-2507 --ctx-size 8192
+l8s models load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192
 ```
 
 To keep it, set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
