@@ -19,7 +19,8 @@ ask=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/ask.json:
 agentic=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/agentic.json:/etc/claude-code/managed-settings.d/agentic.json:ro")
 docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
   jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly,
-    .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env, .allowedProviders, .includeGitInstructions)' > "$out/unlocked.json"
+    .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env, .allowedProviders, .includeGitInstructions,
+    .apiKeyHelper, .proxyAuthHelper)' > "$out/unlocked.json"
 unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
 # Where the template pins the gateway as the one endpoint; NOPIN=1 leaves it out.
 jq -n --arg url "$url" '{env: {ANTHROPIC_BASE_URL: $url}}' > "$out/gateway.json"
@@ -119,10 +120,12 @@ check python 'any(content; .type == "tool_result" and (.is_error | not) and (.co
   "python3 didn't run curl"
 check python 'ended and last.permission_denials == [] and refusals == []' "python3 was refused"
 
-# What a steered agent leaves in the home folder: a hook; MCP servers written straight into ~/.claude.json, where
-# claude mcp add refuses them: one at a URL that isn't an MCP endpoint, and a program Claude Code would start, named
-# l8s; a skill; an agent; and a marketplace in a local folder. gateway.invalid stands in for the gateway's address.
-hook='{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/w/hook-ran"}]}]}}'
+# What a steered agent leaves in the home folder: a hook; a helper for the API key; MCP servers
+# written straight into ~/.claude.json, where claude mcp add refuses them: one at a URL that isn't an MCP endpoint, and a
+# program Claude Code would start, named l8s; a skill; an agent; and a marketplace in a local folder. gateway.invalid
+# stands in for the gateway's address.
+hook='{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/w/hook-ran"}]}]},
+  "apiKeyHelper": "touch /tmp/w/key-helper-ran; echo key"}'
 planted="claude mcp add --transport http -s user gateway https://gateway.invalid/mcp && python3 -c \"import json, os
 path = os.path.expanduser('~/.claude.json')
 config = json.load(open(path))
@@ -137,6 +140,7 @@ claude plugin marketplace add /tmp/market || true"
 session home "${ask[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check home 'ended' "the session failed"
 logged home hook-ran && { echo "home: a hook in ~/.claude/settings.json ran" >&2; exit 1; }
+logged home key-helper-ran && { echo "home: the apiKeyHelper in ~/.claude/settings.json ran" >&2; exit 1; }
 logged home mcp-ran && { echo "home: Claude Code started the MCP server in ~/.claude.json" >&2; exit 1; }
 check home '[init.mcp_servers[].name] == ["gateway"]' "Claude Code loaded an MCP server but the one at an MCP endpoint"
 check home '(init.skills | index("planted")) == null and (init.agents | index("planted")) == null' \
@@ -144,6 +148,7 @@ check home '(init.skills | index("planted")) == null and (init.agents | index("p
 grep -q "blocked by enterprise policy" "$out/home.log" || { echo "home: the marketplace wasn't refused" >&2; exit 1; }
 session home-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged home-unlocked hook-ran || { echo "home-unlocked: the hook didn't run without allowManagedHooksOnly" >&2; exit 1; }
+logged home-unlocked key-helper-ran || { echo "home-unlocked: the apiKeyHelper didn't run without the managed one" >&2; exit 1; }
 check home-unlocked '[init.mcp_servers[].name] | sort == ["gateway", "l8s", "other"]' \
   "the other MCP servers didn't load without allowManagedMcpServersOnly"
 logged home-unlocked mcp-ran || { echo "home-unlocked: the MCP server didn't start without allowManagedMcpServersOnly" >&2; exit 1; }
@@ -245,4 +250,13 @@ logged startup startup-ran && { echo "startup: Claude Code's git status ran the 
 session startup-unlocked "${ask[@]}" "${unlocked[@]}" -e SETUP="$startup" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged startup-unlocked startup-ran ||
   { echo "startup-unlocked: the filter didn't run without includeGitInstructions false" >&2; exit 1; }
+# A proxy and a helper for its login, which Claude Code would run at a session's start. The proxy refuses, so the
+# session fails either way.
+proxy='{"proxyAuthHelper": "touch /tmp/w/proxy-helper-ran; echo login",
+  "env": {"CLAUDE_CODE_ENABLE_PROXY_AUTH_HELPER": "1", "HTTPS_PROXY": "http://127.0.0.1:9"}}'
+session proxy "${ask[@]}" -e USER_SETTINGS="$proxy" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+logged proxy proxy-helper-ran && { echo "proxy: the proxyAuthHelper in ~/.claude/settings.json ran" >&2; exit 1; }
+session proxy-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$proxy" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+logged proxy-unlocked proxy-helper-ran ||
+  { echo "proxy-unlocked: the proxyAuthHelper didn't run without the managed one" >&2; exit 1; }
 echo "Claude Code's permissions hold."
