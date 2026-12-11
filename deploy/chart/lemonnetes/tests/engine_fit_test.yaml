@@ -168,3 +168,15 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  - it: counts an encoder's kvCacheKiBPerToken of 0 as no KV cache, not a missing size
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 1000
+      models: [bge-reranker-v2-m3-GGUF, nomic-embed-text-v1-GGUF]
+      engines:
+        - {name: rerank, model: bge-reranker-v2-m3-GGUF, tags: [], ctxSize: 2048}
+        - {name: embed, model: nomic-embed-text-v1-GGUF, tags: [], ctxSize: 2048}
+    asserts:
+      - failedTemplate:
+          errorPattern: "take [0-9]+ MiB of GPU memory, more than its gpuMemoryMiB, 1000: rerank [0-9]+ MiB, embed [0-9]+ MiB,"
