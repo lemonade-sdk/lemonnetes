@@ -4,9 +4,12 @@
 
 #![no_main]
 
+use std::collections::HashMap;
+
 use gateway::server::mcp;
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 fuzz_target!(|data: &[u8]| {
     let checked = mcp::check(data);
@@ -21,13 +24,25 @@ fuzz_target!(|data: &[u8]| {
     let Ok(message) = checked else {
         return;
     };
-    let parsed: Value = serde_json::from_slice(data).expect("a passed message is JSON");
-    let object = parsed.as_object().expect("a passed message is an object");
-    assert_eq!(object.get("jsonrpc"), Some(&Value::from("2.0")));
-    assert_eq!(object.get("id").unwrap_or(&Value::Null), &message.id);
+    // Raw JSON, as the gateway reads its top-level fields, so a number past f64's range in params
+    // is no failure.
+    let object: HashMap<String, &RawValue> =
+        serde_json::from_slice(data).expect("a passed message is a JSON object");
+    assert_eq!(
+        object
+            .get("jsonrpc")
+            .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
+            .as_deref(),
+        Some("2.0")
+    );
+    let id = object.get("id").map_or(Value::Null, |raw| {
+        serde_json::from_str(raw.get()).expect("a passed message's id is a number or a string")
+    });
+    assert_eq!(id, message.id);
     match object.get("method") {
         Some(method) => {
-            let call = method == "tools/call";
+            let call =
+                serde_json::from_str::<String>(method.get()).ok().as_deref() == Some("tools/call");
             assert_eq!(
                 call,
                 message.tool.is_some(),
@@ -35,10 +50,15 @@ fuzz_target!(|data: &[u8]| {
             );
             assert!(message.empty.is_none() || !call);
             if let Some(tool) = &message.tool {
-                let name = parsed["params"]["name"]
-                    .as_str()
+                let params: HashMap<String, &RawValue> = object
+                    .get("params")
+                    .and_then(|raw| serde_json::from_str(raw.get()).ok())
+                    .expect("a passed call has params");
+                let name = params
+                    .get("name")
+                    .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
                     .expect("a passed call names its tool");
-                let named = name.split_once('_').map_or(name, |(tool, _)| tool);
+                let named = name.split_once('_').map_or(name.as_str(), |(tool, _)| tool);
                 assert_eq!(tool, named, "a call decided for another tool");
             }
         }
