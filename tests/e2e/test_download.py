@@ -419,6 +419,29 @@ def test_adding_a_model_downloads_it_before_lemonade_serves_it_and_removing_it_d
     assert downloaded(declared[0]["name"])
 
 
+def test_a_changed_checkpoint_under_a_declared_name_registers_again_and_back_at_the_rollback(
+    tmp_path, declared
+):
+    # The same file, named in full, as a catalog entry's checkpoint may change between Lemonade releases.
+    repo, variant = declared[0]["checkpoints"]["main"]["checkpoint"].split(":")
+    (path,) = declared[0]["checkpoints"]["main"]["files"]
+    assert path != variant, path
+    changed = copy.deepcopy(declared)
+    changed[0]["checkpoints"]["main"]["checkpoint"] = f"{repo}:{path}"
+    upgraded = upgrade_models(tmp_path, changed)
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+        started_after_download()
+        assert downloaded(declared[0]["name"])
+        log = kubectl("logs", "job/lemonade-download")
+        assert f"Deleting model: user.{declared[0]['name']}" in log, log
+    finally:
+        roll_back()
+    started_after_download()
+    assert downloaded(declared[0]["name"])
+
+
 def test_an_offline_saved_in_lemonades_settings_changes_neither_lemonade_nor_the_download(
     tmp_path, declared
 ):

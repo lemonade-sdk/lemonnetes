@@ -41,7 +41,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Write its config file, and download and check the installer and the chart:
+   Write its config file, and download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
 
    ```bash
    node=host-1
@@ -52,6 +52,9 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    flannel-backend: wireguard-native
    secrets-encryption: true
    kubelet-arg: [pod-max-pids=4096]
+   cluster-cidr: 198.18.0.0/16
+   service-cidr: 198.19.0.0/17
+   cluster-dns: 198.19.0.10
    EOF
    curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
    curl -fsSLO https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-0.22.0/amd-gpu-0.22.0.tgz
@@ -118,10 +121,10 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
-   models: [Qwen3-4B-Instruct-2507]
+   models: [Qwen3-4B-Instruct-2507-GGUF]
    engines:
-     - {name: qwen-1, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-2}
-     - {name: qwen-2, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-3}
+     - {name: qwen-1, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192, host: host-2}
+     - {name: qwen-2, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192, host: host-3}
    ```
 
 6. Copy `tls.crt`, `tls.key`, and `ca.crt` to the K3s server. On your computer, delete `tls.key` and `tls.csr`. On the K3s server, give zot its key and certificate in a Secret, delete `tls.key` there too, and install the chart:
@@ -151,6 +154,19 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    ```
 
    `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
+
+## Keep Docker's networks off clients' addresses
+
+Docker gives a network made without a subnet, such as a test's, a /16 of 172.17.0.0/12 or a /20 of 192.168.0.0/16. A VPN or Wi-Fi can hand a laptop an address there, and the host then sends that laptop's replies, SSH's included, into the Docker network. On a host with Docker, move its networks to 198.19.128.0/17 in `/etc/docker/daemon.json`:
+
+```json
+{
+  "bip": "198.19.255.1/24",
+  "default-address-pools": [{"base": "198.19.128.0/17", "size": 24}]
+}
+```
+
+`sudo systemctl restart docker` applies it, stopping running containers. Networks made before keep their subnets until removed.
 
 ## Name GPUs by product
 

@@ -137,6 +137,47 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 
+  catalog:
+    name: The model catalog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: catalog.yaml is what catalog.py writes from its recorded inputs, offline
+        run: |
+          python3 -I .github/scripts/catalog.py --offline
+          git diff --exit-code deploy/chart/lemonnetes/catalog.yaml
+
+      # Live, since Lemonade's list and Hugging Face change on their own: nightly, by hand, and on a pull request that
+      # changes Lemonade's image, the script, or its record, so no other pull request fails from upstream drift.
+      - name: Live, catalog.py writes the same catalog from Lemonade and Hugging Face today
+        env:
+          FULL: ${{ inputs.full }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch --no-tags origin "$BASE_REF"
+            if git diff --quiet "origin/$BASE_REF...HEAD" -- .github/scripts/catalog.py .github/scripts/catalog-inputs.json &&
+              ! git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml | grep -q '^[-+]image: '; then
+              echo "This pull request changes neither Lemonade's image nor the catalog's script or record."
+              exit 0
+            fi
+          elif [ "$FULL" != true ] && [ "$EVENT" != workflow_dispatch ]; then
+            exit 0
+          fi
+          python3 -I .github/scripts/catalog.py
+          git diff --quiet .github/scripts/catalog-inputs.json ||
+            echo "::warning::The record changed upstream, though not the catalog: $(git diff --stat .github/scripts/catalog-inputs.json | tail -n 1)"
+          if ! git diff --exit-code deploy/chart/lemonnetes/catalog.yaml; then
+            echo "::error::Lemonade or Hugging Face changed the catalog. Run python3 .github/scripts/catalog.py, and commit catalog.yaml and catalog-inputs.json."
+            exit 1
+          fi
+
   cli-windows:
     name: CLI tests on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
@@ -1039,7 +1080,7 @@ jobs:
           } > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
-          install="l8s install --model Qwen3.6-35B-A3B"
+          install="l8s install --model Qwen3.6-35B-A3B-GGUF"
           agents='deploy/coder/demo.sh --distribution k3s --release lemonade'
           for line in "$install" "$agents"; do
             grep -qxF "$line" "$script" || { echo "::error::The demo's steps no longer run \"$line\" as this job expects; update the job with them"; exit 1; }
@@ -1049,7 +1090,7 @@ jobs:
           done
           # On the CPU, as the playbook's On the CPU says, with this pull request's chart and the build job's gateway image and CLI in place of the release's.
           awk -v install="$install" -v agents="$agents" '
-            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B --no-k3s --gateway-image l8s-gateway:dev"}
+            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B-GGUF --no-k3s --gateway-image l8s-gateway:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
@@ -1113,7 +1154,7 @@ jobs:
         timeout-minutes: 15
         run: |
           docker build -t l8s-claude-code deploy/coder/claude-code
-          docker network create l8s-claude-code
+          bash .github/scripts/docker-network.sh l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
           curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13305/live
@@ -1130,7 +1171,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
