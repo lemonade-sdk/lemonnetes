@@ -1245,17 +1245,11 @@ def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, 
 @pytest.mark.timeout(2400, method="thread")
 def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway, keys):
     helm = ["helm", "-n", "lemonade"]
-    values = json.loads(
-        subprocess.run(
-            [*helm, "get", "values", "lemonade", "-o", "json"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    )
     images = {
         "name": "SD-Turbo-GGUF",
         "recipe": "sd-cpp",
+        "weightsMiB": 1930,
+        "computeMiB": 7509,
         "recipeOptions": {"sd-cpp_backend": "cpu"},
         "checkpoints": {
             "main": {
@@ -1266,12 +1260,12 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
             }
         },
     }
+    # Served alone until the rollback, as a 1024x1024 image's memory beside CI's other engines is past the runner's.
     (tmp_path / "images.json").write_text(
         json.dumps(
             {
-                "models": [*values["models"], images],
+                "models": [images],
                 "engines": [
-                    *values["engines"],
                     {"name": "images", "model": images["name"], "tags": ["finance"]},
                 ],
             }

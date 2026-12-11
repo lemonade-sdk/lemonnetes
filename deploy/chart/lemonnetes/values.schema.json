@@ -55,6 +55,18 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "kvCacheMiBPerSlot": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "computeKiBPerToken": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "computeMiB": {
+                "type": "integer",
+                "minimum": 0
+              },
               "moe": {
                 "type": "boolean"
               },
