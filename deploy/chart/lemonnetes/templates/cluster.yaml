@@ -327,6 +327,42 @@ spec:
     namespaceSelector:
       matchLabels:
         l8s.lemonade-server.ai/gateway-ca: "true"
+---
+# A node creates no pod but the mirror of a static pod, so refusing those keeps a host's root from running
+# a pod here with the gateway's labels, which every host's Lemonade admits, or another component's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-no-node-pods
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  validations:
+    - expression: "!('system:nodes' in request.userInfo.groups)"
+      message: a node's static pods may not run in Lemonnetes's namespaces
+      reason: Forbidden
+{{- range $i, $selector := list (dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "In" "values" (list .Release.Namespace (include "l8s.sandboxNamespace" .))))) (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true")) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-no-node-pods-{{ $i }}
+  labels:
+    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-no-node-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      {{- toYaml $selector | nindent 6 }}
+{{- end }}
 {{- if .Values.hosts }}
 ---
 # With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its

@@ -102,7 +102,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | Clients and the gateway | TLS ([what trusting it means](design.md#https-and-what-trusting-its-certificate-means)), with clients checking the name; a key per person, stored only as its hash; [field rules](design.md#field-rules-per-route) on every route, on top-level fields, with any body nested more than 64 deep refused; caps before the key check; only `invalid_api_key` for a missing or invalid key, while the route list, allowed methods, and readiness are public |
 | 2 | Control and the API server | Control's RBAC; decisions from watched caches, refused when stale ([threats](#threats)) |
-| 3 | The gateway and Lemonade | A NetworkPolicy that admits only the gateway; Lemonade's `api-key`, one per install; exact-label routing |
+| 3 | The gateway and Lemonade | A NetworkPolicy that admits only the gateway, which a host's static pod can't pass for, since an admission policy refuses its Pod in Lemonnetes's namespaces; Lemonade's `api-key`, one per install; exact-label routing |
 | 4 | Engines of different labels in the Lemonade pod | A process per engine, nothing more, behind one `lemond` that parses every label's requests ([threats](#threats)) |
 | 5 | Processes sharing the GPU | `radv_clear_lds=true` in every Vulkan engine; no weights shared between engines |
 | 6 | A workspace and everything else | Restricted Pod Security; default-deny, with egress only to the gateway and Coder's control plane, and no DNS server; its own user namespace |
