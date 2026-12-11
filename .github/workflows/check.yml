@@ -1094,8 +1094,10 @@ jobs:
             if grep -qF "$secret" "$RUNNER_TEMP/dry-run-$host.txt"; then echo "::error::l8s join --dry-run printed the token"; exit 1; fi
             docker exec -u alice -w /home/alice "l8s-join-$host" bash -euo pipefail join.sh
           done
-          grep -q 'ufw allow from 198.18.0.0/16 ' "$RUNNER_TEMP/dry-run-host-3.txt"
-          grep -q 'ufw allow from 198.19.0.0/17 ' "$RUNNER_TEMP/dry-run-host-3.txt"
+          for interface in cni0 flannel-wg; do
+            grep -q "ufw allow in on $interface from 198.18.0.0/16 " "$RUNNER_TEMP/dry-run-host-3.txt"
+            grep -q "ufw allow in on $interface from 198.19.0.0/17 " "$RUNNER_TEMP/dry-run-host-3.txt"
+          done
           lan=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' l8s-join)
           for port in '51820 proto udp' '10250 proto tcp' '5001,6443 proto tcp'; do
             grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"

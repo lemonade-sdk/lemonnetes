@@ -44,6 +44,10 @@ const K3S_RANGES: [(&str, &str); 2] = [
     ("--cluster-cidr", "K3s pods"),
     ("--service-cidr", "K3s services"),
 ];
+/// The interfaces those networks' traffic reaches this host on: K3s's bridge, from its own pods,
+/// and flannel's tunnel, from other hosts' pods, decrypted; a packet claiming a pod's address on
+/// any other, such as the LAN's, is forged.
+const K3S_INTERFACES: [&str; 2] = ["cni0", "flannel-wg"];
 /// The ports the other hosts reach this one on, by K3s's inbound rules for the cluster
 /// `l8s install` and the playbook make: flannel's `wireguard-native` backend, the kubelet, which
 /// metrics-server reaches, and the embedded registry's peer router and supervisor; with each
@@ -548,17 +552,22 @@ pub fn plan(
                 K3S_RANGES.map(|(flag, _)| k3s_network(flag)).join(" and ")
             ));
         }
-        before.extend(K3S_RANGES.map(|(flag, comment)| {
-            Step::Run(Run::root([
-                "ufw",
-                "allow",
-                "from",
-                k3s_network(flag),
-                "to",
-                "any",
-                "comment",
-                comment,
-            ]))
+        before.extend(K3S_RANGES.into_iter().flat_map(|(flag, comment)| {
+            K3S_INTERFACES.map(|interface| {
+                Step::Run(Run::root([
+                    "ufw",
+                    "allow",
+                    "in",
+                    "on",
+                    interface,
+                    "from",
+                    k3s_network(flag),
+                    "to",
+                    "any",
+                    "comment",
+                    comment,
+                ]))
+            })
         }));
         before.extend(K3S_PORTS.map(|(port, protocol, comment)| {
             Step::Run(Run::root([
