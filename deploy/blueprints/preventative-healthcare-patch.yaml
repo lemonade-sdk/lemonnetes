@@ -1,0 +1,16 @@
+spec:
+  template:
+    spec:
+      initContainers: null
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: aimsb-preventative-healthcare
+          workingDir: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

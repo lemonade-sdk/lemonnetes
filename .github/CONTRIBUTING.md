@@ -169,6 +169,8 @@ Lint fails unless a job runs each bash block in the README and `docs/`, and each
 
 Another runs the [several-hosts playbook](../docs/playbooks/several-hosts.md)'s steps 1 to 4 as written, on hosts in containers, one behind ufw, and restarts a host's agent after its join token expires.
 
+Every night, the blueprints job runs each [blueprint playbook](../docs/playbooks/blueprints/README.md#the-blueprints)'s steps as written, on kind, one playbook per runner, with a catalog model small enough for the CPU in place of the playbook's, and checks what the blueprint makes through the gateway with bob's key. Pull requests skip it.
+
 A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
 
 ### The build, and its cache
@@ -412,7 +414,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 | Hand, in the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile) | Helm, typos, and Claude Code |
 | Dependabot, then hand | zot's chart: Dependabot bumps [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml) and Chart.lock, then `helm dependency update deploy/chart/lemonnetes` on its branch writes the archive in `charts/`, which the lint job checks, and its version goes in [about.hbs](../crates/about.hbs). Coder's image: Dependabot bumps it in [the pins file](pins/Dockerfile), then a person sets its tag and digest in [deploy/coder/values.yaml](../deploy/coder/values.yaml), which the lint job holds to the pin, and the Coder chart of the same version in [demo.sh](../deploy/coder/demo.sh), on its branch |
 | Hand, in [sources.txt](../deploy/docs-fetch/sources.txt) | The sources of the docs fetcher's copyleft code, with each change of its lxml or base image; the Release workflow fails until they match |
-| Hand, elsewhere | The versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), the CLI's [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, with the images in [deploy/monitoring](../deploy/monitoring) |
+| Hand, elsewhere | The versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), the CLI's [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, with the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints) |
 
 A pin by hand changes with its checksum or digest. A new Rust or zig, or a new MinGW-w64 or GCC in the Dockerfile's Debian, also updates [about.hbs](../crates/about.hbs)'s versions and license texts. Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
