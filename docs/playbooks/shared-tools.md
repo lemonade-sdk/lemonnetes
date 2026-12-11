@@ -2,7 +2,7 @@
 
 With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only the tools approved for every one of its tags ([how they work](../design.md#tools)). There are two:
 
-- **The code runner** runs each call's program in its own sandbox.
+- **The code runner** runs each call's program in its own sandbox: Python, or a script for BusyBox's `sh`, with BusyBox's commands, such as `cat`, `sed`, `awk`, and `grep`. Sandboxes have no network, so a program can't install packages. `tools.codeRunner.sandbox.image` points at another image with `python3`, `sh`, `cat`, and `sleep`.
 - **The docs fetcher** reads the sites you list, for keys with no tags only.
 
 ## Turn tools on
