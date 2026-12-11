@@ -1,6 +1,6 @@
 #!/bin/sh
-# In a workspace, with the variables the template sets: a streamed Messages API request with one tool, as
-# an agent sends it, through the gateway.
+# In a workspace, with the variables and the key file the template sets: a streamed Messages API request with
+# one tool, as an agent sends it, through the gateway.
 set -eu
 request=$(jq -n --arg model "$ANTHROPIC_MODEL" '{
   model: $model,
@@ -15,7 +15,7 @@ request=$(jq -n --arg model "$ANTHROPIC_MODEL" '{
   messages: [{role: "user", content: "Reply with exactly one word: pong"}]
 }')
 # The key reaches curl on stdin, not in its arguments, which any process in the workspace can list.
-stream=$(printf 'Authorization: Bearer %s\n' "$ANTHROPIC_AUTH_TOKEN" |
+stream=$(printf 'Authorization: Bearer %s\n' "$(cat /etc/l8s/key)" |
   curl -sS -N --fail-with-body --max-time 300 --cacert "$NODE_EXTRA_CA_CERTS" -H @- \
   -H "anthropic-version: 2023-06-01" -H "Content-Type: application/json" -d "$request" "$ANTHROPIC_BASE_URL/v1/messages")
 summary=$(printf '%s\n' "$stream" | sed -n 's/^data: //p' | jq -s -c '{

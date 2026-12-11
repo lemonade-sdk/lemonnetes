@@ -116,7 +116,10 @@ locals {
     name = "Lemonnetes"
     base_url = ${jsonencode("${var.gateway}/v1")}
     wire_api = "responses"
-    env_key = "L8S_KEY"
+
+    [model_providers.l8s.auth]
+    command = "cat"
+    args = ["/etc/l8s/key"]
 
     [analytics]
     enabled = false
@@ -237,25 +240,6 @@ resource "kubernetes_deployment_v1" "main" {
             name  = "CODEX_CA_CERTIFICATE"
             value = "/etc/l8s/ca.crt"
           }
-          env {
-            name = "ANTHROPIC_AUTH_TOKEN"
-            value_from {
-              secret_key_ref {
-                name = "l8s-key-${data.coder_workspace_owner.me.id}"
-                key  = "key"
-              }
-            }
-          }
-          # Claude Code leaves ANTHROPIC_AUTH_TOKEN empty in an MCP server's headers, so /mcp takes the key by this name.
-          env {
-            name = "L8S_KEY"
-            value_from {
-              secret_key_ref {
-                name = "l8s-key-${data.coder_workspace_owner.me.id}"
-                key  = "key"
-              }
-            }
-          }
           dynamic "env" {
             for_each = local.claude_code
             content {
@@ -295,6 +279,16 @@ resource "kubernetes_deployment_v1" "main" {
             sources {
               config_map {
                 name = "l8s-ca"
+              }
+            }
+            # A file, not a variable, so the agents pick up a rotated key without a restart.
+            sources {
+              secret {
+                name = "l8s-key-${data.coder_workspace_owner.me.id}"
+                items {
+                  key  = "key"
+                  path = "key"
+                }
               }
             }
             sources {

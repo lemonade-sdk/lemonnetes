@@ -58,7 +58,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
 
    ```bash
    coder ssh demo -- sh -s <<'EOF'
-   claude mcp add --transport http -s user l8s "$ANTHROPIC_BASE_URL/mcp" --header 'Authorization: Bearer ${L8S_KEY}'
+   claude mcp add-json -s user l8s "{\"type\": \"http\", \"url\": \"$ANTHROPIC_BASE_URL/mcp\", \"headersHelper\": \"/etc/claude-code/mcp-headers.sh\"}"
    cd lemonnetes
    git status
    helm unittest deploy/chart/lemonnetes | grep '^Tests:'

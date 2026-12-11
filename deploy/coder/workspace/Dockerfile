@@ -35,7 +35,7 @@ RUN curl -fsSL -o /tmp/claude.tgz https://registry.npmjs.org/@anthropic-ai/claud
   && tar -xzf /tmp/claude.tgz -C /usr/local/bin --strip-components=1 package/claude \
   && rm /tmp/claude.tgz
 # Root's, so the agent can't widen its own permissions; agentic.json applies only when the template passes it.
-COPY managed-settings.json agentic.json /etc/claude-code/
+COPY managed-settings.json agentic.json mcp-headers.sh /etc/claude-code/
 # Codex's Linux build from npm, in its package's layout, which it finds its ripgrep and bubblewrap by; without
 # its voice libraries.
 RUN curl -fsSL -o /tmp/codex.tgz https://registry.npmjs.org/@openai/codex/-/codex-0.177.1-linux-x64.tgz \

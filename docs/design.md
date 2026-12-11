@@ -276,25 +276,26 @@ The image carries Claude Code 2.1.334's and Codex 0.177.1's Linux builds from np
 
 ### The person's key, and reaching the agent
 
-The operator stores each person's key in a Secret named for their Coder user ID, which survives a username change, and the template passes it only to that person's workspaces. Who else can read it there is a risk [security.md](security.md) states. A person logs in to Coder, with Coder's accounts or OIDC, and opens the workspace's browser terminal; `coder ssh` and VS Code Remote also work. Coder's Service is a ClusterIP, reached through `kubectl port-forward` on 127.0.0.1.
+The operator stores each person's key in a Secret named for their Coder user ID, which survives a username change, and the template mounts it, as the file `/etc/l8s/key`, only in that person's workspaces. Who else can read it there is a risk [security.md](security.md) states. A person logs in to Coder, with Coder's accounts or OIDC, and opens the workspace's browser terminal; `coder ssh` and VS Code Remote also work. Coder's Service is a ClusterIP, reached through `kubectl port-forward` on 127.0.0.1.
 
 ### Claude Code's settings
 
 The template sets:
 
-- `ANTHROPIC_BASE_URL` to the gateway, and `ANTHROPIC_AUTH_TOKEN` to the person's key, sent as `Authorization: Bearer`;
-- `L8S_KEY` to the same key, for Claude Code's `/mcp` headers, where it leaves `ANTHROPIC_AUTH_TOKEN` empty;
+- `ANTHROPIC_BASE_URL` to the gateway;
 - `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, and `CLAUDE_CODE_SUBAGENT_MODEL` to the label's one model, so background calls need no second engine;
 - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the engine's context for one request, since Claude Code assumes 1,000,000 for a model it doesn't know, and `CLAUDE_CODE_MAX_OUTPUT_TOKENS` to an eighth of it, at most 8,192, the answer room it reserves inside that context;
 - `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, without which the prompt changes every call and the cache misses;
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`;
 - `NODE_EXTRA_CA_CERTS` to the gateway's CA.
 
+The key is no variable, since a pod's variables never change: the image's managed settings make `cat /etc/l8s/key` Claude Code's `apiKeyHelper`, sent as `Authorization: Bearer` and `x-api-key`, which Claude Code reruns every 5 minutes and after a 401, so a rotated key reaches a running session within the overlap. For `/mcp`, where Claude Code leaves credential variables empty, the image's `mcp-headers.sh` is a `headersHelper` that reads the same file.
+
 Without the output cap, at 32,768 tokens, Claude Code compacted in all 15 task runs on a Strix Halo's GPU; with it, Qwen3.6-35B-A3B passed 15 of 15 and never compacted, at that context and at two slots of 65,536, which one interactive session needs for its side requests ([findings](findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)); at the demo's two of 131,072, it finished the demo's task 3 of 3 times ([findings](findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
 
 ### Codex's settings
 
-Codex takes a custom provider's address only from a configuration file, so the template writes `/etc/codex/config.toml` from an annotation on the pod, through the downward API: the gateway as the `l8s` provider over the Responses API, the model, `model_context_window` at the engine's context, the home folder trusted, and update checks, web search, analytics, feedback, and metrics off. `CODEX_CA_CERTIFICATE` names the gateway's CA. Codex has no metadata for these models, so it warns and uses its defaults; with Qwen3-0.6B and Qwen3-4B-Instruct-2507, it sent only input items the gateway serves.
+Codex takes a custom provider's address only from a configuration file, so the template writes `/etc/codex/config.toml` from an annotation on the pod, through the downward API: the gateway as the `l8s` provider over the Responses API, the model, `model_context_window` at the engine's context, the home folder trusted, and update checks, web search, analytics, feedback, and metrics off. `CODEX_CA_CERTIFICATE` names the gateway's CA, and the provider's `auth` command reads the key from `/etc/l8s/key`, again every 5 minutes and after a 401. Codex has no metadata for these models, so it warns and uses its defaults; with Qwen3-0.6B and Qwen3-4B-Instruct-2507, it sent only input items the gateway serves.
 
 ### The model for both agents
 

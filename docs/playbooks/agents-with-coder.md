@@ -105,7 +105,7 @@ export L8S_AS_GROUPS=l8s:operators
    The pipe keeps the key out of the process list. It runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
 3. Then bob creates a workspace from the `agents` template, in the dashboard or with `coder create --template agents <name>`.
 
-A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, delete bob's Secret, issue a key into it again, and restart bob's workspaces. To take an agent's access away, close its key, then delete the Secret:
+A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, run `l8s key rotate --secret "agents/l8s-key-$id"`. Workspaces read the key from the Secret as the file `/etc/l8s/key`, so they pick up the new key without a restart: on kind, the file changed 31 s after a rotation, and once the old key ended, Claude Code and Codex answered in the same pod. Claude Code reads the file again every 5 minutes and after a 401, through its `apiKeyHelper`, and so does Codex, through its provider's `auth` command, by their defaults. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
 id=$(coder users show bob -o json | jq -b -r .id)
@@ -122,6 +122,12 @@ When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap agai
 - **Codex's settings** are in `/etc/codex/config.toml`, which the template writes: the gateway as its only provider, over the Responses API, the model and its context, the home folder trusted, and no update checks, analytics, feedback, or metrics, which the network blocks anyway. Codex warns that it has no metadata for the model and uses its defaults.
 - **The first time,** Claude Code opens ready, trusting the home folder, in the dark style `/theme` changes. It asks once to trust a repository's folder.
 - **The screen:** the image keeps Claude Code's classic renderer, which always shows a permission prompt at the bottom; fullscreen shows one that comes while you've scrolled up only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
+- **The gateway's tools:** add them to Claude Code once, with the image's `headersHelper`, which sends the key from its file at each connection:
+
+  ```bash
+  claude mcp add-json -s user l8s "{\"type\": \"http\", \"url\": \"$ANTHROPIC_BASE_URL/mcp\", \"headersHelper\": \"/etc/claude-code/mcp-headers.sh\"}"
+  ```
+
 - **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml).
 - **Permissions:** the `permissions` parameter is `ask` or `agentic`.
   - **Claude Code:** with `ask`, it asks first. With `agentic`, its button runs edits, Git, Helm, Python, typos, and `/mcp` tools unasked, and refuses anything else. Auto mode needs Claude models, so it's off.
@@ -185,7 +191,7 @@ An agent that speaks OpenAI's API takes `/v1/chat/completions` or `/v1/responses
 
 - **Anthropic doesn't support it:** Claude Code's documentation says Anthropic [doesn't support routing Claude Code to non-Claude models through any gateway](https://code.claude.com/docs/en/llm-gateway). Lemonnetes does that. A new release may break it, so the image pins one until you change it.
 - **Anthropic's terms set conditions** for running Claude Code in hosted sandboxes or other agent infrastructure. One is running the binary unmodified, which the Dockerfile does. Check that your use meets its [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) page before offering it.
-- **Agents share the host's kernel, and the person's key is in the workspace's environment** ([security.md](../security.md#threats)). Coder's owners can open any workspace, and so read its key, unless `CODER_DISABLE_OWNER_WORKSPACE_ACCESS` is set. The template limits Coder's own workspace token, so it can't fetch the person's Git SSH key or tokens from Coder.
+- **Agents share the host's kernel, and the person's key is in a file in the workspace** ([security.md](../security.md#threats)). Coder's owners can open any workspace, and so read its key, unless `CODER_DISABLE_OWNER_WORKSPACE_ACCESS` is set. The template limits Coder's own workspace token, so it can't fetch the person's Git SSH key or tokens from Coder.
 - **Claude Code's token counts read 0,** since Lemonade's Messages API reports no usage. It estimates its context itself, with `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, and compacts on its own. The 0.6B test model returned an empty summary. On a Strix Halo's GPU, Qwen3.6-35B-A3B's summaries kept a planted code it recalled after compacting. Qwen3-Coder-30B-A3B's didn't ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
 - **Some models worked outside the project.** On a Strix Halo's GPU, they used files under the home folder instead of the repository, then reported success: Qwen3-Coder-30B-A3B in 1 of 15 runs, and Qwen3-30B-A3B-Instruct-2507 in 5. Qwen3.6-35B-A3B never did. In a workspace, the repository sits inside the home folder, which wasn't tested.
 - **The home folder's size isn't enforced** on K3s's default storage, so an agent can fill the host's disk.
@@ -206,7 +212,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 
 **A workspace never connects.** `demo.sh` waits 5 minutes for the agent, then shows the pod. `kubectl -n agents describe pod` shows why:
 
-- `CreateContainerConfigError`, with `secret "l8s-key-<id>" not found` among its events: the Coder user with that ID has no key yet. Issue one, as in [Give a person an agent](#give-a-person-an-agent).
+- `ContainerCreating`, with `MountVolume.SetUp failed for volume "l8s" : secret "l8s-key-<id>" not found` among its events: the Coder user with that ID has no key yet. Issue one, as in [Give a person an agent](#give-a-person-an-agent).
 - `ErrImagePull` or `ImagePullBackOff`: the image isn't on the node. Run `demo.sh` again with your distribution.
 - `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`: the node has no room left. `kubectl describe node` shows what its pods request.
 - `FailedCreatePodSandBox`, with `mounting "sysfs"`, on kind or minikube: the node restarted since `demo.sh` gave it the sysfs a workspace's user namespace needs. Run `demo.sh` again.
@@ -215,7 +221,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 
 **Claude Code says "SSL certificate verification failed".** The `l8s-ca` ConfigMap is missing or old. Copy the certificate into it again, as `demo.sh` does, and restart the workspace.
 
-**Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent), and restart the workspace.
+**Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent). The next `claude` reads it from the file, with no restart.
 
 **Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: this key may not use that model".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
 

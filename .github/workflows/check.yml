@@ -1152,7 +1152,7 @@ jobs:
           bash .github/scripts/claude-code-permissions.sh l8s-claude-code l8s-claude-code http://lemonade:13305 l8s-ci "$MODEL"
 
   codex:
-    name: Codex fixes code in the agents' workspace, through the gateway, on kind on the CPU
+    name: Codex fixes code in the agents' workspace, and both agents outlast a key rotation, on kind on the CPU
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
@@ -1194,6 +1194,25 @@ jobs:
         env:
           CODER_USE_KEYRING: "false"
         run: CODER_CONFIG_DIR=$PWD/.demo/coder-config bash .github/scripts/codex-task.sh .demo/bin/coder demo
+
+      - name: After a key rotation with a 2-minute overlap, both agents answer once the old key ends, in the same pod
+        timeout-minutes: 15
+        env:
+          CODER_USE_KEYRING: "false"
+        run: |
+          export CODER_CONFIG_DIR=$PWD/.demo/coder-config
+          coder=.demo/bin/coder
+          workspace() { kubectl -n agents get pod -l app.kubernetes.io/name=coder-workspace -o jsonpath="{.items[0].$1}"; }
+          pod=$(workspace metadata.uid)
+          secret=$(kubectl -n agents get secrets -o name | grep -m1 '^secret/l8s-key-' | cut -d/ -f2)
+          ./l8s -n lemonade key rotate --as l8s-demo --as-group l8s:operators --secret "agents/$secret" --overlap 2m
+          ends=$(($(date +%s) + 120))
+          new=$(kubectl -n agents get secret "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+          until [ "$("$coder" ssh demo -- sha256sum /etc/l8s/key | cut -d' ' -f1)" = "$new" ]; do sleep 5; done
+          echo "The workspace's key file changed $((120 - ends + $(date +%s))) s after the rotation."
+          while [ "$(date +%s)" -le "$ends" ]; do sleep 5; done
+          "$coder" ssh demo -- sh -s < deploy/coder/workspace/check.sh
+          [ "$(workspace metadata.uid)" = "$pod" ] && [ "$(workspace 'status.containerStatuses[0].restartCount')" = 0 ]
 
       - name: Cluster state
         if: ${{ !success() }}
