@@ -253,10 +253,17 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgra
     started_after_download()
 
 
-def test_a_plain_rollback_right_after_a_wrong_pin_starts_lemonade_with_the_previous_models(
+def test_on_helm_4_2_or_later_a_plain_rollback_right_after_a_wrong_pin_starts_lemonade(
     tmp_path, declared
 ):
-    # The wrong pin renames the model's Model object, which the failed revision never made.
+    # The wrong pin renames the model's Model object, which the failed revision never made; Helm 3
+    # and Helm 4 before 4.2.0 then fail a rollback with no revision named, as troubleshooting says.
+    version = helm("version", "--template", "{{.Version}}").stdout.strip()
+    numbers = tuple(
+        int(part) for part in version.lstrip("v").split("+")[0].split("-")[0].split(".")
+    )
+    if numbers < (4, 2, 0):
+        pytest.skip(f"Helm {version} fails a plain rollback after a failed upgrade")
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
     wrong = copy.deepcopy(declared)
     wrong[0]["checkpoints"]["main"]["files"] = {

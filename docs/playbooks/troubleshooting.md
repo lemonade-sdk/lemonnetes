@@ -65,6 +65,8 @@ helm -n lemonade history lemonade
 helm -n lemonade rollback lemonade 3
 ```
 
+`helm rollback` without a revision fails after a failed upgrade on Helm 3 and on Helm 4 before 4.2.0; name the revision.
+
 A failed `lemonade-stop` Job's log says why.
 
 **Lemonade says it's in offline mode.** It serves only declared models, and refuses `lemonade pull`. [Declare the model](models.md#declare-models).

@@ -218,21 +218,8 @@ pub fn check_rancher_desktop(settings: Option<&Value>) -> Result<(), String> {
 /// Refuses an install whose Helm doesn't run, before any step changes the host: K3s and Rancher
 /// Desktop bring none of their own.
 pub fn check_helm(helm: &Path) -> Result<(), String> {
-    match Command::new(helm)
-        .args(["version", "--template", "{{.Version}}"])
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            if helm_rolls_back(&version) {
-                Ok(())
-            } else {
-                Err(format!(
-                    "{} is Helm {version}, and l8s needs Helm {HELM_MINIMUM} or later: an older Helm, Helm 3 included, fails to roll back after a failed upgrade, as with \"original object ... not found\", and leaves Lemonade stopped. Install a newer Helm, as https://helm.sh/docs/intro/install/ says, or name one with --helm or L8S_HELM",
-                    helm.display(),
-                ))
-            }
-        }
+    match Command::new(helm).arg("version").output() {
+        Ok(output) if output.status.success() => Ok(()),
         Ok(output) => Err(format!(
             "{} version failed: {}",
             helm.display(),
@@ -243,28 +230,6 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
             helm.display()
         )),
     }
-}
-
-/// The first Helm whose `helm rollback` takes an object's state on the cluster as its baseline when
-/// the release it rolls back from never made the object, as after a failed hook. Helm 3, through
-/// 3.22.2, fails that rollback too.
-pub const HELM_MINIMUM: &str = "4.2.0";
-
-/// Whether `version`, as `helm version --template {{.Version}}` prints it, such as `v4.3.2`, is
-/// at least `HELM_MINIMUM`.
-pub fn helm_rolls_back(version: &str) -> bool {
-    let parse = |text: &str| -> Option<Vec<u64>> {
-        text.trim_start_matches('v')
-            .split(['-', '+'])
-            .next()?
-            .split('.')
-            .map(|part| part.parse().ok())
-            .collect()
-    };
-    let Some(given) = parse(version) else {
-        return false;
-    };
-    parse(HELM_MINIMUM).is_some_and(|minimum| given >= minimum)
 }
 
 /// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
@@ -1678,25 +1643,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(changed, Removals::default());
-    }
-
-    #[test]
-    fn helm_versions_before_the_rollback_fix_are_refused() {
-        for (version, rolls_back) in [
-            ("v4.1.4", false),
-            ("v4.2.0", true),
-            ("v4.3.2", true),
-            ("v4.3.2+g8346aaa", true),
-            ("v5.0.0", true),
-            ("v3.21.4", false),
-            ("v3.22.0", false),
-            ("v3.22.2", false),
-            ("v2.17.0", false),
-            ("v4.2.0-rc.1", true),
-            ("unknown", false),
-        ] {
-            assert_eq!(helm_rolls_back(version), rolls_back, "{version}");
-        }
     }
 
     #[cfg(unix)]
