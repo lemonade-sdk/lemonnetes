@@ -284,7 +284,7 @@ if [ "$issuer" != "$namespace" ]; then
       echo "The old key's Session in $issuer was already gone"
     fi
   fi
-  key=$("$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 30d)
+  key=$("$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d)
   kubectl -n agents delete secret "l8s-key-$alice_id" --ignore-not-found
   printf '%s' "$key" | jq -R -b --arg name "l8s-key-$alice_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
     metadata: {name: $name, annotations: {"l8s.lemonade-server.ai/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
