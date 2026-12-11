@@ -741,36 +741,50 @@ async fn an_engine_takes_work_only_on_a_node_with_an_identity() {
 }
 
 #[tokio::test]
-async fn a_deployment_or_model_created_again_refuses_its_requests() {
+async fn a_model_created_again_refuses_its_requests() {
     let mut world = World::new();
-    let on_deployment = started(&world, "key-a", DEPLOYMENT);
-
-    let mut again = deployment(DEPLOYMENT, NODE, &["finance"]);
-    again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
-    put(&mut world.deployments, again);
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), on_deployment)
-        ),
-        Denial::RequestCut
-    );
-
-    let on_model = started(&world, "key-b", OTHER_DEPLOYMENT);
+    let request = started(&world, "key-b", OTHER_DEPLOYMENT);
     let mut again = model("qwen3", MODEL, &["finance", "legal"]);
     again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
     put(&mut world.models, again);
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), on_model)),
+        denial(world.control.complete_request(&key_hash("key-b"), request)),
         Denial::RequestCut
     );
 }
 
 #[tokio::test]
-async fn a_deleted_deployment_or_model_refuses_its_requests() {
+async fn a_deployment_created_again_cuts_its_requests_only_at_another_label() {
+    for (tags, refused) in [
+        (&["finance"][..], None),
+        (&["finance", "legal"][..], Some(Denial::RequestCut)),
+    ] {
+        let mut world = World::new();
+        let request = started(&world, "key-a", DEPLOYMENT);
+        let mut again = deployment(DEPLOYMENT, NODE, tags);
+        again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
+        put(&mut world.deployments, again);
+        assert_eq!(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), request)
+                .map_err(|e| e.denial.unwrap())
+                .err(),
+            refused,
+            "created again at {tags:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_deployment_or_model_takes_no_new_request_but_lets_open_ones_finish() {
     let mut world = World::new();
     let on_deleted = started(&world, "key-a", DEPLOYMENT);
+    let unstarted = world
+        .control
+        .open_request(&key_hash("key-a"), None)
+        .unwrap()
+        .request;
     let on_other = started(&world, "key-b", OTHER_DEPLOYMENT);
 
     remove(
@@ -781,19 +795,23 @@ async fn a_deleted_deployment_or_model_refuses_its_requests() {
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), on_deleted)
+                .dispatch(&key_hash("key-a"), unstarted, &name(DEPLOYMENT))
         ),
         Denial::UnknownDeployment
     );
+    world
+        .control
+        .complete_request(&key_hash("key-a"), on_deleted)
+        .unwrap();
 
     remove(
         &mut world.models,
         model("qwen3", MODEL, &["finance", "legal"]),
     );
-    assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), on_other)),
-        Denial::UnknownDeployment
-    );
+    world
+        .control
+        .complete_request(&key_hash("key-b"), on_other)
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1076,13 +1094,27 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     );
 }
 
-/// Starts a request on `DEPLOYMENT`, then puts `replacement` and deletes `DEPLOYMENT`, as Helm
-/// replaces a changed engine, and returns whether the request may still complete.
+/// `deployment` labeled a version of the engine `engine`, as the chart labels each.
+fn version_of(engine: &str, mut deployment: ModelDeployment) -> ModelDeployment {
+    deployment.labels_mut().insert(
+        "l8s.lemonade-server.ai/engine".to_owned(),
+        engine.to_owned(),
+    );
+    deployment
+}
+
+/// Starts a request on `DEPLOYMENT`, a version of engine `finance`, then puts `replacement` and
+/// deletes `DEPLOYMENT`, as Helm replaces a changed engine, and returns whether the request may
+/// still complete.
 fn after_replacement(replacement: ModelDeployment) -> Result<(), Denial> {
     let mut world = World::new();
     put(
         &mut world.models,
         model("other", "Other-GGUF", &["finance"]),
+    );
+    put(
+        &mut world.deployments,
+        version_of("finance", deployment(DEPLOYMENT, NODE, &["finance"])),
     );
     let request = started(&world, "key-a", DEPLOYMENT);
     put(&mut world.deployments, replacement);
@@ -1097,18 +1129,13 @@ fn after_replacement(replacement: ModelDeployment) -> Result<(), Denial> {
 }
 
 #[tokio::test]
-async fn a_replaced_engines_open_answers_pass_only_under_the_same_node_model_tags_and_service() {
+async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_finish() {
     let replacement = || {
-        let mut changed = deployment("engine-test-changed", NODE, &["finance"]);
-        changed.spec.engine_service = Some(ServiceRef {
-            name: DEPLOYMENT.to_owned(),
-        });
-        changed
+        version_of(
+            "finance",
+            deployment("engine-test-changed", NODE, &["finance"]),
+        )
     };
-    assert_eq!(after_replacement(replacement()), Ok(()));
-
-    let mut tags = replacement();
-    tags.spec.trusted_for = vec!["finance".to_owned(), "legal".to_owned()];
     let mut node = replacement();
     node.spec.node = OTHER_NODE.to_owned();
     let mut model = replacement();
@@ -1118,18 +1145,25 @@ async fn a_replaced_engines_open_answers_pass_only_under_the_same_node_model_tag
         name: "engine-elsewhere".to_owned(),
     });
     let mut deleting = replacement();
+    deleting.spec.trusted_for = vec!["legal".to_owned()];
     deleting.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
+    let another = version_of("legal", deployment("engine-legal", NODE, &["legal"]));
     for (shown, other) in [
-        ("tags", tags),
+        ("context", replacement()),
         ("node", node),
         ("model", model),
         ("service", service),
-        ("being deleted", deleting),
+        ("label, being deleted", deleting),
+        ("engine, of another label", another),
     ] {
         assert_eq!(
             after_replacement(other),
-            Err(Denial::UnknownDeployment),
-            "a deployment of another {shown} is a removal, which withholds"
+            Ok(()),
+            "a new version of another {shown} drains the old one"
         );
     }
+
+    let mut retagged = replacement();
+    retagged.spec.trusted_for = vec!["finance".to_owned(), "legal".to_owned()];
+    assert_eq!(after_replacement(retagged), Err(Denial::RequestCut));
 }

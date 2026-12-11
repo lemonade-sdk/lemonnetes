@@ -1,5 +1,6 @@
 //! Requests opening, starting, and ending while users are revoked, sessions expire or are
-//! replaced, and a watch goes stale, under many schedules of control's lock.
+//! replaced, an engine is removed or retagged, and a watch goes stale, under many schedules of
+//! control's lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -45,11 +46,13 @@ impl io::Write for Lines {
 }
 
 /// Control with every cache listed: alice, bob, and carol, each holding a public session, and
-/// one ready public engine.
+/// one ready public engine of a model also approved for finance.
 struct World {
     control: Control,
     users: Writer<User>,
     sessions: Writer<Session>,
+    deployments: Writer<ModelDeployment>,
+    deployment: ModelDeployment,
     alice: User,
     carol: User,
     alices: Session,
@@ -114,16 +117,19 @@ fn world(client: Client) -> World {
     let carols = session(CAROL, "uid-carols", &carol);
     let model: Model = serde_json::from_value(serde_json::json!({
         "metadata": meta("model"),
-        "spec": {"name": "Model", "recipe": "llamacpp", "approvedFor": [], "checkpoints":
+        "spec": {"name": "Model", "recipe": "llamacpp", "approvedFor": ["finance"], "checkpoints":
             {"main": {"checkpoint": "a/b:Q4_0", "files": {"b.gguf": "ab".repeat(32)}}}},
     }))
     .unwrap();
-    let deployment: ModelDeployment = serde_json::from_value(serde_json::json!({
+    let mut deployment: ModelDeployment = serde_json::from_value(serde_json::json!({
         "metadata": meta("engine"),
         "spec": {"node": "node", "model": "model", "trustedFor": [],
                  "engineService": {"name": "engine"}},
     }))
     .unwrap();
+    deployment
+        .labels_mut()
+        .insert(super::ENGINE.to_owned(), "engine".to_owned());
     let node: Node = serde_json::from_value(serde_json::json!({
         "metadata": {"name": "node", "uid": "uid-node"},
         "status": {"conditions": [{"type": "Ready", "status": "True"}]},
@@ -145,7 +151,7 @@ fn world(client: Client) -> World {
         sessions_writer.apply_watcher_event(&watcher::Event::Apply(session.clone()));
     }
     models_writer.apply_watcher_event(&watcher::Event::Apply(model));
-    deployments_writer.apply_watcher_event(&watcher::Event::Apply(deployment));
+    deployments_writer.apply_watcher_event(&watcher::Event::Apply(deployment.clone()));
     nodes_writer.apply_watcher_event(&watcher::Event::Apply(node));
     slices_writer.apply_watcher_event(&watcher::Event::Apply(slice));
     control.observe::<User>(&Ok(watcher::Event::InitDone));
@@ -163,6 +169,8 @@ fn world(client: Client) -> World {
         control,
         users: users_writer,
         sessions: sessions_writer,
+        deployments: deployments_writer,
+        deployment,
         alice,
         carol,
         alices,
@@ -282,6 +290,7 @@ fn revocations(world: World) -> Vec<Revoke> {
         alices,
         mut bobs,
         carols,
+        ..
     } = world;
     let sessions = Arc::new(Mutex::new(sessions));
     let deleting_alice: Revoke = Box::new({
@@ -314,6 +323,53 @@ fn revocations(world: World) -> Vec<Revoke> {
         control.observe(&Ok(again));
     });
     vec![deleting_alice, expiring_bob, replacing_carol]
+}
+
+/// The engine's deployment is deleted, as Helm removes an engine, or, for `retag`, replaced by a
+/// version of the engine at another label first. The change is logged as soon as the cache has
+/// it, as `removed` or `retagged`.
+fn engine_change(world: World, retag: bool) -> Vec<Revoke> {
+    let World {
+        control,
+        mut deployments,
+        deployment,
+        ..
+    } = world;
+    vec![Box::new(move || {
+        if retag {
+            let mut retagged = deployment.clone();
+            retagged.metadata.name = Some("engine-retagged".to_owned());
+            retagged.metadata.uid = Some("uid-engine-retagged".to_owned());
+            retagged.spec.trusted_for = vec!["finance".to_owned()];
+            deployments.apply_watcher_event(&watcher::Event::Apply(retagged));
+        }
+        let deleted = watcher::Event::Delete(deployment);
+        deployments.apply_watcher_event(&deleted);
+        let change = if retag { "retagged" } else { "removed" };
+        tracing::event!(target: "schedules", tracing::Level::INFO, changed = change);
+        thread::yield_now();
+        control.observe(&Ok(deleted));
+    })]
+}
+
+/// Checks the audit lines in `lines` after `engine_change`: nothing granted once the engine
+/// changed, and every completion allowed after a removal, but none after a retag.
+fn check_engine_change(lines: &Lines, retag: bool) {
+    let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    let mut changed = false;
+    for line in text.lines() {
+        let line: Value = serde_json::from_str(line).unwrap();
+        changed |= line["changed"].is_string();
+        let allowed = line["l8s.decision"] == "allow";
+        match line["l8s.action"].as_str().unwrap_or_default() {
+            "granted" => assert!(!(changed && allowed), "granted after the change\n{text}"),
+            "request_completed" if retag => {
+                assert!(!(changed && allowed), "completed after a retag\n{text}");
+            }
+            "request_completed" => assert!(allowed, "a removal refused an answer\n{text}"),
+            _ => {}
+        }
+    }
 }
 
 /// The `User` watch fails and stays failing past `STALE_AFTER`, by the paused clock.
@@ -386,6 +442,18 @@ fn requests_end_once_and_none_is_granted_after_a_revocation_an_expiry_or_a_repla
         let control = world.control.clone();
         run(&control, revocations(world), &fixture.lines);
     });
+}
+
+#[test]
+fn an_engines_removal_lets_its_open_answers_finish_and_a_retag_cuts_them() {
+    for retag in [false, true] {
+        check(move |fixture| {
+            let world = world(fixture.client.clone());
+            let control = world.control.clone();
+            run(&control, engine_change(world, retag), &fixture.lines);
+            check_engine_change(&fixture.lines, retag);
+        });
+    }
 }
 
 #[test]

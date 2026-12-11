@@ -1318,3 +1318,15 @@ tests:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: lemonade
         documentSelector: {path: spec.policyName, value: l8s-lemonade-lemonade-lemonade-pods}
+
+  - it: labels each version of an engine with the engine's name, so control tells a retag from a removal
+    template: engines.yaml
+    asserts:
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/engine"]
+          value: finance
+        documentSelector: {path: spec.trustedFor, value: [finance]}
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/engine"]
+          value: finance-legal
+        documentSelector: {path: spec.trustedFor, value: [finance, legal]}

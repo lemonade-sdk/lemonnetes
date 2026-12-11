@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::call::{Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened};
-use crate::crd::{Model, ModelDeployment, ModelDeploymentSpec, Session, Tool, User};
+use crate::crd::{Model, ModelDeployment, Session, Tool, User};
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -31,6 +31,9 @@ pub const STALE_AFTER: Duration = Duration::from_secs(60);
 pub const DEFAULT_MAX_SESSION_LIFETIME: Duration = Duration::from_hours(30 * 24);
 /// The kinds `Control::start` watches, one per field of `Stores`.
 const WATCHED: usize = 7;
+/// On a `ModelDeployment`, the engine it is a version of: the chart names each version of an
+/// engine anew, and labels each with the engine's name in values.
+const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
 
@@ -106,14 +109,16 @@ struct Request {
     started: Option<Started>,
 }
 
-/// What a started request runs on, by UID: any of them deleted and created again cuts it, unless
-/// another deployment of the same spec, `Model`, and Node replaced its deployment.
+/// What a started request runs on: its Node and `Model` by UID, and its deployment, by UID and by
+/// the engine it is a version of.
 struct Started {
     deployment: String,
     deployment_uid: Option<String>,
+    version_of: String,
+    model: String,
     model_uid: Option<String>,
+    node: String,
     node_uid: Option<String>,
-    spec: ModelDeploymentSpec,
 }
 
 /// A session and the person it belongs to, as the caches have them now.
@@ -136,7 +141,10 @@ struct Engine {
     node_uid: Option<String>,
     /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
-    spec: ModelDeploymentSpec,
+    /// The engine this deployment is a version of: its `ENGINE` label, else its name.
+    version_of: String,
+    /// The `metadata.name` of its `Model`.
+    model: String,
 }
 
 impl Candidate {
@@ -375,7 +383,12 @@ impl Control {
             node: spec.node.clone(),
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
-            spec: spec.clone(),
+            version_of: deployment
+                .labels()
+                .get(ENGINE)
+                .cloned()
+                .unwrap_or_else(|| deployment.name_any()),
+            model: spec.model.clone(),
         })
     }
 
@@ -716,9 +729,11 @@ impl Control {
                     open.started = Some(Started {
                         deployment: engine.name.clone(),
                         deployment_uid: engine.uid.clone(),
+                        version_of: engine.version_of.clone(),
+                        model: engine.model.clone(),
                         model_uid: engine.model_uid.clone(),
+                        node: engine.node.clone(),
                         node_uid: engine.node_uid.clone(),
-                        spec: engine.spec.clone(),
                     });
                 })
         };
@@ -766,9 +781,12 @@ impl Control {
     }
 
     /// Whether `request`'s session may still use it: the same live, unexpired session, its
-    /// `User`, its clearance, and, once it has started, the same deployment, `Model`, and node,
-    /// still serving exactly the session's label. Readiness isn't checked again, so a started
-    /// stream finishes on a node that has since gone not ready or been cordoned.
+    /// `User`, and its clearance, and once it has started, its Node, never deleted or created
+    /// again, its `Model`, if it stands, never created again, and its deployment, if it stands,
+    /// and every live later version of its engine, each serving exactly the session's label. So
+    /// a deployment deleted lets its open answers finish, and a retagged engine cuts them.
+    /// Readiness isn't checked again, so a started stream finishes on a node that has since gone
+    /// not ready or been cordoned.
     fn still_allowed(&self, request: &Request) -> Result<(), Denial> {
         let session = self
             .get(&self.inner.stores.sessions, &request.session)
@@ -782,29 +800,27 @@ impl Control {
         let Some(started) = &request.started else {
             return Ok(());
         };
-        let same = |engine: &Engine| {
-            engine.model_uid == started.model_uid && engine.node_uid == started.node_uid
-        };
-        let deployment = self.get(&self.inner.stores.deployments, &started.deployment);
-        let engine = match deployment.as_deref().map(|d| self.engine(d)) {
-            Some(Ok(engine)) if engine.uid == started.deployment_uid && same(&engine) => engine,
-            // Helm makes a changed engine's new deployment before it deletes the old one: the
-            // same trust facts under a new name, so the old one's open answers still pass.
-            found => self
-                .inner
-                .stores
-                .deployments
-                .state()
-                .iter()
-                .filter(|d| d.spec == started.spec && d.meta().deletion_timestamp.is_none())
-                .filter_map(|d| self.engine(d).ok())
-                .find(|engine| engine.name != started.deployment && same(engine))
-                .ok_or(match found {
-                    Some(Ok(_)) => Denial::RequestCut,
-                    _ => Denial::UnknownDeployment,
-                })?,
-        };
-        policy::serves(&label, &engine.label)
+        let node = self.get(&self.inner.stores.nodes, &started.node);
+        let model = self.get(&self.inner.stores.models, &started.model);
+        if node.and_then(|n| n.uid()) != started.node_uid
+            || model.is_some_and(|m| m.uid() != started.model_uid)
+        {
+            return Err(Denial::RequestCut);
+        }
+        for deployment in self.inner.stores.deployments.state() {
+            let Ok(engine) = self.engine(&deployment) else {
+                continue;
+            };
+            if engine.uid == started.deployment_uid {
+                policy::serves(&label, &engine.label)?;
+            } else if engine.version_of == started.version_of
+                && deployment.meta().deletion_timestamp.is_none()
+                && policy::serves(&label, &engine.label).is_err()
+            {
+                return Err(Denial::RequestCut);
+            }
+        }
+        Ok(())
     }
 
     /// Ends a started request opened under `key`, and returns whether its session could still

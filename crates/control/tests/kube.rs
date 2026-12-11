@@ -912,7 +912,7 @@ async fn a_stalled_api_server_fails_control_closed_in_time_and_a_quiet_one_never
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn a_deleted_model_deployment_refuses_its_started_request() {
+async fn a_deleted_model_deployment_takes_no_new_request_but_its_started_one_completes() {
     let cluster = Cluster::connect().await;
     let [_, bob] = cluster.configure(true).await;
     let (control, _running) = cluster.control(cluster.config.clone()).await;
@@ -932,10 +932,9 @@ async fn a_deleted_model_deployment_refuses_its_started_request() {
     )
     .await
     .unwrap_err();
-    assert_eq!(
-        denial(control.complete_request(&key_hash("key-b"), request)),
-        Denial::UnknownDeployment
-    );
+    control
+        .complete_request(&key_hash("key-b"), request)
+        .unwrap();
     cluster.delete_namespace().await;
 }
 
