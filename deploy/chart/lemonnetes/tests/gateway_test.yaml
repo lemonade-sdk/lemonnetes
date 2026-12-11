@@ -543,7 +543,7 @@ tests:
           path: data["model-0.json"]
           pattern: '"llamacpp_args": "-fa on --cache-ram 0"'
 
-  - it: starts a llamacpp model whose thinking is optional without thinking, before its own arguments, which may turn it back on
+  - it: starts a llamacpp model whose thinking is optional without thinking, and with its sampling, before its own arguments, which override them
     template: download.yaml
     documentIndex: 0
     set:
@@ -552,7 +552,8 @@ tests:
         - name: own
           recipe: llamacpp
           thinking: optional
-          recipeOptions: {llamacpp_args: "--reasoning on"}
+          sampling: {temperature: 0.6, top_k: 20}
+          recipeOptions: {llamacpp_args: "--reasoning on --temp 0.2"}
           checkpoints:
             main:
               checkpoint: example/own-GGUF:Q4_0
@@ -561,6 +562,7 @@ tests:
         - name: fork
           recipe: llamacpp-hrx
           thinking: optional
+          sampling: {temperature: 0.6}
           checkpoints:
             main:
               checkpoint: example/fork-GGUF:Q4_0
@@ -575,13 +577,13 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
-          pattern: '"llamacpp_args": "--reasoning off -fa on --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--reasoning off --min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["model-0.json"]
-          pattern: '"llamacpp_args": "--reasoning off --cache-ram 0"'
+          pattern: '"llamacpp_args": "--reasoning off --min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 --cache-ram 0"'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"llamacpp_args": "--reasoning off --reasoning on -fa on --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--reasoning off --temp 0.6 --top-k 20 --reasoning on --temp 0.2 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-2.json"]
           pattern: '"hrx_args": "-fa on --cache-ram 0 --parallel 4"'
@@ -827,13 +829,13 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
-          pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 -b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"llamacpp_args": "-ub 512 -fa on --cache-ram 0 --parallel 4"'
       - matchRegex:
           path: data["engine-2.json"]
-          pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
+          pattern: '"llamacpp_args": "--min-p 0 --temp 0.7 --top-k 20 --top-p 0.8 -fa on --cache-ram 0 --parallel 4"'
 
   - it: keeps a model's own flash attention setting, by either flag, instead of adding -fa on
     template: download.yaml

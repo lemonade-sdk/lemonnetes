@@ -53,6 +53,12 @@
       "name": "Qwen3-0.6B",
       "recipe": "llamacpp",
       "thinking": "optional",
+      "sampling": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0
+      },
       "checkpoints": {
         "main": {
           "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0",

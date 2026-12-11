@@ -114,7 +114,7 @@ To configure Lemonade:
   - `l8s models load` refuses the same in `--llamacpp-args`, `--hrx-args`, or `--rocmfpx-args`, and adds `--cache-ram 0` after them, since they replace the chart's.
   - For a model an engine serves, `l8s models load` refuses `--llamacpp-args`, `--hrx-args`, `--rocmfpx-args`, and `--save-options` outright, since they'd replace the engine's. Set `recipeOptions.llamacpp_args` or `hrx_args`, and `engineParallel`, in values.
 
-## Thinking
+## Thinking and sampling
 
 The catalog marks `thinking: optional` on a model whose chat template takes `enable_thinking`, as Qwen3's, Qwen3.5's, and Qwen3.6's do, and `thinking: always` on one whose card says it always thinks, such as gpt-oss. `l8s models show` says which. An engine of an optional model starts with llama-server's `--reasoning off`, so it answers at once, and a request turns thinking on for itself:
 
@@ -129,6 +129,12 @@ Other fields, measured on Qwen3-0.6B with Lemonade v2026.50.10, which the gatewa
 - On `/v1/messages`, `thinking` turns it neither on nor off: Lemonade passes it on in a field llama-server ignores, so an optional model doesn't think there.
 
 A thinking answer counts its thinking in `max_tokens`, so give it room: on Qwen3.6-35B-A3B at 1,024 tokens, 16 of 30 answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)). For a model you declare, set `thinking: optional` to start it without thinking. `--reasoning on` in its `llamacpp_args` keeps thinking on.
+
+A catalog model's `sampling` is its card's recommended `temperature`, `top_p`, `top_k`, `min_p`, and `presence_penalty` for the mode its engines start in, and `thinkingSampling` the card's set for thinking, which a request that turns thinking on should send too. A `llamacpp` model's `sampling` becomes llama-server's defaults, and a request's own fields override each. `l8s models show` gives both, and [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links each card at the revision read. Lemonade's own defaults for a model's architecture, where Lemonade v2026.50.10 has them, such as Qwen3.5's thinking set, fill in each field `sampling` leaves out, and then the GGUF's own or llama.cpp's.
+
+- llama.cpp applies `presence_penalty` over the last 64 tokens, the prompt's included (`repeat_last_n`).
+- The cards' `repetition_penalty` isn't carried: llama.cpp's covers the same 64 tokens, and Hugging Face's the whole sequence.
+- Where a card gives a set for text and one for images, as Qwen3-VL's, Qwen3.5-0.8B's, and Qwen3.5-2B's do, the catalog takes the text set.
 
 ## Size engines
 

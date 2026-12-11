@@ -2,7 +2,8 @@
 
 Each model Lemonade suggests on a recipe Lemonnetes checks gets every file's pin and size from Hugging
 Face's listing, and a GGUF model its expert count and KV cache per token from its header, which is what
-llama.cpp reads, and whether it thinks from its chat template, or else from a reviewed reading of its card. Files resolve as Lemonade resolves them, and the download Job checks each against its
+llama.cpp reads, and whether it thinks from its chat template, or else from a reviewed reading of its card,
+which also gives its recommended sampling. Files resolve as Lemonade resolves them, and the download Job checks each against its
 pin, so a file this gets wrong fails the download rather than serving unpinned. A run records what
 it read in catalog-inputs.json, and --offline writes the catalog from that record alone.
 """
@@ -71,6 +72,8 @@ GGUF_SCALARS = {
     11: "q",
     12: "d",
 }
+# The sampling a card recommends that llama-server takes as a default, which a request's own fields override.
+SAMPLING = ("temperature", "top_p", "top_k", "min_p", "presence_penalty")
 PLAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:+-]*$")
 
 
@@ -508,11 +511,22 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
         if moe:
             written["moe"] = True
         repo = pinned["main"]["checkpoint"].split(":", 1)[0]
+        card = inputs.recorded["cards"].get(name, {})
         if "chat" in model["labels"]:
             if inputs.switches_thinking(repo, next(iter(pinned["main"]["files"]))):
                 written["thinking"] = "optional"
-            elif inputs.recorded["cards"].get(name, {}).get("always"):
+            elif card.get("always"):
                 written["thinking"] = "always"
+            # Engines start without thinking where they can, so with the card's set for that mode.
+            optional = written.get("thinking") == "optional"
+            chosen = {
+                "sampling": (card.get("nonThinking") if optional else None)
+                or card.get("all"),
+                "thinkingSampling": card.get("thinking") if optional else None,
+            }
+            for key, values in chosen.items():
+                if values:
+                    written[key] = {k: values[k] for k in SAMPLING if k in values}
     written["labels"] = model["labels"]
     if model.get("recipe_options"):
         written["recipeOptions"] = model["recipe_options"]
@@ -544,7 +558,8 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         "# Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every",
         "# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole",
         "# context, or a comment says why not. thinking: optional marks a model whose chat template takes enable_thinking,",
-        "# and always one whose card says it always thinks.",
+        "# and always one whose card says it always thinks. sampling is the card's for how its engines start, and",
+        "# thinkingSampling its card's for a request that turns thinking on; catalog-inputs.json links each card.",
         "models:",
     ]
     for model, note in models:
@@ -555,8 +570,9 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
             if key in model:
                 lines.append(f"    {key}: {scalar(model[key])}")
         lines.append(f"    labels: {flow(model['labels'])}")
-        if "recipeOptions" in model:
-            lines.append(f"    recipeOptions: {flow(model['recipeOptions'])}")
+        for key in ("sampling", "thinkingSampling", "recipeOptions"):
+            if key in model:
+                lines.append(f"    {key}: {flow(model[key])}")
         lines.append("    checkpoints:")
         for role, checkpoint in model["checkpoints"].items():
             lines.append(f"      {role}:")

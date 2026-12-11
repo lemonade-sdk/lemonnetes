@@ -666,10 +666,19 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 
 {{- /* The llama-server arguments a llamacpp model's own fields give, before its llamacpp_args, which
 override them: a model that takes enable_thinking starts without thinking, which a request's
-chat_template_kwargs turn on. */}}
+chat_template_kwargs turn on, and its sampling is llama-server's default, which a request's own
+fields override. */}}
 {{- define "l8s.modelArgs" -}}
-{{- if and (eq .recipe "llamacpp") (eq (.thinking | default "") "optional") }}
-{{- "--reasoning off" }}
+{{- if eq .recipe "llamacpp" }}
+{{- $args := list }}
+{{- if eq (.thinking | default "") "optional" }}
+{{- $args = append $args "--reasoning off" }}
+{{- end }}
+{{- $flags := dict "temperature" "--temp" "top_p" "--top-p" "top_k" "--top-k" "min_p" "--min-p" "presence_penalty" "--presence-penalty" }}
+{{- range $field, $value := .sampling }}
+{{- $args = append $args (printf "%s %v" (get $flags $field) $value) }}
+{{- end }}
+{{- join " " $args }}
 {{- end }}
 {{- end }}
 

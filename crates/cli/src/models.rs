@@ -1,7 +1,7 @@
 //! `l8s models`: the chart's catalog, the release's declared models, and Lemonade's loaded ones.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -42,7 +42,37 @@ pub struct Entry {
     #[serde(default)]
     pub moe: bool,
     pub thinking: Option<Thinking>,
+    pub sampling: Option<Sampling>,
+    #[serde(rename = "thinkingSampling")]
+    pub thinking_sampling: Option<Sampling>,
     pub checkpoints: BTreeMap<String, Checkpoint>,
+}
+
+/// A card's recommended sampling, by llama-server's request fields.
+#[derive(Deserialize)]
+pub struct Sampling {
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    top_k: Option<u32>,
+    min_p: Option<f64>,
+    presence_penalty: Option<f64>,
+}
+
+impl fmt::Display for Sampling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fields = [
+            ("temperature", self.temperature),
+            ("top_p", self.top_p),
+            ("top_k", self.top_k.map(f64::from)),
+            ("min_p", self.min_p),
+            ("presence_penalty", self.presence_penalty),
+        ];
+        let set: Vec<String> = fields
+            .iter()
+            .filter_map(|(name, value)| value.map(|v| format!("{name} {v}")))
+            .collect();
+        f.write_str(&set.join(", "))
+    }
 }
 
 /// How a model thinks before it answers, as the catalog marks it.
@@ -281,6 +311,18 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             );
         }
         None => {}
+    }
+    if let Some(sampling) = &model.sampling {
+        let _ = writeln!(
+            text,
+            "  Sampling its engines start with, from its card, which a request's own fields override: {sampling}"
+        );
+    }
+    if let Some(sampling) = &model.thinking_sampling {
+        let _ = writeln!(
+            text,
+            "  Its card's sampling for a request that turns thinking on: {sampling}"
+        );
     }
     let _ = writeln!(text, "  Files, each pinned by its SHA-256:");
     let roles = model.checkpoints.iter().filter(|(role, _)| *role == "main");
@@ -1114,17 +1156,21 @@ mod tests {
         ] {
             assert!(text.contains(part), "{text}");
         }
-        assert!(
-            show(&repository_s(), "Qwen3-0.6B-GGUF").unwrap().contains(
-                "  Thinks only for a request with chat_template_kwargs {\"enable_thinking\": true}: its engines start with llama-server's --reasoning off\n"
-            )
-        );
+        let thinking = show(&repository_s(), "Qwen3.6-35B-A3B-GGUF").unwrap();
+        for part in [
+            "  Thinks only for a request with chat_template_kwargs {\"enable_thinking\": true}: its engines start with llama-server's --reasoning off\n",
+            "  Sampling its engines start with, from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5\n",
+            "  Its card's sampling for a request that turns thinking on: temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 1.5\n",
+        ] {
+            assert!(thinking.contains(part), "{thinking}");
+        }
         assert!(
             show(&repository_s(), "gpt-oss-20b-mxfp4-GGUF")
                 .unwrap()
                 .contains("  Thinks before every answer, which max_tokens counts\n")
         );
         assert!(!text.contains("Thinks"), "{text}");
+        assert!(text.contains("from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0\n"), "{text}");
         assert_eq!(
             show(&repository_s(), "Qwen3-5B").unwrap_err(),
             "Qwen3-5B isn't in the chart's catalog; l8s models catalog lists its models"

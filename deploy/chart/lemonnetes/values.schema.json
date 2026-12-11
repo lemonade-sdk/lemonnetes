@@ -61,6 +61,48 @@
               "thinking": {
                 "enum": ["optional", "always"]
               },
+              "sampling": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "temperature": {
+                    "type": "number"
+                  },
+                  "top_p": {
+                    "type": "number"
+                  },
+                  "top_k": {
+                    "type": "integer"
+                  },
+                  "min_p": {
+                    "type": "number"
+                  },
+                  "presence_penalty": {
+                    "type": "number"
+                  }
+                }
+              },
+              "thinkingSampling": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "temperature": {
+                    "type": "number"
+                  },
+                  "top_p": {
+                    "type": "number"
+                  },
+                  "top_k": {
+                    "type": "integer"
+                  },
+                  "min_p": {
+                    "type": "number"
+                  },
+                  "presence_penalty": {
+                    "type": "number"
+                  }
+                }
+              },
               "approvedFor": {
                 "type": "array",
                 "items": {
