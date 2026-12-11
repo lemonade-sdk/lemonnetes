@@ -584,7 +584,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
-{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" $model) $args "--cache-ram 0"))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model false)) $args "--cache-ram 0"))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" $model.name) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -649,7 +649,10 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $batch = "-b 2048 -ub 2048" }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" $model) $args $batch $flashAttention $cache $slots))) }}
+{{- if and $engine.thinking (ne ($model.thinking | default "") "optional") }}
+{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
+{{- end }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
@@ -668,16 +671,18 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 
 {{- /* The llama-server arguments a llamacpp model's own fields give, before its llamacpp_args, which
 override them: a model that takes enable_thinking starts without thinking, which a request's
-chat_template_kwargs turn on, and its sampling is llama-server's default, which a request's own
-fields override. */}}
+chat_template_kwargs turn on, unless its engine thinks, (index . 1); and its sampling for that mode
+is llama-server's default, which a request's own fields override. */}}
 {{- define "l8s.modelArgs" -}}
-{{- if eq .recipe "llamacpp" }}
+{{- $model := index . 0 }}
+{{- $thinks := index . 1 }}
+{{- if eq $model.recipe "llamacpp" }}
 {{- $args := list }}
-{{- if eq (.thinking | default "") "optional" }}
+{{- if and (eq ($model.thinking | default "") "optional") (not $thinks) }}
 {{- $args = append $args "--reasoning off" }}
 {{- end }}
 {{- $flags := dict "temperature" "--temp" "top_p" "--top-p" "top_k" "--top-k" "min_p" "--min-p" "presence_penalty" "--presence-penalty" }}
-{{- range $field, $value := .sampling }}
+{{- range $field, $value := ternary ($model.thinkingSampling | default $model.sampling) $model.sampling $thinks }}
 {{- $args = append $args (printf "%s %v" (get $flags $field) $value) }}
 {{- end }}
 {{- join " " $args }}

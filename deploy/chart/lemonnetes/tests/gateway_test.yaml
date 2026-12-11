@@ -591,6 +591,36 @@ tests:
           path: data["engine-3.json"]
           pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
 
+  - it: keeps thinking on for an engine that sets thinking, with its model's sampling for thinking
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF, SmolLM3-3B-GGUF]
+      engines:
+        - {name: agents, model: Qwen3.6-35B-A3B-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
+        - {name: chat, model: Qwen3.6-35B-A3B-GGUF, tags: [legal], ctxSize: 8192}
+        - {name: small, model: SmolLM3-3B-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "--min-p 0 --presence-penalty 1.5 --temp 1 --top-k 20 --top-p 0.95 -b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "--reasoning off --min-p 0 --presence-penalty 1.5 --temp 0.7 --top-k 20 --top-p 0.8 -b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
+      - matchRegex:
+          path: data["engine-2.json"]
+          pattern: '"llamacpp_args": "--temp 0.6 --top-p 0.95 -fa on --cache-ram 0 --parallel 4"'
+
+  - it: refuses an engine that sets thinking for a model whose thinking isn't optional
+    template: download.yaml
+    set:
+      models: [Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: agents, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine agents sets thinking, but its model, Qwen3-4B-Instruct-2507-GGUF, isn't marked thinking: optional"
+
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
     template: download.yaml
     set:

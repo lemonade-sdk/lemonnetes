@@ -171,6 +171,9 @@
             "type": "integer",
             "minimum": 512
           },
+          "thinking": {
+            "type": "boolean"
+          },
           "host": {
             "type": "string"
           }
