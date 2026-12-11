@@ -919,6 +919,35 @@ tests:
       - failedTemplate:
           errorPattern: "settings.llamacpp.cpu_args sets -fa, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead"
 
+  - it: refuses a shared KV cache in Lemonade's settings for every llama.cpp model, spelled with underscores
+    template: download.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      settings:
+        llamacpp:
+          cpu_args: --kv_unified
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_args sets llama-server's --kv-unified, which Lemonade adds to every model's arguments, and which shares one KV cache across its slots"
+
   - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
     template: download.yaml
     documentIndex: 0

@@ -563,7 +563,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
 {{- /* Lemonade adds these sections' arguments to every model's, so they'd change each engine's batch, slots,
-flash attention, or caches past what the chart sets and sizes Lemonade's memory by. */}}
+flash attention, or caches past what the chart sets and sizes Lemonade's memory by, or share their KV cache. */}}
 {{- range $section := list "llamacpp" "hrx" }}
 {{- range $key, $value := get ($root.Values.settings | default dict) $section | default dict }}
 {{- if or (eq $key "args") (hasSuffix "_args" $key) }}
@@ -571,6 +571,11 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- range $flag := list "-b" "--batch-size" "-ub" "--ubatch-size" "-np" "--parallel" "-fa" "--flash-attn" "--cache-ram" "-cram" "--cache-idle-slots" }}
 {{- if hasKey $flags $flag }}
 {{- fail (printf "settings.%s.%s sets %s, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead" $section $key $flag) }}
+{{- end }}
+{{- end }}
+{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
+{{- if hasKey $flags $flag }}
+{{- fail (printf "settings.%s.%s sets llama-server's %s, which Lemonade adds to every model's arguments, and which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $section $key $flag) }}
 {{- end }}
 {{- end }}
 {{- end }}
