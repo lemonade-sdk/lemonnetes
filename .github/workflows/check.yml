@@ -336,6 +336,8 @@ jobs:
         run: |
           source ../.github/scripts/annotate-failures.sh
           cargo deny --log-level error check --show-stats
+          # The fuzz targets' own workspace, under the same deny.toml.
+          cargo deny --manifest-path gateway/fuzz/Cargo.toml --log-level error check --show-stats
 
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
