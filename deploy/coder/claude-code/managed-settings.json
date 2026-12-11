@@ -8,6 +8,8 @@
   "allowManagedPermissionRulesOnly": true,
   "strictPluginOnlyCustomization": ["skills", "agents", "hooks"],
   "strictKnownMarketplaces": [],
+  "autoMemoryEnabled": false,
+  "claudeMdExcludes": ["/home/coder/.claude/CLAUDE.md", "/home/coder/.claude/rules/**"],
   "permissions": {
     "disableBypassPermissionsMode": "disable"
   }
