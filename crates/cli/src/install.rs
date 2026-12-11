@@ -14,8 +14,8 @@ use kube::Api;
 use kube::api::ListParams;
 use serde_json::{Value, json};
 
-use crate::config::{Chart, File, OPERATORS, Settings};
-use crate::plan::{Kube, Plan, Run, Step};
+use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::plan::{Input, Kube, Plan, Run, Step};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -23,6 +23,8 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
+/// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
+pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
@@ -83,6 +85,32 @@ pub struct Options {
     pub values: Vec<PathBuf>,
 }
 
+impl Options {
+    /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
+    pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        let upgrading = upgrades(self, settings)?;
+        let (plan, installed) = if upgrading {
+            (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+        } else {
+            plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
+        };
+        if dry_run {
+            print!("{plan}");
+        } else {
+            check_helm(&installed.helm)?;
+            plan.run(&installed).await?;
+            if upgrading {
+                eprintln!("l8s: upgraded {} with the values given.", installed.release);
+            } else {
+                eprintln!(
+                    "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Host {
     /// This host, checked for what the install needs.
     pub fn this(options: &Options) -> Result<Self, String> {
@@ -97,11 +125,7 @@ impl Host {
         let local_gpu =
             os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
         if os == Os::Linux && !options.no_k3s {
-            let scope =
-                fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
-            if scope.trim() == "0" {
-                return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
-            }
+            check_ptrace_scope()?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         Ok(Self {
@@ -196,6 +220,15 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
+/// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
+pub fn check_ptrace_scope() -> Result<(), String> {
+    let scope = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
+    if scope.trim() == "0" {
+        return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
+    }
+    Ok(())
+}
+
 /// The network `K3S_NETWORKS` gives `flag`, such as `--cluster-cidr`.
 pub fn k3s_network(flag: &str) -> &'static str {
     K3S_NETWORKS
@@ -272,7 +305,7 @@ pub async fn check_k3s_networks(installed: &Settings) -> Result<(), String> {
     ))
 }
 
-fn render_gid() -> Result<u32, String> {
+pub fn render_gid() -> Result<u32, String> {
     let output = Command::new("getent")
         .args(["group", "render"])
         .output()
@@ -336,15 +369,27 @@ pub fn plan(
         ..settings.file.clone()
     };
     if k3s {
-        // Secrets encrypted in the datastore, and a PID cap per pod, so a fork bomb in an agent or a
-        // sandbox can't take the host's PIDs.
+        let import = options.image_archive.as_ref().map(|archive| {
+            let mut import = Run::root([
+                "install",
+                "-D",
+                "-m",
+                "0600",
+                "/dev/stdin",
+                &format!("{K3S_IMAGES}/l8s-gateway.tar"),
+            ]);
+            import.stdin = Some(Input::File(archive.clone()));
+            Step::Run(import)
+        });
         steps.push(Step::K3sNetworks);
         steps.extend(k3s_steps(
             settings,
-            options.image_archive.as_deref(),
-            &[&format!(
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096 {K3S_NETWORKS}"
+            K3S_VERSION,
+            import,
+            &[format!(
+                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
             )],
+            None,
         ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -653,9 +698,16 @@ fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
     [Step::RancherDesktop, Step::Run(start)]
 }
 
-/// K3s's install script, downloaded, then checked and passed to root with `variables`, such as
-/// `INSTALL_K3S_EXEC`; with `archive`, an image for K3s to import as it starts.
-pub fn k3s_steps(settings: &Settings, archive: Option<&Path>, variables: &[&str]) -> Vec<Step> {
+/// K3s's install script at `K3S_VERSION`, downloaded, then the steps `before` it, such as an image
+/// for K3s to import as it starts, then the script checked and passed to root with `variables`,
+/// such as `INSTALL_K3S_EXEC`, installing K3s `version`; with `deadline`, stopped after it.
+pub fn k3s_steps(
+    settings: &Settings,
+    version: &str,
+    before: impl IntoIterator<Item = Step>,
+    variables: &[String],
+    deadline: Option<(Duration, &'static str)>,
+) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
     let mut steps = vec![Step::Run(Run::new([
         "curl".to_owned(),
@@ -665,29 +717,16 @@ pub fn k3s_steps(settings: &Settings, archive: Option<&Path>, variables: &[&str]
         script.display().to_string(),
         format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
     ]))];
-    if let Some(archive) = archive {
-        let mut import = Run::root([
-            "install",
-            "-D",
-            "-m",
-            "0600",
-            "/dev/stdin",
-            &format!("{K3S_IMAGES}/l8s-gateway.tar"),
-        ]);
-        import.stdin = Some(archive.to_owned());
-        steps.push(Step::Run(import));
-    }
+    steps.extend(before);
     let mut run = Run::root(
-        [
-            "env".to_owned(),
-            format!("INSTALL_K3S_VERSION={K3S_VERSION}"),
-        ]
-        .into_iter()
-        .chain(variables.iter().map(|v| (*v).to_owned()))
-        .chain(["sh", "-s", "-"].map(str::to_owned)),
+        ["env".to_owned(), format!("INSTALL_K3S_VERSION={version}")]
+            .into_iter()
+            .chain(variables.iter().cloned())
+            .chain(["sh", "-s", "-"].map(str::to_owned)),
     );
-    run.stdin = Some(script);
+    run.stdin = Some(Input::File(script));
     run.stdin_sha256 = Some(K3S_INSTALL_SH_SHA256);
+    run.deadline = deadline;
     steps.push(Step::Run(run));
     steps
 }
@@ -1166,7 +1205,7 @@ mod tests {
         .0
         .to_string();
         assert!(!gpu.contains("devices"), "{gpu}");
-        assert!(!gpu.contains("backend"), "{gpu}");
+        assert!(!gpu.contains("'backend="), "{gpu}");
         let cpu = Options {
             cpu: true,
             ..Options::default()
