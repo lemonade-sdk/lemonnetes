@@ -66,7 +66,7 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
 
-3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. Sign-up then closes, and the admin adds other people in **Admin Panel**, **Users**. A person the admin adds sees no model until the admin makes the model readable by everyone. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
+3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. Sign-up then closes, and the admin adds other people in **Admin Panel**, **Users**. A person the admin adds sees no model until the admin makes it public: in **Admin Panel**, **Settings**, **Models**, the model's edit button, then **Access**, and **Public** in place of **Private**. That saves at once and lasts across restarts. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
 
    ```bash
    kubectl -n open-webui port-forward svc/open-webui 8080:80 >/dev/null &
