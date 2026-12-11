@@ -245,7 +245,8 @@ esac
 kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
   jq -b --arg namespace "$namespace" --arg release "$release" '(.spec.egress[]?.to[] |
     select(.podSelector.matchLabels["app.kubernetes.io/component"] == "gateway")) |=
-    (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = $namespace | .podSelector.matchLabels["app.kubernetes.io/instance"] = $release)' |
+    (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = $namespace | .podSelector.matchLabels["app.kubernetes.io/instance"] = $release) |
+    if .metadata.name == "agents-hosts-gateway" then .spec.paramRef |= (.name = $release | .namespace = $namespace) else . end' |
   kubectl apply -f -
 helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml
 kubectl -n coder rollout status deploy/postgres --timeout=5m
@@ -323,6 +324,17 @@ for lemonade in $(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.
 done
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pods $direct, where 000 is no answer."
 [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ -n "$direct" ] && [ -z "$(tr -d ' ' <<< "${direct//000/}")" ] || exit 1
+lookup=$("$coder" ssh demo -- "getent hosts github.com || true")
+# Past the workspace's resolv.conf, straight to a cluster DNS pod: a query for github.com, whose answer starts with its ID, 12 34.
+dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
+answer=$("$coder" ssh demo -- bash -s "$dns" <<'EOF'
+exec 3<>"/dev/udp/$1/53"
+printf '\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x06github\x03com\x00\x00\x01\x00\x01' >&3
+timeout 5 head -c 2 <&3 | od -An -tx1 || true
+EOF
+)
+echo "From the workspace, github.com resolves to ${lookup:-nothing}, and cluster DNS answers ${answer:-nothing}."
+[ -z "$lookup" ] && [ -z "$(tr -d ' ' <<< "$answer")" ] || exit 1
 
 echo
 echo "The demo runs."

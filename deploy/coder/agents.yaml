@@ -36,7 +36,71 @@ spec:
       matchLabels:
         kubernetes.io/metadata.name: agents
 ---
-# Workspaces reach cluster DNS, Coder, and the Lemonnetes gateway: nothing else, not even Lemonade.
+# Workspaces ask no DNS server, since cluster DNS forwards other names to the host's resolvers, so a lookup could carry
+# data out. Each binding writes one Service's name and address to /etc/hosts; dnsPolicy None needs a nameserver, and
+# 127.0.0.1 keeps every lookup inside the pod.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: agents-hosts
+spec:
+  paramKind:
+    apiVersion: v1
+    kind: Service
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    # JSONPatch, since an ApplyConfiguration can't set the atomic lists in dnsConfig and hostAliases. The alias goes
+    # in alone, after an empty list when there's none: Kubernetes before 1.36.5 panics on a list of objects as a
+    # patch's value (kubernetes/kubernetes issue 142181).
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.spec.hostAliases) ? [] : [JSONPatch{op: "add", path: "/spec/hostAliases", value: []}]) + [
+            JSONPatch{op: "add", path: "/spec/dnsPolicy", value: "None"},
+            JSONPatch{op: "add", path: "/spec/dnsConfig", value: Object.spec.dnsConfig{nameservers: ["127.0.0.1"]}},
+            JSONPatch{op: "add", path: "/spec/hostAliases/-", value: Object.spec.hostAliases{ip: params.spec.clusterIP,
+              hostnames: [params.metadata.name + "." + params.metadata.namespace + ".svc"]}}
+          ]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: agents-hosts-coder
+spec:
+  policyName: agents-hosts
+  paramRef:
+    name: coder
+    namespace: coder
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: agents
+---
+# demo.sh puts its --release and --namespace here.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: agents-hosts-gateway
+spec:
+  policyName: agents-hosts
+  paramRef:
+    name: lemonade
+    namespace: lemonade
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: agents
+---
+# Workspaces reach Coder and the Lemonnetes gateway: nothing else, not even Lemonade or cluster DNS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -48,18 +112,6 @@ spec:
     - Ingress
     - Egress
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - port: 53
-          protocol: UDP
-        - port: 53
-          protocol: TCP
     - to:
         - namespaceSelector:
             matchLabels:

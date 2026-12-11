@@ -13,7 +13,7 @@ flowchart LR
   workspace -.-x|"blocked"| other["The internet, Lemonade directly, other pods"]
 ```
 
-Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It reaches only cluster DNS, Coder, and the gateway. Nothing reaches it except through Coder.
+Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It reaches only Coder and the gateway, and looks up no names but theirs. Nothing reaches it except through Coder.
 
 ## Run the demo
 
@@ -114,7 +114,7 @@ kubectl -n agents get secret "l8s-key-$id" -o jsonpath='{.data.key}' | base64 -d
 kubectl -n agents delete secret "l8s-key-$id"
 ```
 
-When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap again, as `demo.sh` does. Then restart the workspaces.
+When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap again, as `demo.sh` does. Then restart the workspaces. A workspace takes Coder's and the gateway's addresses from their Services as it starts, so restart the workspaces after reinstalling either too.
 
 ## Open Claude Code
 
@@ -122,7 +122,7 @@ When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap agai
 - **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo`, then `claude`. For one answer: `coder ssh demo -- 'claude -p "<question>"'`.
 - **The first time,** Claude Code opens ready, trusting the home folder, in the dark style `/theme` changes. It asks once to trust a repository's folder.
 - **The screen:** the image keeps Claude Code's classic renderer, which always shows a permission prompt at the bottom; fullscreen shows one that comes while you've scrolled up only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
-- **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml).
+- **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml), and its name and address to `host_aliases` in the template's pod spec, since workspaces look up no other names.
 - **Permissions:** the `permissions` parameter is `ask`, where Claude Code asks first, or `agentic`, where every Claude Code session in the workspace runs edits, Git, Helm, Python, pytest, typos, and `/mcp` tools unasked, and refuses other commands at once. Claude Code takes hooks, permission rules, and MCP servers other than `l8s` only from the image's managed settings, not from the home folder or a repository, so it offers no "don't ask again" in `ask` mode ([Claude Code's settings](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly)). Auto mode needs Claude models, so it's off.
 - **Tools:** the image has Claude Code on a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, and Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
 
@@ -194,8 +194,8 @@ Remove Coder, its database, and every workspace, with their volumes, keys, and C
 
 ```bash
 helm -n coder uninstall coder
-kubectl delete namespace coder agents
-kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding agents-user-namespace
+kubectl delete namespace coder
+kubectl delete -f deploy/coder/agents.yaml
 ```
 
 The keys work at the gateway until you close them or delete their Users. End the port-forwards whose process IDs are in `.demo/port-forward.pid`, checking first that each is still `kubectl`, since IDs get reused. Then remove `.demo`. [Uninstall](lemonade-on-kubernetes.md#uninstall) removes Lemonnetes.
@@ -207,6 +207,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 - `CreateContainerConfigError`, with `secret "l8s-key-<id>" not found` among its events: the Coder user with that ID has no key yet. Issue one, as in [Give a person an agent](#give-a-person-an-agent).
 - `ErrImagePull` or `ImagePullBackOff`: the image isn't on the node. Run `demo.sh` again with your distribution.
 - `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`: the node has no room left. `kubectl describe node` shows what its pods request.
+- No pod, and `kubectl -n agents get events` shows `FailedCreate` with `no params found for policy binding`: a Service that a binding in [agents.yaml](../../deploy/coder/agents.yaml) names, Coder's or the gateway's, doesn't exist. Point `agents-hosts-gateway` at your release and namespace, as `demo.sh` does.
 - `FailedCreatePodSandBox`, with `mounting "sysfs"`, on kind or minikube: the node restarted since `demo.sh` gave it the sysfs a workspace's user namespace needs. Run `demo.sh` again.
 
 **`demo.sh` stops.** The lines before say which step failed. Fix it, and run the script again.
