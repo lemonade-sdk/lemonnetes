@@ -519,6 +519,13 @@ jobs:
           answer=$(sed -n 's/^data: //p' "$RUNNER_TEMP/open-webui.sse" | grep -vxF '[DONE]' | jq -j '.choices[0].delta.content // empty')
           echo "Open WebUI's answer, streamed through the gateway: $answer"
           grep -q 42 <<< "$answer"
+          # Browsers load images only from Open WebUI, sign-up closes with the first account, and the admin can't export others' chats.
+          curl -sf -D - -o /dev/null http://localhost:8080/ | grep -qiF "content-security-policy: img-src 'self' data: blob:;"
+          signup=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password"}' http://localhost:8080/api/v1/auths/signup)
+          exported=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" http://localhost:8080/api/v1/chats/all/db)
+          echo "A second sign-up gets $signup, and the admin's export of every chat $exported."
+          [ "$signup" = 403 ] && [ "$exported" = 401 ]
           lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
           reach() {
             kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true
