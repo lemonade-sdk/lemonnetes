@@ -276,7 +276,9 @@ issuer=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.metadat
 session=
 if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
   old=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
-  session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o name)
+  # A Session that expired or is being deleted may linger, with its key refused already.
+  session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
+    jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name')
 fi
 if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
