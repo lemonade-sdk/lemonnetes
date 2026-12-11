@@ -1,0 +1,29 @@
+Steps that need root (each runs through sudo):
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < [the registry's CA, SHA-256 961320a9c9b7c496e5edf66cc4ca64b47ff82c209d0c6d6c17f1578f2a29d4b2]
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30500 with that CA]
+  sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
+  sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/l8s.conf < [timesyncd's NTP=server.example.lan]
+  sudo systemctl restart systemd-timesyncd
+  sudo ufw allow from 198.18.0.0/16 to any comment 'K3s pods'
+  sudo ufw allow from 198.19.0.0/17 to any comment 'K3s services'
+  sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
+  sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
+  sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
+  sudo timeout -k 10 600 env INSTALL_K3S_VERSION=v1.37.1+k3s1 K3S_URL=https://server.example.lan:6443 K3S_TOKEN_FILE=/etc/rancher/k3s/join-token 'INSTALL_K3S_EXEC=agent --node-name=host-3 --kubelet-arg=pod-max-pids=4096' sh -s - < /home/alice/.cache/l8s/k3s-install.sh, stopped after 10 min
+  sudo timeout -k 10 600 sh -c 'until /usr/local/bin/k3s kubectl --kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig get node "$1" > /dev/null 2>&1; do sleep 2; done' sh host-3, stopped after 10 min
+
+Plan:
+  [you]   curl -fsSL --create-dirs -o /home/alice/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < [the registry's CA, SHA-256 961320a9c9b7c496e5edf66cc4ca64b47ff82c209d0c6d6c17f1578f2a29d4b2]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30500 with that CA]
+  [sudo]  sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/l8s.conf < [timesyncd's NTP=server.example.lan]
+  [sudo]  sudo systemctl restart systemd-timesyncd
+  [sudo]  sudo ufw allow from 198.18.0.0/16 to any comment 'K3s pods'
+  [sudo]  sudo ufw allow from 198.19.0.0/17 to any comment 'K3s services'
+  [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
+  [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
+  [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
+  [check] sha256 /home/alice/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked
+  [sudo]  sudo timeout -k 10 600 env INSTALL_K3S_VERSION=v1.37.1+k3s1 K3S_URL=https://server.example.lan:6443 K3S_TOKEN_FILE=/etc/rancher/k3s/join-token 'INSTALL_K3S_EXEC=agent --node-name=host-3 --kubelet-arg=pod-max-pids=4096' sh -s - < /home/alice/.cache/l8s/k3s-install.sh, stopped after 10 min
+  [sudo]  sudo timeout -k 10 600 sh -c 'until /usr/local/bin/k3s kubectl --kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig get node "$1" > /dev/null 2>&1; do sleep 2; done' sh host-3, stopped after 10 min
