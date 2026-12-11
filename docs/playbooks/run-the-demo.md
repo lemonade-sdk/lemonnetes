@@ -128,7 +128,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
      eval "$(l8s env)"
      l8s user add bob --clearance legal
      BOB_KEY=$(l8s key create --user bob --label legal --expires 1h)
-     curl -s --cacert "$L8S_CA" "$L8S_MCP_URL" -d @fetch.json -H "Authorization: Bearer $BOB_KEY" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
+     printf 'Authorization: Bearer %s\n' "$BOB_KEY" | curl -s --cacert "$L8S_CA" "$L8S_MCP_URL" -d @fetch.json -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
      ```
 
      The tool refuses bob's key:

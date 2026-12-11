@@ -72,7 +72,16 @@ Issues labeled `good first issue` need no GPU, and each has a note on where to s
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-**On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+**On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
+
+```bash
+curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz" | sha256sum -c
+tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+sudo install helm /usr/local/bin/
+```
+
+Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
@@ -80,14 +89,14 @@ sudo install l8s /usr/local/bin/
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-Give alice a key, load the gateway's URL and certificate, and say hello:
+Give alice a key, load the gateway's URL and certificate, and say hello. curl reads the key on its input, so it stays out of the process list other people on the computer see:
 
 ```bash
 l8s user add alice
 export L8S_KEY=$(l8s key create --user alice)
 eval "$(l8s env)"
 echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello.json
-curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello.json
+printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
 ```
 
 **On Windows,** you need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
@@ -107,7 +116,7 @@ l8s user add alice
 $env:L8S_KEY = l8s key create --user alice
 l8s env | Invoke-Expression
 Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
+"Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "@-" -H "Content-Type: application/json" --data-binary "@hello.json"
 ```
 
 A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens, pieces of words, a request on a GPU, and 4,096 on the CPU, too few for a working Claude Code session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
