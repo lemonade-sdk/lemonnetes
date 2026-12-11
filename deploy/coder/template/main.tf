@@ -80,8 +80,7 @@ data "coder_parameter" "permissions" {
 }
 
 locals {
-  name    = "coder-${data.coder_workspace.me.id}"
-  agentic = data.coder_parameter.permissions.value == "agentic" ? [true] : []
+  name = "coder-${data.coder_workspace.me.id}"
   labels = {
     "app.kubernetes.io/name"     = "coder-workspace"
     "app.kubernetes.io/instance" = local.name
@@ -102,8 +101,8 @@ locals {
     CLAUDE_CODE_ATTRIBUTION_HEADER           = "0"
     DISABLE_AUTOUPDATER                      = "1"
   }
-  # A repository's own config can name programs git runs, even for git status, which Claude Code runs unasked. Config
-  # from the environment outranks it for these keys, which take one value or, for credential.helper, reset on "".
+  # A repository's own config can name programs git runs, even for git status. Config from the environment outranks
+  # it for these keys, which take one value or, for credential.helper, reset on "".
   git_config = {
     "commit.gpgSign"      = "false"
     "core.askPass"        = ""
@@ -205,25 +204,22 @@ resource "kubernetes_deployment_v1" "main" {
             type = "RuntimeDefault"
           }
         }
-        # Managed settings can't come from the home folder, which the agent writes, so agentic mode's rules are
-        # copied from the image into a volume the agent's container sees read-only.
-        dynamic "init_container" {
-          for_each = local.agentic
-          content {
-            name    = "agentic"
-            image   = var.image
-            command = ["cp", "/etc/claude-code/agentic.json", "/managed-settings.d/"]
-            security_context {
-              run_as_non_root            = true
-              allow_privilege_escalation = false
-              capabilities {
-                drop = ["ALL"]
-              }
+        # Managed settings can't come from the home folder, which the agent writes, so the mode's rules are copied
+        # from the image into a volume the agent's container sees read-only.
+        init_container {
+          name    = "mode"
+          image   = var.image
+          command = ["cp", "/etc/claude-code/${data.coder_parameter.permissions.value}.json", "/managed-settings.d/"]
+          security_context {
+            run_as_non_root            = true
+            allow_privilege_escalation = false
+            capabilities {
+              drop = ["ALL"]
             }
-            volume_mount {
-              name       = "managed-settings"
-              mount_path = "/managed-settings.d"
-            }
+          }
+          volume_mount {
+            name       = "managed-settings"
+            mount_path = "/managed-settings.d"
           }
         }
         container {
@@ -287,13 +283,10 @@ resource "kubernetes_deployment_v1" "main" {
             mount_path = "/etc/l8s"
             read_only  = true
           }
-          dynamic "volume_mount" {
-            for_each = local.agentic
-            content {
-              name       = "managed-settings"
-              mount_path = "/etc/claude-code/managed-settings.d"
-              read_only  = true
-            }
+          volume_mount {
+            name       = "managed-settings"
+            mount_path = "/etc/claude-code/managed-settings.d"
+            read_only  = true
           }
         }
         volume {
@@ -308,12 +301,9 @@ resource "kubernetes_deployment_v1" "main" {
             name = "l8s-ca"
           }
         }
-        dynamic "volume" {
-          for_each = local.agentic
-          content {
-            name = "managed-settings"
-            empty_dir {}
-          }
+        volume {
+          name = "managed-settings"
+          empty_dir {}
         }
       }
     }

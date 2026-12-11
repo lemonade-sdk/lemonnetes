@@ -34,7 +34,7 @@ RUN curl -fsSL -o /tmp/claude.tgz https://registry.npmjs.org/@anthropic-ai/claud
   && echo "7c9da03e96071b6ae1e235cd284e38ac88560270ad0edc3aeaf53eeb2e124511  /tmp/claude.tgz" | sha256sum -c - \
   && tar -xzf /tmp/claude.tgz -C /usr/local/bin --strip-components=1 package/claude \
   && rm /tmp/claude.tgz
-# Root's, so the agent can't widen its own permissions. agentic.json applies only where the template, in agentic
-# mode, puts it among the managed settings.
-COPY managed-settings.json agentic.json /etc/claude-code/
+# Root's, so the agent can't widen its own permissions. ask.json or agentic.json applies only where the template, for
+# the workspace's mode, puts it among the managed settings.
+COPY managed-settings.json ask.json agentic.json /etc/claude-code/
 USER 1000:1000

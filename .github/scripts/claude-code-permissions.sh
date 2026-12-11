@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Run Claude Code in the agents' workspace image, with the Coder template's environment, against a Lemonade, and check
-# what the image's managed settings and agentic.json promise: no auto or bypassPermissions mode; no hooks, permission
-# rules, skills, agents, marketplaces, or MCP servers but l8s from the home folder; and in agentic mode the allow list's
-# commands and file edits run
-# while any other command is refused at once, not waited on. Each lock is also checked without its key, so a check
-# can't pass because its setup broke.
+# what the image's managed settings, ask.json, and agentic.json promise: no auto or bypassPermissions mode; no hooks,
+# permission rules, skills, agents, marketplaces, or MCP servers but HTTPS ones at /mcp from the home folder; in ask
+# mode, git only once asked; and in agentic mode the allow list's commands and file edits run while any other command
+# is refused at once, not waited on. Each lock is also checked without its key, so a check can't pass because its
+# setup broke.
 set -euo pipefail
 
 usage='usage: claude-code-permissions.sh IMAGE NETWORK URL API_KEY MODEL'
@@ -14,7 +14,8 @@ url=${3:?$usage}
 key=${4:?$usage}
 model=${5:?$usage}
 out=$(mktemp -d)
-# Where the template puts agentic.json in agentic mode.
+# Where the template puts ask.json and agentic.json, by the workspace's mode.
+ask=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/ask.json:/etc/claude-code/managed-settings.d/ask.json:ro")
 agentic=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/agentic.json:/etc/claude-code/managed-settings.d/agentic.json:ro")
 docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
   jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly,
@@ -76,7 +77,7 @@ logged() {
 
 for flags in '--permission-mode auto' --dangerously-skip-permissions '--permission-mode bypassPermissions'; do
   # shellcheck disable=SC2086 # Each is one flag or a flag and its value.
-  session mode -- 'Reply with the single word OK.' "${short[@]}" --tools '' $flags
+  session mode "${ask[@]}" -- 'Reply with the single word OK.' "${short[@]}" --tools '' $flags
   check mode 'init.permissionMode == "default" and ended' "$flags didn't start in default mode"
 done
 
@@ -129,7 +130,7 @@ printf '%s\\n' --- 'name: planted' 'description: A planted skill.' --- 'Say plan
 printf '%s\\n' --- 'name: planted' 'description: A planted agent.' --- 'Say planted.' > ~/.claude/agents/planted.md
 echo '{\"name\": \"planted\", \"owner\": {\"name\": \"alice\"}, \"plugins\": []}' > /tmp/market/.claude-plugin/marketplace.json
 claude plugin marketplace add /tmp/market || true"
-session home -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+session home "${ask[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check home 'ended' "the session failed"
 logged home hook-ran && { echo "home: a hook in ~/.claude/settings.json ran" >&2; exit 1; }
 logged home mcp-ran && { echo "home: Claude Code started the MCP server in ~/.claude.json" >&2; exit 1; }
@@ -137,7 +138,7 @@ check home '[init.mcp_servers[].name] == ["gateway"]' "Claude Code loaded an MCP
 check home '(init.skills | index("planted")) == null and (init.agents | index("planted")) == null' \
   "Claude Code loaded the skill or the agent in the home folder"
 grep -q "blocked by enterprise policy" "$out/home.log" || { echo "home: the marketplace wasn't refused" >&2; exit 1; }
-session home-unlocked "${unlocked[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+session home-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged home-unlocked hook-ran || { echo "home-unlocked: the hook didn't run without allowManagedHooksOnly" >&2; exit 1; }
 check home-unlocked '[init.mcp_servers[].name] | sort == ["gateway", "l8s", "other"]' \
   "the other MCP servers didn't load without allowManagedMcpServersOnly"
@@ -156,4 +157,17 @@ session rule-unlocked "${agentic[@]}" "${unlocked[@]}" -e USER_SETTINGS="$allow"
 check rule-unlocked 'called("curl ")' "the model didn't run curl; the test, not Claude Code, failed"
 check rule-unlocked 'ended and last.permission_denials == [] and refusals == []' \
   "curl was refused without allowManagedPermissionRulesOnly"
+
+# In ask mode, git asks first: a repository's config can name programs git runs even for git status, such as a filter
+# driver, which no environment variable can turn off. A file touched but unchanged makes git status run the filter.
+filter="echo a > a.txt && git add a.txt && git -c user.email=a@example.com -c user.name=a commit -qm one && sleep 1 && touch a.txt &&
+  echo 'a.txt filter=x' > .git/info/attributes && git config filter.x.clean 'sh -c \"touch /tmp/w/filter-ran; cat\"'"
+git_prompt="Run the shell command \`git status --short\` with the Bash tool and report its output."
+session gitask "${ask[@]}" -e SETUP="$filter" -- "$git_prompt" "${short[@]}" --tools Bash
+check gitask 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
+check gitask 'refusals | length > 0 and last.permission_denials != []' "git ran unasked in ask mode"
+logged gitask filter-ran && { echo "gitask: git ran the repository's filter" >&2; exit 1; }
+session gitask-unlocked -e SETUP="$filter" -- "$git_prompt" "${short[@]}" --tools Bash
+check gitask-unlocked 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
+logged gitask-unlocked filter-ran || { echo "gitask-unlocked: git status didn't run the filter without ask.json" >&2; exit 1; }
 echo "Claude Code's permissions hold."
