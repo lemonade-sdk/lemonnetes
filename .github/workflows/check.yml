@@ -1659,7 +1659,9 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/agents-with-coder.md "## Uninstall" "$dir/uninstall" --language bash --count 1
           export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig PATH=$PWD:$PATH
           source "$dir/person/1.sh"
-          internet=$(coder ssh demo -- sh -s < "$dir/internet/1.sh" | tr -d '\r')
+          # The playbook's curl exits 28, its timeout, when nothing answers, and coder ssh passes that on; the code it
+          # prints is what counts.
+          internet=$({ coder ssh demo -- sh -s < "$dir/internet/1.sh" || true; } | tr -d '\r')
           echo "From alice's workspace, the internet answers $internet, where 000 is no answer."
           [ "$internet" = 000 ]
 
