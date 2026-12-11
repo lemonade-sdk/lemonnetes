@@ -112,7 +112,8 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 - Terraform's format and validation of the agents template, and Claude Code's permissions in the workspace image, against Lemonade on the CPU;
 - a check that the gateway's Dockerfile builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does;
 - the chart's lint and render with Helm 3 too;
-- the CLI natively on Windows, on x64 and Arm, and the crates' licenses, advisories, and notices.
+- the CLI natively on Windows, on x64 and Arm, and on macOS on Arm, with CI's Helm, and the crates' licenses, advisories, and notices.
+- a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), its JSON field rules, its multipart forms, its key and body-limit headers, its `/mcp` messages, and the engines' answers and event streams it reads and renames, from seeds its tests gave. Each must keep its invariants, such as a passed body passing again as the engine gets it, or a passed `tools/call` naming in any JSON parser the tool control decided. A failure uploads the input that caused it.
 
 ### The end-to-end tests, on the CPU
 
@@ -135,7 +136,7 @@ On each pull request, K3s and Windows run all of it in four jobs each:
 - `download`: the download Job's tests;
 - `apps`: the demo, Open WebUI, and the dashboards.
 
-Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations.
+Several hosts run all of their tests in one job, and the demo and the playbook's check of zot in another. Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster, and fuzzes each target for half an hour. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations. A blueprint playbook's job, which runs its steps as written, runs in this nightly run alone, with `if: inputs.full`, not on pull requests.
 
 | Cluster | The gateway's certificate | Also |
 | --- | --- | --- |
@@ -143,20 +144,26 @@ Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and 
 | kind | cert-manager's | — |
 | k0s | The chart's own | A namespace admin installs the chart after a cluster admin applies its cluster-scoped objects, as [Install as a namespace admin](../docs/playbooks/other-distributions.md#install-as-a-namespace-admin) says. Then again with `--skip-crds` and `gateway.enabled=false` alone |
 | minikube, RKE2, and kubeadm | The chart's own | — |
-| Several hosts, in k3d | The chart's own | Only the `llamacpp` engines' tests, chat, embeddings, and rerank, where its hosts.yaml places them |
-| K3s in WSL2, on Windows | The chart's own | Every engine but Kokoro, the largest, with whisper.cpp transcribing [speech.wav](../tests/e2e/speech.wav) in place of Kokoro's speech; the dashboards, below |
+| Several hosts, in k3d | The chart's own | Only the `llamacpp` engines' tests, chat, embeddings, and rerank, where its hosts.yaml places them. The [playbook](../docs/playbooks/several-hosts.md)'s registry certificate and registries.yaml, and its check that zot holds each model's images |
+| K3s in WSL2, on Windows | The chart's own | Every engine but Kokoro, the largest, with whisper.cpp transcribing [speech.wav](../tests/e2e/speech.wav) in place of Kokoro's speech; Open WebUI, Claude Code's MCP server, and the dashboards, below |
 
 The other Linux jobs on one host run every engine's tests.
 
-- **Open WebUI, on K3s:** installed as [Connect apps](../docs/playbooks/connect-apps.md#open-webui) says, it streams an answer, its model connections and MCP client trust only the gateway's CA, its pod reaches the gateway but not the internet or Lemonade's pod, and after `l8s key rotate` the gateway refuses the old key.
-- **The dashboards, on K3s and on Windows:** [dashboards.sh](scripts/dashboards.sh) runs the [dashboards playbook](../docs/playbooks/dashboards.md)'s install as written. Every dashboard query must answer through Perses as its panel needs. Every pod cAdvisor reports must have a scope. No series from the workspaces', sandboxes', or Open WebUI's namespaces may carry a pod, owner, or Job name.
+- **Open WebUI, on K3s:** installed as [Connect apps](../docs/playbooks/connect-apps.md#open-webui) says, it streams an answer, its model connections and MCP client trust only the gateway's CA, its pod reaches the gateway but not the internet or Lemonade's pod, and after `l8s key rotate` the gateway refuses the old key. [Apps in the cluster](../docs/playbooks/connect-apps.md#apps-in-the-cluster)'s `l8s connect` then makes a namespace whose finance key the gateway accepts.
+- **Open WebUI and Claude Code, on Windows:** Connect apps' steps, in Windows PowerShell, connect a namespace, install Open WebUI, rotate its key, and connect the namespace again. It answers after each, and the gateway refuses the rotated key. Then [Give keys shared tools](../docs/playbooks/shared-tools.md#turn-tools-on)' Windows step adds the tools to Claude Code, and `claude mcp list` shows them connected.
+- **The dashboards, on K3s and on Windows:** [dashboards.sh](scripts/dashboards.sh) runs the [dashboards playbook](../docs/playbooks/dashboards.md)'s install as written, its PowerShell block on Windows, and reaches Perses and Prometheus through its port-forwards. Every dashboard query must answer through Perses as its panel needs, and Prometheus must list exactly the alerts the playbook names. Every pod cAdvisor reports must have a scope. No series from the workspaces', sandboxes', or Open WebUI's namespaces may carry a pod, owner, or Job name. On Linux, Remove it then removes the stack, and leaves the Prometheus Operator's CRDs it lists.
 
 ### The install steps as written
 
-Three more jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
+More jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
 
 - the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
-- the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace.
+- after Try it on K3s, [Lemonade on Kubernetes](../docs/playbooks/lemonade-on-kubernetes.md)'s steps: alice's finance key lists and answers, Issue new keys refuses Lemonade's old `api-key`, and Run it without the gateway lists models, with the models playbook's pin lookup, matching its pin, and the troubleshooting playbook's checks;
+- after Try it on Windows, [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s check and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s steps;
+- [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the commit, in the nightly run only, since it builds the gateway and the CLI uncached;
+- the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace. Then the [agents playbook](../docs/playbooks/agents-with-coder.md)'s Give a person an agent, whose key works until it's closed, and Uninstall.
+
+Lint fails unless a job runs each bash block in the README and `docs/`, and each PowerShell block, extracted with [docs-blocks.py](scripts/docs-blocks.py), or [docs-blocks-exempt.toml](docs-blocks-exempt.toml) gives the reason none does, such as a GPU, a second physical host, or a change to the host. Windows jobs run the PowerShell blocks in Windows PowerShell 5.1, with Windows' own curl, and each fails on a line whose program fails.
 
 Another runs the [several-hosts playbook](../docs/playbooks/several-hosts.md)'s steps 1 to 4 as written, on hosts in containers, one behind ufw, and restarts a host's agent after its join token expires.
 
@@ -191,7 +198,7 @@ Weekly, and whenever `main`'s values.yaml or the chart's test values change, [a 
 
 You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.2, Python 3.12, `jq`, and `openssl`, and no GPU. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name.
 
-Set up, then check spelling, Python, Markdown, and links:
+Set up, then check spelling, Python, the docs' blocks, Markdown, and links:
 
 ```bash
 pin() { grep -om1 -- "$1[^ \"']*" "${2:-.github/pins/Dockerfile}"; }
@@ -203,6 +210,7 @@ typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deplo
 .venv/bin/typos --config .github/typos.toml
 .venv/bin/ruff check
 .venv/bin/ruff format --check
+python3 .github/scripts/docs-blocks.py check
 markdownlint=docker.io/davidanson/markdownlint-cli2:v0.24.2
 lychee=docker.io/lycheeverse/lychee:0.24.2
 docker run --rm -v "$PWD:/workdir:ro" "$markdownlint" --config .github/.markdownlint.yaml "**/*.md" "#.venv" "#.demo" "#.pytest_cache"
@@ -339,11 +347,12 @@ End the port-forward and delete the cluster with `kind delete cluster --name l8s
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
+These commands run in Rust's image, with iproute2 added for `l8s join`'s tests, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
-image=$(pin docker.io/library/rust: crates/Dockerfile)
+docker build --target test -t l8s-crates-test crates
+image=l8s-crates-test
 rust() {
   docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -v "$(command -v helm):/usr/local/bin/helm:ro" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
 }
@@ -352,7 +361,7 @@ rust cargo clippy --workspace --all-targets --locked -- -D warnings
 rust cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
 rust cargo test --workspace --locked
 rust cargo test -p control --features shuttle --lib --locked
-rust cargo test -p gateway --features shuttle --bins --locked
+rust cargo test -p gateway --features shuttle --lib --locked
 bash .github/scripts/docker-network.sh l8s-kind
 KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored
@@ -360,6 +369,18 @@ rust cargo test -p cli --bins --locked -- --ignored
 kind delete cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig
 docker network rm l8s-kind
 ```
+
+Fuzzing builds libFuzzer, which needs a C++ compiler that Rust's slim image lacks, so it runs on your host, with [rustup](https://rustup.rs) and a C++ compiler there. To fuzz one of the gateway's targets, such as `fields`, for a minute, with the nightly Rust and cargo-fuzz the fuzz job pins:
+
+```bash
+nightly=$(sed -n 's/^      FUZZ_TOOLCHAIN: //p' .github/workflows/check.yml)
+fuzz=$(sed -n 's|.*cargo-fuzz/releases/download/\([0-9.]*\)/.*|\1|p' .github/workflows/check.yml)
+rustup toolchain install "$nightly" --profile minimal
+cargo install --locked "cargo-fuzz@$fuzz"
+(cd crates/gateway && mkdir -p fuzz/corpus/fields && cargo "+$nightly" fuzz run fields fuzz/corpus/fields fuzz/seeds/fields -- -max_total_time=60)
+```
+
+A failing input lands in `crates/gateway/fuzz/artifacts/fields`. To run one again, such as the one a failed job uploads, give its path in place of the two folders.
 
 The tests fail if the chart's [custom resource definitions](../deploy/chart/lemonnetes/crds) differ from control's. After changing control's types, write them:
 
@@ -395,6 +416,8 @@ Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Ever
 #### The catalog's push
 
 The Catalog workflow pushes a Lemonade bump's catalog and record to Dependabot's pull request with `GITHUB_TOKEN`, raised to write contents for that one job, which refuses any branch outside `dependabot/`. A separate job without write access runs `catalog.py`. GitHub holds the checks of a `GITHUB_TOKEN` push: someone with write access starts them with **Approve workflows to run** in the merge box. Once the workflow pushes, Dependabot stops rebasing that pull request; comment `@dependabot recreate` to start it over. To write the catalog yourself, run `python3 .github/scripts/catalog.py`, and commit catalog.yaml and catalog-inputs.json.
+
+On every pull request, [catalog-pins.py](scripts/catalog-pins.py) checks each pin it adds or changes against Hugging Face's download URL at the commit the record names, and lists each one's commit, with its author and date, on the run's page for the review. Nightly and on `main`, it checks every pin. A new SHA-256 for a file the catalog already pins, a file swapped under its old name, fails unless [catalog-reuploads.txt](catalog-reuploads.txt) allows it with a line of the repository and path, the new SHA-256, and why. Only a maintainer adds that line, after checking the uploader's note on the change.
 
 ## AI tools
 

@@ -152,8 +152,11 @@ runs:
         values=(--set devices=null --set backend=cpu --set settings.ctx_size=8192 "${values[@]}")
         if [ "$INSTALL_AS" = namespace-admin ]; then
           # A cluster admin applies the custom resource definitions and the chart's cluster-scoped objects once, then a namespace admin installs.
-          kubectl apply --server-side -f deploy/chart/lemonnetes/crds/
-          helm template lemonade "$CHART" --namespace lemonade --dry-run=server "${values[@]}" --show-only templates/cluster.yaml | kubectl apply -f -
+          # As Install as a namespace admin says, with CI's chart and values in place of the release's and values.yaml.
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/other-distributions.md "## Install as a namespace admin" "$RUNNER_TEMP/namespace-admin" --language bash --count 1 \
+            --replace "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version" '"$CHART"' --replace '-f values.yaml' '"${values[@]}"'
+          source "$RUNNER_TEMP/namespace-admin/1.sh"
           kubectl -n lemonade create rolebinding ci-namespace-admin --clusterrole=admin --user=ci-namespace-admin
           cidrs=$(kubectl -n default get endpointslice kubernetes -o jsonpath='{range .endpoints[*].addresses[*]}{@}/32,{end}')
           ports=$(kubectl -n default get endpointslice kubernetes -o jsonpath='{range .ports[*]}{.port},{end}')
@@ -184,8 +187,11 @@ runs:
         helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
-        # Helm installs crds/ only on a first install, so an upgrade applies them as the playbook says.
-        kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonnetes/crds/
+        # Helm installs crds/ only on a first install, so an upgrade applies them as the several-hosts playbook says, from this commit's chart.
+        version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or move from one host" "$RUNNER_TEMP/crds" --language bash --count 1 \
+          --replace "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version" deploy/chart/lemonnetes
+        bash -euo pipefail "$RUNNER_TEMP/crds/1.sh"
         helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu -f tests/e2e/models.yaml \
           -f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml"
         kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
@@ -262,10 +268,8 @@ runs:
         echo "The other pod, once an upgrade restores the NetworkPolicy: $result"
         grep -qx blocked <<< "$result"
         # The playbook's own command, so the documented policy is the one tested. Windows checks it out with CRLF.
-        [ "$(grep -c "<<'EOF'" docs/playbooks/lemonade-on-kubernetes.md)" = 1 ]
-        tr -d '\r' < docs/playbooks/lemonade-on-kubernetes.md | sed -n "/<<'EOF'$/,/^EOF$/p" > "$RUNNER_TEMP/metrics-policy.sh"
-        grep -q 'name: lemonade-metrics' "$RUNNER_TEMP/metrics-policy.sh"
-        bash -e "$RUNNER_TEMP/metrics-policy.sh"
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Collect its metrics" "$RUNNER_TEMP/metrics-policy" --language bash --containing 'name: lemonade-metrics' --count 1
+        bash -e "$RUNNER_TEMP/metrics-policy/1.sh"
         key=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
         for ip in $ips; do
           for _ in $(seq 10); do

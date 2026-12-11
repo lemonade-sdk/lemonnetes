@@ -26,18 +26,25 @@ vulnerabilities:
     expired_at: 2027-01-02
   - id: CVE-2026-140044
     purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
-    statement: ghcr.io/oras-project/oras:v1.4.0, busybox, no fixed release upstream yet
+    statement: >-
+      ghcr.io/oras-project/oras:v1.4.0, Alpine's busybox 1.37.0-r31, fixed in 1.37.0-r32, which no oras release carries yet.
+      The CVE is BusyBox httpd's default document root when busybox-extras-openrc starts it; the image has no httpd
+      applet, no busybox-extras, and no OpenRC, and the push script runs only BusyBox's sh, find, head, cat, and rm
     expired_at: 2027-01-02
   - id: CVE-2026-107494
     purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
     statement: >-
-      ghcr.io/oras-project/oras:v1.4.0, OpenSSL, no fixed release upstream yet.
+      ghcr.io/oras-project/oras:v1.4.0, Alpine's libcrypto3 and libssl3 3.5.9-r0, fixed in 3.5.10-r0, which no oras release
+      carries yet. The CVE is in OpenSSL's QUIC stack; oras is a static Go binary that loads no OpenSSL, and only BusyBox's
+      ssl_client, for wget, links it, which the push script never calls.
       docker.io/library/python:3.14-slim-trixie, Debian's OpenSSL, fixed in 3.5.10-1~deb13u1 but not yet in the image; in the code runner's sandboxes only /usr/bin/openssl imports OpenSSL's QUIC client, and their NetworkPolicy denies all ingress and egress, so a program can only exhaust its own 256 MiB sandbox, deleted after the call; the docs fetcher has no QUIC user and its libssl3t64 is upgraded
     expired_at: 2026-12-18
   - id: CVE-2026-124709
     purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
     statement: >-
-      ghcr.io/oras-project/oras:v1.4.0, OpenSSL, no fixed release upstream yet.
+      ghcr.io/oras-project/oras:v1.4.0, Alpine's libcrypto3 and libssl3 3.5.9-r0, fixed in 3.5.9-r2, which no oras release
+      carries yet. The CVE is in OpenSSL's QUIC stack; oras is a static Go binary that loads no OpenSSL, and only BusyBox's
+      ssl_client, for wget, links it, which the push script never calls.
       docker.io/library/python:3.14-slim-trixie, Debian's OpenSSL, fixed in 3.5.10-1~deb13u1 but not yet in the image; in the code runner's sandboxes only /usr/bin/openssl imports OpenSSL's QUIC client, and their NetworkPolicy denies all ingress and egress, so a program can only exhaust its own 256 MiB sandbox, deleted after the call; the docs fetcher has no QUIC user and its libssl3t64 is upgraded
     expired_at: 2026-12-18
   - id: CVE-2026-78661

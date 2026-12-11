@@ -14,7 +14,7 @@ use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
     RETRY_AFTER,
 };
-use http::{HeaderValue, Method, Request, Response, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Frame;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
@@ -34,14 +34,14 @@ use crate::label;
 use crate::metrics::{self, EngineLoad, MODELS, Metrics, Scrape, TOOLS};
 use crate::refusal::Refusal;
 
-mod mcp;
+pub mod mcp;
 mod preload;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = BoxBody<Bytes, BoxError>;
 
 /// The largest request body accepted: prompts are text, and long ones are still well below this.
-const MAX_BODY: usize = 16 << 20;
+pub const MAX_BODY: usize = 16 << 20;
 /// The largest JSON answer, or line of a streamed one, read whole, to give back its `model` as the
 /// client named it.
 const MAX_ANSWER: usize = 8 << 20;
@@ -152,6 +152,36 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                 false,
             )))
         }
+    }
+}
+
+/// The key `headers` carry: a bearer token, or the x-api-key Anthropic's clients send unless given
+/// one.
+pub fn key(headers: &HeaderMap) -> Option<KeyHash> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .or_else(|| {
+            headers
+                .get("x-api-key")
+                .and_then(|value| value.to_str().ok())
+        })
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(KeyHash::of)
+}
+
+/// The most body bytes a request with `headers` may send: its `Content-Length`, or `max` without
+/// one. `None` if that length is malformed or past `max`.
+pub fn body_limit(headers: &HeaderMap, max: usize) -> Option<usize> {
+    match headers.get(CONTENT_LENGTH) {
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n <= max),
+        None => Some(max),
     }
 }
 
@@ -760,20 +790,7 @@ impl Gateway {
                 return Ok(*refusal);
             }
         };
-        let headers = request.headers();
-        // Anthropic's clients send their key as x-api-key unless given a bearer token.
-        let key = headers
-            .get(AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .or_else(|| {
-                headers
-                    .get("x-api-key")
-                    .and_then(|value| value.to_str().ok())
-            })
-            .map(str::trim)
-            .filter(|key| !key.is_empty())
-            .map(KeyHash::of);
+        let key = key(request.headers());
         let name = match served {
             Served::Engine(route) => route.as_str(),
             Served::Models => MODELS,
@@ -854,15 +871,7 @@ impl Gateway {
                     "the request body is too large or was cut off",
                 )
             };
-            let length = match request.headers().get(CONTENT_LENGTH) {
-                Some(value) => value
-                    .to_str()
-                    .ok()
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .filter(|n| *n <= max)
-                    .ok_or_else(too_large)?,
-                None => max,
-            };
+            let length = body_limit(request.headers(), max).ok_or_else(too_large)?;
             let share_size = (self.body_budget_size / KEY_SHARE).max(1);
             let (share, reads) = {
                 let mut shares = self.key_shares.lock();
@@ -1207,44 +1216,76 @@ impl Gateway {
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
 /// answer, as `data: [DONE]` and Anthropic's `message_stop` do and an `error` event doesn't. Each
 /// line goes on once it's whole, naming only the model the client asked for.
-struct Events {
+pub struct Events {
     /// The model as the client named it.
     model: String,
     /// The line being read.
     line: Vec<u8>,
+    /// Whether the last line ended at a carriage return, so a line feed next ends it too.
+    after_cr: bool,
     /// Whether the event being read ends an answer, once it has a field.
     event: Option<bool>,
     /// Whether the last event closed by its blank line ends an answer; one left open is
     /// discarded, as the event stream format says.
-    ended: bool,
-    usage: Usage,
+    pub ended: bool,
+    pub usage: Usage,
     /// When the first event that carries generated output went on.
-    first_output: Option<Instant>,
+    pub first_output: Option<Instant>,
 }
 
 impl Events {
+    /// A stream's reader, for a client that asked for `model`.
+    pub fn new(model: String) -> Self {
+        Self {
+            model,
+            line: Vec::new(),
+            after_cr: false,
+            event: None,
+            ended: false,
+            usage: Usage::default(),
+            first_output: None,
+        }
+    }
+
     /// Reads `bytes`, and gives back the lines they end, as they go on; `None` once a line is
-    /// longer than any answer read whole.
-    fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+    /// longer than any answer read whole. A line ends at a carriage return, a line feed, or both,
+    /// as the event stream format says.
+    pub fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(self.line.len() + bytes.len());
-        for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+        for piece in bytes.split_inclusive(|byte| matches!(byte, b'\n' | b'\r')) {
+            if std::mem::take(&mut self.after_cr) && piece == b"\n" {
+                out.push(b'\n');
+                continue;
+            }
             self.line.extend_from_slice(piece);
             if self.line.len() > MAX_ANSWER {
                 return None;
             }
-            if piece.ends_with(b"\n") {
+            if let Some(&end @ (b'\n' | b'\r')) = piece.last() {
+                self.after_cr = end == b'\r';
                 self.take(&mut out, true);
             }
         }
         Some(out)
     }
 
+    /// The line a stream's end left open, as it goes on.
+    pub fn rest(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if !self.line.is_empty() {
+            self.take(&mut out, false);
+        }
+        out
+    }
+
     /// Puts the line being read in `out`, its `data` with each `model` it names set to the
-    /// client's. A `closed` line, one its newline ended, also counts toward its event.
+    /// client's. A `closed` line, one its line ending ended, also counts toward its event.
     fn take(&mut self, out: &mut Vec<u8>, closed: bool) {
         let line = std::mem::take(&mut self.line);
-        let text = line.strip_suffix(b"\n").unwrap_or(&line);
-        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        let text = line
+            .strip_suffix(b"\n")
+            .or_else(|| line.strip_suffix(b"\r"))
+            .unwrap_or(&line);
         let (field, value) =
             text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
         let value = value.strip_prefix(b":").unwrap_or(value);
@@ -1302,14 +1343,7 @@ impl<B> Tracked<B> {
             idle_timeout,
             idle: Box::pin(tokio::time::sleep(idle_timeout)),
             ping: pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY))),
-            events: Events {
-                model,
-                line: Vec::new(),
-                event: None,
-                ended: false,
-                usage: Usage::default(),
-                first_output: None,
-            },
+            events: Events::new(model),
         }
     }
 
@@ -1340,10 +1374,7 @@ where
             match Pin::new(&mut self.inner).poll_frame(cx) {
                 Poll::Ready(None) => {
                     self.finish(true);
-                    let mut rest = Vec::new();
-                    if !self.events.line.is_empty() {
-                        self.events.take(&mut rest, false);
-                    }
+                    let rest = self.events.rest();
                     return Poll::Ready(
                         (!rest.is_empty()).then(|| Ok(Frame::data(Bytes::from(rest)))),
                     );
@@ -1360,9 +1391,7 @@ where
                     // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                     if self.inner.is_end_stream() {
                         self.finish(true);
-                        if !self.events.line.is_empty() {
-                            self.events.take(&mut out, false);
-                        }
+                        out.extend(self.events.rest());
                     } else {
                         let deadline = Instant::now() + self.idle_timeout;
                         self.idle.as_mut().reset(deadline);
@@ -1391,6 +1420,8 @@ where
                         ping.as_mut().reset(Instant::now() + PING_EVERY);
                         // Polled once more, so the next ping wakes this body.
                         _ = ping.as_mut().poll(cx);
+                        // Between a carriage return and its line feed, the line has ended, and the line
+                        // feed that may follow the ping is a blank line, which dispatches no event.
                         if this.events.line.is_empty() && this.events.event.is_none() {
                             return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(PING)))));
                         }
@@ -3927,6 +3958,37 @@ data: {"type":"message_start","message":{"content":[]}}
         assert_eq!(*ends.lock().unwrap(), [false]);
     }
 
+    #[test]
+    fn a_carriage_return_ends_a_streamed_line_as_a_line_feed_does() {
+        for (chunks, out) in [
+            (
+                vec![
+                    "data: {\"model\":\"user.engine-finance\",\"usage\":{\"prompt_tokens\":3}}\rdata: [DONE]\r\r",
+                ],
+                "data: {\"model\":\"Qwen3-0.6B\",\"usage\":{\"prompt_tokens\":3}}\rdata: [DONE]\r\r",
+            ),
+            (
+                vec![
+                    "data: {\"model\":\"user.engine-finance\",\"usage\":{\"prompt_tokens\":3}}\r",
+                    "\ndata: [DONE]\r",
+                    "\n\r",
+                    "\n",
+                ],
+                "data: {\"model\":\"Qwen3-0.6B\",\"usage\":{\"prompt_tokens\":3}}\r\ndata: [DONE]\r\n\r\n",
+            ),
+        ] {
+            let mut events = Events::new("Qwen3-0.6B".to_owned());
+            let mut passed = Vec::new();
+            for chunk in &chunks {
+                passed.extend(events.read(chunk.as_bytes()).unwrap());
+            }
+            passed.extend(events.rest());
+            assert_eq!(String::from_utf8(passed).unwrap(), out, "{chunks:?}");
+            assert!(events.ended, "{chunks:?}");
+            assert_eq!(events.usage.prompt, Some(3), "{chunks:?}");
+        }
+    }
+
     #[tokio::test]
     async fn an_answer_the_client_leaves_before_its_end_is_not_whole() {
         let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: 1\n\n")));
@@ -3987,6 +4049,53 @@ data: {"type":"message_start","message":{"content":[]}}
             "pings while silent before the first event, and none inside one"
         );
         assert_eq!(*ends.lock().unwrap(), [true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_messages_stream_of_carriage_returns_gets_pings_between_events_and_none_inside_one() {
+        // A whole event ended by carriage returns alone, then silence; and an event whose last
+        // carriage return and line feed come apart, with the silence between them.
+        for (first, rest, pings) in [
+            (
+                "event: message_start\rdata: {}\r\r",
+                "event: message_stop\rdata: {\"type\":\"message_stop\"}\r\r",
+                2,
+            ),
+            (
+                "event: message_start\ndata: {}\r",
+                "\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                0,
+            ),
+        ] {
+            let frames = stream::iter([Ok::<_, Infallible>(Frame::data(Bytes::from_static(
+                first.as_bytes(),
+            )))])
+            .chain(stream::once(async move {
+                tokio::time::sleep(Duration::from_millis(2500)).await;
+                Ok(Frame::data(Bytes::from_static(rest.as_bytes())))
+            }));
+            let ends = Arc::new(StdMutex::new(Vec::new()));
+            let seen = Arc::clone(&ends);
+            let mut body = Tracked::new(
+                StreamBody::new(Box::pin(frames)),
+                Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.whole)),
+                IDLE,
+                true,
+                "Qwen3-0.6B".to_owned(),
+            );
+            let (mut pinged, mut engine) = (0, Vec::new());
+            while let Some(frame) = body.frame().await {
+                let data = frame.unwrap().into_data().unwrap();
+                if data.as_ref() == PING {
+                    pinged += 1;
+                } else {
+                    engine.extend_from_slice(&data);
+                }
+            }
+            assert_eq!(pinged, pings, "{first:?}");
+            assert_eq!(String::from_utf8(engine).unwrap(), format!("{first}{rest}"));
+            assert_eq!(*ends.lock().unwrap(), [true], "{first:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

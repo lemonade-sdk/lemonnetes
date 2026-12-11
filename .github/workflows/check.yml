@@ -62,6 +62,9 @@ jobs:
       - name: Python format
         run: ruff format --check
 
+      - name: Every bash and PowerShell block in the docs runs in a job, or is exempt with its reason
+        run: python3 .github/scripts/docs-blocks.py check
+
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
@@ -170,12 +173,31 @@ jobs:
           elif [ "$FULL" != true ] && [ "$EVENT" != workflow_dispatch ]; then
             exit 0
           fi
-          python3 -I .github/scripts/catalog.py
-          git diff --quiet .github/scripts/catalog-inputs.json ||
-            echo "::warning::The record changed upstream, though not the catalog: $(git diff --stat .github/scripts/catalog-inputs.json | tail -n 1)"
-          if ! git diff --exit-code deploy/chart/lemonnetes/catalog.yaml; then
+          # Into copies, so the next step checks the committed record, not today's; the copy of the record starts as the
+          # committed one, whose measured map catalog.py reads.
+          cp .github/scripts/catalog-inputs.json "$RUNNER_TEMP/catalog-inputs.json"
+          python3 -I .github/scripts/catalog.py --output "$RUNNER_TEMP/catalog.yaml" --inputs "$RUNNER_TEMP/catalog-inputs.json"
+          cmp -s "$RUNNER_TEMP/catalog-inputs.json" .github/scripts/catalog-inputs.json ||
+            echo "::warning::The record changed upstream, though not the catalog: $(diff .github/scripts/catalog-inputs.json "$RUNNER_TEMP/catalog-inputs.json" | grep -c '^[<>]') lines differ"
+          if ! diff -u deploy/chart/lemonnetes/catalog.yaml "$RUNNER_TEMP/catalog.yaml"; then
             echo "::error::Lemonade or Hugging Face changed the catalog. Run python3 .github/scripts/catalog.py, and commit catalog.yaml and catalog-inputs.json."
             exit 1
+          fi
+
+      # Apart from catalog.py, through the files' download URLs, so a pin the Catalog workflow pushes is checked by a
+      # path it didn't read; nightly, by hand, and on main, every pin.
+      - name: Each pin a pull request adds or changes, or every pin, matches Hugging Face at its recorded commit, and a file pinned before changes only where catalog-reuploads.txt allows it
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_catalog_pins.py
+          if [ "$EVENT" = pull_request ]; then
+            python3 -I .github/scripts/catalog-pins.py --base "$(git merge-base "$BASE_SHA" HEAD)"
+          else
+            python3 -I .github/scripts/catalog-pins.py
           fi
 
   cli-windows:
@@ -208,6 +230,28 @@ jobs:
         run: |
           rustup toolchain install
           cargo test -p cli --locked
+
+  cli-macos:
+    name: CLI tests on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Test the CLI natively, its paths and install plans included
+        run: |
+          rustup toolchain install
+          bash ../.github/scripts/cargo-test.sh -p cli --locked
 
   coder-template:
     name: The Coder workspace template
@@ -309,7 +353,7 @@ jobs:
           bash ../.github/scripts/cargo-test.sh --workspace --locked
           bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_root_command_past_its_deadline_is_stopped_with_all_it_started
           bash ../.github/scripts/cargo-test.sh -p control --features shuttle --lib --locked
-          bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --bins --locked
+          bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --lib --locked
 
       - name: Kind
         timeout-minutes: 10
@@ -324,6 +368,8 @@ jobs:
         run: |
           source ../.github/scripts/annotate-failures.sh
           cargo deny --log-level error check --show-stats
+          # The fuzz targets' own workspace, under the same deny.toml.
+          cargo deny --manifest-path gateway/fuzz/Cargo.toml --log-level error check --show-stats
 
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
@@ -474,7 +520,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'Open WebUI'
           script=$RUNNER_TEMP/open-webui.sh
-          awk '/^## /{on = $0 == "## Open WebUI"} on && /^   ```$/{code = 0} on && code{print substr($0, 4)} on && /^   ```bash$/{code = 1}' docs/playbooks/connect-apps.md > "$script"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 4
+          cat "$RUNNER_TEMP"/open-webui/{1,2,3,4}.sh > "$script"
           grep -qF 'helm install open-webui ' "$script" ||
             { echo "::error::Connect apps no longer installs Open WebUI as this job expects; update the job with it"; exit 1; }
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
@@ -521,7 +568,9 @@ jobs:
           internet=$(reach https://github.com)
           direct=$(reach "http://$lemonade:13305/live")
           echo "From Open WebUI's pod, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
-          [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
+          [ "$gateway" = 200 ]
+          [ "$internet" = 000 ]
+          [ "$direct" = 000 ]
           old=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
           l8s key rotate --secret open-webui/l8s-key
           new=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
@@ -531,7 +580,17 @@ jobs:
           }
           refused=$(models "$old") accepted=$(models "$new")
           echo "After l8s key rotate, the gateway answers the old key $refused and the new one $accepted."
-          [ "$refused" = 401 ] && [ "$accepted" = 200 ]
+          [ "$refused" = 401 ]
+          [ "$accepted" = 200 ]
+          # Apps in the cluster's example, for alice cleared for finance as Give each person a key does.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Apps in the cluster" "$RUNNER_TEMP/apps" --language bash --containing 'l8s connect demo-app ' --count 1
+          l8s user add alice --clearance finance
+          bash -euo pipefail "$RUNNER_TEMP/apps/1.sh"
+          [ "$(kubectl get namespace demo-app -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" = restricted ]
+          kubectl -n demo-app get networkpolicy/l8s-gateway configmap/l8s-ca-bundle
+          labeled=$(models "$(kubectl -n demo-app get secret l8s-key -o go-template='{{.data.key | base64decode}}')")
+          echo "The gateway answers the finance key l8s connect wrote for demo-app $labeled."
+          [ "$labeled" = 200 ]
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
@@ -587,7 +646,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh
           script=$RUNNER_TEMP/try-it.sh
-          awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```bash$/{code = 1}' README.md > "$script"
+          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --language bash --count 2
+          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
           install="l8s install "
@@ -613,6 +673,101 @@ jobs:
             exit 1
           fi
           grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/try-it.log"
+
+      - name: Lemonade on Kubernetes's steps as written, after Try it, each checked by an answer or a refusal, and the models playbook's pin lookup and Lemonade port-forward
+        timeout-minutes: 30
+        env:
+          INSTALL: l8s install --cpu --image-archive gateway.tar
+        run: |
+          source .github/scripts/annotate-failures.sh
+          dir=$RUNNER_TEMP/playbook
+          # Issue new keys' l8s install with Try it's flags, as the playbook says to rerun it; upgrades with --values alone run as written.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Point kubectl and Helm at the cluster" "$dir/kubeconfig" --language bash --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$dir/key" --language yaml --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$dir/key" --language bash --count 4 \
+            --replace '<the key>' "\$key"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Issue new keys" "$dir/new-keys" --language bash --count 1 --replace 'l8s install' "$INSTALL"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Run it without the gateway" "$dir/no-gateway" --language bash --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/models.md "## Declare models" "$dir/pins" --language bash --containing 'huggingface.co/api/models' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/models.md "## What Lemonade features work, and how to set them" "$dir/lemonade" --language bash --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$dir/allocatable" --language bash --containing 'allocatable' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$dir/dns" --language bash --containing 'nslookup huggingface.co' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$dir/failed" --language bash --containing 'status.phase=Failed' --count 1
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          export L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz
+
+          source "$dir/kubeconfig/1.sh"
+          kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+
+          # The troubleshooting playbook's checks, on a healthy cluster.
+          allocatable=$(bash -euo pipefail "$dir/allocatable/1.sh")
+          echo "$allocatable"
+          grep -q '"cpu":' <<< "$allocatable"
+          # The check's busybox is the one CI pins, which Dependabot bumps.
+          grep -qF "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" "$dir/dns/1.sh"
+          dns=$(bash -euo pipefail "$dir/dns/1.sh" 2>&1)
+          echo "$dns"
+          grep -qE '^Name:[[:space:]]+huggingface\.co$' <<< "$dns"
+          bash -euo pipefail "$dir/failed/1.sh"
+          [ -z "$(kubectl -n lemonade get pod --field-selector=status.phase=Failed -o name)" ]
+
+          pin=$(sed -n 's/^ *Qwen3-0.6B-Q4_0.gguf: "\([0-9a-f]\{64\}\)"$/\1/p' docs/playbooks/models.md)
+          [ -n "$pin" ]
+          bash -euo pipefail "$dir/pins/1.sh" > "$RUNNER_TEMP/tree.json"
+          jq -e --arg pin "$pin" 'any(.[]; .path == "Qwen3-0.6B-Q4_0.gguf" and .lfs.oid == $pin)' "$RUNNER_TEMP/tree.json"
+
+          cp "$dir/key/1.yaml" engines.yaml
+          source "$dir/key/1.sh"
+          source "$dir/key/2.sh"
+          key=$(bash -euo pipefail "$dir/key/3.sh")
+          models=$(source "$dir/key/4.sh")
+          echo "The gateway lists these models for alice's finance key: $(jq -c '[.data[].id]' <<< "$models")"
+          jq -e 'any(.data[]; .id == "Qwen3-4B-Instruct-2507-GGUF")' <<< "$models"
+          ask() {
+            eval "$(L8S_KEY=$key l8s env)"
+            curl -sf --max-time 600 --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' "$OPENAI_BASE_URL/chat/completions" \
+              -d '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}' |
+              jq -r '.choices[0].message.content'
+          }
+          answer=$(ask)
+          echo "The finance engine's answer to alice's key: $answer"
+          grep -q 42 <<< "$answer"
+
+          lemonade() {
+            bash -euo pipefail "$dir/lemonade/1.sh" > "$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
+            forward=$!
+            curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13305/live
+            curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" http://localhost:13305/v1/models
+            pkill -P "$forward"
+            wait "$forward" || true
+          }
+          old=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
+          before=$(lemonade "$old")
+          source "$dir/new-keys/1.sh"
+          kubectl -n lemonade rollout restart deploy/lemonade-gateway
+          kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+          kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+          new=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
+          refused=$(lemonade "$old") accepted=$(lemonade "$new")
+          echo "Lemonade's Service, through the port-forward, answers the old api-key $before, then after Issue new keys $refused, and the new one $accepted."
+          [ "$before" = 200 ]
+          [[ $refused =~ ^40[13]$ ]]
+          [ "$accepted" = 200 ]
+          [ "$new" != "$old" ]
+          answer=$(ask)
+          echo "The finance engine's answer to alice's key, through the restarted gateway: $answer"
+          grep -q 42 <<< "$answer"
+
+          # Give each person a key declared engines, so they go too, as the playbook says.
+          printf 'gateway: {enabled: false}\nengines: []\n' > no-gateway.yaml
+          helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 15m
+          source "$dir/no-gateway/1.sh"
+          models=$(curl -sf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models")
+          echo "Lemonade lists these models without the gateway: $(jq -c '[.data[].id]' <<< "$models")"
+          jq -e '.data | length > 0' <<< "$models"
+          [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
+          # The playbook's port-forward holds the step's output open until it ends.
+          pkill -f 'port-forward svc/lemonade 13308'
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -737,6 +892,110 @@ jobs:
           source .github/scripts/annotate-failures.sh 'demo'
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --workspace-image l8s-workspace:ci --gateway-image l8s-gateway:ci --release lemonade
 
+      - name: The Connect apps playbook's Open WebUI, and the shared tools playbook's Claude Code, by their Windows steps as written, in Windows PowerShell, with answers through Open WebUI, a rotated key refused, and the MCP server connected
+        if: matrix.shard == 'apps'
+        timeout-minutes: 30
+        env:
+          DISABLE_AUTOUPDATER: "1"
+          # The Windows x64 build of the Claude Code the workspace image pins, for Linux, in deploy/coder/claude-code/Dockerfile.
+          CLAUDE_CODE_VERSION: 2.1.334
+          CLAUDE_CODE_SHA256: b4b2b03ec6e746ee8c6a317b1b58d76066317213f3bbde13922eb82ff6f82618
+        run: |
+          source .github/scripts/annotate-failures.sh 'PowerShell steps'
+          pinned=$(sed -n 's|.*/claude-code-linux-x64-\([0-9.]*[0-9]\)\.tgz.*|\1|p' deploy/coder/claude-code/Dockerfile)
+          [ "$pinned" = "$CLAUDE_CODE_VERSION" ] ||
+            { echo "::error::The workspace image pins Claude Code ${pinned:-no version}, and this job $CLAUDE_CODE_VERSION; pin the same version's Windows build here"; exit 1; }
+          named=$(grep -o 'as with Claude Code [0-9][0-9.]*[0-9]' docs/playbooks/shared-tools.md | cut -d' ' -f5)
+          [ "$named" = "$CLAUDE_CODE_VERSION" ] ||
+            { echo "::error::Give keys shared tools names Claude Code ${named:-no version}, and the workspace image and this job pin $CLAUDE_CODE_VERSION; name the pinned version"; exit 1; }
+          # tar reads D: as a host, so the paths are relative.
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSL -o claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz"
+            echo "$CLAUDE_CODE_SHA256  claude.tgz" | sha256sum -c
+            tar -xzf claude.tgz -C bin --strip-components=1 package/claude.exe
+          )
+          blocks=$RUNNER_TEMP/open-webui
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks" --count 1
+          # The lines the playbook runs in either shell, and the port-forward without its bash ending, as it says for Windows.
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/forward.ps1" --containing 'port-forward svc/open-webui' --replace ' >/dev/null &' ''
+          # Open WebUI's own namespace and restart, as its section says to replace its key.
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Apps in the cluster" "$blocks/rotate.ps1" --containing 'l8s key rotate ' \
+            --replace 'demo-app' 'open-webui' --replace 'rollout restart deployment' 'rollout restart statefulset/open-webui'
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$RUNNER_TEMP/mcp" --count 1 --replace "'<the key>'" "\$key"
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/windows-apps.ps1" <<'EOF'
+          $ProgressPreference = 'SilentlyContinue'
+          $env:Path = "$env:RUNNER_TEMP\bin;$env:Path"
+          $blocks = "$env:RUNNER_TEMP\open-webui"
+          $pids = "$env:RUNNER_TEMP\background.pids"
+          function Start-Background([string]$Name, [string[]]$Arguments) {
+            $process = Start-Process $Arguments[0] -ArgumentList $Arguments[1..($Arguments.Length - 1)] -NoNewWindow -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\$Name.log" -RedirectStandardError "$env:RUNNER_TEMP\$Name.err.log"
+            Add-Content $pids $process.Id
+            $process.Id
+          }
+          # Each restart replaces Open WebUI's pod, so the port-forward starts again, as a person would start it.
+          function Test-OpenWebUI([string]$Account) {
+            if ($script:forward) { taskkill.exe /F /T /PID $script:forward | Out-Null; $global:LASTEXITCODE = 0 }
+            $script:forward = Start-Background 'port-forward-open-webui' @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\forward.ps1")
+            for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
+            $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri "http://localhost:8080/api/v1/auths/$Account" -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
+            $chat = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -TimeoutSec 900 -Headers @{Authorization = "Bearer $($auth.token)"} -Uri http://localhost:8080/api/chat/completions -Body '{"model": "Qwen3-0.6B", "max_tokens": 256, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only. /no_think"}]}'
+            $answer = $chat.choices[0].message.content
+            Write-Output "Open WebUI's answer, through the gateway: $answer"
+            if ($answer -notmatch '42') { throw "Open WebUI didn't answer 42" }
+          }
+          function Get-Status([string]$Key) {
+            curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $Key" "$env:OPENAI_BASE_URL/models"
+          }
+          l8s user add alice
+          $env:L8S_AS = 'ci-operator'
+          $env:L8S_AS_GROUPS = 'l8s:operators'
+          Start-Background 'port-forward-gateway' @((Get-Command l8s).Source, 'forward') | Out-Null
+
+          . "$blocks\connect.ps1"
+          . "$blocks\1.ps1"
+          . "$blocks\install.ps1"
+          Test-OpenWebUI 'signup'
+          $old = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
+          $env:L8S_KEY = $old
+          l8s env | Invoke-Expression
+          curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors -o NUL --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/models" -H "Authorization: Bearer $old"
+
+          . "$blocks\rotate.ps1"
+          $new = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
+          $refused = Get-Status $old
+          $accepted = Get-Status $new
+          Write-Output "After l8s key rotate, the gateway answers the old key $refused and the Secret's new one $accepted."
+          if ($refused -ne '401' -or $accepted -ne '200' -or $new -eq $old) { throw "The playbook didn't replace Open WebUI's key" }
+          kubectl -n open-webui rollout status statefulset/open-webui --timeout=10m
+          Test-OpenWebUI 'signin'
+
+          . "$blocks\connect.ps1"
+          $held = (kubectl -n open-webui get configmap l8s-ca-bundle -o jsonpath='{.data.ca\.crt}') -join "`n"
+          if ($held.Trim() -ne ((Get-Content -Raw $env:L8S_CA) -replace "`r", '').Trim()) { throw "The l8s-ca-bundle ConfigMap doesn't hold L8S_CA's certificate" }
+          if ((kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}') -ne $new) { throw "l8s connect replaced a live key" }
+          kubectl -n open-webui rollout restart statefulset/open-webui
+          kubectl -n open-webui rollout status statefulset/open-webui --timeout=10m
+          Test-OpenWebUI 'signin'
+
+          $key = l8s key create --user alice --expires 1h
+          . "$env:RUNNER_TEMP\mcp\1.ps1"
+          $listed = claude mcp list
+          Write-Output $listed
+          if (-not ($listed -match '^l8s: .*\(HTTP\) - .*Connected$')) { throw "claude mcp list doesn't show l8s connected" }
+          $config = Get-Content -Raw "$env:USERPROFILE\.claude.json"
+          if (-not $config.Contains('"Bearer ${L8S_KEY}"') -or $config.Contains($key)) { throw "Claude Code's configuration holds the key, not `${L8S_KEY}" }
+          EOF
+          status=0
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/windows-apps.ps1" || status=$?
+          # The port-forwards hold the step's output open until they end.
+          if [ -f "$RUNNER_TEMP/background.pids" ]; then
+            while read -r pid; do taskkill //F //T //PID "${pid%$'\r'}" > /dev/null 2>&1 || true; done < "$RUNNER_TEMP/background.pids"
+          fi
+          exit "$status"
+
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
         timeout-minutes: 10
@@ -755,20 +1014,32 @@ jobs:
           kubectl -n coder logs deploy/coder --tail=200 || true
           kubectl -n monitoring get pods,events || true
           kubectl -n agents describe pods || true
+          kubectl -n open-webui describe pods || true
+          kubectl -n open-webui logs statefulset/open-webui --tail=200 || true
           cat "$RUNNER_TEMP/port-forward.log" "$RUNNER_TEMP/port-forward-gateway.log" .demo/port-forward.log "$RUNNER_TEMP/port-forward-perses.log" || true
+          cat "$RUNNER_TEMP"/port-forward-{gateway,open-webui}.err.log || true
           wsl.exe -d l8s -u root -e tail -n 200 /var/log/k3s.log || true
 
   readme-windows:
-    name: The README's Windows steps, in Rancher Desktop
+    name: ${{ matrix.doc }}'s Windows steps, in Rancher Desktop
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # Run it from a clone builds the gateway and the CLI in Rancher Desktop, uncached, in 30 to 50 minutes, so only the nightly run takes it.
+        doc: ${{ fromJSON(inputs.full && '["README.md", "CONTRIBUTING.md"]' || '["README.md"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
       - name: Download Rancher Desktop
         run: |
@@ -803,20 +1074,25 @@ jobs:
       - name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
         id: redact-rancher-desktop-logs
         if: ${{ failure() || steps.start-rancher-desktop.outputs.retried == 'true' }}
+        # Its failure skips the upload but leaves the job's result to the steps it diagnoses.
+        continue-on-error: true
         run: |
-          mkdir -p "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics"
-          if [ -d "$RUNNER_TEMP/rd-logs" ]; then
-            cp -r "$RUNNER_TEMP/rd-logs/." "$RUNNER_TEMP/rd-logs-redacted"
-          fi
-          find "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics" -type f -exec bash .github/scripts/redact-credentials.sh {} +
-          for log in "$RUNNER_TEMP"/rd-diagnostics/attempt-*/rd-logs/background.log; do
+          redacted="$RUNNER_TEMP/rd-redacted"
+          mkdir -p "$redacted/logs" "$redacted/diagnostics"
+          # Redacted in copies, leaving alone the files a running Rancher Desktop still writes.
+          for dir in logs diagnostics; do
+            if [ -d "$RUNNER_TEMP/rd-$dir" ]; then
+              cp -r "$RUNNER_TEMP/rd-$dir/." "$redacted/$dir" || echo "::warning::some of Rancher Desktop's $dir weren't copied"
+            fi
+          done
+          find "$redacted" -type f -exec bash .github/scripts/redact-credentials.sh {} +
+          for log in "$redacted"/diagnostics/attempt-*/rd-logs/background.log; do
             if [ -f "$log" ]; then
               echo "The end of $log:"
               tail -n 50 "$log" | cut -c 1-500
             fi
           done
-          if grep -rlF -f <(jq -r '.auths[]?.auth // empty' "$HOME/.docker/config.json" 2>/dev/null || true) \
-            "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics"; then
+          if grep -rlF -f <(jq -r '.auths[]?.auth // empty' "$HOME/.docker/config.json" 2>/dev/null || true) "$redacted"; then
             echo "::error::these logs still hold the runner's Docker credential, so they aren't uploaded"
             exit 1
           fi
@@ -825,29 +1101,25 @@ jobs:
         if: ${{ !cancelled() && steps.redact-rancher-desktop-logs.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rancher-desktop-${{ github.job }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/rd-logs-redacted
-            ${{ runner.temp }}/rd-diagnostics
+          name: rancher-desktop-${{ github.job }}-${{ matrix.doc }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rd-redacted
           retention-days: 7
 
       - *download-build
 
       - name: Try it's Windows steps as written, in Windows PowerShell with Windows' own curl, with the build job's image and CLI, and this pull request's packaged chart through L8S_CHART, in place of the release's
+        if: matrix.doc == 'README.md'
         timeout-minutes: 40
         run: |
           source .github/scripts/annotate-failures.sh
           trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=README step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
-          script=$RUNNER_TEMP/try-it.ps1
-          # Windows checks the README out with CRLF.
-          tr -d '\r' < README.md |
-            awk '/^## /{on = $0 == "## Try it"} on && /^```$/{code = 0} on && code{print} on && /^```powershell$/{code = 1}' > "$script"
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           download="curl.exe -fsSL --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           install="l8s install "
-          grep -qxF "$download" "$script" ||
-            { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
-          grep -qF "$install" "$script" ||
+          # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
+          # names itself on the run's page.
+          python .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --count 2 --drop "$download"
+          grep -qF "$install" "$RUNNER_TEMP/try-it/1.ps1" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           # Try it starts a stopped Rancher Desktop, as after a person installs it; the image stays loaded.
@@ -861,31 +1133,13 @@ jobs:
           sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
           helm package deploy/chart/lemonnetes
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
-          # Each line checks its exit code, since Windows PowerShell can't stop on a failed command, and names itself
-          # on the run's page when it fails.
-          {
-            cat <<'EOF'
-          $ErrorActionPreference = 'Stop'
-          trap {
-            $at = if ($_.InvocationInfo -and $_.InvocationInfo.Line) { "Line $($_.InvocationInfo.ScriptLineNumber), $($_.InvocationInfo.Line.Trim())," } else { 'The script' }
-            $message = "$at failed: $($_.Exception.Message)" -replace 'l8s[-_][0-9a-f]{16,}', '<redacted>' -replace '([Bb]earer)\s+\S+', '$1 <redacted>' -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
-            Write-Output "::error title=README step failed::$message"
-            exit 1
-          }
-          $env:Path = "$env:SystemRoot\System32;$env:Path"
-          $curl = (Get-Command curl.exe).Source
-          Write-Output "PowerShell $($PSVersionTable.PSVersion), $curl"
-          if ($PSVersionTable.PSVersion.Major -ne 5 -or $curl -ne "$env:SystemRoot\System32\curl.exe") { Write-Output 'Not Windows PowerShell 5.1 with Windows'' own curl'; exit 1 }
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
+          . "$env:RUNNER_TEMP\try-it\1.ps1"
+          . "$env:RUNNER_TEMP\try-it\2.ps1"
           EOF
-            grep -vxF "$download" "$script" | while IFS= read -r line; do
-              printf '%s\n' "$line"
-              # The line in single quotes, as PowerShell reads them, for the annotation.
-              printf "if (\$LASTEXITCODE) { Write-Output ('::error title=README step failed::%s exited with ' + \$LASTEXITCODE); exit \$LASTEXITCODE }\n" "${line//\'/\'\'}"
-            done
-          } > "$script.ci.ps1"
           set +e
           trap - ERR
-          L8S_CHART=lemonnetes-$version.tgz powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script.ci.ps1" 2>&1 | tee "$RUNNER_TEMP/windows.log"
+          L8S_CHART=lemonnetes-$version.tgz powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/try-it.ps1" 2>&1 | tee "$RUNNER_TEMP/windows.log"
           status=${PIPESTATUS[0]}
           set -e
           trap annotate_failure ERR
@@ -906,6 +1160,132 @@ jobs:
             trap - EXIT
             exit "$status"
           fi
+
+      - name: Give each person a key's Windows check as written, with a key for alice from Try it's install, which lists Try it's model
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 5
+        run: |
+          source .github/scripts/annotate-failures.sh
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$RUNNER_TEMP/key" --count 1 --replace "'<the key>'" "\$key"
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/key.ps1" <<'EOF'
+          $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
+          $key = l8s key create --user alice --expires 1h
+          $models = . "$env:RUNNER_TEMP\key\1.ps1"
+          $ids = (($models -join "`n") | ConvertFrom-Json).data.id
+          Write-Output "The gateway lists these models for alice's key: $ids"
+          if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "The gateway doesn't list Qwen3-4B-Instruct-2507-GGUF for alice's key" }
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/key.ps1"
+
+      - name: Your first hour's Windows steps as written, after Try it's, skipping step 3 as it says to with 16 GB, with alice's key saved and loaded again, Open WebUI from the release's settings file behind the second window's port-forward, and bob's legal key reaching no model
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh
+          blocks=$RUNNER_TEMP/first-hour
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$blocks/hello" --count 2
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
+          # Open WebUI's steps 1 and 2: the lines it runs in either shell, and its chart's download.
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/chart" --count 1
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/first-hour.ps1" <<'EOF'
+          $ProgressPreference = 'SilentlyContinue'
+          $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
+          $blocks = "$env:RUNNER_TEMP\first-hour"
+          # The terminal Try it leaves, with alice's key loaded.
+          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          l8s env | Invoke-Expression
+          . "$blocks\hello\1.ps1"
+          # A new terminal.
+          Remove-Item Env:L8S_KEY, Env:OPENAI_API_KEY, Env:OPENAI_BASE_URL, Env:L8S_CA
+          . "$blocks\hello\2.ps1"
+          $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+          Write-Output "The gateway answers alice's key, loaded again from alice.key, with $status"
+          if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
+
+          # A person's own folder, where the settings file goes.
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\first-hour-folder" | Out-Null
+          Set-Location "$env:RUNNER_TEMP\first-hour-folder"
+          . "$blocks\browser\1.ps1"
+          . "$blocks\connect.ps1"
+          . "$blocks\chart\1.ps1"
+          # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
+          try { . "$blocks\install.ps1" } catch {
+            $pods = kubectl -n open-webui get pods -o wide 2>&1 | Out-String
+            $events = kubectl -n open-webui get events --sort-by=.lastTimestamp 2>&1 | Select-Object -Last 6 | Out-String
+            $nodes = kubectl top node 2>&1 | Out-String
+            throw "$($_.Exception.Message). Open WebUI's pods: $pods Its last events: $events The node: $nodes"
+          }
+          $forward = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\browser\2.ps1" -NoNewWindow -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\port-forward-first-hour.log" -RedirectStandardError "$env:RUNNER_TEMP\port-forward-first-hour.err.log"
+          for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
+          $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri http://localhost:8080/api/v1/auths/signup -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
+          $chat = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -TimeoutSec 900 -Headers @{Authorization = "Bearer $($auth.token)"} -Uri http://localhost:8080/api/chat/completions -Body '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
+          $answer = $chat.choices[0].message.content
+          Write-Output "Open WebUI's answer, through the gateway: $answer"
+          if ($answer -notmatch '42') { throw "Open WebUI didn't answer 42" }
+          taskkill.exe /F /T /PID $forward.Id | Out-Null
+          $global:LASTEXITCODE = 0
+
+          $models = . "$blocks\bob\1.ps1"
+          # The curl line's answer, after l8s user add's line.
+          $models = $models | Select-Object -Last 1
+          Write-Output "The gateway lists these models for bob's legal key: $models"
+          if (@(($models | ConvertFrom-Json).data).Count -ne 0) { throw "bob's legal key reaches a model before any engine serves legal" }
+
+          # Removed as Open WebUI's section says, so the steps after this one have the memory they had.
+          helm -n open-webui uninstall open-webui --wait
+          kubectl delete namespace open-webui
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/first-hour.ps1"
+
+      - name: Run it without the gateway's Windows steps as written, after an upgrade with the gateway off, with Lemonade's own key listing Try it's model
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Run it without the gateway" "$RUNNER_TEMP/no-gateway" --count 1
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/no-gateway.ps1" <<'EOF'
+          Set-Content no-gateway.yaml 'gateway: {enabled: false}'
+          helm -n lemonade upgrade lemonade "lemonnetes-$env:CHART_VERSION.tgz" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 10m
+          . "$env:RUNNER_TEMP\no-gateway\1.ps1"
+          $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+          $ids = (($models -join "`n") | ConvertFrom-Json).data.id
+          Write-Output "Lemonade lists these models, without the gateway: $ids"
+          if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507-GGUF through the port-forward" }
+          Get-Job | Stop-Job
+          EOF
+          CHART_VERSION=$version powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/no-gateway.ps1"
+
+      - name: Run it from a clone's Windows steps as written, in a clone of this commit, then an answer through the gateway they built
+        if: matrix.doc == 'CONTRIBUTING.md'
+        timeout-minutes: 75
+        run: |
+          source .github/scripts/annotate-failures.sh
+          python .github/scripts/docs-blocks.py blocks .github/CONTRIBUTING.md "## Run it from a clone" "$RUNNER_TEMP/clone" --count 1 \
+            --replace 'git clone https://github.com/lemonade-sdk/lemonnetes' "git clone \"\$env:GITHUB_WORKSPACE\" lemonnetes"
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/clone.ps1" <<'EOF'
+          Set-Location $env:RUNNER_TEMP
+          . "$env:RUNNER_TEMP\clone\1.ps1"
+          $commit = git -C $env:GITHUB_WORKSPACE rev-parse HEAD
+          if ((git rev-parse HEAD) -ne $commit) { throw "The clone isn't at this commit, $commit" }
+          if ((Get-Command l8s).Source -ne "$PWD\l8s.exe") { throw "l8s isn't the CLI the clone built" }
+          $images = kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.containers[*].image}'
+          Write-Output "The gateway's images: $images"
+          if (-not ($images -split ' ' -contains 'l8s-gateway:dev')) { throw "The gateway doesn't run the image the clone built" }
+          l8s user add alice
+          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          l8s env | Invoke-Expression
+          Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
+          $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
+          $content = (($answer -join "`n") | ConvertFrom-Json).choices[0].message.content
+          Write-Output "The answer through the gateway the clone built: $content"
+          if ($content -notmatch '42') { throw "The gateway the clone built didn't answer 42" }
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/clone.ps1"
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -996,12 +1376,17 @@ jobs:
         run: bash .github/scripts/cluster-state.sh "$FLAVOR"
 
   e2e-hosts:
-    name: End-to-end across hosts, on k3d
+    name: End-to-end across hosts, on k3d (${{ matrix.shard }})
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The full suite, and beside it the playbook's check of zot and the demo.
+        shard: [tests, apps]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1009,13 +1394,11 @@ jobs:
 
       - name: The registry's certificate and each host's registries.yaml, with the playbook's own commands
         run: |
-          section='## Set up the hosts'
-          block() {
-            awk -v section="$section" -v want="$1" '/^## /{on = $0 == section} on && /^   ```$/{code = 0} on && code == want{print substr($0, 4)} on && /^   ```bash$/{code = ++n}' docs/playbooks/several-hosts.md
-          }
           mkdir "$RUNNER_TEMP/registry"
-          block 1 > "$RUNNER_TEMP/certificate.sh"
-          block 2 > "$RUNNER_TEMP/registries.sh"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/certificate" --language bash --containing 'openssl req -x509' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
+          mv "$RUNNER_TEMP/certificate/1.sh" "$RUNNER_TEMP/certificate.sh"
+          mv "$RUNNER_TEMP/registries/1.sh" "$RUNNER_TEMP/registries.sh"
           # The server is k3d's, by the name every node resolves, and the hosts' files go where cluster.sh mounts them.
           for script in certificate registries; do
             grep -qx 'server=server.example.lan' "$RUNNER_TEMP/$script.sh"
@@ -1040,11 +1423,24 @@ jobs:
         with:
           flavor: k3d
           hosts: "true"
-          suites: ${{ inputs.full && 'all' || 'smoke' }}
+          suites: ${{ matrix.shard == 'apps' && 'none' || 'all' }}
           # K3s's built-in ServiceLB serves the gateway at its node's address.
           load-balancer: "true"
 
+      - name: Set up the hosts' check of zot as written, with each model's images in it
+        if: matrix.shard == 'apps'
+        timeout-minutes: 6
+        run: |
+          source .github/scripts/annotate-failures.sh
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/l8smodel" --language bash --containing 'get l8smodel' --count 1
+          bash -euo pipefail "$RUNNER_TEMP/l8smodel/1.sh"
+          kubectl -n lemonade wait l8smodel --all --for=condition=Available --timeout=5m
+          reasons=$(kubectl -n lemonade get l8smodel -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Available")].reason}{"\n"}{end}' | sort -u)
+          echo "Each Model's Available reason: $reasons"
+          [ "$reasons" = InRegistry ]
+
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, its engine on one of the hosts
+        if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh 'demo'
@@ -1099,18 +1495,21 @@ jobs:
       - name: The K3s server, with the playbook's steps 1 to 3 and step 4's join token, as written
         timeout-minutes: 10
         run: |
-          section='## Set up the hosts'
-          block() {
-            awk -v section="$section" -v want="$1" '/^## /{on = $0 == section} on && /^   ```$/{code = 0} on && code == want{print substr($0, 4)} on && /^   ```bash$/{code = ++n}' docs/playbooks/several-hosts.md
-          }
+          dir=$RUNNER_TEMP/setup
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/certificate" --language bash --containing 'openssl req -x509' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/config" --language bash --containing 'node=host-1' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/install" --language bash --containing 'sh k3s-install.sh' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/token" --language bash --containing 'l8s node token' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/join" --language bash --containing 'l8s join --name' --count 1
           script=$RUNNER_TEMP/server.sh
-          { echo 'cd ~'; block 1; block 2; block 3; block 4; block 5; } > "$script"
+          { echo 'cd ~'; cat "$dir"/{certificate,registries,config,install,token}/1.sh; } > "$script"
           grep -qx 'server=server.example.lan' "$script"
           grep -qx '(umask 077; l8s node token > join-token)' "$script"
           docker cp "$script" l8s-join-server:/home/alice/server.sh
           docker exec -u alice l8s-join-server bash -euo pipefail /home/alice/server.sh
           (umask 077 && docker exec l8s-join-server cat /home/alice/join-token > "$RUNNER_TEMP/join-token")
-          block 6 > "$RUNNER_TEMP/join.sh"
+          cp "$dir/join/1.sh" "$RUNNER_TEMP/join.sh"
           grep -qx 'l8s join --name host-2 --token-file join-token' "$RUNNER_TEMP/join.sh"
           [ "$(jq '.onK3sNetworks' "$RUNNER_TEMP/join-token")" = true ]
 
@@ -1208,20 +1607,14 @@ jobs:
         env:
           KIND_CLUSTER_NAME: l8s
         run: |
-          # A step's bash blocks: a numbered step's, all numbered steps' with "all", or the section's own with "flat".
-          step() {
-            awk -v heading="$2" -v n="$3" '/^## /{on = $0 == heading} on && /^[0-9]+\. /{s = $1 + 0}
-              on && code && /^ *```$/{code = 0; next} on && code{print substr($0, indent + 1)}
-              on && /^ *```bash$/{indent = index($0, "`") - 1; code = n == "flat" ? indent == 0 : indent == 3 && (n == "all" || s == n)}' "$1"
-          }
-          demo=docs/playbooks/run-the-demo.md
+          dir=$RUNNER_TEMP/demo
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## On one host" "$dir/one-host" --language bash --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/operators" --language bash --containing 'export L8S_AS=' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$dir/sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/tools" --language bash --containing 'tools.enabled=true' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
           script=$RUNNER_TEMP/run-the-demo.sh
-          {
-            step "$demo" "## On one host" flat
-            step docs/playbooks/shared-tools.md "## Turn tools on" 1
-            step "$demo" "## Set it up" 3
-            step docs/playbooks/connect-apps.md "## Open WebUI" all
-          } > "$script"
+          cat "$dir"/one-host/1.sh "$dir"/operators/1.sh "$dir"/sandbox/{1,2}.sh "$dir"/tools/1.sh "$dir"/open-webui/{1,2,3,4}.sh > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
           install="l8s install --model Qwen3.6-35B-A3B-GGUF"
@@ -1278,9 +1671,229 @@ jobs:
           echo "The code runner's answer: $ran"
           jq -e 'select(.id == 2) | .result.structuredContent | .exitCode == 0 and .stdout == "42\n"' <<< "$ran"
 
+      - name: The agents playbook's Give a person an agent and Uninstall as written, with bob's key working until it's closed, and the internet out of the workspace's reach
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh
+          dir=$RUNNER_TEMP/agents
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/agents-with-coder.md "## Give a person an agent" "$dir/person" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## What you'll see" "$dir/internet" --language bash --containing 'https://github.com' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$dir/forward" --language bash --containing 'l8s forward --port' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/agents-with-coder.md "## Uninstall" "$dir/uninstall" --language bash --count 1
+          export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig PATH=$PWD:$PATH
+          source "$dir/person/1.sh"
+          # The playbook's curl exits 28, its timeout, when nothing answers, and coder ssh passes that on; the code it
+          # prints is what counts.
+          internet=$({ coder ssh demo -- sh -s < "$dir/internet/1.sh" || true; } | tr -d '\r')
+          echo "From alice's workspace, the internet answers $internet, where 000 is no answer."
+          [ "$internet" = 000 ]
+
+          # The previous step's l8s forward holds port 13308, as in the troubleshooting playbook's case.
+          bash -euo pipefail "$dir/forward/1.sh" > "$RUNNER_TEMP/forward-13309.log" 2>&1 &
+          forward=$!
+          port=$(grep -o -- '--port [0-9]*' "$dir/forward/1.sh" | cut -d' ' -f2)
+          status() {
+            curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 1 --retry-connrefused --cacert "$L8S_CA" \
+              -H "Authorization: Bearer $1" "https://localhost:$port/v1/models"
+          }
+          source "$dir/person/2.sh"
+          source "$dir/person/3.sh"
+          id=$(coder users show bob -o json | jq -b -e -r .id)
+          bob=$(kubectl -n agents get secret "l8s-key-$id" -o jsonpath='{.data.key}' | base64 -d)
+          eval "$(L8S_KEY=$bob l8s env)"
+          accepted=$(status "$bob")
+          source "$dir/person/4.sh"
+          refused=$(status "$bob")
+          echo "Through l8s forward on port $port, the gateway answers bob's key $accepted, then $refused once it's closed."
+          [ "$accepted" = 200 ]
+          [ "$refused" = 401 ]
+          [ -z "$(kubectl -n agents get secret "l8s-key-$id" --ignore-not-found -o name)" ]
+          pkill -P "$forward"
+
+          source "$dir/uninstall/1.sh"
+          for object in namespace/coder namespace/agents mutatingadmissionpolicy/agents-user-namespace mutatingadmissionpolicybinding/agents-user-namespace; do
+            [ -z "$(kubectl get "$object" --ignore-not-found -o name)" ] || { echo "::error::$object is still there after Uninstall"; exit 1; }
+          done
+
       - name: Cluster state
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+
+  first-hour:
+    name: Your first hour's steps, on kind on the CPU
+    needs: [build, lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: Your first hour's steps as written, each checked by what it says you should see, with its smallest model, Qwen3-0.6B-GGUF, in place of Qwen3-4B-Instruct-2507-GGUF, and kind and this pull request's chart, CLI, and gateway in place of K3s and the release's
+        timeout-minutes: 45
+        env:
+          KIND_CLUSTER_NAME: l8s
+        run: |
+          source .github/scripts/annotate-failures.sh
+          dir=$RUNNER_TEMP/first-hour
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev "
+          # l8s status exits 1 until every part is ready, as the walk-through says.
+          status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
+          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$dir/try-it" --language bash --count 2 --drop "$download" \
+            --replace 'l8s install ' "$install" --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$dir/install" --language bash --count 1 --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$dir/hello" --language bash --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 3. Add a model" "$dir/model" --language bash --count 3
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
+            --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
+            --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
+
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker tag l8s-gateway:ci l8s-gateway:dev
+          kind load docker-image l8s-gateway:dev --name "$KIND_CLUSTER_NAME"
+          (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
+          export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+          # A person's own folder, where Try it's download leaves the CLI.
+          work=$RUNNER_TEMP/first-hour-folder
+          mkdir -p "$work"
+          cp "$RUNNER_TEMP/build/l8s" "$work/l8s"
+          cd "$work"
+
+          # 1. Install, then check every part.
+          source "$dir/try-it/1.sh"
+          source "$dir/install/1.sh" | tee status.txt
+          grep -qE '^Download +done' status.txt
+          grep -qE ' Qwen3-0.6B-GGUF +public ' status.txt
+          # kind has no load balancer, so apps reach the gateway through l8s forward, as l8s env says.
+          l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
+          timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
+
+          # 2. Say hello, save the key, and load it again in a new terminal.
+          source "$dir/try-it/2.sh" > hello-answer.json
+          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' hello-answer.json
+          source "$dir/hello/1.sh"
+          [ "$(stat -c %a ~/alice.key)" = 600 ]
+          hello=$(grep '^curl ' "$dir/try-it/2.sh")
+          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
+          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
+
+          # 3. The catalog lists the model, add it, and it answers, thinking aloud.
+          source "$dir/model/1.sh" | tee catalog.txt
+          grep -qE '^Qwen3-0.6B-GGUF +llamacpp ' catalog.txt
+          source "$dir/model/2.sh"
+          source "$dir/model/3.sh" > small.json
+          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' small.json
+          jq -e '.choices[0].message.reasoning_content | length > 0' small.json > /dev/null
+
+          # 4. Open WebUI, from the release's settings file, behind the second terminal's port-forward.
+          source "$dir/browser/1.sh"
+          source "$dir/open-webui/1.sh"
+          source "$dir/open-webui/2.sh"
+          source "$dir/open-webui/3.sh"
+          bash -euo pipefail "$dir/browser/2.sh" > "$RUNNER_TEMP/port-forward-open-webui.log" 2>&1 &
+          forward=$!
+          curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
+          token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
+            http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
+          answer=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
+            -d '{"model": "Qwen3-0.6B-GGUF", "max_tokens": 256, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only. /no_think"}]}' |
+            jq -r '.choices[0].message.content')
+          echo "Open WebUI's answer, through the gateway: $answer"
+          grep -q 42 <<< "$answer"
+          pkill -P "$forward"
+
+          # 5. bob's legal key reaches no model, then the legal engine's.
+          source "$dir/bob/1.sh" > bob-before.json
+          jq -e '.data == []' bob-before.json
+          cp "$dir/bob/1.yaml" engines.yaml
+          source "$dir/bob/2.sh" | tee status.txt
+          grep -qE '^lemonade-chat-.* public ' status.txt
+          grep -qE '^lemonade-legal-.* legal ' status.txt
+          models=$(grep '^curl ' "$dir/bob/1.sh")
+          eval "$models" > bob-after.json
+          jq -e '[.data[].id] == ["Qwen3-0.6B-GGUF"]' bob-after.json
+
+          # 6. The list holds alice's two keys and bob's one, and bob's closed key is refused.
+          source "$dir/close/1.sh" | tee keys.txt
+          [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
+          bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)
+          [ -n "$bob" ]
+          source "$dir/close/2.sh"
+          eval "$models" > bob-closed.json
+          jq -e '.error.code == "invalid_api_key"' bob-closed.json
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+
+  fuzz:
+    name: Fuzz the gateway's ${{ matrix.target }} parsing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [answer, fields, form, headers, mcp]
+    env:
+      # cargo-fuzz needs a nightly Rust for its sanitizers.
+      FUZZ_TOOLCHAIN: nightly-2026-12-01
+      FUZZ_SECONDS: ${{ inputs.full && 1800 || 60 }}
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        working-directory: crates/gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The pinned nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/cargo-fuzz.tar.gz" \
+            https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
+          echo "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  $RUNNER_TEMP/cargo-fuzz.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$RUNNER_TEMP/bin" cargo-fuzz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          cargo "+$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+
+      - name: The targets' format
+        run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+
+      - name: Fuzz from the seeds the tests' requests gave, for a minute on a pull request and half an hour each night
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus"
+          # cargo-fuzz's own build targets musl, which its sanitizers don't take.
+          cargo "+$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "$RUNNER_TEMP/corpus" "fuzz/seeds/$TARGET" \
+            -- -max_total_time="$FUZZ_SECONDS"
+
+      - name: The input that failed, to reproduce with cargo fuzz run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-${{ github.run_attempt }}
+          path: crates/gateway/fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
 
   claude-code:
     name: Claude Code's permissions in the agents' workspace image
@@ -1312,10 +1925,14 @@ jobs:
           source .github/scripts/annotate-failures.sh
           bash .github/scripts/claude-code-permissions.sh l8s-claude-code l8s-claude-code http://lemonade:13305 l8s-ci "$MODEL"
 
+      - name: Lemonade's log
+        if: failure()
+        run: docker logs --tail 200 lemonade 2>&1 | cut -c 1-500
+
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, first-hour, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

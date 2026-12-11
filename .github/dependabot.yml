@@ -39,7 +39,9 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: cargo
-    directory: /crates
+    directories:
+      - /crates
+      - /crates/gateway/fuzz
     schedule:
       interval: weekly
     cooldown:

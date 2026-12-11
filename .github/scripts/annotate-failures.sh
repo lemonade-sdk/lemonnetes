@@ -6,7 +6,8 @@
 annotated_output=$(mktemp)
 exec > >(tee "$annotated_output") 2>&1
 
-annotated_scripts=$(dirname "${BASH_SOURCE[0]}")
+# Absolute, since CI sources this by its relative path, and a step may change folders before it fails.
+annotated_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # Masks what tests/conftest.py's annotate masks, lines naming a credential as redact-credentials.sh does, and,
 # since a line cut at 300 characters can end inside a key, any part of a key: whatever follows l8s- or l8s_, any

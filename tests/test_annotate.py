@@ -86,3 +86,33 @@ def test_a_failed_steps_annotation_holds_no_part_of_a_key_from_its_output():
     for hex_run in re.findall(r"[0-9a-fA-F]{8,}", KEY):
         for part in (hex_run[i : i + 8] for i in range(len(hex_run) - 7)):
             assert part not in annotation, part
+
+
+@pytest.mark.skipif(
+    BASH is None,
+    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
+)
+def test_a_step_that_changes_folder_still_names_its_failed_command(tmp_path):
+    root = STEP_SCRIPT.parents[2]
+    step = (
+        "source .github/scripts/annotate-failures.sh\n"
+        f'cd "{tmp_path.as_posix()}"\n'
+        "echo 'the last line'\n"
+        "no-such-command-in-this-step\n"
+    )
+
+    shown = subprocess.run(
+        [BASH, "--noprofile", "--norc", "-eo", "pipefail", "-c", step],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=root,
+    ).stdout
+
+    (annotation,) = [
+        line
+        for line in shown.splitlines()
+        if line.startswith("::error title=Step failed::")
+    ]
+    assert "no-such-command-in-this-step exited with 127" in annotation, annotation
+    assert "the last line" in annotation, annotation

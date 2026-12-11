@@ -86,7 +86,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         $dir = $env:RD_DIAGNOSTICS_DIR
         Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 30 Id, Name, CPU, WorkingSet64, Path |
             Format-Table -AutoSize | Out-String -Width 300 | Out-File (Join-Path $dir 'processes.txt')
-        # The copy holds the runner's Docker credential until the workflow's next step redacts it and prints its end.
+        # The copy holds the runner's Docker credential; the workflow's next step uploads only a redacted copy of it.
         if ($env:RD_LOGS_DIR -and (Test-Path $env:RD_LOGS_DIR)) {
             Copy-Item -Recurse $env:RD_LOGS_DIR (Join-Path $dir 'rd-logs')
         }

@@ -1,0 +1,1 @@
+{"container":"container_1","max_tokens":64,"messages":[{"content":[{"source":{"data":"42","type":"text"},"type":"document"}],"role":"user"}],"metadata":{"user_id":"alice"},"model":"Qwen3-0.6B","system":[{"cache_control":{"type":"ephemeral"},"text":"Be brief.","type":"text"}],"thinking":{"budget_tokens":1024,"type":"enabled"}}

@@ -1,0 +1,29 @@
+event: response.completed
+data:{"type":"response.completed","response":{"output":[],"usage":{"input_tokens":12,"output_tokens":7}}}
+
+event: response.completed
+data:{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"Qwen3-0.6B","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}
+
+event: response.completed
+data:{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"user.engine-finance","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}
+
+event: response.created
+data:{"type":"response.created","response":{"output":[]}}
+
+event: response.function_call_arguments.delta
+data:{"type":"response.function_call_arguments.delta","delta":"{"}
+
+event: response.output_item.added
+data:{"type":"response.output_item.added","item":{"type":"function_call","name":"ls"}}
+
+event: response.output_item.added
+data:{"type":"response.output_item.added","item":{"type":"message","content":[]}}
+
+event: response.output_text.delta
+data:{"type":"response.output_text.delta","delta":""}
+
+event: response.output_text.delta
+data:{"type":"response.output_text.delta","delta":"The"}
+
+: keep-alive
+data: {"model":"user.engine"
