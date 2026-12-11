@@ -182,6 +182,18 @@ def flags(tokens: list[str]) -> dict[str, list[str]]:
     return given
 
 
+def launched(tokens: list[str]) -> list[str]:
+    # llama-server reads no flag=value, so a flag's value goes apart, as Lemonade writes merged arguments.
+    split = []
+    for token in tokens:
+        flag, equals, value = token.partition("=")
+        if token.startswith("-") and not NUMBER.fullmatch(token) and equals:
+            split += [flag, value]
+        else:
+            split.append(token)
+    return split
+
+
 def speculative(model: dict) -> str | None:
     # Lemonade adds a draft model, or --spec-type, for these (llamacpp_server.cpp), whose buffers this doesn't start.
     if "draft" in model["checkpoints"]:
@@ -351,7 +363,7 @@ def main() -> None:
                 command += ["-b", str(context), "-ub", str(context)]
             elif not batch_set and model.get("moe"):
                 command += ["-b", "2048", "-ub", "2048"]
-            command += extra
+            command += launched(extra)
             if args.no_repack:
                 command.append("--no-repack")
             runs.append(
