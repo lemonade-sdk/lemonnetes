@@ -63,7 +63,7 @@ Each blueprint with a playbook ran on Lemonnetes, on Strix Halo hosts, and runs 
 | llm-chat | Should work with settings | It's Open WebUI, which [Connect apps](../connect-apps.md#open-webui) sets up | — |
 | llm-router | Needs a blueprint change | Its classifier embeds without a key, its one classifier key sends every tag's prompts to one engine, and it drops tools, `response_format`, and images | — |
 | med-assist | Should work with settings | Needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key | — |
-| mri-analysis | Should work with settings | Needs only the gateway's certificate. Qwen3.6-35B-A3B reads its images | — |
+| mri-analysis | Works with settings and a patch | Its report gets 2,048 tokens, which Qwen3.6-35B-A3B's thinking uses up, so Gemma-3-4b-it reads the scans | [MRI analysis](mri-analysis.md) |
 | pdf-to-podcast | In progress | Its voices are Qwen3-TTS's, which has no Lemonade recipe, so it needs Kokoro's in their place, and a larger `ctxSize`. It waits for speech without the key | — |
 | preventative-healthcare | Works with settings and a patch | Waits for the model without the key, and its liveness probe restarts it mid-campaign | [Preventative healthcare](preventative-healthcare.md) |
 | protein-prediction | Out of scope | OpenFold3 on an MI300X, with no LLM | — |
