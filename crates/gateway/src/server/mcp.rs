@@ -582,6 +582,7 @@ mod tests {
                     "isolation": "perCall",
                     "tools": ["run"],
                     "descriptions": {"run": "Runs code."},
+                    "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
                 },
             }))
             .unwrap();

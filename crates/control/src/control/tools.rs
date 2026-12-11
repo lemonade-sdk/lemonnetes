@@ -3,7 +3,7 @@
 
 use kube::ResourceExt;
 use policy::{Denial, Label};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Audit, CONDITION_TYPES, Control};
 use crate::call::ErrorReply;
@@ -187,19 +187,21 @@ impl Control {
                 json!({"backendRequestTimeout": format!("{}s", policy::TOOL_ANSWER_TIMEOUT.as_secs())}),
             );
             // agentgateway lists tools by their prefixed names, as NAME_tool.
-            let described = tools.iter().flat_map(|tool| {
-                tool.spec
-                    .descriptions
-                    .iter()
-                    .map(move |(name, text)| (format!("{}_{name}", tool.name_any()), text))
+            let stated = tools.iter().flat_map(|tool| {
+                tool.spec.tools.iter().map(move |name| {
+                    let mut merge = Map::new();
+                    if let Some(text) = tool.spec.descriptions.get(name) {
+                        merge.insert("description".to_owned(), json!(text));
+                    }
+                    if let Some(schema) = tool.spec.input_schemas.get(name) {
+                        merge.insert("inputSchema".to_owned(), Value::Object(schema.clone()));
+                    }
+                    (format!("{}_{name}", tool.name_any()), Value::Object(merge))
+                })
             });
             let mut transform = "t".to_owned();
-            for (name, text) in described {
-                transform = format!(
-                    "t.name == {} ? t.merge({{\"description\": {}}}) : {transform}",
-                    json!(name),
-                    json!(text)
-                );
+            for (name, merge) in stated {
+                transform = format!("t.name == {} ? t.merge({merge}) : {transform}", json!(name));
             }
             if transform != "t" {
                 policies.insert(
@@ -324,6 +326,7 @@ mod tests {
                 "isolation": "perCall",
                 "tools": ["run"],
                 "descriptions": {"run": "Runs code."},
+                "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
             },
         }))
         .unwrap()
@@ -403,14 +406,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tools_descriptions_replace_its_servers_own_in_the_tool_list() {
+    async fn a_tools_descriptions_and_input_schemas_replace_its_servers_own_in_the_tool_list() {
         let mut world = world(&[]);
         let mut fetch = tool("docs-fetch", &[], true);
+        fetch.spec.tools = vec!["fetch".to_owned()];
         fetch.spec.descriptions = [(
             "fetch".to_owned(),
             "Fetches \"kubernetes.io\" only.".to_owned(),
         )]
         .into();
+        fetch.spec.input_schemas = serde_json::from_value(json!({"fetch": {
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        }}))
+        .unwrap();
         for tool in [fetch, tool("runner", &[], false)] {
             world
                 .tools
@@ -423,7 +433,7 @@ mod tests {
             json!({"processors": [{
                 "kind": "expression",
                 "methods": {"tools/list": "response"},
-                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "runner_run" ? t.merge({"description": "Runs code."}) : t.name == "docs-fetch_fetch" ? t.merge({"description": "Fetches \"kubernetes.io\" only."}) : t)})"#,
+                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "runner_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "docs-fetch_fetch" ? t.merge({"description":"Fetches \"kubernetes.io\" only.","inputSchema":{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"}}) : t)})"#,
             }]})
         );
     }
@@ -513,7 +523,7 @@ mod tests {
                 "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpGuardrails": {"processors": [{
                     "kind": "expression",
                     "methods": {"tools/list": "response"},
-                    "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "search_run" ? t.merge({"description": "Runs code."}) : t.name == "runner_run" ? t.merge({"description": "Runs code."}) : t.name == "notes_run" ? t.merge({"description": "Runs code."}) : t)})"#,
+                    "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "search_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "runner_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "notes_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t)})"#,
                 }]}, "mcpAuthorization": {"rules": [
                     {"allow": r#"mcp.tool.target == "notes" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
                     {"allow": r#"mcp.tool.target == "runner" && mcp.tool.name in ["run"] && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},

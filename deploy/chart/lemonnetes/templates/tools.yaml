@@ -287,4 +287,12 @@ spec:
   tools: [run]
   descriptions:
     run: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}
+  inputSchemas:
+    run:
+      type: object
+      properties:
+        language: {type: string, enum: [python, shell]}
+        code: {type: string, maxLength: 262144}
+      required: [language, code]
+      additionalProperties: false
 {{- end }}

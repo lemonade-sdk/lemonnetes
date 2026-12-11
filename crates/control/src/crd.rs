@@ -259,9 +259,11 @@ impl JsonSchema for Files {
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
 #[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools")
-    .message("only descriptions change: create a new Tool"))]
+    .message("only descriptions and inputSchemas change: create a new Tool"))]
 #[x_kube(validation = Rule::new("self.tools.all(t, t in self.descriptions)")
     .message("descriptions needs one for each tool in tools"))]
+#[x_kube(validation = Rule::new("self.tools.all(t, t in self.inputSchemas)")
+    .message("inputSchemas needs one for each tool in tools"))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolSpec {
     /// The tool's MCP server, speaking MCP's streamable HTTP.
@@ -283,6 +285,10 @@ pub struct ToolSpec {
     /// of the server's own, so a server can't change what an approved tool says.
     #[schemars(with = "Descriptions")]
     pub descriptions: BTreeMap<String, String>,
+    /// The JSON Schema of each tool's arguments, by the server's name, which a model reads in place
+    /// of the server's own, so a server can't change what an approved tool's arguments say.
+    #[schemars(with = "InputSchemas")]
+    pub input_schemas: BTreeMap<String, Map<String, Value>>,
 }
 
 /// The schema of `ToolSpec::tools`: a set of 1 to 32 names, as the server names its tools.
@@ -328,6 +334,27 @@ impl JsonSchema for Descriptions {
                     "message": "a Tool's descriptions hold at most 8,192 characters together",
                 },
             ],
+        })
+    }
+}
+
+/// The schema of `ToolSpec::input_schemas`: at most 32 JSON Schemas, each an object.
+struct InputSchemas;
+
+impl JsonSchema for InputSchemas {
+    fn schema_name() -> Cow<'static, str> {
+        "InputSchemas".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {"type": "object", "x-kubernetes-preserve-unknown-fields": true},
+            "x-kubernetes-validations": [{
+                "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))",
+                "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
+            }],
         })
     }
 }

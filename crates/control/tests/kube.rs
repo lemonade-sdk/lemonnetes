@@ -1263,6 +1263,7 @@ async fn the_api_server_enforces_the_tool_rules() {
         "isolation": "perCall",
         "tools": ["run"],
         "descriptions": {"run": "Runs code."},
+        "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
     });
     let mut unnamed = spec.clone();
     unnamed.as_object_mut().unwrap().remove("tools");
@@ -1270,6 +1271,8 @@ async fn the_api_server_enforces_the_tool_rules() {
     none["tools"] = json!([]);
     let mut undescribed = spec.clone();
     undescribed["descriptions"] = json!({"list": "Lists notes."});
+    let mut unschemed = spec.clone();
+    unschemed["inputSchemas"] = json!({"list": {"type": "object"}});
     let mut odd_tool = spec.clone();
     odd_tool["tools"] = json!(["run code"]);
     let mut unstated = spec.clone();
@@ -1287,7 +1290,8 @@ async fn the_api_server_enforces_the_tool_rules() {
         ("runner", unnamed, "tools"),
         ("runner", none, "should have at least 1 items"),
         ("runner", odd_tool, "should match"),
-        ("runner", undescribed, "one for each tool in tools"),
+        ("runner", undescribed, "descriptions needs one"),
+        ("runner", unschemed, "inputSchemas needs one"),
         ("runner", unstated, "internet"),
         ("runner", shared, "isolation"),
         ("runner", odd_name, "a tool's name is letters"),
@@ -1319,15 +1323,24 @@ async fn the_api_server_enforces_the_tool_rules() {
         );
         assert_eq!(code, 422, "{change}");
         assert!(
-            message.contains("only descriptions change"),
+            message.contains("only descriptions and inputSchemas change"),
             "{change}: {message}"
         );
     }
-    let change = json!({"spec": {"descriptions": {"run": "Runs Python."}}});
-    tools
-        .patch("runner", &PatchParams::default(), &Patch::Merge(&change))
-        .await
-        .unwrap();
+    for change in [
+        json!({"spec": {"descriptions": {"run": "Runs Python."}}}),
+        json!({"spec": {"inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string", "description": "A Python program."}}}}}}),
+    ] {
+        tools
+            .patch("runner", &PatchParams::default(), &Patch::Merge(&change))
+            .await
+            .unwrap();
+    }
+    let stored = tools.get("runner").await.unwrap();
+    assert_eq!(
+        stored.spec.input_schemas["run"]["properties"]["code"]["description"],
+        "A Python program."
+    );
 
     cluster.delete_namespace().await;
 }
@@ -1359,6 +1372,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
                 "isolation": isolation,
                 "tools": ["run"],
                 "descriptions": {"run": "Runs code."},
+                "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
             },
         }))
         .unwrap()

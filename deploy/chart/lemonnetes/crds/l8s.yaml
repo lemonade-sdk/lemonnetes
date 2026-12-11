@@ -677,6 +677,21 @@
                       }
                     ]
                   },
+                  "inputSchemas": {
+                    "additionalProperties": {
+                      "type": "object",
+                      "x-kubernetes-preserve-unknown-fields": true
+                    },
+                    "description": "The JSON Schema of each tool's arguments, by the server's name, which a model reads in place\nof the server's own, so a server can't change what an approved tool's arguments say.",
+                    "maxProperties": 32,
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
+                        "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))"
+                      }
+                    ]
+                  },
                   "isolation": {
                     "description": "`perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance\nper label in use.",
                     "enum": [
@@ -741,6 +756,7 @@
                   "approvedFor",
                   "capabilities",
                   "descriptions",
+                  "inputSchemas",
                   "isolation",
                   "server",
                   "tools"
@@ -748,12 +764,16 @@
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "only descriptions change: create a new Tool",
+                    "message": "only descriptions and inputSchemas change: create a new Tool",
                     "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools"
                   },
                   {
                     "message": "descriptions needs one for each tool in tools",
                     "rule": "self.tools.all(t, t in self.descriptions)"
+                  },
+                  {
+                    "message": "inputSchemas needs one for each tool in tools",
+                    "rule": "self.tools.all(t, t in self.inputSchemas)"
                   }
                 ]
               },
