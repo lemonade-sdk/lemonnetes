@@ -1,6 +1,6 @@
 # Contributing to Lemonnetes
 
-Thanks for your interest in Lemonnetes! It's an experimental prototype: its interfaces, structure, and even goals may change. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
+Thanks for your interest in Lemonnetes! It's an experimental prototype: its interfaces, structure, and even goals may change. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes. [GOVERNANCE.md](GOVERNANCE.md) says who maintains Lemonnetes and how decisions are made.
 
 ## Issues and pull requests
 
