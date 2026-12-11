@@ -388,7 +388,7 @@ tests:
           path: spec.podTemplate.spec.volumes[0].emptyDir
           value: {medium: Memory, sizeLimit: 64Mi}
 
-  - it: runs the code runner on the server with several hosts, where the gateway's image is, and leaves agentgateway, whose image is public, to the scheduler
+  - it: runs the code runner and agentgateway, which carries every label's tool calls, on the server with several hosts
     template: tools.yaml
     set:
       node: server-a
@@ -398,11 +398,12 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: code-runner}
-      - notExists:
-          path: spec.template.spec.affinity
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
 
-  - it: leaves the code runner to the scheduler on one host
+  - it: leaves the code runner and agentgateway to the scheduler on one host
     template: tools.yaml
     asserts:
       - notExists:

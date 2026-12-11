@@ -47,7 +47,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
 
    If you apply a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s cluster-scoped objects, apply them again with these values.
 
-   On [several hosts](several-hosts.md), the code runner, the docs fetcher, and their sandboxes and proxy run on the server. agentgateway runs on any host.
+   On [several hosts](several-hosts.md), agentgateway, the code runner, the docs fetcher, and their sandboxes and proxy run on the server.
 
 3. Give alice a key and the certificate, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5 says, with the key in `L8S_KEY`. `l8s env` prints the tools' URL as `L8S_MCP_URL`. The code runner's tool is `code-runner_run`.
    - **Claude Code:** run these in the shell that starts it:
