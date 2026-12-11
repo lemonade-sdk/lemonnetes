@@ -10,9 +10,16 @@
   "strictKnownMarketplaces": [],
   "autoMemoryEnabled": false,
   "claudeMdExcludes": ["/home/coder/.claude/CLAUDE.md", "/home/coder/.claude/rules/**"],
+  "allowedProviders": ["customEndpoint"],
   "env": {
     "CLAUDE_ENV_FILE": "/etc/claude-code/git-env.sh",
-    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "BASH_ENV": "",
+    "ENV": "",
+    "LD_PRELOAD": "",
+    "LD_AUDIT": "",
+    "LD_LIBRARY_PATH": ""
   },
   "permissions": {
     "disableBypassPermissionsMode": "disable"

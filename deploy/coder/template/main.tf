@@ -180,12 +180,20 @@ resource "kubernetes_deployment_v1" "main" {
             type = "RuntimeDefault"
           }
         }
-        # Managed settings can't come from the home folder, which the agent writes, so the mode's rules are copied
-        # from the image into a volume the agent's container sees read-only.
+        # Managed settings can't come from the home folder, which the agent writes, so the mode's rules, and the gateway
+        # as the one endpoint Claude Code may use, go from here into a volume the agent's container sees read-only.
         init_container {
           name    = "mode"
           image   = var.image
-          command = ["cp", "/etc/claude-code/${data.coder_parameter.permissions.value}.json", "/managed-settings.d/"]
+          command = ["sh", "-c", "cp \"/etc/claude-code/$MODE.json\" /managed-settings.d/ && printf '%s\\n' \"$PIN\" > /managed-settings.d/gateway.json"]
+          env {
+            name  = "MODE"
+            value = data.coder_parameter.permissions.value
+          }
+          env {
+            name  = "PIN"
+            value = jsonencode({ env = { ANTHROPIC_BASE_URL = var.gateway } })
+          }
           security_context {
             run_as_non_root            = true
             allow_privilege_escalation = false
