@@ -437,12 +437,12 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots, a compute buffer of
-      # 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 33 + 27, 365 + 3,584 + 37 + 27, and
-      # 2,382 + 2,304 + 87 + 27; kokoro's 338 + 2,706.
+      # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots and 1 MiB per slot,
+      # a compute buffer of 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 4 + 33 + 27,
+      # 365 + 3,584 + 4 + 37 + 27, and 2,382 + 2,304 + 4 + 87 + 27; kokoro's 338 + 2,850.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 17671Mi
+          value: 17827Mi
 
   - it: on the CPU, refuses an engine whose model has no weightsMiB, rather than request too little memory
     template: deployment.yaml
@@ -506,11 +506,11 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512, the model's files 607, and the engine's weights 607, no KV cache, a compute buffer of
+      # 512, the model's files 607, and the engine's weights 607, no KV cache, 1 MiB per slot, a compute buffer of
       # 2,048 × (41 KiB + 2 B × 2,048) = 90, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 1843Mi
+          value: 1847Mi
 
   - it: on the CPU, refuses a llama.cpp model without computeKiBPerToken, naming the script that measures it
     template: deployment.yaml
@@ -543,12 +543,30 @@ tests:
       node: node-a
       devices: null
       backend: cpu
-      models: [Qwen3.6-35B-A3B-GGUF]
+      models: [Qwen3-Coder-Next-GGUF]
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3.6-35B-A3B-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-6-35b-a3b-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+          errorPattern: "model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+
+  - it: on the CPU, counts a hybrid model's recurrent state per slot and a vision model's projector per engine
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines:
+        - {name: qwen, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state and
+      # output buffer 64 × 4, a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 46052Mi
 
   - it: on the CPU, sizes a mixture of experts' compute buffer by its batch of 2,048
     template: deployment.yaml
@@ -562,11 +580,11 @@ tests:
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
-      # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, a compute buffer of
-      # 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
+      # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, 1 MiB per slot, a compute
+      # buffer of 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 35595Mi
+          value: 35599Mi
 
   - it: serves a catalog model not measured on the CPU on a device, with engineMemoryMiB per engine
     template: deployment.yaml
@@ -635,6 +653,116 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B turns flash attention off"
 
+  - it: on the CPU, refuses flash attention off quoted, as Lemonade unquotes it
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: '-fa "off"'
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B turns flash attention off"
+
+  - it: on the CPU, refuses flash attention off after two spaces, as Lemonade splits it
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: --flash-attn  off
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B turns flash attention off"
+
+  - it: on the CPU, reads the model's own -ub however Lemonade reads it, quoted or after two spaces
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: '"-ub" 2048 -b  2048'
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3191Mi
+
+  - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: own-moe
+          recipe: llamacpp
+          moe: true
+          recipeOptions:
+            llamacpp_args: '"-ub" 1024 -fa  "on"'
+          checkpoints:
+            main:
+              checkpoint: example/own-moe-GGUF:Q4_0
+              files:
+                own-moe.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: moe, model: own-moe, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "\\"-ub\\" 1024 -fa  \\"on\\" --cache-ram 0 --parallel 4"'
+
   - it: on the CPU, sizes the compute buffer by the model's own -ub, at most its -b, and each slot's fixed KV cache
     template: deployment.yaml
     set:
@@ -687,6 +815,36 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "model Whisper-Tiny needs computeMiB: on the CPU, Lemonade's memory request holds what engine speech's process takes beyond its weights"
+
+  - it: on the CPU, refuses a llama.cpp vision model without computeMiB, its projector's compute buffer
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Gemma-3-4b
+          recipe: llamacpp
+          weightsMiB: 3187
+          kvCacheKiBPerToken: 20
+          computeKiBPerToken: 174
+          kvCacheMiBPerSlot: 174
+          checkpoints:
+            main:
+              checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+              files:
+                gemma-3-4b-it-Q4_K_M.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            mmproj:
+              checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
+              files:
+                mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      engines:
+        - {name: vision, model: Gemma-3-4b, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Gemma-3-4b needs computeMiB: on the CPU, Lemonade's memory request holds engine vision's vision projector's compute buffer\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
 
   - it: needs no model sizes once resources sets Lemonade's memory
     template: deployment.yaml

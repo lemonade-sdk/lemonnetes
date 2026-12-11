@@ -27,8 +27,8 @@ const CPU_CONTEXT: u64 = 4096;
 const DEVICE_CONTEXT: u64 = 16384;
 /// The recipes whose engines take a context, as the chart's.
 const CONTEXT_RECIPES: [&str; 4] = ["llamacpp", "llamacpp-hrx", "vllm", "flm"];
-/// The most llama-server held on the CPU beyond its weights, KV cache, and compute buffer, which
-/// templates/deployment.yaml adds per engine: docs/findings.md.
+/// The most llama-server held on the CPU beyond its weights, KV cache, recurrent state, and output and
+/// compute buffers, which templates/deployment.yaml adds per engine: docs/findings.md.
 const LLAMA_SERVER_MIB: u64 = 27;
 
 /// A model in the chart's catalog.yaml.
@@ -124,10 +124,16 @@ impl Entry {
             512
         };
         let compute = (ubatch * (self.compute_per_token? * 1024 + 2 * context)).div_ceil(1 << 20);
+        // A vision model's projector has its own compute buffer, which computeMiB holds.
+        let projector = if self.checkpoints.contains_key("mmproj") {
+            self.compute?
+        } else {
+            0
+        };
         Some([
             self.weights,
             kv + self.kv_cache_slot? * parallel,
-            compute + LLAMA_SERVER_MIB,
+            compute + LLAMA_SERVER_MIB + projector,
         ])
     }
 }
@@ -341,7 +347,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             thousands(weights),
             thousands(own),
             if context {
-                format!("{} MiB of KV cache, ", thousands(kv))
+                format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv))
             } else {
                 String::new()
             },
@@ -354,7 +360,11 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
     };
     let overhead = catalog.overhead;
     let (least, cache, size) = match model.gpu_mib(DEVICE_CONTEXT, parallel, overhead) {
-        Some([_, kv, _]) => ("", format!("{} MiB of KV cache, ", thousands(kv)), kv),
+        Some([_, kv, _]) => (
+            "",
+            format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv)),
+            kv,
+        ),
         None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
     };
     let _ = writeln!(
@@ -696,6 +706,64 @@ async fn serving(
 /// `lemonade load` options that take llama-server's arguments.
 const LLAMA_SERVER_ARGS: [&str; 3] = ["--llamacpp-args", "--hrx-args", "--rocmfpx-args"];
 
+/// llama-server's arguments in `text` as Lemonade v2026.50.10's `custom_args.h` reads them, as the
+/// chart's l8s.llamaArgs does: split on spaces, with quotes grouping and dropping out, then each flag,
+/// without an `=value`, to its last occurrence's values.
+pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    for c in text.chars() {
+        match quote {
+            None if c == '"' || c == '\'' => quote = Some(c),
+            Some(q) if c == q => quote = None,
+            None if c == ' ' => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    let mut flags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut last = None;
+    for token in tokens {
+        if token.starts_with('-') && !negative_number(&token) {
+            let (flag, values) = match token.split_once('=') {
+                Some((flag, value)) => (flag.to_owned(), vec![value.to_owned()]),
+                None => (token, Vec::new()),
+            };
+            flags.insert(flag.clone(), values);
+            last = Some(flag);
+        } else if let Some(values) = last.as_ref().and_then(|flag| flags.get_mut(flag)) {
+            values.push(token);
+        }
+    }
+    flags
+}
+
+/// Whether `token` is a negative number, which `custom_args.h` takes as a value, not a flag.
+fn negative_number(token: &str) -> bool {
+    let Some(number) = token.strip_prefix('-') else {
+        return false;
+    };
+    let (mantissa, exponent) = match number.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (number, None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    whole.bytes().all(|b| b.is_ascii_digit())
+        && fraction.bytes().all(|b| b.is_ascii_digit())
+        && !(whole.is_empty() && fraction.is_empty())
+        && exponent.is_none_or(|e| {
+            let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 /// Refuses `lemonade load` options whose llama-server arguments set what the chart refuses in a
 /// model's `llamacpp_args` or `hrx_args`: llama-server's slots, or its host-memory prompt cache,
 /// quoted or not.
@@ -710,20 +778,19 @@ pub fn check_load(model: &str, options: &[String]) -> Result<(), String> {
             }
             _ => continue,
         };
-        for flag in args.split_whitespace() {
-            let flag = flag.strip_prefix(['"', '\'']).unwrap_or(flag);
-            let flag = flag.split_once('=').map_or(flag, |(flag, _)| flag);
-            let flag = flag.strip_suffix(['"', '\'']).unwrap_or(flag);
-            if ["--parallel", "-np"].contains(&flag) {
-                return Err(format!(
-                    "l8s models load {model} sets llama-server's slots; set engineParallel instead"
-                ));
-            }
-            if ["--cache-ram", "-cram", "--cache-idle-slots"].contains(&flag) {
-                return Err(format!(
-                    "l8s models load {model} sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)"
-                ));
-            }
+        let flags = llama_server_flags(args);
+        if ["--parallel", "-np"].iter().any(|f| flags.contains_key(*f)) {
+            return Err(format!(
+                "l8s models load {model} sets llama-server's slots; set engineParallel instead"
+            ));
+        }
+        if ["--cache-ram", "-cram", "--cache-idle-slots"]
+            .iter()
+            .any(|f| flags.contains_key(*f))
+        {
+            return Err(format!(
+                "l8s models load {model} sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)"
+            ));
         }
     }
     Ok(())
@@ -1114,7 +1181,7 @@ mod tests {
     #[test]
     fn the_cpu_s_memory_matches_the_chart_s_request() {
         // tests/deployment_test.yaml's CPU case: engines of Qwen3-0.6B-GGUF at 4,096 and 8,192 tokens,
-        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 17,671 MiB for.
+        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 17,827 MiB for.
         let catalog = repository_s();
         let model = |name: &str| catalog.models.iter().find(|m| m.name == name).unwrap();
         let engines: u64 = [
@@ -1134,14 +1201,19 @@ mod tests {
         .iter()
         .map(|name| model(name).weights)
         .sum();
-        assert_eq!(512 + files + engines, 17671);
-        // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,595 MiB.
+        assert_eq!(512 + files + engines, 17827);
+        // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,599 MiB.
         assert_eq!(
             model("Qwen3-30B-A3B-Instruct-2507-GGUF").cpu_mib(4096, catalog.parallel),
-            Some([16575, 1536, 397])
+            Some([16575, 1540, 397])
         );
+        // Its recurrent state and projector: 512 + 22,183 for the files + these, 46,052 MiB.
         assert_eq!(
             model("Qwen3.6-35B-A3B-GGUF").cpu_mib(4096, catalog.parallel),
+            Some([22183, 576, 598])
+        );
+        assert_eq!(
+            model("Qwen3-Coder-Next-GGUF").cpu_mib(4096, catalog.parallel),
             None
         );
     }
@@ -1152,8 +1224,8 @@ mod tests {
         for part in [
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
-            "an engine of 4 slots of 4,096 tokens adds 7,182 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,304 MiB of KV cache, and 114 MiB of compute buffer and working memory\n",
-            "  On a GPU, an engine of 4 slots of 16,384 tokens takes 13,134 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,216 MiB of KV cache, and 1,536 MiB beyond them, engineOverheadMiB, not measured\n",
+            "an engine of 4 slots of 4,096 tokens adds 7,186 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,308 MiB of KV cache and per-slot buffers, and 114 MiB of compute buffer and working memory\n",
+            "  On a GPU, an engine of 4 slots of 16,384 tokens takes 13,138 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,220 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB, not measured\n",
         ] {
             assert!(text.contains(part), "{text}");
         }
@@ -1165,8 +1237,8 @@ mod tests {
                 .gpu_mib(16384, catalog.parallel, catalog.overhead)
                 .map(|parts| parts.iter().sum::<u64>())
         };
-        assert_eq!(gpu("Qwen3.6-35B-A3B-GGUF"), Some(24999));
-        assert_eq!(gpu("gpt-oss-20b-mxfp4-GGUF"), Some(14837));
+        assert_eq!(gpu("Qwen3.6-35B-A3B-GGUF"), Some(25255));
+        assert_eq!(gpu("gpt-oss-20b-mxfp4-GGUF"), Some(14841));
         assert_eq!(gpu("Whisper-Large-v3-Turbo"), Some(3086));
         assert_eq!(
             show(&repository_s(), "Qwen3-5B").unwrap_err(),
@@ -1194,7 +1266,7 @@ mod tests {
                 "Whisper-Large-v3-Turbo",
                 "whispercpp",
                 "1.6 GiB",
-                "3.3 GiB",
+                "3.5 GiB",
                 "3.1 GiB",
                 "transcription, realtime-transcription, hot"
             ]],
@@ -1289,6 +1361,47 @@ mod tests {
             check(&["--rocmfpx-args", "--cache-ram 2048"]),
             Err(cache.into())
         );
+        assert_eq!(
+            check(&["--llamacpp-args", "-fa  on  \"-np\"  2"]),
+            Err(slots.into())
+        );
+        assert_eq!(
+            check(&["--llamacpp-args", "--override-kv 'x=str:--parallel 2'"]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn llama_server_s_args_split_as_lemonade_splits_them() {
+        let flags = |text: &str| -> Vec<(String, Vec<String>)> {
+            llama_server_flags(text).into_iter().collect()
+        };
+        let pair = |flag: &str, values: &[&str]| {
+            (
+                flag.to_owned(),
+                values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(flags("\"-ub\" 2048"), [pair("-ub", &["2048"])]);
+        assert_eq!(flags("-fa  off"), [pair("-fa", &["off"])]);
+        assert_eq!(flags("-fa \"off\""), [pair("-fa", &["off"])]);
+        assert_eq!(
+            flags("--ubatch-size=1024 -b  4096 -ub 512"),
+            [
+                pair("--ubatch-size", &["1024"]),
+                pair("-b", &["4096"]),
+                pair("-ub", &["512"])
+            ]
+        );
+        assert_eq!(
+            flags("--temp -0.5 --override-kv 'a=str:b c' -n -1e3"),
+            [
+                pair("--override-kv", &["a=str:b c"]),
+                pair("--temp", &["-0.5"]),
+                pair("-n", &["-1e3"])
+            ]
+        );
+        assert_eq!(flags("-ub 256 -ub 1024"), [pair("-ub", &["1024"])]);
     }
 
     #[test]

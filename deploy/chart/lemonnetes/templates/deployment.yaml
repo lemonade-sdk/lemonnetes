@@ -50,8 +50,8 @@ sizes: findings.md, section 1. */}}
 {{- $memory = add $memory (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) }}
 {{- end }}
 {{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
-{{- $args := get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe) | default "" }}
-{{- if regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?[ =](off|0|false)(\\s|$)" $args }}
+{{- $flags := include "l8s.llamaArgs" . | fromJson }}
+{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "0" "false")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "0" "false")) }}
 {{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
 {{- end }}
 {{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
@@ -59,8 +59,11 @@ sizes: findings.md, section 1. */}}
 {{- $ubatch := include "l8s.ubatch" (list . $engine) | atoi }}
 {{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
 {{- $memory = add $memory (div (add (mul $ubatch (add (mul (required (printf "model %s needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's compute buffer. %s" .name $engine.name $measure) .computeKiBPerToken) 1024) (mul ($engine.ctxSize | default 0) 2))) 1048575) 1048576) }}
-{{- /* The most llama-server held beyond its weights, KV cache, and compute buffer: findings.md, section 1. */}}
+{{- /* The most llama-server held beyond its weights, KV cache, recurrent state, and output and compute buffers: findings.md, section 1. */}}
 {{- $memory = add $memory 27 }}
+{{- if hasKey .checkpoints "mmproj" }}
+{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds engine %s's vision projector's compute buffer. %s" .name $engine.name $measure) .computeMiB) }}
+{{- end }}
 {{- else }}
 {{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
 {{- end }}

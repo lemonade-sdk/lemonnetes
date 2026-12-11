@@ -268,15 +268,12 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             .and_then(|o| o.get("llamacpp_args"))
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let mut words = args.split_whitespace();
-        let mut slots = None;
-        while let Some(word) = words.next() {
-            if let Some(n) = word.strip_prefix("--parallel=") {
-                slots = n.parse().ok();
-            } else if ["--parallel", "-np"].contains(&word) {
-                slots = words.next().and_then(|n| n.parse().ok());
-            }
-        }
+        let flags = crate::models::llama_server_flags(args);
+        let slots = ["--parallel", "-np"]
+            .iter()
+            .find_map(|f| flags.get(*f))
+            .and_then(|values| values.first())
+            .and_then(|n| n.parse().ok());
         let context = total.map(|total| total / slots.filter(|s| *s > 0).unwrap_or(1));
         let loaded = loaded.contains(&id);
         engines.insert(
@@ -602,6 +599,20 @@ mod tests {
             Some(&Registered {
                 context: Some(4096),
                 slots: Some(4),
+                loaded: false
+            })
+        );
+        let quoted = parse_lemonade(
+            r#"models {"data": [{"id": "user.lemonade-finance-1", "recipe_options": {"ctx_size": 16384, "llamacpp_args": "--cache-ram 0 \"--parallel\"  2"}}]}
+health {"all_models_loaded": []}
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            quoted.engines.get("lemonade-finance-1"),
+            Some(&Registered {
+                context: Some(8192),
+                slots: Some(2),
                 loaded: false
             })
         );

@@ -28,7 +28,7 @@ models:
     weightsMiB: 365
     kvCacheKiBPerToken: 112
     computeKiBPerToken: 57
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -136,26 +136,28 @@ KV cache is computed from each model's attention layers, KV heads, and head size
 With the gateway, Lemonade's pod requests 512 MiB of host memory. On a device, it adds `engineMemoryMiB` per engine, 1,024 by default, for the engine's process; that isn't measured. On the CPU, it adds each model's `weightsMiB` once, for its files' page cache, and for each engine ([findings](../findings.md#on-the-cpu-each-engine-holds-its-own-copy-of-its-weights-its-kv-cache-and-a-compute-buffer-its-batch-sizes-beside-one-page-cached-copy-of-the-files)):
 
 - the model's `weightsMiB` again, for the copy each llama.cpp engine repacks, or another recipe's engine loads;
-- `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, the fixed cache of sliding-window layers, such as Gemma's;
-- for llama.cpp, a compute buffer of its batch times `computeKiBPerToken` and 2 bytes per token of `ctxSize`, and 27 MiB; for other recipes, `computeMiB`. The batch is 512, 2,048 for `moe: true`, an embedding or reranking engine's `ctxSize`, or the model's own `-ub`.
+- `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, the fixed cache of sliding-window layers, such as Gemma's, a hybrid model's recurrent state, such as Qwen3.6's, and llama.cpp's output buffer, up to 1 MiB;
+- for llama.cpp, a compute buffer of its batch times `computeKiBPerToken` and 2 bytes per token of `ctxSize`, 27 MiB, and for a model with an `mmproj`, its vision projector's compute buffer, `computeMiB`; for other recipes, `computeMiB`. The batch is 512, 2,048 for `moe: true`, an embedding or reranking engine's `ctxSize`, or the model's own `-ub`.
 
 For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, an engine takes 2,382 MiB of weights, 2,304 MiB of KV cache, and an 87 MiB compute buffer. A recipe that takes no `ctxSize` needs no KV fields. An encoder, such as the catalog's reranker, keeps no KV cache in llama.cpp, so its `kvCacheKiBPerToken` is 0.
+
+The catalog's larger models run on the CPU too. With one engine each at the defaults, Lemonade's pod requests 24,649 MiB for gpt-oss-20b-mxfp4-GGUF, 35,599 MiB for Qwen3-30B-A3B-Instruct-2507-GGUF, 37,845 MiB for Qwen3-Coder-30B-A3B-Instruct-GGUF, 46,052 MiB for Qwen3.6-35B-A3B-GGUF, and 122,753 MiB for gpt-oss-120b-mxfp-GGUF: about twice each model's files, since the page cache and the engine each hold a copy.
 
 A lower `engineParallel` fits more engines, with more requests waiting at the gateway.
 
 The gateway loads every engine at once, so on a device, the chart checks that each host's engines fit its GPU's memory, `gpuMemoryMiB`. Each engine counts:
 
 - its model's `weightsMiB`;
-- `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel` where the model has it;
+- `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, where the model has it, as on the CPU;
 - `engineOverheadMiB`, 1,536 by default, for its compute buffer and working memory. No GPU measurement in [findings](../findings.md) ran with the chart's `-fa on` and batch sizes, so every model gets it.
 
 `l8s models show` gives that size for a catalog model at a `ctxSize` of 16,384. If a host's engines take more than `gpuMemoryMiB`, Helm stops the install or upgrade before it changes the release, with a message such as:
 
 ```text
-the engines on host host-1 take 114668 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 24999 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64291 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25378 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines
+the engines on host host-1 take 115256 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 25255 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines
 ```
 
-Serve fewer engines on that host, give them a smaller `ctxSize`, or lower `engineParallel`. For example, gpt-oss-120b-mxfp-GGUF alone takes 64,291 MiB at the defaults, more than a Strix Halo's 64,042. It fits at an `engineParallel` of 3, taking 63,715 MiB at the default `ctxSize`, or with 4 slots at a `ctxSize` of 14,336, taking 64,003.
+Serve fewer engines on that host, give them a smaller `ctxSize`, or lower `engineParallel`. For example, gpt-oss-120b-mxfp-GGUF alone takes 64,619 MiB at the defaults, more than a Strix Halo's 64,042. It fits at an `engineParallel` of 3, taking 63,961 MiB at the default `ctxSize`, or with 4 slots at a `ctxSize` of 12,032, taking 64,007.
 
 `l8s install` sets `gpuMemoryMiB` from amdgpu's files in `/sys/class/drm`, once, at install: on an APU, such as a Strix Halo, its GTT, 64,042 MiB at the kernel's default cap; on a discrete GPU, its VRAM, such as 32,624 MiB on a Radeon AI PRO R9700 ([why](../design.md#engines-sized-under-the-gpus-memory)). With several GPUs, it sets the smallest, since Lemonade's pod may get any of them. After you change the GTT cap (`ttm.pages_limit`) or the BIOS carve-out, run `l8s install` again. With [several hosts](several-hosts.md), set each host's `gpuMemoryMiB` in its `hosts` entry, as `l8s join` prints it. On a host joined another way, this prints each GPU's VRAM and GTT in bytes; divide by 1,048,576 for MiB:
 
@@ -173,12 +175,12 @@ kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<old model>
 
 ### A model the catalog hasn't measured, on the CPU
 
-The catalog has these fields for Qwen3-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF, Qwen3-30B-A3B-Instruct-2507-GGUF, Gemma-3-4b-it-GGUF, Llama-3.2-3B-Instruct-GGUF, Phi-4-mini-instruct-GGUF, gpt-oss-20b-mxfp4-GGUF, Qwen3-Embedding-0.6B-GGUF, bge-reranker-v2-m3-GGUF, Whisper-Tiny, Whisper-Large-v3-Turbo, and kokoro-v1; `l8s models catalog` says "not measured" for the rest. Those include Qwen3-Coder-30B-A3B-Instruct-GGUF, Qwen3.6-35B-A3B-GGUF, and gpt-oss-120b-mxfp-GGUF, each with over 17 GiB of files. They still work on a GPU, where `engineMemoryMiB` sizes each engine's host memory.
+The catalog has these fields for Qwen3-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF, Qwen3-30B-A3B-Instruct-2507-GGUF, Qwen3-Coder-30B-A3B-Instruct-GGUF, Qwen3.6-35B-A3B-GGUF, Gemma-3-4b-it-GGUF, Llama-3.2-3B-Instruct-GGUF, Phi-4-mini-instruct-GGUF, gpt-oss-20b-mxfp4-GGUF, gpt-oss-120b-mxfp-GGUF, Qwen3-Embedding-0.6B-GGUF, bge-reranker-v2-m3-GGUF, Whisper-Tiny, Whisper-Large-v3-Turbo, and kokoro-v1; `l8s models catalog` says "not measured" for the rest. They still work on a GPU, where `engineMemoryMiB` sizes each engine's host memory.
 
 The chart doesn't guess an engine's memory. If a model you serve on the CPU lacks one of these fields, the install stops before it changes anything, with a message such as:
 
 ```text
-model Qwen3.6-35B-A3B-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-6-35b-a3b-gguf-98c881's fixed KV cache per slot. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says
+model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-cee0ec's fixed KV cache per slot. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says
 ```
 
 It means the chart can't tell Kubernetes how much memory that engine needs. You can:
@@ -190,9 +192,9 @@ It means the chart can't tell Kubernetes how much memory that engine needs. You 
 To measure a llama.cpp model, declare it in your values file with its pins, as [Declare models](#declare-models) shows. Then, on Linux on x86-64 with Python 3 and Docker, from the repository's root, run:
 
 ```bash
-python3 .github/scripts/measure-compute.py --cache ~/l8s-measure --values models.yaml --model my-model
+python3 .github/scripts/measure-compute.py --cache ~/l8s-measure --logs ~/l8s-measure/logs --values models.yaml --model my-model
 ```
 
-It downloads the model's pinned files into `~/l8s-measure`, starts llama.cpp as Lemonade's engines would, at two contexts, and prints the lines to add to the model's entry: `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, and `computeKiBPerToken`. The machine needs memory for the model's files, plus its KV cache for 4 slots of 8,192 tokens. With too little memory for llama.cpp's own copy of the weights, add `--no-repack`, which measured the same sizes for gpt-oss-20b. Add the lines, and install with the file again.
+It downloads the model's pinned files into `~/l8s-measure`, starts llama.cpp as Lemonade's engines would, at two contexts, keeps each run's log in `~/l8s-measure/logs`, and prints the lines to add to the model's entry: `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and for a model with an `mmproj`, `computeMiB`. The machine needs memory for the model's files, plus its KV cache for 4 slots of 8,192 tokens. With too little memory for llama.cpp's own copy of the weights, add `--no-repack`, which keeps them mapped. Add the lines, and install with the file again.
 
-For a whisper.cpp, Kokoro, or stable-diffusion.cpp model, the script doesn't apply. Serve the model on the CPU with `resources.requests.memory` set, send it the largest request you expect, and read its engine process's peak memory, `VmHWM` in `/proc/<pid>/status` in Lemonade's pod. Set `computeMiB` to that, minus `weightsMiB`.
+For a whisper.cpp, Kokoro, or stable-diffusion.cpp model, the script doesn't apply. Serve the model on the CPU with `resources.requests.memory` set, and restart Lemonade's pod. Read the container's `/sys/fs/cgroup/memory.current`, send the model the largest request the gateway takes, and read `/sys/fs/cgroup/memory.peak`. Set `computeMiB` to the rise, minus `weightsMiB`, rounded up.

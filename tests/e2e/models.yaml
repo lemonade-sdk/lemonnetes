@@ -4,7 +4,7 @@ models:
     weightsMiB: 365
     kvCacheKiBPerToken: 112
     computeKiBPerToken: 57
-    kvCacheMiBPerSlot: 0
+    kvCacheMiBPerSlot: 1
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0

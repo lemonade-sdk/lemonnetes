@@ -581,7 +581,8 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
 {{- if $argsOption }}
 {{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
-{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram)[\"']?(\\s|=|$)" $args }}
+{{- $flags := include "l8s.llamaArgs" $model | fromJson }}
+{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
@@ -625,10 +626,11 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
 {{- if $argsOption }}
 {{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
-{{- if regexMatch "(^|\\s)[\"']?(--parallel|-np)[\"']?(\\s|=|$)" $args }}
+{{- $flags := include "l8s.llamaArgs" $model | fromJson }}
+{{- if or (hasKey $flags "--parallel") (hasKey $flags "-np") }}
 {{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
 {{- end }}
-{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram|--cache-idle-slots)[\"']?(\\s|=|$)" $args }}
+{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") (hasKey $flags "--cache-idle-slots") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
@@ -637,13 +639,13 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $cache := "--cache-ram 0" }}
 {{- /* Flash attention cut decode 19-30% and prefill 40-46% when off, on a Strix Halo's GPU (findings.md). */}}
 {{- $flashAttention := "" }}
-{{- if not (regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?(\\s|=|$)" $args) }}
+{{- if not (or (hasKey $flags "-fa") (hasKey $flags "--flash-attn")) }}
 {{- $flashAttention = "-fa on" }}
 {{- end }}
 {{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. A mixture-of-experts model's prefill is otherwise bound by its default batch (findings.md: 25% faster, and TTFT 1.47 to 1.17 s, on Qwen3-30B-A3B). */}}
 {{- $batch := "" }}
 {{- $labels := $model.labels | default list }}
-{{- $noBatchSet := not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args) }}
+{{- $noBatchSet := not (or (hasKey $flags "-b") (hasKey $flags "--batch-size") (hasKey $flags "-ub") (hasKey $flags "--ubatch-size")) }}
 {{- if and $noBatchSet (or (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $model.moe) }}
 {{- $ubatch := include "l8s.ubatch" (list $model $engine) }}
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
@@ -672,15 +674,19 @@ experts' 2048, the batch l8s.files gives them. */}}
 {{- define "l8s.ubatch" -}}
 {{- $model := index . 0 }}
 {{- $engine := index . 1 }}
-{{- $args := get ($model.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe) | default "" }}
+{{- $flags := include "l8s.llamaArgs" $model | fromJson }}
 {{- $labels := $model.labels | default list }}
-{{- if regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args }}
-{{- $ubatch := 512 }}
-{{- with regexFind "(^|\\s)(-ub|--ubatch-size)[ =][0-9]+" $args }}
-{{- $ubatch = regexFind "[0-9]+$" . | atoi }}
+{{- $sizes := dict }}
+{{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
+{{- if hasKey $flags $flag }}
+{{- $value := first (get $flags $flag) | default "" | toString }}
+{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (ternary (atoi $value) 0 (regexMatch "^[0-9]+$" $value))) }}
 {{- end }}
-{{- with regexFind "(^|\\s)(-b|--batch-size)[ =][0-9]+" $args }}
-{{- $ubatch = min $ubatch (regexFind "[0-9]+$" . | atoi) }}
+{{- end }}
+{{- if $sizes }}
+{{- $ubatch := get $sizes "ubatch" | default 512 }}
+{{- with get $sizes "batch" }}
+{{- $ubatch = min $ubatch . }}
 {{- end }}
 {{- $ubatch }}
 {{- else if ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
@@ -690,6 +696,45 @@ experts' 2048, the batch l8s.files gives them. */}}
 {{- else }}
 {{- 512 }}
 {{- end }}
+{{- end }}
+
+{{- /* Model (.)'s llama-server arguments as Lemonade v2026.50.10's parse_custom_args and
+build_custom_args_map read them, as JSON: each flag, without an =value, to its last occurrence's values.
+Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
+{{- define "l8s.llamaArgs" -}}
+{{- $args := get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe | default "") | default "" }}
+{{- $tokens := list }}
+{{- $current := "" }}
+{{- $quote := "" }}
+{{- range $char := splitList "" $args }}
+{{- if and (not $quote) (has $char (list "\"" "'")) }}
+{{- $quote = $char }}
+{{- else if and $quote (eq $char $quote) }}
+{{- $quote = "" }}
+{{- else if and (not $quote) (eq $char " ") }}
+{{- if $current }}
+{{- $tokens = append $tokens $current }}
+{{- end }}
+{{- $current = "" }}
+{{- else }}
+{{- $current = print $current $char }}
+{{- end }}
+{{- end }}
+{{- if $current }}
+{{- $tokens = append $tokens $current }}
+{{- end }}
+{{- $flags := dict }}
+{{- $flag := "" }}
+{{- range $tokens }}
+{{- if and (hasPrefix "-" .) (not (regexMatch "^-([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?$" .)) }}
+{{- $parts := splitn "=" 2 . }}
+{{- $flag = $parts._0 }}
+{{- $_ := set $flags $flag (ternary (list $parts._1) (list) (contains "=" .)) }}
+{{- else if $flag }}
+{{- $_ := set $flags $flag (append (get $flags $flag) .) }}
+{{- end }}
+{{- end }}
+{{- toJson $flags }}
 {{- end }}
 
 {{- /* Lemonade's saved settings override its defaults, so before Lemonade's pod starts it, a saved

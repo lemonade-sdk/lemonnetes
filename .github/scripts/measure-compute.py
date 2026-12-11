@@ -4,11 +4,13 @@ Runs the llama-server build Lemonade pins at the chart's Lemonade image, with th
 gives an engine, at two contexts, and reads llama.cpp's own sched_reserve line. With flash attention,
 the compute buffer is n_ubatch x (computeKiBPerToken + 2 B per token of context, the mask), so the two
 contexts must agree on computeKiBPerToken. The KV cache that grows with the context gives
-kvCacheKiBPerToken, where the model doesn't set it, and the rest, such as sliding-window layers' or a
-recurrent state, is fixed per slot: kvCacheMiBPerSlot. It prints the fields for a models entry, with
-weightsMiB from the files where the model doesn't set it. It also prints how far each engine
-process's anonymous memory and mapped weights, once loaded, exceed its weightsMiB, KV cache, and
-compute buffer, which the chart counts per engine; the chart's per-engine 27 MiB must cover these.
+kvCacheKiBPerToken, where the model doesn't set it, and the rest, such as sliding-window layers', is
+fixed per slot, as are a hybrid model's recurrent state and the output buffer: kvCacheMiBPerSlot. A
+vision model's projector has a compute buffer of its own, fixed per engine: computeMiB. It prints the
+fields for a models entry, with weightsMiB from the files where the model doesn't set it. It also
+prints how far each engine process's anonymous memory and mapped weights, once loaded, exceed its
+weightsMiB, KV cache, recurrent state, and output and compute buffers, which the chart counts per
+engine; the chart's per-engine 27 MiB must cover these.
 Downloads go to --cache, each file checked against its pin.
 """
 
@@ -31,11 +33,13 @@ VERSIONS = "https://raw.githubusercontent.com/lemonade-sdk/lemonade/{tag}/src/cp
 RELEASE = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{build}"
 ASSET = "llama-{build}-bin-ubuntu-x64.tar.gz"
 FILE = "https://huggingface.co/{repo}/resolve/main/{path}"
-BATCH = re.compile(r"(^|\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\s|=|$)")
-UBATCH = re.compile(r"(?:^|\s)(?:-ub|--ubatch-size)[ =](\d+)")
-NBATCH = re.compile(r"(?:^|\s)(?:-b|--batch-size)[ =](\d+)")
+# A token Lemonade's build_custom_args_map reads as a negative number, not a flag.
+NUMBER = re.compile(r"-(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?")
 COMPUTE = re.compile(r"sched_reserve:\s+CPU compute buffer size =\s+([\d.]+) MiB")
 KV = re.compile(r"llama_kv_cache:\s+CPU KV buffer size =\s+([\d.]+) MiB")
+RECURRENT = re.compile(r"llama_memory_recurrent:\s+CPU RS buffer size =\s+([\d.]+) MiB")
+OUTPUT = re.compile(r"llama_context:\s+CPU\s+output buffer size =\s+([\d.]+) MiB")
+PROJECTOR = re.compile(r"mtmd_context:\s+CPU compute buffer size =\s+([\d.]+) MiB")
 REPACK = re.compile(r"load_tensors:\s+CPU_REPACK model buffer size =\s+([\d.]+) MiB")
 MAPPED = re.compile(r"load_tensors:\s+CPU_Mapped model buffer size =\s+([\d.]+) MiB")
 LOADED = re.compile(r"server_run_i: model loaded|listening on")
@@ -128,15 +132,64 @@ def declared(paths: list[pathlib.Path]) -> dict[str, dict]:
     return models
 
 
-def files(model: dict, cache: pathlib.Path) -> dict[str, pathlib.Path]:
+def files(model: dict, cache: pathlib.Path) -> dict[str, list[pathlib.Path]]:
     paths = {}
     for role, checkpoint in model["checkpoints"].items():
         repo = checkpoint["checkpoint"].split(":")[0]
-        for path, pin in checkpoint["files"].items():
-            paths[role] = download(
-                FILE.format(repo=repo, path=path), cache / repo / path, pin
-            )
+        # A split model's shards sort with its first, the one llama.cpp loads, at the front.
+        paths[role] = sorted(
+            download(FILE.format(repo=repo, path=path), cache / repo / path, pin)
+            for path, pin in checkpoint["files"].items()
+        )
     return paths
+
+
+def custom_args(text: str) -> list[str]:
+    # As Lemonade v2026.50.10's parse_custom_args splits a model's llama-server arguments.
+    tokens = []
+    current = ""
+    quote = ""
+    for char in text:
+        if not quote and char in "\"'":
+            quote = char
+        elif quote and char == quote:
+            quote = ""
+        elif not quote and char == " ":
+            if current:
+                tokens.append(current)
+            current = ""
+        else:
+            current += char
+    if current:
+        tokens.append(current)
+    return tokens
+
+
+def own_ubatch(tokens: list[str]) -> int | None:
+    # The model's own -ub, at most its -b, or llama.cpp's 512 with only -b; None with neither.
+    given = {}
+    flag = ""
+    for token in tokens:
+        if token.startswith("-") and not NUMBER.fullmatch(token):
+            flag, equals, value = token.partition("=")
+            given[flag] = [value] if equals else []
+        elif flag:
+            given[flag].append(token)
+    sizes = {}
+    for flag, size in (
+        ("-ub", "ubatch"),
+        ("--ubatch-size", "ubatch"),
+        ("-b", "batch"),
+        ("--batch-size", "batch"),
+    ):
+        if flag in given:
+            values = given[flag]
+            number = int(values[0]) if values and values[0].isdigit() else 0
+            sizes[size] = max(sizes.get(size, 0), number)
+    if not sizes:
+        return None
+    ubatch = sizes.get("ubatch") or 512
+    return min(ubatch, sizes["batch"]) if sizes.get("batch") else ubatch
 
 
 def status(pid: int) -> dict[str, float]:
@@ -148,7 +201,9 @@ def status(pid: int) -> dict[str, float]:
     return fields
 
 
-def measure(binary: pathlib.Path, command: list[str]) -> dict[str, float]:
+def measure(
+    binary: pathlib.Path, command: list[str], log: pathlib.Path
+) -> dict[str, float]:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -157,22 +212,39 @@ def measure(binary: pathlib.Path, command: list[str]) -> dict[str, float]:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Some tokenizers' metadata dumps cut a character in two.
+        errors="replace",
     )
-    found = {"repack": 0.0, "mapped": 0.0, "kv": 0.0}
+    found = {
+        "repack": 0.0,
+        "mapped": 0.0,
+        "kv": 0.0,
+        "recurrent": 0.0,
+        "output": 0.0,
+        "projector": 0.0,
+    }
     try:
-        for line in process.stdout:
-            if match := REPACK.search(line):
-                found["repack"] += float(match.group(1))
-            if match := MAPPED.search(line):
-                found["mapped"] += float(match.group(1))
-            if match := COMPUTE.search(line):
-                found["compute"] = float(match.group(1))
-            if match := KV.search(line):
-                found["kv"] += float(match.group(1))
-            if LOADED.search(line):
-                time.sleep(1)
-                found.update(status(process.pid))
-                break
+        with log.open("w", encoding="utf-8") as kept:
+            for line in process.stdout:
+                kept.write(line)
+                if match := REPACK.search(line):
+                    found["repack"] += float(match.group(1))
+                if match := MAPPED.search(line):
+                    found["mapped"] += float(match.group(1))
+                if match := COMPUTE.search(line):
+                    found["compute"] = float(match.group(1))
+                if match := KV.search(line):
+                    found["kv"] += float(match.group(1))
+                if match := RECURRENT.search(line):
+                    found["recurrent"] += float(match.group(1))
+                if match := OUTPUT.search(line):
+                    found["output"] += float(match.group(1))
+                if match := PROJECTOR.search(line):
+                    found["projector"] += float(match.group(1))
+                if LOADED.search(line):
+                    time.sleep(1)
+                    found.update(status(process.pid))
+                    break
     finally:
         process.kill()
         process.wait()
@@ -202,12 +274,18 @@ def main() -> None:
         "--cache", type=pathlib.Path, required=True, help="where downloads are kept"
     )
     parser.add_argument(
+        "--logs",
+        type=pathlib.Path,
+        required=True,
+        help="where each llama-server run's output is kept, as the record of what it measured",
+    )
+    parser.add_argument(
         "--parallel", type=int, default=4, help="slots, as values.yaml's engineParallel"
     )
     parser.add_argument(
         "--no-repack",
         action="store_true",
-        help="keep the weights mapped, for a model whose repacked copy doesn't fit in memory; the compute buffer and KV cache are the same",
+        help="keep the weights mapped, for a model whose repacked copy doesn't fit in memory",
     )
     parser.add_argument(
         "--contexts",
@@ -217,6 +295,7 @@ def main() -> None:
         help="two ctxSize values to measure at",
     )
     args = parser.parse_args()
+    args.logs.mkdir(parents=True, exist_ok=True)
 
     models = declared([CHART / "catalog.yaml", *args.values])
     binary, build = llama_server(args.cache)
@@ -228,20 +307,25 @@ def main() -> None:
             )
         paths = files(model, args.cache)
         options = model.get("recipeOptions", {})
-        extra = options.get(
-            {"llamacpp": "llamacpp_args", "llamacpp-hrx": "hrx_args"}[model["recipe"]],
-            "",
+        extra = custom_args(
+            options.get(
+                {"llamacpp": "llamacpp_args", "llamacpp-hrx": "hrx_args"}[
+                    model["recipe"]
+                ],
+                "",
+            )
         )
+        own = own_ubatch(extra)
         labels = model.get("labels", [])
         files_mib = math.ceil(
-            sum(path.stat().st_size for path in paths.values()) / 2**20
+            sum(path.stat().st_size for role in paths.values() for path in role) / 2**20
         )
         weights = model.get("weightsMiB", files_mib)
         runs = []
         for context in args.contexts:
             command = [
                 "-m",
-                str(paths["main"]),
+                str(paths["main"][0]),
                 "--ctx-size",
                 str(context * args.parallel),
             ]
@@ -254,17 +338,13 @@ def main() -> None:
                 "0",
             ]
             if "mmproj" in paths:
-                command += ["--mmproj", str(paths["mmproj"])]
+                command += ["--mmproj", str(paths["mmproj"][0])]
             if "embeddings" in labels or "embedding" in labels:
                 command.append("--embeddings")
             if "reranking" in labels:
                 command.append("--reranking")
-            if BATCH.search(extra):
-                ubatch = (
-                    int(UBATCH.search(extra).group(1)) if UBATCH.search(extra) else 512
-                )
-                if found := NBATCH.search(extra):
-                    ubatch = min(ubatch, int(found.group(1)))
+            if own is not None:
+                ubatch = own
             elif {"embeddings", "embedding", "reranking"} & set(labels):
                 ubatch = context
                 command += ["-b", str(context), "-ub", str(context)]
@@ -273,10 +353,16 @@ def main() -> None:
                 command += ["-b", "2048", "-ub", "2048"]
             else:
                 ubatch = 512
-            command += extra.split()
+            command += extra
             if args.no_repack:
                 command.append("--no-repack")
-            runs.append((context, ubatch, measure(binary, command)))
+            runs.append(
+                (
+                    context,
+                    ubatch,
+                    measure(binary, command, args.logs / f"{name}-{context}.log"),
+                )
+            )
         (low, _, first), (high, _, second) = runs
         # The KV cache grows with the context only in the layers that attend to all of it.
         measured_kv = (
@@ -288,7 +374,9 @@ def main() -> None:
         for context, ubatch, found in runs:
             kib = found["compute"] * 1024 / ubatch - context * 2 / 1024
             per_token.append(kib)
-            slot = found["kv"] / args.parallel - kv_per_token * context / 1024
+            slot = (
+                found["kv"] + found["recurrent"] + found["output"]
+            ) / args.parallel - kv_per_token * context / 1024
             per_slot.append(slot)
             # Mapped pages stay in use; the file pages a repack read are page cache the kernel may reclaim.
             beyond = (
@@ -296,14 +384,19 @@ def main() -> None:
                 + found["mapped"]
                 - weights
                 - found["kv"]
+                - found["recurrent"]
+                - found["output"]
                 - found["compute"]
+                - found["projector"]
             )
             print(
                 f"{name}: llama.cpp {build}, ctxSize {context}, {args.parallel} slots, n_ubatch {ubatch}: "
                 f"compute {found['compute']:.2f} MiB ({kib:.2f} KiB per ubatch token beyond the mask), "
-                f"KV {found['kv']:.0f} MiB, weights repacked {found['repack']:.0f} and mapped "
+                f"KV {found['kv']:.0f} MiB, recurrent state {found['recurrent']:.2f} MiB, "
+                f"output {found['output']:.2f} MiB, "
+                f"projector compute {found['projector']:.2f} MiB, weights repacked {found['repack']:.0f} and mapped "
                 f"{found['mapped']:.0f} MiB, process RssAnon {found['RssAnon']:.0f} MiB; RssAnon and mapped weights "
-                f"are {beyond:.0f} MiB beyond weightsMiB {weights}, KV, and compute"
+                f"are {beyond:.0f} MiB beyond weightsMiB {weights}, KV, recurrent state, and output and compute buffers"
             )
         if max(per_token) - min(per_token) > 1:
             raise SystemExit(
@@ -313,6 +406,13 @@ def main() -> None:
             raise SystemExit(
                 f"{name}: the KV cache beyond kvCacheKiBPerToken differs across contexts: {per_slot}"
             )
+        projector = [found["projector"] for _, _, found in runs]
+        if "mmproj" in paths and (
+            min(projector) == 0 or max(projector) - min(projector) > 1
+        ):
+            raise SystemExit(
+                f"{name}: the projector's compute buffer is missing or differs across contexts: {projector}"
+            )
         print(
             f"{name}: files {files_mib} MiB; KV cache {measured_kv:.2f} KiB per token of context"
         )
@@ -321,6 +421,8 @@ def main() -> None:
         print(f"    kvCacheKiBPerToken: {kv_per_token}")
         print(f"    kvCacheMiBPerSlot: {max(0, math.ceil(round(max(per_slot), 2)))}")
         print(f"    computeKiBPerToken: {math.ceil(max(per_token))}")
+        if "mmproj" in paths:
+            print(f"    computeMiB: {math.ceil(max(projector))}")
 
 
 if __name__ == "__main__":
