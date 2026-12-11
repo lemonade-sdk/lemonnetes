@@ -546,7 +546,8 @@ mod tests {
 
     /// Control deleting sessions through `client`, with every kind but `EndpointSlice` listed.
     fn control_through(client: Client) -> (Control, Writer<Session>) {
-        let (sessions, writer) = reflector::store();
+        let (sessions, mut writer) = reflector::store();
+        writer.apply_watcher_event(&watcher::Event::InitDone);
         let control = Control::new(
             Stores {
                 users: reflector::store().0,

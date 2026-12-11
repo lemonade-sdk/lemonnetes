@@ -148,7 +148,7 @@ gateway:
   # A released chart pins the gateway's image; a chart from the repository needs one built from crates/Dockerfile.
   image: ""
   # Requests near its use, which peaked at 13.4 MiB through the gateway's end-to-end tests; the memory
-  # limit bounds what large requests at once take. Requests equal to the limits make it Guaranteed.
+  # limit bounds what large requests at once take. Requests below the limits make it Burstable; set them equal for Guaranteed.
   resources:
     requests:
       cpu: 100m

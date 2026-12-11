@@ -41,6 +41,8 @@ helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes -
 
 Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
+**An app in a namespace `l8s connect` set up fails to verify the gateway's certificate.** The certificate reaches only pods made after `l8s connect`, in containers that don't set `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, or `NODE_EXTRA_CA_CERTS` themselves. Restart the app's pods, and after the gateway's certificate changes, run `l8s connect` again first. An app that reads none of them needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
+
 **Every request gets 503 `unavailable` after the API server's address changed.** DHCP can change a host's. The chart reads that address at each install and upgrade, for its NetworkPolicies, and with its own certificate, the node's addresses too. Upgrade:
 
 ```bash
@@ -78,6 +80,8 @@ On K3s's and kind's default storage, a volume binds when a pod first uses it: th
 
 **`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time. For K3s, rerun its install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
 
+**`l8s join` stops with "K3s's agent hasn't joined, and keeps trying".** The message names the log that says why, such as a join token that expired, or port 6443 closed between the hosts. The agent keeps trying, so once the port opens, the host joins. For an expired token, remove K3s as `l8s join` says when run again, make a new token on the K3s server, and join again.
+
 **The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check:
 
 ```bash
@@ -93,6 +97,8 @@ echo "resolv-conf: /etc/rancher/k3s/resolv.conf" | sudo tee -a /etc/rancher/k3s/
 sudo systemctl restart k3s
 kubectl -n kube-system rollout restart deploy/coredns
 ```
+
+**A computer on a VPN or Wi-Fi gets no replies from a host, SSH included.** Its address falls in a pod, Service, or Docker network on the host, which routes the replies there; `ip route` shows the host's routes. Move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says. A cluster `l8s install --no-k3s` installed on keeps its own networks; `kubectl get servicecidr kubernetes` and `kubectl get nodes -o custom-columns=NODE:.metadata.name,PODS:.spec.podCIDRs` show them.
 
 **The port-forward fails.** Another program holds port 13308. Forward another local port, and use it in the URL:
 
@@ -157,6 +163,6 @@ sudo /usr/local/bin/k3s-killall.sh
 
 **How safe is it?** With the gateway, [security.md](../security.md) says what's protected, and what isn't. Without it, only the host reaches Lemonade, with no TLS and one shared key, which every request but the liveness check needs. The key can't change Lemonade's settings, but with the pinned release, it can load and delete models, read Lemonade's log, slots, and latest token counts, and erase slots. Every `llamacpp` model runs with `--cache-ram 0` without the gateway too, so llama-server's host-memory cache carries nothing between conversations ([why](../design.md#llamacpps-host-memory-cache-off)). They still share the engine's slots, and their timing.
 
-**Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`. [The hardware](../design.md#the-hardware) lists what's tested. `flm` models on the NPU are accepted but untested ([why](../design.md#every-recipe-lemonade-serves-on-linux)).
+**Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`. [The hardware](../design.md#the-hardware) lists what's tested. `flm` models on the NPU are accepted but untested ([why](../design.md#the-recipes-the-chart-accepts)).
 
 **Why Kubernetes instead of Lemonade on its own?** For one person on one host, Lemonade alone takes fewer steps. Lemonnetes adds Kubernetes's management, and with the gateway, HTTPS, a key per person, an engine per set of data tags, and several hosts behind one URL ([compared](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own)).
