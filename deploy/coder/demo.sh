@@ -224,8 +224,8 @@ engine=$(jq -b -c '.engines[0]' <<< "$values")
 gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$values")
 
 echo "== PostgreSQL, the agents namespace, and Coder"
-curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.tgz
-echo "6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2  .demo/coder-chart.tgz" | sha256sum -c -
+curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.1.tgz
+echo "e70e7fb6c3d865715908ad58d750581a0198d01dac154165e244500acc517c7d  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted --overwrite
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
