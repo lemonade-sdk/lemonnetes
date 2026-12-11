@@ -181,6 +181,22 @@ jobs:
             exit 1
           fi
 
+      # Apart from catalog.py, through the files' download URLs, so a pin the Catalog workflow pushes is checked by a
+      # path it didn't read; nightly, by hand, and on main, every pin.
+      - name: Each pin a pull request adds or changes, or every pin, matches Hugging Face at its recorded commit, and a file pinned before changes only where catalog-reuploads.txt allows it
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_catalog_pins.py
+          if [ "$EVENT" = pull_request ]; then
+            python3 -I .github/scripts/catalog-pins.py --base "$(git merge-base "$BASE_SHA" HEAD)"
+          else
+            python3 -I .github/scripts/catalog-pins.py
+          fi
+
   cli-windows:
     name: CLI tests on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
