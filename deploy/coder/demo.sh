@@ -227,7 +227,7 @@ echo "== PostgreSQL, the agents namespace, and Coder"
 curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.1.tgz
 echo "e70e7fb6c3d865715908ad58d750581a0198d01dac154165e244500acc517c7d  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
-kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted --overwrite
+kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
 if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
   # Windows' openssl ends its line with CRLF, and a CR in the URL keeps Coder from starting.
@@ -335,6 +335,13 @@ EOF
 )
 echo "From the workspace, github.com resolves to ${lookup:-nothing}, and cluster DNS answers ${answer:-nothing}."
 [ -z "$lookup" ] && [ -z "$(tr -d ' ' <<< "$answer")" ] || exit 1
+if [ -n "$hosts" ]; then
+  id=$("$coder" list -o json | jq -b -r '.[] | select(.name == "demo") | .id')
+  placed=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$id" -o jsonpath='{.items[*].spec.nodeName}')
+  server=$(jq -b -r .node <<< "$values")
+  echo "demo's workspace runs on $placed, and the K3s server is $server."
+  [ "$placed" = "$server" ] || exit 1
+fi
 
 echo
 echo "The demo runs."

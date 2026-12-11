@@ -9,6 +9,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 - **zot's disk:** zot keeps, per model repository and build, the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three builds per GPU family and three revisions of each model. A rollback past those downloads and builds again.
 - **One GPU family per ROCm host:** AMD's device plugin offers every GPU as `amd.com/gpu`. On a host with two families, Lemonade's pod may get the wrong one, and stops before Lemonade starts, naming the family. Turn the other GPU off in firmware, or [name GPUs by product](#name-gpus-by-product).
 - **Windows:** `l8s join` joins only Linux hosts; Windows nodes are [issue 82](https://github.com/lemonade-sdk/lemonnetes/issues/82).
+- **Keys stay on the K3s server:** the chart runs pods that hold people's keys there, in namespaces `l8s connect` labels and those labeled `l8s.lemonade-server.ai/on-server`, as the agents demo labels Coder's and its workspaces'. Label any other namespace whose pods hold keys, such as with `kubectl label namespace my-app l8s.lemonade-server.ai/on-server=true`, before its pods start. A pod whose volume is already on another host, such as a workspace's home folder or the agents demo's PostgreSQL, stays `Pending` at its next start, until its volume is on the server; [the agents playbook](agents-with-coder.md#troubleshooting) gives a workspace a new one.
 
 ## Set up the hosts
 

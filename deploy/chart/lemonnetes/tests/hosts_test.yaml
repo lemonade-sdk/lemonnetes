@@ -7,6 +7,7 @@ templates:
   - scale.yaml
   - download.yaml
   - gateway.yaml
+  - cluster.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -356,3 +357,43 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
+
+  - it: puts pods that hold people's keys on the server, in a namespace l8s connect labels or one labeled on-server
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.mutations
+          value:
+            - patchType: JSONPatch
+              jsonPatch:
+                expression: '[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": "server-a"}}]'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/gateway-ca: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-1
+
+  - it: pins no namespace's pods to a node on one host
+    template: cluster.yaml
+    set:
+      hosts: []
+      node: node-a
+      deviceGroups: [992]
+      engines: []
+    asserts:
+      - hasDocuments:
+          count: 0
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+          skipEmptyTemplates: true

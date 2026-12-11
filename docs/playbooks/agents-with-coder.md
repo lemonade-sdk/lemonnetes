@@ -208,6 +208,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 - `ErrImagePull` or `ImagePullBackOff`: the image isn't on the node. Run `demo.sh` again with your distribution.
 - `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`: the node has no room left. `kubectl describe node` shows what its pods request.
 - No pod, and `kubectl -n agents get events` shows `FailedCreate` with `no params found for policy binding`: a Service that a binding in [agents.yaml](../../deploy/coder/agents.yaml) names, Coder's or the gateway's, doesn't exist. Point `agents-hosts-gateway` at your release and namespace, as `demo.sh` does.
+- `FailedScheduling`, with `didn't match PersistentVolume's node affinity`, on [several hosts](several-hosts.md): the workspace's home folder is on another host than the K3s server, from before workspaces ran there. Stop the workspace, delete its `-home` PersistentVolumeClaim, and start it, with a new, empty home folder on the server.
 - `FailedCreatePodSandBox`, with `mounting "sysfs"`, on kind or minikube: the node restarted since `demo.sh` gave it the sysfs a workspace's user namespace needs. Run `demo.sh` again.
 
 **`demo.sh` stops.** The lines before say which step failed. Fix it, and run the script again.
