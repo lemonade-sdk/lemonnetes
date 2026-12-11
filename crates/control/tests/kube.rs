@@ -1262,11 +1262,14 @@ async fn the_api_server_enforces_the_tool_rules() {
         "approvedFor": ["finance"],
         "isolation": "perCall",
         "tools": ["run"],
+        "descriptions": {"run": "Runs code."},
     });
     let mut unnamed = spec.clone();
     unnamed.as_object_mut().unwrap().remove("tools");
     let mut none = spec.clone();
     none["tools"] = json!([]);
+    let mut undescribed = spec.clone();
+    undescribed["descriptions"] = json!({"list": "Lists notes."});
     let mut odd_tool = spec.clone();
     odd_tool["tools"] = json!(["run code"]);
     let mut unstated = spec.clone();
@@ -1284,6 +1287,7 @@ async fn the_api_server_enforces_the_tool_rules() {
         ("runner", unnamed, "tools"),
         ("runner", none, "should have at least 1 items"),
         ("runner", odd_tool, "should match"),
+        ("runner", undescribed, "one for each tool in tools"),
         ("runner", unstated, "internet"),
         ("runner", shared, "isolation"),
         ("runner", odd_name, "a tool's name is letters"),
@@ -1354,6 +1358,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
                 "approvedFor": ["finance"],
                 "isolation": isolation,
                 "tools": ["run"],
+                "descriptions": {"run": "Runs code."},
             },
         }))
         .unwrap()

@@ -663,7 +663,7 @@
                       "maxLength": 4096,
                       "type": "string"
                     },
-                    "description": "Descriptions that replace the server's own, by the server's name for each tool, such as\n`fetch`, so a model reads what this install lets the tool do.",
+                    "description": "Descriptions for each tool in `tools`, by the server's name, which a model reads in place\nof the server's own, so a server can't change what an approved tool says.",
                     "maxProperties": 32,
                     "type": "object",
                     "x-kubernetes-validations": [
@@ -740,6 +740,7 @@
                 "required": [
                   "approvedFor",
                   "capabilities",
+                  "descriptions",
                   "isolation",
                   "server",
                   "tools"
@@ -749,6 +750,10 @@
                   {
                     "message": "only descriptions change: create a new Tool",
                     "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools"
+                  },
+                  {
+                    "message": "descriptions needs one for each tool in tools",
+                    "rule": "self.tools.all(t, t in self.descriptions)"
                   }
                 ]
               },
