@@ -951,7 +951,7 @@ jobs:
           [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
           [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
           download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          upgrade='.\l8s.exe install --values upgrade.yaml'
+          upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
           [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
             { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.

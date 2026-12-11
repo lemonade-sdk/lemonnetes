@@ -19,8 +19,8 @@ use kube::{Api, Client};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_k3s_networks, check_rancher_desktop,
-    k3s_network, rancher_desktop_settings,
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_k3s_networks,
+    check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 
 pub const FIELD_MANAGER: &str = "l8s";
@@ -375,6 +375,9 @@ pub enum Step {
     /// Stops if a cluster answers at the kubeconfig the plan installs for, on networks other than
     /// those l8s install gives K3s.
     K3sNetworks,
+    /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
+    /// lets it.
+    Removes(Removals),
 }
 
 impl Step {
@@ -383,7 +386,9 @@ impl Step {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
-            Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks => "check",
+            Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks | Step::Removes(_) => {
+                "check"
+            }
             Step::Write { .. } => "write",
             Step::Kube(_) => "kube",
         }
@@ -414,6 +419,10 @@ impl fmt::Display for Step {
                 "stop if a cluster already answers at the kubeconfig with pods outside {} or Services outside {}",
                 k3s_network("--cluster-cidr"),
                 k3s_network("--service-cidr")
+            ),
+            Step::Removes(removals) => write!(
+                f,
+                "the upgrade removes {removals}, as --allow-removal allows"
             ),
         }
     }
@@ -467,6 +476,7 @@ impl Plan {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
                 Step::K3sNetworks => check_k3s_networks(settings).await?,
+                Step::Removes(_) => {}
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);

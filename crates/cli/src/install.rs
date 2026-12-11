@@ -1,6 +1,7 @@
 //! `l8s install`: K3s, AMD's GPU device plugin, and the chart on Linux; Rancher Desktop and the
 //! chart on Windows.
 
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
@@ -12,6 +13,7 @@ use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::networking::v1::ServiceCIDR;
 use kube::Api;
 use kube::api::ListParams;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
@@ -85,6 +87,8 @@ pub struct Options {
     pub device_groups: Vec<u32>,
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
+    /// Lets an upgrade with `values` remove models and engines the release has.
+    pub allow_removal: bool,
 }
 
 impl Options {
@@ -92,7 +96,13 @@ impl Options {
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let upgrading = upgrades(self, settings, Path::new(K3S_SERVER))?;
         let (plan, installed) = if upgrading {
-            (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+            check_helm(&settings.helm)?;
+            let plan = upgrade(self, settings, RELEASE_VERSION)?;
+            let removals = Removals::of(&plan, settings)?;
+            (
+                removals.allowed(plan, self.allow_removal)?,
+                settings.clone(),
+            )
         } else {
             plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
         };
@@ -682,6 +692,151 @@ pub fn upgrade_with(
     steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
+}
+
+/// An object in a release's manifest, by kind and name.
+#[derive(Deserialize)]
+struct ManifestObject {
+    kind: Option<String>,
+    metadata: Option<ManifestMetadata>,
+}
+
+#[derive(Deserialize)]
+struct ManifestMetadata {
+    name: Option<String>,
+}
+
+/// The models a release's values declare, and the engines its manifest serves, that an upgrade
+/// removes, each by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removals {
+    pub models: Vec<String>,
+    pub engines: Vec<String>,
+}
+
+impl fmt::Display for Removals {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if !self.models.is_empty() {
+            parts.push(format!("models {}", self.models.join(", ")));
+        }
+        if !self.engines.is_empty() {
+            parts.push(format!("engines {}", self.engines.join(", ")));
+        }
+        write!(f, "{}", parts.join(" and "))
+    }
+}
+
+impl Removals {
+    /// What `plan`'s upgrade removes from the release `settings` name, from the release's values
+    /// and manifest, and from Helm's server-side dry run of the same upgrade.
+    pub fn of(plan: &Plan, settings: &Settings) -> Result<Self, String> {
+        let upgrade = plan
+            .0
+            .iter()
+            .find_map(|step| match step {
+                Step::Helm(run) if run.argv.get(1).map(String::as_str) == Some("upgrade") => {
+                    Some(run)
+                }
+                _ => None,
+            })
+            .ok_or("the plan has no helm upgrade")?;
+        let (program, args) = upgrade.argv.split_first().ok_or("no helm")?;
+        let output = Command::new(program)
+            .args(args)
+            .args(["--dry-run=server", "--output", "json"])
+            .output()
+            .map_err(|e| format!("{program}: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{upgrade} --dry-run=server failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let new: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
+        let values: Value = serde_json::from_str(&helm_output(
+            settings,
+            &["get", "values", &settings.release, "--output", "json"],
+        )?)
+        .map_err(|e| format!("helm get values's output: {e}"))?;
+        let manifest = helm_output(settings, &["get", "manifest", &settings.release])?;
+        Self::between(&settings.release, &values, &manifest, &new)
+    }
+
+    /// The models in `values` but not in `new`'s config, and the engines in `manifest` but not in
+    /// `new`'s, where `new` is a Helm release as `helm upgrade --output json` prints it.
+    pub fn between(
+        release: &str,
+        values: &Value,
+        manifest: &str,
+        new: &Value,
+    ) -> Result<Self, String> {
+        let models = |values: &Value| -> Vec<String> {
+            values["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|model| model.as_str().or_else(|| model["name"].as_str()))
+                .map(str::to_owned)
+                .collect()
+        };
+        let engines = |manifest: &str| -> Result<Vec<String>, String> {
+            let objects: Vec<Option<ManifestObject>> = serde_saphyr::from_multiple(manifest)
+                .map_err(|e| format!("the release's manifest: {e}"))?;
+            Ok(objects
+                .into_iter()
+                .flatten()
+                .filter(|object| object.kind.as_deref() == Some("ModelDeployment"))
+                .filter_map(|object| object.metadata?.name)
+                // Named release-engine-hash, where the hash is of the engine's spec.
+                .filter_map(|name| {
+                    let engine = name.strip_prefix(&format!("{release}-"))?;
+                    Some(
+                        engine
+                            .rsplit_once('-')
+                            .map_or(engine, |(engine, _)| engine)
+                            .to_owned(),
+                    )
+                })
+                .collect())
+        };
+        let new_manifest = new["manifest"]
+            .as_str()
+            .ok_or("helm upgrade --dry-run=server printed no manifest")?;
+        let kept_models = models(&new["config"]);
+        let kept_engines = engines(new_manifest)?;
+        let mut removed = Self {
+            models: models(values)
+                .into_iter()
+                .filter(|model| !kept_models.contains(model))
+                .collect(),
+            engines: engines(manifest)?
+                .into_iter()
+                .filter(|engine| !kept_engines.contains(engine))
+                .collect(),
+        };
+        removed.models.sort();
+        removed.models.dedup();
+        removed.engines.sort();
+        removed.engines.dedup();
+        Ok(removed)
+    }
+
+    /// `plan`, saying what it removes, if `allow`; otherwise refuses a plan that removes anything.
+    pub fn allowed(self, plan: Plan, allow: bool) -> Result<Plan, String> {
+        if self.models.is_empty() && self.engines.is_empty() {
+            return Ok(plan);
+        }
+        if !allow {
+            return Err(format!(
+                "this upgrade removes {self} from the release, since a values file's models and engines replace the release's: list the ones to keep in the file too, or pass --allow-removal to remove them"
+            ));
+        }
+        let mut steps = vec![Step::Removes(self)];
+        steps.extend(plan.0);
+        Ok(Plan(steps))
+    }
 }
 
 /// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls
@@ -1454,6 +1609,75 @@ mod tests {
             upgrade(given, &named, "0.2.0-alpha"),
             format!("{RELEASED_CHART} --version 0.2.0-alpha")
         );
+    }
+
+    /// The chart as real Helm renders it with `values`, on the CPU on one node.
+    #[cfg(unix)]
+    fn rendered(values: &Value) -> String {
+        let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+        let output = {
+            let _fork = FORK.lock().unwrap();
+            Command::new("helm")
+                .arg("template")
+                .arg("lemonade")
+                .arg(&chart)
+                .args(["--kube-version", "1.37.0", "--set", "node=host-1"])
+                .args(["--set", "gateway.image=l8s-gateway:test", "--set-json"])
+                .arg(r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#)
+                .args(["--set-json", &format!("models={}", values["models"])])
+                .args(["--set-json", &format!("engines={}", values["engines"])])
+                .args([
+                    "--set",
+                    "backend=cpu",
+                    "--set-json",
+                    r#"devices={"amd.com/gpu":0}"#,
+                ])
+                .output()
+                .unwrap()
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Real Helm renders both releases, as `helm get manifest` and `helm upgrade --dry-run` give them.
+    #[cfg(unix)]
+    #[test]
+    fn a_values_file_that_leaves_out_a_model_removes_it_and_its_engine_and_l8s_refuses_it() {
+        let old =
+            json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let release = |values: &Value| json!({"config": values, "manifest": rendered(values)});
+        let only_new = json!({"models": ["Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let removed =
+            Removals::between("lemonade", &old, &rendered(&old), &release(&only_new)).unwrap();
+        assert_eq!(removed.models, ["Qwen3-0.6B-GGUF"]);
+        assert_eq!(removed.engines, ["qwen3-0-6b-gguf-cbe189"]);
+        let refused = removed.clone().allowed(Plan::default(), false).unwrap_err();
+        assert_eq!(
+            refused,
+            "this upgrade removes models Qwen3-0.6B-GGUF and engines qwen3-0-6b-gguf-cbe189 from the release, since a values file's models and engines replace the release's: list the ones to keep in the file too, or pass --allow-removal to remove them"
+        );
+        let allowed = removed.allowed(Plan::default(), true).unwrap().to_string();
+        assert!(
+            allowed.contains("[check] the upgrade removes models Qwen3-0.6B-GGUF and engines qwen3-0-6b-gguf-cbe189, as --allow-removal allows"),
+            "{allowed}"
+        );
+        // A new model, and a changed engine under the same name, remove nothing.
+        let more = json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF", "Llama-3.2-3B-Instruct-GGUF"], "engines": []});
+        let kept = Removals::between("lemonade", &old, &rendered(&old), &release(&more)).unwrap();
+        assert_eq!(kept, Removals::default());
+        let engine = |ctx: u32| json!({"models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "chat", "model": "Qwen3-0.6B-GGUF", "tags": [], "ctxSize": ctx}]});
+        let changed = Removals::between(
+            "lemonade",
+            &engine(4096),
+            &rendered(&engine(4096)),
+            &release(&engine(8192)),
+        )
+        .unwrap();
+        assert_eq!(changed, Removals::default());
     }
 
     #[test]

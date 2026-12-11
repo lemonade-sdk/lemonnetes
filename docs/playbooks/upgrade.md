@@ -49,15 +49,15 @@ In the folder that holds v0.1.0's `l8s`, download the new one over it, and upgra
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
-./l8s install --values upgrade.yaml
+./l8s install --values upgrade.yaml --allow-removal
 ```
 
 ```powershell
 curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
-.\l8s.exe install --values upgrade.yaml
+.\l8s.exe install --values upgrade.yaml --allow-removal
 ```
 
-This release's `l8s` needs Helm 4.2.0 or later, and says so if `helm version` is older. It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models, as at any upgrade: on the CPU with Qwen3-0.6B-GGUF, the upgrade took 31 seconds, and the model answered again 34 seconds after it began.
+`--allow-removal` lets the upgrade remove the old names, and the engines named after them, which the renamed models replace; its first step lists them. Without it, `l8s install` refuses, naming them. This release's `l8s` needs Helm 4.2.0 or later, and says so if `helm version` is older. It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models, as at any upgrade: on the CPU with Qwen3-0.6B-GGUF, the upgrade took 31 seconds, and the model answered again 34 seconds after it began.
 
 On Linux, a later `l8s install` without `--values` stops at the networks check. Add `--no-k3s` to it, or move to the new networks. `l8s join` on a host with ufw on refuses too, since it lets through ufw only the new networks; with ufw off, it changes no rules.
 
