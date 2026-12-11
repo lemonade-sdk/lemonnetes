@@ -182,6 +182,21 @@ def declared() -> list[dict]:
     return json.loads(values.stdout)["models"]
 
 
+@pytest.fixture(scope="module")
+def settled() -> None:
+    """Upgrades the install once with its own values, so a rollback returns to a revision Helm rendered after a
+    download: the install's own revision stops Lemonade again at a rollback, since its hooks were rendered before any
+    download had run."""
+    upgraded = helm(
+        "upgrade",
+        "lemonade",
+        str(CHART),
+        "--reset-then-reuse-values",
+        "--timeout=10m",
+    )
+    assert upgraded.returncode == 0, upgraded.stderr
+
+
 def test_lemonade_started_after_the_download_job():
     kubectl("rollout", "status", "deploy/lemonade", "--timeout=5m")
     started_after_download()
@@ -220,7 +235,7 @@ def lemonade_pod() -> dict:
 
 
 def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(
-    tmp_path, declared, gateway, finance_key
+    tmp_path, declared, gateway, finance_key, settled
 ):
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
     before = lemonade_pod()["metadata"]["uid"]
@@ -493,7 +508,7 @@ def registered(name: str) -> bool:
 
 
 def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
-    tmp_path, declared
+    tmp_path, declared, settled
 ):
     before = lemonade_pod()["metadata"]["uid"]
     again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
@@ -515,7 +530,7 @@ def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restartin
 
 
 def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_restart_and_back_at_the_rollback(
-    tmp_path, declared
+    tmp_path, declared, settled
 ):
     # The same file, named in full, as a catalog entry's checkpoint may change between Lemonade releases.
     repo, variant = declared[0]["checkpoints"]["main"]["checkpoint"].split(":")
@@ -654,7 +669,7 @@ def assert_whole(answered: list, model: str) -> None:
 
 
 def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
-    tmp_path, gateway, finance_key, legal_key
+    tmp_path, gateway, finance_key, legal_key, settled
 ):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
@@ -768,7 +783,7 @@ def loaded(model_name: str) -> bool:
 
 
 def test_removing_an_engine_waits_for_its_answers(
-    tmp_path, gateway, finance_key, legal_key
+    tmp_path, gateway, finance_key, legal_key, settled
 ):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
@@ -827,7 +842,7 @@ def test_removing_an_engine_waits_for_its_answers(
         roll_back(revision)
 
 
-def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key):
+def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
     model = installed["models"][0]["name"]

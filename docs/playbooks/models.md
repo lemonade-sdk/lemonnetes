@@ -82,6 +82,7 @@ With the gateway, adding, removing, or changing a model or an engine leaves Lemo
 | --- | --- |
 | `image`, `backend`, `settings`, `devices`, `deviceGroups`, `resources`, `priority`, or `drainSeconds` | Each Lemonade whose pod the value reaches |
 | A change of engine builds, such as `settings.llamacpp.vulkan_bin` | On one host, Lemonade stops while the download Job installs them. With several hosts, each host whose build changes |
+| A rollback to the install's revision | On one host, Lemonade stops while the download Job runs: Helm runs that revision's hooks as it rendered them at install, before any download had run |
 | With several hosts, a model new to a host | That host's Lemonade, since its models are its pod's image volumes |
 | With several hosts, a host added or removed | That host's Lemonade. The first ROCm host also restarts the others, whose settings then name ROCm's install method |
 
