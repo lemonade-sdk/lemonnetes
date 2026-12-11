@@ -766,6 +766,12 @@ fn object(fields: &[(String, &RawValue)], set: &[(&str, String)]) -> String {
     out
 }
 
+/// A request's `chat_template_kwargs`, of which `check` lets through only `enable_thinking`.
+#[derive(Deserialize)]
+struct TemplateArguments {
+    enable_thinking: Option<bool>,
+}
+
 /// A Responses API request's `reasoning`, of which only the effort turns thinking on or off.
 #[derive(Deserialize)]
 struct Reasoning {
@@ -775,9 +781,10 @@ struct Reasoning {
 impl Checked<'_> {
     /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
     /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a request
-    /// that asks for a reasoning effort and sets no `chat_template_kwargs` also gets
-    /// `enable_thinking` from it, and its card's sampling for that mode in the fields it leaves
-    /// out: Lemonade and llama-server turn thinking off for an effort of `none`, but never on.
+    /// picks the mode by its own `enable_thinking`, else by a reasoning effort, which then also
+    /// sets `enable_thinking`, as Lemonade and llama-server turn thinking off for an effort of
+    /// `none`, but never on; and it gets its card's sampling for that mode in the fields it leaves
+    /// out.
     pub fn body_for(&self, engine_model: &str, thinking: Option<&ThinkingSwitch>) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
@@ -799,14 +806,19 @@ impl Checked<'_> {
                         .map(|reasoning| reasoning.effort),
                     _ => None,
                 };
-                if let (Some(switch), Some(effort), None) =
-                    (thinking, effort, raw("chat_template_kwargs"))
+                let asked = raw("chat_template_kwargs")
+                    .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
+                    .and_then(|kwargs| kwargs.enable_thinking);
+                if let Some(switch) = thinking
+                    && let Some(on) = asked.or_else(|| {
+                        let on = !matches!(effort?.as_str(), "none" | "minimal");
+                        set.push((
+                            "chat_template_kwargs",
+                            format!(r#"{{"enable_thinking":{on}}}"#),
+                        ));
+                        Some(on)
+                    })
                 {
-                    let on = !matches!(effort.as_str(), "none" | "minimal");
-                    set.push((
-                        "chat_template_kwargs",
-                        format!(r#"{{"enable_thinking":{on}}}"#),
-                    ));
                     let sampling = if on { &switch.on } else { &switch.off };
                     set.extend(
                         sampling
@@ -1016,7 +1028,8 @@ mod tests {
     }
 
     #[test]
-    fn a_requests_own_template_arguments_and_other_models_go_on_as_they_came() {
+    fn a_requests_own_enable_thinking_picks_the_mode_over_its_effort_and_gets_that_modes_sampling()
+    {
         let own = json!({
             "model": "m",
             "messages": [],
@@ -1025,7 +1038,25 @@ mod tests {
         });
         let mut want = own.clone();
         want["model"] = json!("user.engine");
+        want["temperature"] = json!(0.7);
+        want["top_p"] = json!(0.8);
+        want["presence_penalty"] = json!(1.5);
         assert_eq!(sent_switching(Route::ChatCompletions, &own), want);
+        let on = json!({
+            "model": "m",
+            "messages": [],
+            "top_p": 0.9,
+            "chat_template_kwargs": {"enable_thinking": true},
+        });
+        let mut want = on.clone();
+        want["model"] = json!("user.engine");
+        want["temperature"] = json!(1.0);
+        want["presence_penalty"] = json!(1.5);
+        assert_eq!(sent_switching(Route::ChatCompletions, &on), want);
+    }
+
+    #[test]
+    fn requests_that_ask_for_no_mode_and_other_models_go_on_as_they_came() {
         let plain = json!({"model": "m", "messages": [], "reasoning_effort": "high"});
         let mut want = plain.clone();
         want["model"] = json!("user.engine");
