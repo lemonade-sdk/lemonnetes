@@ -191,7 +191,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 
 - `gateway.connectionsPerSource`, 64 by default, caps one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it. Where your distribution supports it, `service: {externalTrafficPolicy: Local}` keeps them apart.
 - `gateway.idleTimeoutSeconds`, 60 by default, ends a silent stream as cut off.
-- `gateway.slotWaitSeconds`, 300 by default, is how long a request waits for a slot behind others before 429 `engine_busy`. An agent's side request waits behind its own turn, for example.
+- `gateway.slotWaitSeconds`, 300 by default, is how long a request waits for a slot behind others before 429 `engine_busy`.
 - `gateway.headersTimeoutSeconds`, 600 by default, is how long an answer that isn't streamed gets to load, prefill, and generate. It's also how long `/v1/messages` may be silent. Raise it on the CPU, where a long answer takes longer.
 
 A namespace admin without cluster-wide rights follows [Install as a namespace admin](other-distributions.md#install-as-a-namespace-admin).

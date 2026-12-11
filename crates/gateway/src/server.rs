@@ -51,8 +51,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// sets another: Lemonade sends its headers only once it's done.
 pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long an admitted request waits for one of its engine's slots, unless the chart sets another:
-/// long enough for a model's load and a long answer ahead of it, such as an agent's side request
-/// behind its own main turn.
+/// long enough for a model's load and a long answer ahead of it.
 pub const SLOT_WAIT: Duration = Duration::from_secs(300);
 /// How often a Messages API stream gets a ping while its engine is silent between events.
 const PING_EVERY: Duration = Duration::from_secs(1);

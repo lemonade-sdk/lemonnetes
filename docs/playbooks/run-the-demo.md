@@ -29,7 +29,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    engineParallel: 2
    ```
 
-   Each engine has two slots of 131,072 tokens, in about 27.3 GiB of GPU memory. One Claude Code session sends side requests beside its own ([why](agents-with-coder.md#run-the-demo)). Once the model is on both hosts, `l8s status` shows them ready.
+   Each engine has two slots of 131,072 tokens, in about 27.3 GiB of GPU memory. The second runs a subagent or another session beside a turn ([why](agents-with-coder.md#run-the-demo)). Once the model is on both hosts, `l8s status` shows them ready.
 
    To issue keys as a cluster admin, act as a member of `l8s:operators`, as `l8s install` would. Skip this if you're in the group:
 
