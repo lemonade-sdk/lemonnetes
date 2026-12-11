@@ -37,7 +37,7 @@ kubectl -n demo-app rollout restart deployment
 
 [Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.13.5, from its Helm chart 18.5.0, in the cluster. [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
 
-One install shares one key: its server sends the same key for everyone signed in to it, so the gateway can't tell them apart. They all act as the key's person, at its label, and the gateway's audit names only that person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
+One install shares one key: its server sends the same key for everyone signed in to it, so the gateway can't tell them apart. They all act as the key's person, at its label, and the gateway's audit records every chat in the install under that one person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
 
 Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the release's tag, for its `deploy/open-webui/values.yaml`. [Run the demo](agents-with-coder.md#run-the-demo) makes one.
 
@@ -66,7 +66,7 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
 
-3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. Sign-up then closes, and the admin adds other people in **Admin Panel**, **Users**. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
+3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. Sign-up then closes, and the admin adds other people in **Admin Panel**, **Users**. A person the admin adds sees no model until the admin makes the model readable by everyone. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
 
    ```bash
    kubectl -n open-webui port-forward svc/open-webui 8080:80 >/dev/null &
@@ -79,7 +79,7 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
 - **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads. The image turns off telemetry, and `OLLAMA_BASE_URL` stops the search for Ollama. On kind, through startup, sign-in, and a chat, the pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Features that call outside services, such as web search, image generation, and outside sign-in, are off. The NetworkPolicy blocks them even if an admin turns them on.
 - **No images from elsewhere:** `CONTENT_SECURITY_POLICY` lets the browser load images and media only from Open WebUI. A model steered by a document or a tool can write a Markdown image whose URL carries the chat, and the browser, which no NetworkPolicy limits, would fetch it. Open WebUI has no setting to stop showing such images, so the header is the fix, and it works through a port-forward too. On kind, the browser fetched an answer's image from a listener in the cluster without the header. With it, Chromium refused the fetch, and chats still streamed.
 - **No code:** `ENABLE_TOOLS` and `ENABLE_FUNCTIONS` off refuse Python tools and functions, which would run in the pod, and `ENABLE_CODE_EXECUTION` and `ENABLE_CODE_INTERPRETER` off stop running an answer's code. MCP and OpenAPI tool servers, such as the gateway's [shared tools](shared-tools.md), stay on. `ENABLE_COMMUNITY_SHARING` off removes sharing chats to Open WebUI's community site.
-- **Accounts and chats:** `ENABLE_SIGNUP` off closes sign-up once the first account exists. `ENABLE_ADMIN_CHAT_ACCESS` and `ENABLE_ADMIN_EXPORT` off stop the admin reading or exporting other people's chats in Open WebUI. The admin can still set a person's password and sign in as them, which that person notices when their own password stops working. Anyone who can read the volume reads every chat.
+- **Accounts and chats:** `ENABLE_SIGNUP` off closes sign-up once the first account exists. `ENABLE_ADMIN_CHAT_ACCESS` and `ENABLE_ADMIN_EXPORT` off stop the admin reading or exporting other people's chats in Open WebUI. **Stated risk:** an Open WebUI admin can reset a person's password and read their chats; the person notices because their password stops working. Anyone who can read the volume reads every chat.
 - **The network:** beside `l8s connect`'s NetworkPolicy, one that lets nothing reach the pod. A port-forward bypasses it.
 - **The pod:** no root, and a 2 GiB volume for its accounts and chats.
 
