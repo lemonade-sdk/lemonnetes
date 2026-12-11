@@ -25,7 +25,8 @@ for third in $(seq 128 255); do
     continue
   fi
   # Docker refuses a subnet another of its networks holds, as one created since the check above would.
-  if error=$(docker network create --subnet "$subnet" "$name" 2>&1 >/dev/null); then
+  # An explicit gateway, since some Docker versions record none, and k3d refuses a network without one.
+  if error=$(docker network create --subnet "$subnet" --gateway "198.19.$third.1" "$name" 2>&1 >/dev/null); then
     echo "$subnet"
     exit 0
   fi
