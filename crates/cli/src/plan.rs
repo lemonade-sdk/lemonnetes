@@ -686,8 +686,8 @@ fn bytes(quantity: &str) -> Option<f64> {
 }
 
 /// Whether one of `pods` waits because the scheduler found no Node with the memory it requests, and
-/// whether any of `nodes` could ever hold it; with how to give WSL more where a Node runs in it, as
-/// Rancher Desktop's on Windows does.
+/// whether any of `nodes` could ever hold it, which only a Node's allocatable memory, read, can rule
+/// out; with how to give WSL more where a Node runs in it, as Rancher Desktop's on Windows does.
 pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let (pod, message) = pods.iter().find_map(|pod| {
         pod.status
@@ -717,7 +717,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let largest = nodes
         .iter()
         .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
-        .fold(0.0, f64::max);
+        .reduce(f64::max);
     let wsl = nodes.iter().any(|node| {
         node.status
             .as_ref()
@@ -732,7 +732,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let name = pod.metadata.name.as_deref().unwrap_or("a pod");
     let requested_text = requests.join(" and ");
     let message = message.trim();
-    Some(if requested > largest {
+    Some(if largest.is_some_and(|largest| requested > largest) {
         ShortOfMemory::Never(format!(
             "{name}'s pod requests {requested_text} of memory, more than any Node's allocatable memory: {message} To fit it, {fix}"
         ))
@@ -909,7 +909,7 @@ mod tests {
             Some(ShortOfMemory::ForNow(_))
         ));
         let Some(ShortOfMemory::Never(never)) = short_of_memory(
-            &[pod("too-big-6f7c9d", "1000Ti", short)],
+            &[pod("too-big-6f7c9d", "1000Ti", short.clone())],
             &[node("7.0.0-42-generic", "16Gi")],
         ) else {
             panic!("a request past every Node's allocatable memory should stop the wait")
@@ -932,6 +932,15 @@ mod tests {
             short_of_memory(&[taint], &[node("7.0.0-42-generic", "16Gi")]),
             None
         );
+        // With no Node's allocatable memory read, as when listing Nodes failed, nothing says it can never fit.
+        let unread: Node =
+            serde_json::from_value(serde_json::json!({"metadata": {"name": "host-a"}})).unwrap();
+        for nodes in [&[][..], std::slice::from_ref(&unread)] {
+            assert!(matches!(
+                short_of_memory(&[pod("too-big-6f7c9d", "1000Ti", short.clone())], nodes),
+                Some(ShortOfMemory::ForNow(_))
+            ));
+        }
         assert_eq!(bytes("16314040Ki"), Some(16_314_040.0 * 1024.0));
         assert_eq!(bytes("1000Ti"), Some(1000.0 * 1024f64.powi(4)));
         assert_eq!(bytes("500m"), Some(0.5));
