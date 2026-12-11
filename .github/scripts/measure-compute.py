@@ -173,6 +173,9 @@ def flags(tokens: list[str]) -> dict[str, list[str]]:
     for token in tokens:
         if token.startswith("-") and not NUMBER.fullmatch(token):
             flag, equals, value = token.partition("=")
+            # llama.cpp reads a long option's underscores as dashes.
+            if flag.startswith("--"):
+                flag = flag.replace("_", "-")
             given[flag] = [value] if equals else []
         elif flag:
             given[flag].append(token)

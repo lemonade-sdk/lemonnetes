@@ -55,6 +55,7 @@ def test_arguments_split_as_lemonade_splits_them(text: str, tokens: list[str]) -
     ("text", "given"),
     [
         ('"-ub" 2048 -b  4096', {"-ub": ["2048"], "-b": ["4096"]}),
+        ("--batch_size 4096 -cram 0", {"--batch-size": ["4096"], "-cram": ["0"]}),
         (
             "--ubatch-size=1024 -ub 256 -ub 512",
             {"--ubatch-size": ["1024"], "-ub": ["512"]},

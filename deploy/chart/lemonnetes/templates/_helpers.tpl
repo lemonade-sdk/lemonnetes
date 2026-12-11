@@ -785,7 +785,8 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- end }}
 
 {{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
-build_custom_args_map read them, as JSON: each flag, without an =value, to its last occurrence's values.
+build_custom_args_map read them, as JSON: each flag, without an =value and with a long option's underscores
+as dashes, to its last occurrence's values.
 Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
 {{- define "l8s.llamaArgs" -}}
 {{- $args := . }}
@@ -818,6 +819,10 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- if and (hasPrefix "-" .) (not (regexMatch "^-([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?$" .)) }}
 {{- $parts := splitn "=" 2 . }}
 {{- $flag = $parts._0 }}
+{{- /* llama.cpp reads a long option's underscores as dashes, so --batch_size is --batch-size. */}}
+{{- if hasPrefix "--" $flag }}
+{{- $flag = replace "_" "-" $flag }}
+{{- end }}
 {{- $_ := set $flags $flag (ternary (list $parts._1) (list) (contains "=" .)) }}
 {{- else if $flag }}
 {{- $_ := set $flags $flag (append (get $flags $flag) .) }}

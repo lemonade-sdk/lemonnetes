@@ -820,6 +820,12 @@ pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
                 Some((flag, value)) => (flag.to_owned(), vec![value.to_owned()]),
                 None => (token, Vec::new()),
             };
+            // llama.cpp reads a long option's underscores as dashes.
+            let flag = if flag.starts_with("--") {
+                flag.replace('_', "-")
+            } else {
+                flag
+            };
             flags.insert(flag.clone(), values);
             last = Some(flag);
         } else if let Some(values) = last.as_ref().and_then(|flag| flags.get_mut(flag)) {
@@ -1497,6 +1503,10 @@ mod tests {
             check(&["--llamacpp-args", "--override-kv 'x=str:--parallel 2'"]),
             Ok(())
         );
+        assert_eq!(
+            check(&["--llamacpp-args", "--cache_ram 1024"]),
+            Err(cache.into())
+        );
     }
 
     #[test]
@@ -1530,6 +1540,10 @@ mod tests {
             ]
         );
         assert_eq!(flags("-ub 256 -ub 1024"), [pair("-ub", &["1024"])]);
+        assert_eq!(
+            flags("--ubatch_size 1024 -cram 0"),
+            [pair("--ubatch-size", &["1024"]), pair("-cram", &["0"])]
+        );
     }
 
     #[test]
