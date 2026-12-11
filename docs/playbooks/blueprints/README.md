@@ -57,7 +57,7 @@ Each blueprint with a playbook ran on Lemonnetes, on Strix Halo hosts, and runs 
 | autogen-studio | In progress | One key for everyone who uses the studio, and code the model writes runs in its pod, outside a sandbox | — |
 | clinical-diagnostic-assistant | In progress | MedGemma isn't in the catalog, so declare it, and its NER and SapBERT pods download models from Hugging Face | — |
 | continuedev-assistant | In progress | Autocomplete needs `/v1/completions`, which the gateway doesn't serve | — |
-| financial-stock-intelligence | Should work with settings | Reads prices from Yahoo Finance, so its pod needs the internet. gpt-oss-20b or gpt-oss-120b | — |
+| financial-stock-intelligence | Works with settings and a patch | Installs its packages from PyPI as it starts and reads Yahoo Finance, so its pod needs the internet, at the empty label. Runs as root otherwise | [Financial stock intelligence](financial-stock-intelligence.md) |
 | fintech-fraud-detection | In progress | Graph and XGBoost models on GPUs of its own, with no LLM | — |
 | fintech-kyc-onboarding | Out of scope as packaged | Its back end always requests a GPU and runs `rocminfo` | — |
 | llm-chat | Should work with settings | It's Open WebUI, which [Connect apps](../connect-apps.md#open-webui) sets up | — |

@@ -1,0 +1,134 @@
+# Financial stock intelligence
+
+[Financial stock intelligence](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/financial-stock-intelligence) writes a report on a stock, such as `AMD`, for an investor profile, such as `Moderate`, and answers questions about it in a chat. It's a web page for anyone who follows the market. It reads the stock's prices, figures, analysts' ratings, and headlines from Yahoo Finance over a date range, computes indicators such as the 20-day average, and has the model write the report, ending in BUY, SELL, or HOLD. Its README says it's for education and research, not financial advice.
+
+Checked with its chart 0.6.1, from the commit [Run AMD's solution blueprints](README.md) names. The chart runs Python's own image, and installs the app's packages from PyPI as it starts.
+
+## What it sends to the model
+
+Every call goes through the gateway, with the key's person and tags:
+
+- one request per stock in an analysis, with Yahoo Finance's data for it;
+- one request per chat question, streamed, with the latest analysis, its data, and the chat so far.
+
+The analyses and the chat stay in the app's pod.
+
+## It needs the internet
+
+The app's pod reaches the internet, so connect its namespace with `--internet`, at no tags: the empty label, for public data. Give it only public data.
+
+- **Public data leaves through it:** each analysis sends Yahoo Finance the stock's symbol, and Yahoo can see the cluster's public address. A pod with the internet can send anything it holds to any site, so it must never hold tagged data. Don't add `--label` to `l8s connect`, and don't type private data, such as your holdings, into its chat.
+- **What it reaches:** PyPI, for the app's packages, as it starts, and Yahoo Finance, at each analysis. `--internet` lets the namespace's pods reach any HTTPS site, not just those. On kind, through a start, an analysis, and a chat question, the pod looked up only `pypi.org`, `files.pythonhosted.org`, `fc.yahoo.com`, `query1.finance.yahoo.com`, `query2.finance.yahoo.com`, `feeds.finance.yahoo.com`, and the gateway.
+- **When the app can't read Yahoo Finance,** the report reads `No data is available for AMD in the selected date range.`, no request reaches the model, and the app's log shows `market_data_failed`.
+
+## Models
+
+It needs a chat model that follows a fixed outline. Its default, gpt-oss-120b, took 61,055 MiB of a Strix Halo's 64,043 MiB of GPU memory ([findings](../../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)), so it can't share one with another engine. From the [catalog](../models.md#declare-models): Qwen3-30B-A3B-Instruct-2507-GGUF on a GPU, or Qwen3-4B-Instruct-2507-GGUF, which CI uses on the CPU. Name it in `llm.model`.
+
+- **Models that think first** work too, more slowly, since the app sets no token limit. With Qwen3.6-35B-A3B, 2 of 2 analyses took 78 and 85 seconds, and each answer about 36, with nothing on the page while it thought. With Qwen3-30B-A3B-Instruct-2507, under [Measured](#measured), they took 20 and 25 seconds, and the answers 3 and 5.
+- **gpt-oss-20b,** the default's smaller sibling, wasn't tried.
+
+## Install it
+
+You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the repository at the release's tag, as for Open WebUI in [Connect apps](../connect-apps.md#open-webui).
+
+1. Name the namespace. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), in the same shell, with `--internet` added to `l8s connect`, as [It needs the internet](#it-needs-the-internet) says:
+
+   ```bash
+   ns=bp-stocks
+   ```
+
+   ```powershell
+   $ns = "bp-stocks"
+   ```
+
+2. Download the blueprint's chart, and check its SHA-256. bash prints `aimsb-financial-stock-intelligence-0.6.1.tgz: OK`:
+
+   ```bash
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1
+   echo "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10  aimsb-financial-stock-intelligence-0.6.1.tgz" | sha256sum -c
+   ```
+
+   ```powershell
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1
+   if ((Get-FileHash aimsb-financial-stock-intelligence-0.6.1.tgz).Hash -ne "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10") { throw "aimsb-financial-stock-intelligence-0.6.1.tgz doesn't match its SHA-256" }
+   ```
+
+3. Install it with the model, patch its Deployment, and wait for it. The same lines run in either shell, with `$ns`:
+
+   ```bash
+   helm install fsi aimsb-financial-stock-intelligence-0.6.1.tgz --namespace "$ns" -f deploy/blueprints/financial-stock-intelligence.yaml --set llm.model=Qwen3-30B-A3B-Instruct-2507-GGUF
+   kubectl -n "$ns" patch deployment aimsb-financial-stock-intelligence-fsi --patch-file deploy/blueprints/financial-stock-intelligence-patch.yaml
+   kubectl -n "$ns" rollout status deployment/aimsb-financial-stock-intelligence-fsi --timeout=15m
+   ```
+
+   Until the patch, the Deployment makes no pod, since restricted Pod Security refuses its pod. A `helm upgrade`, with Helm 4.3.2 or 3.22.1, keeps the settings the patch adds, since the chart doesn't set them, but puts back anything the patch removes. Run the patch again after one: it changes nothing if the upgrade kept it all. Each start installs the app's packages again, about 130 MB from PyPI.
+
+[financial-stock-intelligence.yaml](../../../deploy/blueprints/financial-stock-intelligence.yaml) sets:
+
+- **The model server:** `llm.existingService`, `llm.apiKeySecretRef`, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says.
+- **The image,** Python 3.12's, by digest. The chart names it by tag alone, pulled at every start. The app's code comes from the chart.
+- **The volume** the chart mounts at `/workload`, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
+- **`HOME`, as `/tmp`.** Without root, pip installs the packages under `HOME`, which is otherwise `/`, where the app's user can't write.
+- **`GRADIO_ANALYTICS_ENABLED`, off.** Gradio otherwise reports to `api.gradio.app` as the app starts.
+
+[The patch](../../../deploy/blueprints/financial-stock-intelligence-patch.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
+
+## Run an analysis
+
+Forward the app's port. On Windows, run it in a second PowerShell window, without `>/dev/null &`:
+
+```bash
+kubectl -n "$ns" port-forward svc/aimsb-financial-stock-intelligence-fsi 7860:80 >/dev/null &
+```
+
+Open `http://localhost:7860`. Enter one or more symbols, such as `AMD`, the dates, and the investor profile, and press **Analyze stocks**. When it's done, the page shows the report and a chart of the prices. Below them, ask about the report in the chat.
+
+Or run one from the shell, through Gradio's API, and print the report, then ask a question in the same session, and print the answer:
+
+```bash
+id=$(curl -sf --retry 30 --retry-delay 2 --retry-all-errors -H "Content-Type: application/json" -d '{"data": ["AMD", "2025-12-01", "2026-11-30", "Moderate"], "session_hash": "shell"}' http://localhost:7860/gradio_api/call/run_analysis | jq -r .event_id)
+curl -sfN "http://localhost:7860/gradio_api/call/run_analysis/$id" | sed -n 's/^data: //p' | tail -n 1 > analysis.json
+jq -r '.[0]' analysis.json
+id=$(curl -sf -H "Content-Type: application/json" -d '{"data": ["What is the largest risk in this report, in two sentences?", []], "session_hash": "shell"}' http://localhost:7860/gradio_api/call/chat_reply | jq -r .event_id)
+curl -sfN "http://localhost:7860/gradio_api/call/chat_reply/$id" | sed -n 's/^data: //p' | tail -n 1 > chat.json
+jq -r '.[1][-1].content[0].text' chat.json
+```
+
+```powershell
+$analysis = '{"data": ["AMD", "2025-12-01", "2026-11-30", "Moderate"], "session_hash": "shell"}'
+$id = (Invoke-RestMethod -Method Post -ContentType application/json -Body $analysis http://localhost:7860/gradio_api/call/run_analysis).event_id
+$report = (curl.exe -sfN "http://localhost:7860/gradio_api/call/run_analysis/$id" | Select-String "^data: " | Select-Object -Last 1).Line.Substring(6) | ConvertFrom-Json
+$report[0]
+$question = '{"data": ["What is the largest risk in this report, in two sentences?", []], "session_hash": "shell"}'
+$id = (Invoke-RestMethod -Method Post -ContentType application/json -Body $question http://localhost:7860/gradio_api/call/chat_reply).event_id
+$chat = (curl.exe -sfN "http://localhost:7860/gradio_api/call/chat_reply/$id" | Select-String "^data: " | Select-Object -Last 1).Line.Substring(6) | ConvertFrom-Json
+$chat[1][-1].content[0].text
+```
+
+The chat answers about the analysis its session ran last, so both requests name the same `session_hash`. The app runs one analysis at a time, and one chat answer at a time, for everyone who uses it. Others wait in Gradio's queue.
+
+## What stays outside Lemonnetes
+
+- **The internet:** the pod reaches any HTTPS site, as [It needs the internet](#it-needs-the-internet) says.
+- **Who uses it:** the app has no sign-in. Anyone who reaches its port runs analyses and asks questions as bob. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
+- **Web pages:** by Gradio's CORS settings, its API answers pages at any `localhost` address, such as another app you serve on your computer, and no other site's. Stop the port-forward when you're done.
+- **The packages:** `requirements.txt` pins the app's own packages by version, not their dependencies, and none by hash, so a start may install newer dependencies than the run under [Measured](#measured) did.
+- **The analyses and the chat:** in the app's memory, which a restart clears.
+
+## Measured
+
+On a Strix Halo host, with an engine of Qwen3-30B-A3B-Instruct-2507 for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 16,384, with bob's key, the shell's analysis and question above, twice:
+
+- **Time:** 44 seconds from `helm install` to the rollout's end, most of it pip's. The analyses took 20 and 25 seconds, from the request to the report, 3 to 5 of them before the model's request, reading Yahoo Finance, and the answers 3 and 5.
+- **Requests:** 4 from bob's key, one per analysis and one per question, each to the same engine, with no 429s, while another key's requests shared it.
+- **The app's memory:** at most 292 MiB in use, and 84m of CPU, sampled every 10 seconds, through the two runs with Qwen3.6-35B-A3B. With pip's files in the page cache, the pod's peak was 1,012 MiB, of the chart's 4 GiB limit.
+- **GPU memory:** none added. The analyses shared the engine already serving its tag. The host's GPU memory in use stayed at 47.6 GiB throughout.
+
+## Remove it
+
+Uninstall it, then close the key and delete the namespace with [Remove a blueprint](README.md#remove-a-blueprint):
+
+```bash
+helm -n "$ns" uninstall fsi
+```
