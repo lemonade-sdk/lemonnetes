@@ -117,7 +117,7 @@ On each pull request, K3s and Windows run all of it in four jobs each:
 - `download`: the download Job's tests;
 - `apps`: the demo, Open WebUI, and the dashboards.
 
-Several hosts run all of their tests in one job, and the demo and the playbook's check of zot in another. Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster, and fuzzes each target for half an hour. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations.
+Several hosts run all of their tests in one job, and the demo and the playbook's check of zot in another. Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster, and fuzzes each target for half an hour. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations. A blueprint playbook's job, which runs its steps as written, runs in this nightly run alone, with `if: inputs.full`, not on pull requests.
 
 | Cluster | The gateway's certificate | Also |
 | --- | --- | --- |
