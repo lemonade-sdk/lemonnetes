@@ -975,20 +975,25 @@ jobs:
       - name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
         id: redact-rancher-desktop-logs
         if: ${{ failure() || steps.start-rancher-desktop.outputs.retried == 'true' }}
+        # Its failure skips the upload but leaves the job's result to the steps it diagnoses.
+        continue-on-error: true
         run: |
-          mkdir -p "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics"
-          if [ -d "$RUNNER_TEMP/rd-logs" ]; then
-            cp -r "$RUNNER_TEMP/rd-logs/." "$RUNNER_TEMP/rd-logs-redacted"
-          fi
-          find "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics" -type f -exec bash .github/scripts/redact-credentials.sh {} +
-          for log in "$RUNNER_TEMP"/rd-diagnostics/attempt-*/rd-logs/background.log; do
+          redacted="$RUNNER_TEMP/rd-redacted"
+          mkdir -p "$redacted/logs" "$redacted/diagnostics"
+          # Redacted in copies, leaving alone the files a running Rancher Desktop still writes.
+          for dir in logs diagnostics; do
+            if [ -d "$RUNNER_TEMP/rd-$dir" ]; then
+              cp -r "$RUNNER_TEMP/rd-$dir/." "$redacted/$dir" || echo "::warning::some of Rancher Desktop's $dir weren't copied"
+            fi
+          done
+          find "$redacted" -type f -exec bash .github/scripts/redact-credentials.sh {} +
+          for log in "$redacted"/diagnostics/attempt-*/rd-logs/background.log; do
             if [ -f "$log" ]; then
               echo "The end of $log:"
               tail -n 50 "$log" | cut -c 1-500
             fi
           done
-          if grep -rlF -f <(jq -r '.auths[]?.auth // empty' "$HOME/.docker/config.json" 2>/dev/null || true) \
-            "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics"; then
+          if grep -rlF -f <(jq -r '.auths[]?.auth // empty' "$HOME/.docker/config.json" 2>/dev/null || true) "$redacted"; then
             echo "::error::these logs still hold the runner's Docker credential, so they aren't uploaded"
             exit 1
           fi
@@ -998,9 +1003,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rancher-desktop-${{ github.job }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/rd-logs-redacted
-            ${{ runner.temp }}/rd-diagnostics
+          path: ${{ runner.temp }}/rd-redacted
           retention-days: 7
 
       - *download-build
