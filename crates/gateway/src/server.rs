@@ -1420,10 +1420,9 @@ where
                         ping.as_mut().reset(Instant::now() + PING_EVERY);
                         // Polled once more, so the next ping wakes this body.
                         _ = ping.as_mut().poll(cx);
-                        if this.events.line.is_empty()
-                            && this.events.event.is_none()
-                            && !this.events.after_cr
-                        {
+                        // Between a carriage return and its line feed, the line has ended, and the line
+                        // feed that may follow the ping is a blank line, which dispatches no event.
+                        if this.events.line.is_empty() && this.events.event.is_none() {
                             return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(PING)))));
                         }
                     }
@@ -4049,6 +4048,53 @@ data: {"type":"message_start","message":{"content":[]}}
             "pings while silent before the first event, and none inside one"
         );
         assert_eq!(*ends.lock().unwrap(), [true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_messages_stream_of_carriage_returns_gets_pings_between_events_and_none_inside_one() {
+        // A whole event ended by carriage returns alone, then silence; and an event whose last
+        // carriage return and line feed come apart, with the silence between them.
+        for (first, rest, pings) in [
+            (
+                "event: message_start\rdata: {}\r\r",
+                "event: message_stop\rdata: {\"type\":\"message_stop\"}\r\r",
+                2,
+            ),
+            (
+                "event: message_start\ndata: {}\r",
+                "\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                0,
+            ),
+        ] {
+            let frames = stream::iter([Ok::<_, Infallible>(Frame::data(Bytes::from_static(
+                first.as_bytes(),
+            )))])
+            .chain(stream::once(async move {
+                tokio::time::sleep(Duration::from_millis(2500)).await;
+                Ok(Frame::data(Bytes::from_static(rest.as_bytes())))
+            }));
+            let ends = Arc::new(StdMutex::new(Vec::new()));
+            let seen = Arc::clone(&ends);
+            let mut body = Tracked::new(
+                StreamBody::new(Box::pin(frames)),
+                Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.whole)),
+                IDLE,
+                true,
+                "Qwen3-0.6B".to_owned(),
+            );
+            let (mut pinged, mut engine) = (0, Vec::new());
+            while let Some(frame) = body.frame().await {
+                let data = frame.unwrap().into_data().unwrap();
+                if data.as_ref() == PING {
+                    pinged += 1;
+                } else {
+                    engine.extend_from_slice(&data);
+                }
+            }
+            assert_eq!(pinged, pings, "{first:?}");
+            assert_eq!(String::from_utf8(engine).unwrap(), format!("{first}{rest}"));
+            assert_eq!(*ends.lock().unwrap(), [true], "{first:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
