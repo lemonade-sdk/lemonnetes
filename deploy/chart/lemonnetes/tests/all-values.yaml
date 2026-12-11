@@ -4,6 +4,10 @@ settings:
 models:
   - name: Gemma-3-4b
     recipe: llamacpp
+    weightsMiB: 3187
+    kvCacheKiBPerToken: 20
+    computeKiBPerToken: 174
+    kvCacheMiBPerSlot: 174
     labels: [vision]
     recipeOptions:
       ctx_size: 8192

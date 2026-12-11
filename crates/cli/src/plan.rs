@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
@@ -26,6 +26,8 @@ use crate::install::{
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
+/// How often a rollout's wait asks whether the scheduler has found no Node with room for a pod.
+const SCHEDULING_POLL: Duration = Duration::from_secs(10);
 
 /// What a command reads on standard input.
 #[derive(Clone, PartialEq, Eq)]
@@ -332,12 +334,12 @@ impl fmt::Display for Kube {
                 deployment,
             } => write!(
                 f,
-                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}",
+                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless no Node has the memory its pod requests",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
-                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}",
+                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless no Node has the memory a pod requests",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Crds(path) => write!(
@@ -527,10 +529,10 @@ impl Kube {
                 namespace,
                 deployment,
             } => {
-                let api: Api<Deployment> = Api::namespaced(client, namespace);
+                let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 match api.get_opt(deployment).await.map(|d| d.is_some()) {
                     Ok(false) => Ok(()),
-                    Ok(true) => rollout(&api, std::slice::from_ref(deployment)).await,
+                    Ok(true) => rollout(client, namespace, std::slice::from_ref(deployment)).await,
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
@@ -562,7 +564,7 @@ impl Kube {
                 namespace,
                 selector,
             } => {
-                let api: Api<Deployment> = Api::namespaced(client, namespace);
+                let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 let names: Vec<String> = api
                     .list(&ListParams::default().labels(selector))
                     .await
@@ -574,14 +576,16 @@ impl Kube {
                 if names.is_empty() {
                     return Err(format!("{namespace} has no Deployment of Lemonade"));
                 }
-                rollout(&api, &names).await
+                rollout(client, namespace, &names).await
             }
         }
     }
 }
 
-/// Waits for each of `deployments` to roll out, for at most `ROLLOUT_TIMEOUT` in all.
-async fn rollout(api: &Api<Deployment>, deployments: &[String]) -> Result<(), String> {
+/// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
+/// all, and stops sooner once the scheduler finds no Node with the memory one of their pods requests.
+async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Result<(), String> {
+    let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
     let all = async {
         for deployment in deployments {
             await_condition(api.clone(), deployment, |d: Option<&Deployment>| {
@@ -592,15 +596,99 @@ async fn rollout(api: &Api<Deployment>, deployments: &[String]) -> Result<(), St
         }
         Ok(())
     };
-    tokio::time::timeout(ROLLOUT_TIMEOUT, all)
-        .await
-        .unwrap_or_else(|_| {
-            Err(format!(
-                "{} didn't roll out in {}; l8s status says why",
-                deployments.join(", "),
-                spoken(ROLLOUT_TIMEOUT)
-            ))
-        })
+    let unschedulable = async {
+        let pods: Api<Pod> = Api::namespaced(client.clone(), namespace);
+        let nodes: Api<Node> = Api::all(client.clone());
+        loop {
+            tokio::time::sleep(SCHEDULING_POLL).await;
+            for deployment in deployments {
+                let Some(labels) = api
+                    .get_opt(deployment)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|d| d.spec.selector.match_labels)
+                else {
+                    continue;
+                };
+                let selector = labels
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let Ok(listed) = pods.list(&ListParams::default().labels(&selector)).await else {
+                    continue;
+                };
+                let hosts = nodes
+                    .list(&ListParams::default())
+                    .await
+                    .map_or_else(|_| Vec::new(), |l| l.items);
+                if let Some(reason) = short_of_memory(&listed.items, &hosts) {
+                    return Err(reason);
+                }
+            }
+        }
+    };
+    Box::pin(tokio::time::timeout(ROLLOUT_TIMEOUT, async {
+        tokio::select! {
+            done = all => done,
+            stuck = unschedulable => stuck,
+        }
+    }))
+    .await
+    .unwrap_or_else(|_| {
+        Err(format!(
+            "{} didn't roll out in {}; l8s status says why",
+            deployments.join(", "),
+            spoken(ROLLOUT_TIMEOUT)
+        ))
+    })
+}
+
+/// Why one of `pods` can't start, if the scheduler found no Node with the memory it requests, with
+/// how to give WSL more where one of `nodes` runs in it, as Rancher Desktop's on Windows does.
+pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<String> {
+    let (pod, message) = pods.iter().find_map(|pod| {
+        pod.status
+            .as_ref()?
+            .conditions
+            .as_ref()?
+            .iter()
+            .find(|c| {
+                c.type_ == "PodScheduled"
+                    && c.status == "False"
+                    && c.reason.as_deref() == Some("Unschedulable")
+                    && c.message
+                        .as_deref()
+                        .is_some_and(|m| m.contains("Insufficient memory"))
+            })
+            .and_then(|c| c.message.clone())
+            .map(|message| (pod, message))
+    })?;
+    let requested = pod.spec.as_ref().map_or_else(String::new, |s| {
+        s.containers
+            .iter()
+            .filter_map(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
+            .map(|q| q.0.clone())
+            .collect::<Vec<_>>()
+            .join(" and ")
+    });
+    let wsl = nodes.iter().any(|node| {
+        node.status
+            .as_ref()
+            .and_then(|s| s.node_info.as_ref())
+            .is_some_and(|info| info.kernel_version.contains("WSL2"))
+    });
+    let fix = if wsl {
+        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
+    } else {
+        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
+    };
+    Some(format!(
+        "{}'s pod requests {requested} of memory, and no Node has it free: {} To fit it, {fix}",
+        pod.metadata.name.as_deref().unwrap_or("a pod"),
+        message.trim()
+    ))
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
@@ -641,6 +729,126 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let namespace = "l8s-plan-test-memory";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        let deployment: Deployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "too-big"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "too-big"}},
+                "template": {
+                    "metadata": {"labels": {"app": "too-big"}},
+                    "spec": {
+                        "securityContext": {"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [{
+                            "name": "pause",
+                            "image": "registry.k8s.io/pause:3.10",
+                            "resources": {"requests": {"memory": "1000Ti"}},
+                            "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        Api::<Deployment>::namespaced(client.clone(), namespace)
+            .patch(
+                "too-big",
+                &PatchParams::apply("l8s-plan-test").force(),
+                &Patch::Apply(&deployment),
+            )
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let refused = Kube::Rollout {
+            namespace: namespace.to_owned(),
+            deployment: "too-big".to_owned(),
+        }
+        .run(client.clone())
+        .await;
+        let elapsed = started.elapsed();
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let refused = refused.unwrap_err();
+        assert!(elapsed < Duration::from_mins(1), "{elapsed:?}");
+        assert!(refused.starts_with("too-big-"), "{refused}");
+        assert!(
+            refused.contains("'s pod requests 1000Ti of memory, and no Node has it free: 0/1 nodes are available: 1 Insufficient memory."),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_rollout_stops_once_no_node_has_a_pod_s_memory_and_says_how_to_give_wsl_more() {
+        let pod = |reason: &str, message: &str| -> Pod {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "lemonade-5db48fcd7d-pkhhl"},
+                "spec": {"containers": [{"name": "lemonade", "resources": {"requests": {"cpu": "500m", "memory": "7698Mi"}}}]},
+                "status": {"phase": "Pending", "conditions": [
+                    {"type": "PodScheduled", "status": "False", "reason": reason, "message": message}
+                ]}
+            }))
+            .unwrap()
+        };
+        let node = |kernel: &str| -> Node {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "host-a"},
+                "status": {"nodeInfo": {
+                    "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
+                    "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
+                    "osImage": "", "systemUUID": ""
+                }}
+            }))
+            .unwrap()
+        };
+        let short = pod(
+            "Unschedulable",
+            "0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.",
+        );
+        let wsl = short_of_memory(
+            std::slice::from_ref(&short),
+            &[node("6.6.87.2-microsoft-standard-WSL2")],
+        )
+        .unwrap();
+        assert!(
+            wsl.starts_with("lemonade-5db48fcd7d-pkhhl's pod requests 7698Mi of memory, and no Node has it free: 0/1 nodes are available: 1 Insufficient memory."),
+            "{wsl}"
+        );
+        assert!(
+            wsl.ends_with("put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"),
+            "{wsl}"
+        );
+        let linux =
+            short_of_memory(std::slice::from_ref(&short), &[node("7.0.0-42-generic")]).unwrap();
+        assert!(
+            linux.ends_with("a lower engineParallel, and run l8s install again"),
+            "{linux}"
+        );
+        let taint = pod(
+            "Unschedulable",
+            "0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/not-ready: }.",
+        );
+        assert_eq!(short_of_memory(&[taint], &[node("7.0.0-42-generic")]), None);
+    }
 
     #[test]
     fn a_word_is_quoted_unless_the_shell_reads_it_as_it_is() {

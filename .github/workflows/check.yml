@@ -173,7 +173,9 @@ jobs:
           elif [ "$FULL" != true ] && [ "$EVENT" != workflow_dispatch ]; then
             exit 0
           fi
-          # Into copies, so the next step checks the committed record, not today's.
+          # Into copies, so the next step checks the committed record, not today's; the copy of the record starts as the
+          # committed one, whose measured map catalog.py reads.
+          cp .github/scripts/catalog-inputs.json "$RUNNER_TEMP/catalog-inputs.json"
           python3 -I .github/scripts/catalog.py --output "$RUNNER_TEMP/catalog.yaml" --inputs "$RUNNER_TEMP/catalog-inputs.json"
           cmp -s "$RUNNER_TEMP/catalog-inputs.json" .github/scripts/catalog-inputs.json ||
             echo "::warning::The record changed upstream, though not the catalog: $(diff .github/scripts/catalog-inputs.json "$RUNNER_TEMP/catalog-inputs.json" | grep -c '^[<>]') lines differ"
@@ -206,6 +208,8 @@ jobs:
       fail-fast: false
       matrix:
         runner: [windows-2025, windows-11-arm]
+    env:
+      CARGO_INCREMENTAL: 0
     defaults:
       run:
         working-directory: crates
@@ -213,6 +217,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            crates/target/
+          key: cli-${{ matrix.runner }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
 
       - name: Test the CLI natively, its paths, shells, and install plans included
         run: |
@@ -457,7 +469,8 @@ jobs:
           fi
           git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
           mkdir "$RUNNER_TEMP/base"
-          git archive "v$latest" "$CHART" | tar -x -C "$RUNNER_TEMP/base"
+          # The release's own test models, which its chart's schema takes.
+          git archive "v$latest" "$CHART" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
           echo "chart=$RUNNER_TEMP/base/$CHART" >> "$GITHUB_OUTPUT"
 
       - &download-build
@@ -1045,6 +1058,10 @@ jobs:
           'C:\Program Files\Rancher Desktop\resources\resources\win32\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
           "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
+        shell: pwsh
+        run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
 
       - name: Start Kubernetes in Rancher Desktop
         id: start-rancher-desktop

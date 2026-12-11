@@ -34,6 +34,7 @@
 
 ["docs/playbooks/models.md"."## Size engines"]
 "lemonade delete user.<old model>" = "Deletes the registration an engine's changed label left, which the reader names"
+"measure-compute.py --cache" = "Downloads the reader's model and runs llama.cpp on it at two contexts. tests/test_measure_compute.py tests the script"
 
 ["docs/playbooks/run-the-demo.md"."## Set it up"]
 "--host host-2" = "Needs a second physical host. The run-the-demo job runs On one host's demo.sh instead"
