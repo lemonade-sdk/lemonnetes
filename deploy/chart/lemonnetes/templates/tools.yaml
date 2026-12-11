@@ -169,7 +169,7 @@ spec:
     spec:
       serviceAccountName: {{ $runner }}
       enableServiceLinks: false
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
       affinity:
         nodeAffinity:

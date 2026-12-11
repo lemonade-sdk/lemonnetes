@@ -392,7 +392,7 @@ tests:
     template: tools.yaml
     set:
       node: server-a
-      hosts: [{node: host-a, devices: null}]
+      hostKinds: {cpu: {backend: cpu, devices: null}}
     asserts:
       - equal:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
@@ -413,7 +413,7 @@ tests:
     template: cluster.yaml
     set:
       node: server-a
-      hosts: [{node: host-a, devices: null}]
+      hostKinds: {cpu: {backend: cpu, devices: null}}
     documentSelector: {path: kind, value: SandboxTemplate}
     asserts:
       - equal:

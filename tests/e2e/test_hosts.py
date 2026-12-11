@@ -1,5 +1,6 @@
-"""Several hosts: a label on two hosts takes the idler one and keeps each session on its own, and
-each host gets its models from the registry or another host, checked against their pins."""
+"""Several hosts: a host serves the tags a cluster admin's node labels trust it for, a label on two
+hosts takes the idler one and keeps each session on its own, and each host gets its models from
+the registry or another host, checked against their pins."""
 
 import json
 import os
@@ -13,6 +14,9 @@ from conftest import Lemonade, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
+TRUSTED = "k3d-l8s-agent-0"
+UNTRUSTED = "k3d-l8s-agent-1"
+TAG_LABEL = "node-restriction.kubernetes.io/l8s-tag-"
 REGISTRY = f"{SERVER}:30500"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
@@ -71,6 +75,38 @@ def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     granted = grants()[before:]
     assert len(granted) == 1, granted
     return answer, granted[0]["k8s.node.name"]
+
+
+def placed() -> dict[str, set[str]]:
+    """The nodes each engine's ModelDeployments place it on, by the engine's name."""
+    found: dict[str, set[str]] = {}
+    for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]:
+        engine = item["metadata"]["name"].removeprefix("lemonade-").rsplit("-", 1)[0]
+        found.setdefault(engine, set()).add(item["spec"]["node"])
+    return found
+
+
+def upgrade(*args: str) -> None:
+    """Upgrades the release with its values, and `args`, and waits for every host's Lemonade."""
+    subprocess.run(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--timeout",
+            "20m",
+            *args,
+        ],
+        check=True,
+    )
+    for lemonade in kubectl(
+        "get", "deploy", "-l", "app.kubernetes.io/component=lemonade", "-o", "name"
+    ).split():
+        kubectl("rollout", "status", lemonade, "--timeout=10m")
 
 
 def scale(node: str, replicas: int) -> None:
@@ -142,6 +178,42 @@ def zot_gets(digest: str, client: str) -> int:
         ):
             count += 1
     return count
+
+
+@pytest.mark.smoke
+def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
+    assert placed() == {
+        "public": {TRUSTED, UNTRUSTED},
+        **{
+            engine: {TRUSTED}
+            for engine in [
+                "finance",
+                "finance-legal",
+                "embeddings",
+                "rerank",
+            ]
+        },
+    }
+    # NodeRestriction refuses a node's own credential a label under its prefix, so a host can't trust itself.
+    trusted = subprocess.run(
+        [
+            "docker",
+            "exec",
+            UNTRUSTED,
+            "kubectl",
+            "--kubeconfig",
+            "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+            "label",
+            "node",
+            UNTRUSTED,
+            f"{TAG_LABEL}finance=true",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert trusted.returncode != 0, trusted.stdout
+    assert "is not allowed to modify labels" in trusted.stderr, trusted.stderr
 
 
 @pytest.mark.smoke
@@ -489,33 +561,15 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     models = [*values["models"], "Qwen3-Embedding-0.6B"]
     engines = [
         *values["engines"],
-        {
-            "name": "embed",
-            "model": "Qwen3-Embedding-0.6B",
-            "tags": [],
-            "ctxSize": 2048,
-            "host": "k3d-l8s-agent-1",
-        },
+        {"name": "embed", "model": "Qwen3-Embedding-0.6B", "tags": [], "ctxSize": 2048},
     ]
-    subprocess.run(
-        [
-            "helm",
-            "-n",
-            "lemonade",
-            "upgrade",
-            "lemonade",
-            str(CHART),
-            "--reset-then-reuse-values",
-            "--timeout",
-            "20m",
-            "--set-json",
-            f"models={json.dumps(models)}",
-            "--set-json",
-            f"engines={json.dumps(engines)}",
-        ],
-        check=True,
+    upgrade(
+        "--set-json",
+        f"models={json.dumps(models)}",
+        "--set-json",
+        f"engines={json.dumps(engines)}",
     )
-    kubectl("rollout", "status", "deploy/lemonade-k3d-l8s-agent-1", "--timeout=10m")
+    assert placed()["embed"] == {TRUSTED, UNTRUSTED}
     added = [
         name
         for name in available()
@@ -526,3 +580,38 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
         "True",
         "InRegistry",
     )
+
+
+def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and_one_removed_takes_them_off(
+    gateway,
+):
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 2048}
+    kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal=true")
+    try:
+        upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
+        assert placed()["legal"] == {TRUSTED, UNTRUSTED}
+        status, answer, _ = gateway.call(
+            "/v1/chat/completions",
+            {
+                "model": "Qwen3-0.6B",
+                "messages": [{"role": "user", "content": "Say yes."}],
+                "max_tokens": 4,
+            },
+            key=os.environ["KEY_LEGAL"],
+            timeout=300,
+        )
+        assert status == 200, answer
+    finally:
+        kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
+    upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
+    assert placed()["legal"] == {TRUSTED}
+    upgrade("--set-json", f"engines={json.dumps(values['engines'])}")
+    assert "legal" not in placed()

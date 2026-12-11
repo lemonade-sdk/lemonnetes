@@ -37,7 +37,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
 - **Adding a model:** `l8s models list` shows the catalog, and which models the install declares and serves. `l8s models add Llama-3.2-3B-Instruct` declares one and upgrades, with a 30-minute timeout.
 - **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU ([Size engines](#size-engines)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
-- **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works.
+- **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With [several hosts](several-hosts.md), only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
   - Speech to text: `whispercpp`, such as the catalog's `Whisper-Large-v3-Turbo`, or `Whisper-Tiny` for tests.
@@ -58,7 +58,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run and each start of Lemonade. Network storage takes longer.
 - **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade stays stopped, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade` restores the previous models.
 
-  A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with `hosts`, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
+  A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with several hosts, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
 - **A model deleted through Lemonade's API** keeps its files, and Lemonade's pod from starting until an upgrade registers it again.
 - **Changing a model:** declared models never update. Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. Lemonade keeps a model's definition, so a changed checkpoint, source, or recipe under the same name fails the import. Give the new files a new name, with their pins, and point its engines at it. Or remove the old model from `models` and upgrade first.
 - **Removing a model** from `models` deletes its files at that upgrade, except files another model uses. With no models left, no Job runs, and the files stay until an upgrade declares one.

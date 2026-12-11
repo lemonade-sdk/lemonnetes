@@ -1,7 +1,11 @@
 {{- if .Values.models }}
-{{- $files := include "l8s.files" (dict "root" . "engines" (ternary (list) (first (include "l8s.lemonades" . | fromJsonArray)).engines (not (empty .Values.hosts))) "only" nil "backend" .Values.backend) | fromJson }}
-{{- /* With hosts, the Job runs beside the registry, with no devices, and installs each host's build. */}}
-{{- $devices := ternary (dict) (include "l8s.devices" . | fromJson) (not (empty .Values.hosts)) }}
+{{- $engines := list }}
+{{- if not .Values.hostKinds }}
+{{- $engines = (first (include "l8s.lemonades" . | fromJsonArray)).engines }}
+{{- end }}
+{{- $files := include "l8s.files" (dict "root" . "engines" $engines "only" nil "backend" .Values.backend) | fromJson }}
+{{- /* With hostKinds, the Job runs beside the registry, with no devices, and installs each host's builds but ROCm's. */}}
+{{- $devices := ternary (dict) (include "l8s.devices" . | fromJson) (not (empty .Values.hostKinds)) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
 {{- $requests := (.Values.resources).requests | default dict }}
 {{- /* Each recipe and the backend a model sets in its recipeOptions, or none for the recipe's default. */}}
@@ -10,11 +14,11 @@
 {{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString }}
 {{- $builds = append $builds (printf "%s:%s" .recipe (ternary "" $backend (eq $backend "auto"))) }}
 {{- end }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- $builds = list }}
-{{- range include "l8s.lemonades" . | fromJsonArray }}
-{{- if ne .backend "rocm" }}
-{{- $builds = append $builds (printf "llamacpp:%s" .backend) }}
+{{- range (include "l8s.images" . | fromJson).builds }}
+{{- if and .install (not .family) }}
+{{- $builds = append $builds .install }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -30,7 +34,7 @@ metadata:
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: before-hook-creation
 data:
-  {{- if .Values.hosts }}
+  {{- if .Values.hostKinds }}
   {{- $images := include "l8s.images" . | fromJson }}
   {{- $list := list }}
   {{- range $k, $repo := keys $images.models | sortAlpha }}
@@ -38,10 +42,11 @@ data:
   {{- $list = append $list (printf "model %s %s image-%d.sha256\n" $image.path $image.dir $k) }}
   {{- $_ := set $files (printf "image-%d.sha256" $k) $image.pins }}
   {{- end }}
-  {{- range $build, $image := $images.builds }}
-  {{- $line := printf "build %s %s\n" $image.path (join "," $image.dirs) }}
-  {{- if hasPrefix "rocm-" $build }}
-  {{- $_ := set $files (printf "build-%s.txt" $build) $line }}
+  {{- range $images.builds }}
+  {{- $line := printf "build %s %s\n" .path .dir }}
+  {{- if .family }}
+  {{- $name := printf "build-rocm-%s.txt" .family }}
+  {{- $_ := set $files $name (printf "%s%s" (get $files $name | default "") $line) }}
   {{- else }}
   {{- $list = append $list $line }}
   {{- end }}
@@ -140,7 +145,7 @@ spec:
       enableServiceLinks: false
       securityContext:
         {{- include "l8s.podSecurityContext" . | nindent 8 }}
-        {{- if not .Values.hosts }}
+        {{- if not .Values.hostKinds }}
         {{- with include "l8s.deviceGroups" . }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -148,7 +153,7 @@ spec:
       {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
       {{- . | nindent 6 }}
       {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       initContainers:
       {{- else }}
       containers:
@@ -215,7 +220,7 @@ spec:
               printf '%s\n' "$declared" > /var/lib/lemonade/l8s/models.new
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
-              {{- if .Values.hosts }}
+              {{- if .Values.hostKinds }}
               {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}
               {{- end }}
           env:
@@ -238,12 +243,12 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
-            {{- if .Values.hosts }}
+            {{- if .Values.hostKinds }}
             - name: registry-ca
               mountPath: /etc/l8s-registry
               readOnly: true
             {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       containers:
         {{- include "l8s.pushContainer" . | nindent 8 }}
       {{- end }}
@@ -251,7 +256,7 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-models
-        {{- if .Values.hosts }}
+        {{- if .Values.hostKinds }}
         - name: registry-ca
           secret:
             secretName: l8s-registry-tls

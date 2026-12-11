@@ -1,12 +1,12 @@
 # Run it on several hosts
 
-Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and a llama.cpp build as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)).
+Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and a llama.cpp build as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). A cluster admin makes a Node a host with labels: its kind of host, and each tag it may serve.
 
 - **Requirements:** K3s v1.37.2, which CI tests. The K3s server needs `curl` and Helm. Between the hosts, open TCP ports 6443 (the API server), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included).
 - **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`. Point the others' timesyncd at it. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
-- **Models and backends:** hosts serve only `llamacpp` models from Hugging Face, for chat, embeddings, and reranking, with the `vulkan`, `cpu`, or `rocm` backend on the K3s server's CPU architecture. The download Job installs Vulkan and CPU builds on the K3s server. `settings.llamacpp.<backend>_bin` names the build's image: a llama.cpp release, such as `b6500`, or `builtin`, not `latest` or a path.
-- **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family, so each `rocm` host names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs the build for this Lemonade version, about once per upgrade, a Job builds it from Lemonade's stable ROCm channel (`rocm_channel`) on the family's first host, stopping its Lemonade and taking about 26 GB of its disk. If values name the wrong family, the Job stops and names the right one. The 13.1 GB `gfx1100` image's first pull to each ROCm host took 129 s over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)).
-- **zot's disk:** zot keeps, per model repository and build, the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three builds per GPU family and three revisions of each model. A rollback past those downloads and builds again.
+- **Models and backends:** hosts serve only `llamacpp` models from Hugging Face, for chat, embeddings, and reranking, with their kind's backend, `vulkan`, `cpu`, or `rocm`, on the K3s server's CPU architecture. The download Job installs Vulkan and CPU builds on the K3s server. `settings.llamacpp.<backend>_bin` names the build's image: a llama.cpp release, such as `b6500`, or `builtin`, not `latest` or a path.
+- **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family, so each `rocm` kind names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs its builds for this Lemonade version, about once per upgrade, a Job builds them from Lemonade's stable ROCm channel (`rocm_channel`) on the family's first host by Node name, stopping its Lemonade and taking about 26 GB of its disk for llama.cpp's build and runtime. If values name the wrong family, the Job stops and names the right one. As one image, `gfx1100`'s 13.1 GB llama.cpp build and runtime took 129 s to first reach each ROCm host over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)).
+- **zot's disk:** zot keeps, per model repository and build, the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three of each GPU family's llama.cpp build and runtime and three revisions of each model. A rollback past those downloads and builds again.
 - **One GPU family per ROCm host:** AMD's device plugin offers every GPU as `amd.com/gpu`. On a host with two families, Lemonade's pod may get the wrong one, and stops before Lemonade starts, naming the family. Turn the other GPU off in firmware, or [name GPUs by product](#name-gpus-by-product).
 - **Windows:** a Windows host can't join with a GPU, since WSL2 gives pods none.
 
@@ -97,7 +97,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
    Leave the token file. K3s reads it at every start, and waits until it exists. After the join, the expired token is harmless. On the K3s server, `kubectl get nodes` then lists the host.
 
-5. Write the hosts into values, such as `hosts.yaml`. Each engine names its host, and a label on two hosts takes an engine on each:
+5. Write the kinds of host into values, such as `hosts.yaml`. A kind names a backend, a `rocm` kind its GPU family, and the devices and groups of its hosts' Lemonade, so its hosts share a render group. Each engine runs on every host trusted for all its tags, and with `hostKind`, only on that kind's hosts:
 
    ```yaml
    node: host-1  # the K3s server's node, where the gateway, zot, and the download Job run
@@ -108,21 +108,30 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
      enabled: true
      nodeSelector:
        kubernetes.io/hostname: host-1
-   hosts:
-     - node: host-2
+   hostKinds:
+     radeon-780m:
        backend: vulkan  # by default, the top-level backend
        devices: {amd.com/gpu: 1}
-       deviceGroups: [992]  # the host's render group: getent group render | cut -d: -f3
-     - node: host-3
+       deviceGroups: [992]  # its hosts' render group: getent group render | cut -d: -f3
+     w7900:
        backend: rocm
        family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
    models: [Qwen3-4B-Instruct-2507]
    engines:
-     - {name: qwen-1, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-2}
-     - {name: qwen-2, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: host-3}
+     - {name: qwen, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192}
+     - {name: qwen-finance, model: Qwen3-4B-Instruct-2507, tags: [finance], ctxSize: 8192, hostKind: w7900}
    ```
+
+   Then label each host with its kind, and with each tag whose data its owner may see. Here, `qwen` runs on both hosts, and `qwen-finance` on `host-3` alone:
+
+   ```bash
+   kubectl label node host-2 node-restriction.kubernetes.io/l8s-host-kind=radeon-780m
+   kubectl label node host-3 node-restriction.kubernetes.io/l8s-host-kind=w7900 node-restriction.kubernetes.io/l8s-tag-finance=true
+   ```
+
+   A host can't set or change labels under `node-restriction.kubernetes.io/` on its own Node, since K3s's NodeRestriction refuses them. A label not set to `true` trusts the host for nothing.
 
 6. Copy `tls.crt`, `tls.key`, and `ca.crt` to the K3s server. On your computer, delete `tls.key` and `tls.csr`. On the K3s server, give zot its key and certificate in a Secret, delete `tls.key` there too, and install the chart:
 
@@ -152,9 +161,21 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
    `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
 
+## Add a host, or stop trusting one
+
+Helm reads the hosts' labels at each install and upgrade, and at no other time. So after any change to them, upgrade with the values you installed with:
+
+```bash
+helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade -f hosts.yaml --timeout 30m
+```
+
+- **Add a host:** join it with step 4, and label it as in step 5. The upgrade starts its Lemonade, which pulls its models and builds.
+- **Stop trusting a host for a tag:** remove its label, such as with `kubectl label node host-3 node-restriction.kubernetes.io/l8s-tag-finance-`. The host serves that tag's engines until the upgrade replaces its Lemonade.
+- **Remove a host:** remove its `l8s-host-kind` label, upgrade, then drain and delete its Node.
+
 ## Name GPUs by product
 
-From its image 1.31.0.12, AMD's device plugin names each GPU by product in place of `amd.com/gpu`, with `-resource_naming_strategy=product`. On a host with both, it named a Radeon Pro W7900 `amd.com/gpu-pro-w7900`, and a Radeon 780M `amd.com/gpu-780m`. A host's `devices` can then name one.
+From its image 1.31.0.12, AMD's device plugin names each GPU by product in place of `amd.com/gpu`, with `-resource_naming_strategy=product`. On a host with both, it named a Radeon Pro W7900 `amd.com/gpu-pro-w7900`, and a Radeon 780M `amd.com/gpu-780m`. A kind's `devices` can then name one.
 
 The amd-gpu chart 0.22.0 from step 3 can't pass the flag ([ROCm/k8s-device-plugin issue 122](https://github.com/ROCm/k8s-device-plugin/issues/122)). So run the newer image, pinned by digest, and patch the flag into its DaemonSet from `product-names.yaml`:
 
@@ -177,11 +198,7 @@ Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.co
 
 ## Upgrade, or move from one host
 
-Install and upgrade several hosts with the Helm CLI, which lets the chart read the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster. At every render they'd make a new password, and at every sync rebuild every ROCm family, stopping its host. With them:
-
-- Put a password in a Secret with the keys `password` and `htpasswd`, the latter from `htpasswd -nbB l8s-push <password>`.
-- Name the Secret in `registry.existingSecret`, and in `zot.externalSecrets` in place of `l8s-registry-htpasswd`.
-- Leave ROCm hosts out.
+Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster, as `helm template` does, so the chart would render no host's Lemonade for them.
 
 The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. To move from one host:
 

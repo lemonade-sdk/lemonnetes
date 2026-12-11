@@ -18,7 +18,7 @@ inputs:
     description: Serve the gateway from a LoadBalancer Service the cluster provides, and test it at its node's address.
     default: "false"
   hosts:
-    description: Install on a k3d server and two agents with tests/e2e/hosts.yaml, a Lemonade on each agent, with the registry's certificate in $RUNNER_TEMP/registry.
+    description: Install on a k3d server and two agents with tests/e2e/hosts.yaml, each agent labeled a host, with the registry's certificate in $RUNNER_TEMP/registry.
     default: "false"
   slow:
     description: Also run the tests marked slow, which download more than 1 GB.
@@ -144,6 +144,10 @@ runs:
           kubectl -n lemonade create secret generic l8s-registry-tls \
             --from-file="$RUNNER_TEMP/registry/tls.crt" --from-file="$RUNNER_TEMP/registry/tls.key" --from-file="$RUNNER_TEMP/registry/ca.crt"
           values+=(-f tests/e2e/hosts.yaml)
+          # As a cluster admin trusts each host, under a prefix no node may label itself with.
+          kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind=cpu \
+            node-restriction.kubernetes.io/l8s-tag-finance=true node-restriction.kubernetes.io/l8s-tag-legal=true
+          kubectl label node k3d-l8s-agent-1 node-restriction.kubernetes.io/l8s-host-kind=cpu
         fi
         # A fixed context keeps memory use the same everywhere: Lemonade's auto-tune reads /proc/meminfo, which ignores a container's memory limit.
         values=(--set devices=null --set backend=cpu --set settings.ctx_size=8192 "${values[@]}")

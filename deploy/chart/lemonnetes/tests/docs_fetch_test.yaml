@@ -189,7 +189,7 @@ tests:
   - it: runs the fetcher and its proxy on the server with several hosts, where the gateway runs
     set:
       node: server-a
-      hosts: [{node: host-a, devices: null}]
+      hostKinds: {cpu: {backend: cpu, devices: null}}
     asserts:
       - equal:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields

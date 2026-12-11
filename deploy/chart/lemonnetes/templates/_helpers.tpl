@@ -108,16 +108,16 @@ supplementalGroups:
 {{- end }}
 {{- end }}
 
-{{- /* Each Lemonade the chart runs, as JSON: with hosts, one per host, holding only that host's
-engines; otherwise the one on node, holding every engine. */}}
+{{- /* Each Lemonade the chart runs, as JSON: with hostKinds, one per Node a cluster admin labeled with a host
+kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise the one on node, holding every engine. */}}
 {{- define "l8s.lemonades" -}}
 {{- $engines := include "l8s.engines" . | fromJsonArray }}
 {{- $lemonades := list }}
-{{- if not .Values.hosts }}
+{{- if not .Values.hostKinds }}
 {{- $node := include "l8s.node" . }}
 {{- range $engines }}
-{{- if .host }}
-{{- fail (printf "engine %s names a host, so list it in hosts" .name) }}
+{{- if .hostKind }}
+{{- fail (printf "engine %s names a hostKind, so define it in hostKinds" .name) }}
 {{- end }}
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
@@ -125,65 +125,65 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
 {{- else }}
 {{- if not .Values.gateway.enabled }}
-{{- fail "hosts needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
+{{- fail "hostKinds needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
 {{- end }}
 {{- if not .Values.node }}
-{{- fail "with hosts, set node to the server's Node, where the download Job and the registry run" }}
+{{- fail "with hostKinds, set node to the server's Node, where the download Job and the registry run" }}
 {{- end }}
 {{- if not .Values.registry.address }}
-{{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
+{{- fail "with hostKinds, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
 {{- end }}
 {{- if not .Values.zot.enabled }}
-{{- fail "with hosts, set zot.enabled=true: the download and ROCm build Jobs push each host's models and build there" }}
+{{- fail "with hostKinds, set zot.enabled=true: the download and ROCm build Jobs push each host's models and builds there" }}
 {{- end }}
 {{- if not (or .Values.zot.nodeSelector .Values.zot.affinity) }}
-{{- fail (printf "with hosts, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: %s, so zot's volume and its port stay on that node" .Values.node) }}
+{{- fail (printf "with hostKinds, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: %s, so zot's volume and its port stay on that node" .Values.node) }}
 {{- end }}
 {{- if and .Release.IsUpgrade (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name) }}
-{{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hosts" }}
+{{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hostKinds" }}
+{{- end }}
+{{- $settings := .Values.settings | default dict }}
+{{- range $name, $kind := .Values.hostKinds }}
+{{- $backend := $kind.backend | default $.Values.backend }}
+{{- if not (has $backend (list "vulkan" "cpu" "rocm")) }}
+{{- fail (printf "hostKinds.%s's backend is %s: hosts take vulkan, cpu, or rocm" $name $backend) }}
+{{- end }}
+{{- if eq $backend "rocm" }}
+{{- if not $kind.family }}
+{{- fail (printf "set hostKinds.%s.family to its GPU's, such as gfx1100 or gfx1151, since a ROCm build holds a runtime for one family" $name) }}
+{{- end }}
+{{- if not (has (get $settings "rocm_channel" | default "stable") (list "stable" "preview")) }}
+{{- fail (printf "settings.rocm_channel is %s, but a ROCm host's builds come from the stable channel, the one with TheRock's runtime" (get $settings "rocm_channel")) }}
+{{- end }}
+{{- if ne (get $settings "rocm_install_method" | default "tarball") "tarball" }}
+{{- fail (printf "settings.rocm_install_method is %s, but a ROCm host's build holds TheRock's tarball install, which hosts mount" (get $settings "rocm_install_method")) }}
+{{- end }}
+{{- else if $kind.family }}
+{{- fail (printf "hostKinds.%s sets family, which only a rocm kind takes" $name) }}
+{{- end }}
+{{- if and (include "l8s.kindDevices" $kind | fromJson) (kindIs "invalid" $kind.deviceGroups) }}
+{{- fail (printf "set hostKinds.%s.deviceGroups to the groups that may open its devices, such as its hosts' render group from getent group render | cut -d: -f3, or [] if they need none" $name) }}
+{{- end }}
 {{- end }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- if ne .recipe "llamacpp" }}
 {{- fail (printf "model %s's recipe is %s, but hosts serve llamacpp models only, for now" .name .recipe) }}
 {{- end }}
-{{- if ne (get (.recipeOptions | default dict) "llamacpp_backend" | default "auto") "auto" }}
-{{- fail (printf "model %s sets llamacpp_backend, but with hosts each host's backend sets it" .name) }}
+{{- $option := printf "%s_backend" .recipe }}
+{{- if ne (get (.recipeOptions | default dict) $option | default "auto") "auto" }}
+{{- fail (printf "model %s sets %s, but with hostKinds each host's kind sets it" .name $option) }}
 {{- end }}
 {{- if ne (.source | default "huggingface") "huggingface" }}
 {{- fail (printf "model %s's source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" .name .source) }}
 {{- end }}
 {{- end }}
-{{- $settings := .Values.settings | default dict }}
 {{- if ne (get $settings "default_model_source" | default "huggingface") "huggingface" }}
 {{- fail (printf "settings.default_model_source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" (get $settings "default_model_source")) }}
 {{- end }}
 {{- range $key, $value := get $settings "llamacpp" | default dict }}
 {{- if and (hasSuffix "_bin" $key) (or (eq (toString $value) "latest") (isAbs (toString $value))) }}
-{{- fail (printf "settings.llamacpp.%s is %s, but with hosts each build's image is tagged by the version it holds: set a llama.cpp release, such as b6500, or builtin" $key (toString $value)) }}
+{{- fail (printf "settings.llamacpp.%s is %s, but with hostKinds each build's image is tagged by the version it holds: set a llama.cpp release, such as b6500, or builtin" $key (toString $value)) }}
 {{- end }}
-{{- end }}
-{{- $serverArch := dig "metadata" "labels" "kubernetes.io/arch" "" (lookup "v1" "Node" "" .Values.node | default dict) }}
-{{- $nodes := dict }}
-{{- range .Values.hosts }}
-{{- if hasKey $nodes .node }}
-{{- fail (printf "hosts lists %s twice" .node) }}
-{{- end }}
-{{- $_ := set $nodes .node true }}
-{{- $arch := dig "metadata" "labels" "kubernetes.io/arch" "" (lookup "v1" "Node" "" .node | default dict) }}
-{{- if and $serverArch $arch (ne $arch $serverArch) }}
-{{- fail (printf "host %s is %s, but the server, %s, is %s, and builds are installed there: hosts must share the server's architecture, for now" .node $arch $.Values.node $serverArch) }}
-{{- end }}
-{{- end }}
-{{- range $engines }}
-{{- if not .host }}
-{{- fail (printf "engine %s needs a host, one of hosts' nodes" .name) }}
-{{- end }}
-{{- if not (hasKey $nodes .host) }}
-{{- fail (printf "engine %s's host %s isn't in hosts" .name .host) }}
-{{- end }}
-{{- end }}
-{{- if not $engines }}
-{{- fail "with hosts, list engines, each with its host" }}
 {{- end }}
 {{- $names := dict }}
 {{- range $engines }}
@@ -191,59 +191,91 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- fail (printf "engines lists %s twice" .name) }}
 {{- end }}
 {{- $_ := set $names .name true }}
+{{- if and .hostKind (not (hasKey $.Values.hostKinds .hostKind)) }}
+{{- fail (printf "engine %s's hostKind %s isn't in hostKinds" .name .hostKind) }}
 {{- end }}
+{{- range .tags }}
+{{- if not (and (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$" .) (le (len .) 55)) }}
+{{- fail (printf "tag %s can't be in a node label, so no host can be trusted for it: with hostKinds, a tag is at most 55 letters, digits, '-', '_', and '.', starting and ending with a letter or digit" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $nodes := dict }}
+{{- range (lookup "v1" "Node" "" "").items | default list }}
+{{- $_ := set $nodes .metadata.name . }}
+{{- end }}
+{{- /* Helm reads no Node where it can't reach the cluster, as with helm template, so it renders no host there. */}}
+{{- if and $nodes (not (hasKey $nodes .Values.node)) }}
+{{- fail (printf "node is %s, which isn't one of the cluster's Nodes; kubectl get nodes lists them" .Values.node) }}
+{{- end }}
+{{- $serverArch := dig "metadata" "labels" "kubernetes.io/arch" "" (get $nodes .Values.node | default dict) }}
+{{- $tagPrefix := "node-restriction.kubernetes.io/l8s-tag-" }}
 {{- $suffixes := dict }}
-{{- range .Values.hosts }}
-{{- $host := .node }}
-{{- $suffix := regexReplaceAll "[^a-z0-9-]+" (lower .node) "-" | trimAll "-" }}
-{{- if hasKey $suffixes $suffix }}
-{{- fail (printf "hosts %s and %s would share the name %s in their objects' names; Node names that differ only in case or punctuation can't both be hosts" (get $suffixes $suffix) .node $suffix) }}
+{{- range $host := keys $nodes | sortAlpha }}
+{{- $labels := dig "metadata" "labels" dict (get $nodes $host) }}
+{{- $kindName := get $labels "node-restriction.kubernetes.io/l8s-host-kind" }}
+{{- if $kindName }}
+{{- if not (hasKey $.Values.hostKinds $kindName) }}
+{{- fail (printf "Node %s's label node-restriction.kubernetes.io/l8s-host-kind is %s, which hostKinds doesn't define" $host $kindName) }}
 {{- end }}
-{{- $_ := set $suffixes $suffix .node }}
+{{- $kind := get $.Values.hostKinds $kindName }}
+{{- $arch := get $labels "kubernetes.io/arch" }}
+{{- if and $serverArch $arch (ne $arch $serverArch) }}
+{{- fail (printf "host %s is %s, but the server, %s, is %s, and builds are installed there: hosts must share the server's architecture, for now" $host $arch $.Values.node $serverArch) }}
+{{- end }}
+{{- $trusted := list }}
+{{- range $key, $value := $labels }}
+{{- if and (hasPrefix $tagPrefix $key) (eq (toString $value) "true") }}
+{{- $trusted = append $trusted (trimPrefix $tagPrefix $key) }}
+{{- end }}
+{{- end }}
+{{- $suffix := regexReplaceAll "[^a-z0-9-]+" (lower $host) "-" | trimAll "-" }}
+{{- if hasKey $suffixes $suffix }}
+{{- fail (printf "hosts %s and %s would share the name %s in their objects' names; Node names that differ only in case or punctuation can't both be hosts" (get $suffixes $suffix) $host $suffix) }}
+{{- end }}
+{{- $_ := set $suffixes $suffix $host }}
 {{- if eq $suffix "gateway" }}
-{{- fail (printf "host %s would name its Lemonade %s-gateway, the gateway's own name; a Node named gateway can't be a host" .node $.Release.Name) }}
+{{- fail (printf "host %s would name its Lemonade %s-gateway, the gateway's own name; a Node named gateway can't be a host" $host $.Release.Name) }}
 {{- end }}
 {{- $service := printf "%s-lemonade-%s" $.Release.Name $suffix }}
 {{- if gt (len $service) 63 }}
-{{- fail (printf "host %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release name" .node $service) }}
+{{- fail (printf "host %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release name" $host $service) }}
 {{- end }}
+{{- $devices := include "l8s.kindDevices" $kind | fromJson }}
+{{- $backend := $kind.backend | default $.Values.backend }}
+{{- $build := ternary (printf "rocm-%s" $kind.family) $backend (eq $backend "rocm") }}
+{{- $on := list }}
+{{- $builds := list (printf "llamacpp/%s" $build) }}
+{{- range $engines }}
+{{- $fits := or (not .hostKind) (eq .hostKind $kindName) }}
+{{- range .tags }}
+{{- if not (has . $trusted) }}
+{{- $fits = false }}
+{{- end }}
+{{- end }}
+{{- if $fits }}
+{{- $on = append $on (merge (dict "node" $host "service" $service) (deepCopy .)) }}
+{{- end }}
+{{- end }}
+{{- if eq $backend "rocm" }}
+{{- $builds = append $builds (printf "therock/%s" $build) }}
+{{- end }}
+{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" $host "host" $suffix "kind" $kindName "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) $kind.deviceGroups (not $devices)) "backend" $backend "build" $build "builds" ($builds | uniq | sortAlpha) "engines" $on) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- toJson $lemonades }}
+{{- end }}
+
+{{- /* A host kind's devices with a count, as JSON. */}}
+{{- define "l8s.kindDevices" -}}
 {{- $devices := dict }}
 {{- range $name, $count := .devices }}
 {{- if $count }}
 {{- $_ := set $devices $name $count }}
 {{- end }}
 {{- end }}
-{{- if and $devices (kindIs "invalid" .deviceGroups) }}
-{{- fail (printf "set host %s's deviceGroups to the groups that may open its devices, such as its render group from getent group render | cut -d: -f3, or [] if they need none" .node) }}
-{{- end }}
-{{- $backend := .backend | default $.Values.backend }}
-{{- if not (has $backend (list "vulkan" "cpu" "rocm")) }}
-{{- fail (printf "host %s's backend is %s: hosts take vulkan, cpu, or rocm" .node $backend) }}
-{{- end }}
-{{- $build := $backend }}
-{{- if eq $backend "rocm" }}
-{{- $build = printf "rocm-%s" (required (printf "set host %s's family to its GPU's, such as gfx1100 or gfx1151, since a ROCm build holds a runtime for one family" .node) .family) }}
-{{- if not (has (get $settings "rocm_channel" | default "stable") (list "stable" "preview")) }}
-{{- fail (printf "settings.rocm_channel is %s, but a ROCm host's build comes from the stable channel, the one with TheRock's runtime" (get $settings "rocm_channel")) }}
-{{- end }}
-{{- if ne (get $settings "rocm_install_method" | default "tarball") "tarball" }}
-{{- fail (printf "settings.rocm_install_method is %s, but a ROCm host's build holds TheRock's tarball install, which hosts mount" (get $settings "rocm_install_method")) }}
-{{- end }}
-{{- else if .family }}
-{{- fail (printf "host %s sets family, which only a rocm host takes" .node) }}
-{{- end }}
-{{- $on := list }}
-{{- range $engines }}
-{{- if eq .host $host }}
-{{- $_ := set . "node" $host }}
-{{- $_ := set . "service" $service }}
-{{- $on = append $on . }}
-{{- end }}
-{{- end }}
-{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "engines" $on) }}
-{{- end }}
-{{- end }}
-{{- toJson $lemonades }}
+{{- toJson $devices }}
 {{- end }}
 
 {{- /* Where a pod runs, pinned to a node: Lemonade's on its host, and the download Job's on the node that holds the volume. */}}
@@ -509,7 +541,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
 {{- $defaults := mergeOverwrite (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
-{{- range $root.Values.hosts }}
+{{- range $root.Values.hostKinds }}
 {{- if eq (.backend | default $root.Values.backend) "rocm" }}
 {{- $_ := set $defaults "rocm_install_method" "tarball" }}
 {{- end }}
@@ -833,10 +865,12 @@ or else read at install from kube-system's Service labeled k8s-app: kube-dns. */
 {{- required "set clusterDNS.serviceIP: Helm can't read cluster DNS's Service here, as with helm template; kubectl -n kube-system get service -l k8s-app=kube-dns shows its address" $address }}
 {{- end }}
 
-{{- /* With hosts, the images the download Job packs and hosts mount, as JSON: one per Hugging Face
+{{- /* With hostKinds, the images the download Job packs and hosts mount, as JSON: one per Hugging Face
 repository, holding every pinned file of it that a model declares, at the cache's layout and
-tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's image and any
-llama.cpp release settings name; l8s.lemonades refuses the other settings that change a build. */}}
+tagged by those files' pins, and one per build a host mounts, by recipe and backend, or with ROCm,
+by recipe and GPU family, tagged by Lemonade's image and any release the recipe's settings name;
+l8s.lemonades refuses the other settings that change a build. A ROCm family's builds share one
+image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- define "l8s.images" -}}
 {{- $repos := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
@@ -858,17 +892,25 @@ llama.cpp release settings name; l8s.lemonades refuses the other settings that c
 {{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum (join "" $pins)) }}
 {{- $_ := set $models $repo (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
 {{- end }}
+{{- $sections := dict "llamacpp" "llamacpp" }}
 {{- $builds := dict }}
 {{- range include "l8s.lemonades" . | fromJsonArray }}
-{{- $dirs := ternary (list "llamacpp" "therock") (list (printf "llamacpp/%s" .backend)) (eq .backend "rocm") }}
-{{- $release := get (get ($.Values.settings | default dict) "llamacpp" | default dict) (printf "%s_bin" .backend) | default "builtin" | toString }}
-{{- $key := ternary $.Values.image (printf "%s\nllamacpp.%s_bin=%s" $.Values.image .backend $release) (eq $release "builtin") }}
-{{- $_ := set $builds .build (dict "path" (printf "l8s/builds/llamacpp/%s:%s" .build (sha256sum $key)) "dirs" $dirs) }}
+{{- range .builds }}
+{{- $recipe := first (splitList "/" .) }}
+{{- $build := last (splitList "/" .) }}
+{{- $family := ternary (trimPrefix "rocm-" $build) "" (hasPrefix "rocm-" $build) }}
+{{- $backend := ternary "rocm" $build (ne $family "") }}
+{{- $release := get (get ($.Values.settings | default dict) (get $sections $recipe) | default dict) (printf "%s_bin" $backend) | default "builtin" | toString }}
+{{- $key := ternary $.Values.image (printf "%s\n%s.%s_bin=%s" $.Values.image (get $sections $recipe) $backend $release) (eq $release "builtin") }}
+{{- $path := printf "l8s/builds/%s:%s" . (sha256sum $key) }}
+{{- $dir := ternary $recipe (printf "%s/%s" $recipe $backend) (ne $family "") }}
+{{- $_ := set $builds . (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "recipe" $recipe "dir" $dir "family" $family "install" (ternary "" (printf "%s:%s" $recipe $backend) (eq $recipe "therock"))) }}
+{{- end }}
 {{- end }}
 {{- toJson (dict "models" $models "builds" $builds) }}
 {{- end }}
 
-{{- /* A host's models, by repository, and its llama.cpp build, mounted read-only where Lemonade looks for them. */}}
+{{- /* A host's models, by repository, and its builds, each mounted read-only where Lemonade looks for it. */}}
 {{- define "l8s.imageMounts" -}}
 {{- $repos := index . 0 }}
 {{- range $j, $repo := keys $repos | sortAlpha }}
@@ -877,19 +919,15 @@ llama.cpp release settings name; l8s.lemonades refuses the other settings that c
   subPath: {{ (get $repos $repo).dir }}
   readOnly: true
 {{- end }}
-- name: build
-  mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp
-  subPath: llamacpp
-  readOnly: true
-{{- if eq (index . 1) "rocm" }}
-- name: build
-  mountPath: /var/lib/lemonade/.cache/lemonade/bin/therock
-  subPath: therock
+{{- range index . 1 }}
+- name: build-{{ .recipe }}
+  mountPath: /var/lib/lemonade/.cache/lemonade/bin/{{ .recipe }}
+  subPath: {{ .recipe }}
   readOnly: true
 {{- end }}
 {{- end }}
 
-{{- /* With hosts, the download Job packs each image the registry lacks, for its push container:
+{{- /* With hostKinds, the download Job packs each image the registry lacks, for its push container:
 each pinned file as one uncompressed layer at the cache's layout, and each build as one, with
 fixed names, times, and owners, so the same files always make the same image. */}}
 {{- define "l8s.pack" -}}
@@ -1025,32 +1063,41 @@ done < /etc/lemonade/{{ $list }}
       mountPath: /tmp
 {{- end }}
 
-{{- /* With hosts, each ROCm build the hosts lack, as JSON: per GPU family, built on the first host of
-that family, unless some host of it already runs that build, ready, as Helm reads its Deployment. */}}
+{{- /* With hostKinds, each GPU family whose ROCm builds the hosts lack, as JSON: built on the first host
+of that family, unless every one of its builds runs, ready, on some host, as Helm reads their Deployments. */}}
 {{- define "l8s.rocmBuilds" -}}
 {{- $images := include "l8s.images" . | fromJson }}
-{{- $builds := dict }}
+{{- $families := dict }}
 {{- $running := dict }}
 {{- range include "l8s.lemonades" . | fromJsonArray }}
 {{- if eq .backend "rocm" }}
-{{- $ref := printf "%s/%s" $.Values.registry.address (get $images.builds .build).path }}
 {{- /* Running only once ready on its current template: a Deployment made before a failed build has the image's name, but not the image. */}}
 {{- $live := lookup "apps/v1" "Deployment" $.Release.Namespace .name }}
 {{- $ready := and (gt (int (dig "status" "readyReplicas" 0 $live)) 0) (ge (int (dig "status" "observedGeneration" 0 $live)) (int (dig "metadata" "generation" 1 $live))) }}
 {{- range dig "spec" "template" "spec" "volumes" (list) $live }}
-{{- if and $ready (eq .name "build") (eq (dig "image" "reference" "" .) $ref) }}
-{{- $_ := set $running $ref true }}
+{{- if and $ready (hasPrefix "build-" .name) }}
+{{- $_ := set $running (dig "image" "reference" "" .) true }}
 {{- end }}
 {{- end }}
-{{- if not (hasKey $builds .build) }}
-{{- $_ := set $builds .build (dict "build" .build "ref" $ref "builder" .) }}
+{{- $entry := get $families .build | default (dict "build" .build "builder" . "builds" list) }}
+{{- range .builds }}
+{{- if (get $images.builds .).family }}
+{{- $_ := set $entry "builds" (append $entry.builds . | uniq | sortAlpha) }}
 {{- end }}
+{{- end }}
+{{- $_ := set $families .build $entry }}
 {{- end }}
 {{- end }}
 {{- $needed := list }}
-{{- range $build := keys $builds | sortAlpha }}
-{{- $entry := get $builds $build }}
-{{- if not (hasKey $running $entry.ref) }}
+{{- range $build := keys $families | sortAlpha }}
+{{- $entry := get $families $build }}
+{{- $missing := false }}
+{{- range $entry.builds }}
+{{- if not (hasKey $running (get $images.builds .).ref) }}
+{{- $missing = true }}
+{{- end }}
+{{- end }}
+{{- if $missing }}
 {{- $needed = append $needed $entry }}
 {{- end }}
 {{- end }}

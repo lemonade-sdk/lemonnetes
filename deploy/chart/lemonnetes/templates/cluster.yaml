@@ -157,7 +157,7 @@ spec:
       {{- with $sandbox.runtimeClassName }}
       runtimeClassName: {{ . }}
       {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, beside the code runner, so model-written code never runs on a workstation.
       affinity:
         nodeAffinity:

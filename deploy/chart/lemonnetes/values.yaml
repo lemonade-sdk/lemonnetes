@@ -10,6 +10,7 @@ settings: {}
 models: []
 
 # The engines the gateway routes to, each a model served to keys of one set of tags. Empty: one per chat model, for no tags.
+# With hostKinds, each runs on every host trusted for all its tags, and with hostKind, only on hosts of that kind.
 engines: []
 
 # Requests each engine works on at once, and a llama.cpp engine's slots, each of the engine's ctxSize.
@@ -22,14 +23,17 @@ engineMemoryMiB: 1024
 # With the gateway, the PriorityClass value of its pod and Lemonade's, which never preempts. 0: none.
 priority: 100000
 
-# The Node for Lemonade and its engines, or with hosts, the server's. Empty: the cluster's only Node.
+# The Node for Lemonade and its engines, or with hostKinds, the server's. Empty: the cluster's only Node.
 node: ""
 
-# Several hosts, each with a Lemonade of its own: docs/playbooks/several-hosts.md. Empty: one host.
-hosts: []
+# Several hosts, each with a Lemonade of its own: each kind of host, by name, with its backend (vulkan,
+# cpu, or rocm), a rocm kind's GPU family, and its devices and deviceGroups, as below. A Node a cluster
+# admin labels node-restriction.kubernetes.io/l8s-host-kind=<name> is a host from the next helm upgrade:
+# docs/playbooks/several-hosts.md. Empty: one host.
+hostKinds: {}
 
 registry:
-  # With hosts, the registry's host:port, as each node's registries.yaml names it.
+  # With hostKinds, the registry's host:port, as each node's registries.yaml names it.
   address: ""
   # Addresses zot serves pulls to, such as the hosts' subnet; its NetworkPolicy admits these and its Jobs only.
   clients: []
@@ -119,7 +123,7 @@ zot:
     capabilities:
       drop:
         - ALL
-  # With hosts, the node that runs the registry, which registry.address names, such as
+  # With hostKinds, the node that runs the registry, which registry.address names, such as
   # kubernetes.io/hostname: <node>; or affinity in its place.
   nodeSelector: {}
   # zot streams each layer to disk: through a 2 GiB push and its pulls, it held 34 MB besides the page cache.

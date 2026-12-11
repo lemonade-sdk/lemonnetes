@@ -4,7 +4,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Several hosts
 
-- **`l8s join`:** joining and leaving with one command; when hosts join without an operator ([#81](https://github.com/lemonade-sdk/lemonnetes/issues/81)).
+- **`l8s join` and `l8s leave`, and labels that take effect with no `helm upgrade`:** when hosts join and leave without an operator ([proposal](docs/proposals/several-hosts.md)).
 - **One host to several by an upgrade:** when a one-host team grows ([#80](https://github.com/lemonade-sdk/lemonnetes/issues/80)).
 - **`llamacpp-hrx` across hosts:** when a team needs it ([#75](https://github.com/lemonade-sdk/lemonnetes/issues/75)).
 - **`vllm` across hosts:** when a team needs it ([#76](https://github.com/lemonade-sdk/lemonnetes/issues/76)).
@@ -12,7 +12,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **`whispercpp`, `kokoro`, and `sd-cpp` across hosts:** when a team needs them ([#84](https://github.com/lemonade-sdk/lemonnetes/issues/84)).
 - **Several CPU architectures:** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope:** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
-- **More for several hosts:** admin-set trust and owner labels, with the owner's consent; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; and the registry's egress capped. When hosts join without an operator, or a workstation joins ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34), [proposal](docs/proposals/several-hosts.md)).
+- **More for several hosts:** owner labels, with the owner's consent, and a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; and the registry's egress capped. When hosts join without an operator, or a workstation joins ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34), [proposal](docs/proposals/several-hosts.md)).
 - **Several kinds of hosts:** discrete GPUs, GPUs told apart by family, routing by measured speed, and NPU nodes once a DRA driver supports them; when a host has GPUs of two families (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Models larger than one host:** split by layers over llama.cpp's RPC back end, which has no authentication and [must never run on an open network](https://github.com/ggml-org/llama.cpp/tree/master/tools/rpc), so on a private network; when a team needs one.
 

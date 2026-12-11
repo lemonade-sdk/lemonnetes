@@ -1,5 +1,5 @@
 {{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
-download's pod can hold its devices, and start it again after. With hosts, the download needs no
+download's pod can hold its devices, and start it again after. With hostKinds, the download needs no
 host's devices, so only a host that builds for its GPU family stops. */}}
 {{- define "l8s.scaleJob" -}}
 {{- $root := index . 0 }}
@@ -53,14 +53,14 @@ spec:
               set -eu
               host=$KUBERNETES_SERVICE_HOST
               case $host in *:*) host="[$host]" ;; esac
-              {{- if not .Values.hosts }}
+              {{- if not .Values.hostKinds }}
               api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/{{ .Release.Name }}"
               {{- end }}
               call() {
                 curl -sS --fail-with-body --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
                   -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" "$@"
               }
-              {{- if .Values.hosts }}
+              {{- if .Values.hostKinds }}
               for target in {{ $targets | join " " }}; do
                 api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/${target%%:*}"
                 {{- if eq $replicas 0 }}
@@ -83,7 +83,7 @@ spec:
               {{- else }}
               call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
               {{- end }}
-              {{- if and (eq $replicas 0) (not .Values.hosts) }}
+              {{- if and (eq $replicas 0) (not .Values.hostKinds) }}
               {{- /* Until no pod is left, terminating ones included, which the status counts only with the DeploymentReplicaSetTerminatingReplicas feature gate. */}}
               until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
                 exit !($d->{kind} eq "Deployment" && $s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
@@ -118,7 +118,7 @@ spec:
 later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it,
 which runs its build Job again. */}}
 {{- $stop := $lemonades }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- $stop = list }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}
 {{- $stop = append $stop .builder }}

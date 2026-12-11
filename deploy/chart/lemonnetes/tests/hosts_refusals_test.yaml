@@ -10,56 +10,48 @@ capabilities:
 values:
   - hosts-values.yaml
 tests:
-  - it: refuses an engine with no host
-    template: deployment.yaml
+  - it: renders no host where Helm can't read the cluster's Nodes, as with helm template
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: refuses an engine whose hostKind hostKinds doesn't define
     set:
       engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: npu}
     asserts:
       - failedTemplate:
-          errorPattern: "engine qwen-a needs a host, one of hosts' nodes"
+          errorPattern: "engine qwen's hostKind npu isn't in hostKinds"
 
-  - it: refuses an engine on a host not in hosts
-    template: deployment.yaml
+  - it: refuses an engine that names a hostKind without hostKinds
     set:
-      engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
-    asserts:
-      - failedTemplate:
-          errorPattern: "engine qwen-a's host host-c isn't in hosts"
-
-  - it: refuses an engine that names a host without hosts
-    template: deployment.yaml
-    set:
-      hosts: []
+      hostKinds: null
       node: node-a
       deviceGroups: [992]
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: gpu}
     asserts:
       - failedTemplate:
-          errorPattern: "engine qwen-a names a host, so list it in hosts"
+          errorPattern: "engine qwen names a hostKind, so define it in hostKinds"
 
-  - it: refuses a host listed twice
-    template: deployment.yaml
+  - it: refuses a tag no node label can hold
     set:
-      hosts:
-        - {node: host-a, devices: null}
-        - {node: host-a, devices: null}
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [finance/eu], ctxSize: 4096}
     asserts:
       - failedTemplate:
-          errorPattern: hosts lists host-a twice
+          errorPattern: "tag finance/eu can't be in a node label, so no host can be trusted for it"
 
   - it: refuses a backend hosts don't take
     set:
       backend: cuda
-      hosts:
-        - {node: host-a, devices: null}
-        - {node: host-b, devices: null}
+      hostKinds:
+        gpu: {devices: null}
     asserts:
       - failedTemplate:
-          errorPattern: "host host-a's backend is cuda: hosts take vulkan, cpu, or rocm"
+          errorPattern: "hostKinds.gpu's backend is cuda: hosts take vulkan, cpu, or rocm"
 
   - it: refuses a model that sets its own llama.cpp backend
-    template: deployment.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -71,23 +63,20 @@ tests:
               files:
                 Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
       engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llamacpp_backend, but with hosts each host's backend sets it"
+          errorPattern: "model Qwen3-0.6B sets llamacpp_backend, but with hostKinds each host's kind sets it"
 
-  - it: refuses a host's devices without its groups
-    template: deployment.yaml
+  - it: refuses a kind's devices without its groups
     set:
-      hosts:
-        - {node: host-a, devices: {amd.com/gpu: 1}}
-        - {node: host-b, devices: null}
+      hostKinds:
+        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: null}
     asserts:
       - failedTemplate:
-          errorPattern: "set host host-a's deviceGroups"
+          errorPattern: "set hostKinds.gpu.deviceGroups"
 
-  - it: refuses a recipe other than llamacpp
-    template: deployment.yaml
+  - it: refuses a recipe hosts don't serve
     set:
       models:
         - name: Qwen3-0.6B
@@ -96,52 +85,47 @@ tests:
             main:
               checkpoint: Qwen/Qwen3-0.6B
       engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
     asserts:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B's recipe is vllm, but hosts serve llamacpp models only"
 
-  - it: refuses hosts without the registry's address
-    template: deployment.yaml
+  - it: refuses hostKinds without the registry's address
     set:
       registry.address: ""
     asserts:
       - failedTemplate:
-          errorPattern: "with hosts, set registry.address"
+          errorPattern: "with hostKinds, set registry.address"
 
-  - it: refuses hosts without the server's node
-    template: deployment.yaml
+  - it: refuses hostKinds without the server's node
     set:
       node: ""
     asserts:
       - failedTemplate:
-          errorPattern: "with hosts, set node to the server's Node"
+          errorPattern: "with hostKinds, set node to the server's Node"
 
-  - it: refuses hosts without the gateway
-    template: deployment.yaml
+  - it: refuses hostKinds without the gateway
     set:
       gateway.enabled: false
     asserts:
       - failedTemplate:
-          errorPattern: "hosts needs the gateway"
+          errorPattern: "hostKinds needs the gateway"
 
-  - it: refuses hosts without zot, where the download Job pushes
+  - it: refuses hostKinds without zot, where the download Job pushes
     set:
       zot.enabled: false
     asserts:
       - failedTemplate:
-          errorPattern: "with hosts, set zot.enabled=true"
+          errorPattern: "with hostKinds, set zot.enabled=true"
 
   - it: refuses zot with no node of its own, since its volume and port must stay on the node registry.address names
-    template: deployment.yaml
     set:
       zot.nodeSelector: null
     asserts:
       - failedTemplate:
-          errorPattern: "with hosts, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: server-a,"
+          errorPattern: "with hostKinds, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: server-a,"
 
   - it: takes zot's affinity in place of its nodeSelector
-    template: deployment.yaml
     set:
       zot.nodeSelector: null
       zot.affinity:
@@ -150,26 +134,36 @@ tests:
             nodeSelectorTerms:
               - matchExpressions:
                   - {key: kubernetes.io/hostname, operator: In, values: [server-a]}
+    kubernetesProvider: &nodes
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
     asserts:
       - notFailedTemplate: {}
 
-  - it: refuses a ROCm host without its GPU's family
+  - it: refuses a ROCm kind without its GPU's family
     set:
-      hosts:
-        - {node: host-a, backend: rocm, devices: null}
-        - {node: host-b, devices: null}
+      hostKinds:
+        gpu: {backend: rocm, devices: null}
     asserts:
       - failedTemplate:
-          errorPattern: "set host host-a's family to its GPU's"
+          errorPattern: "set hostKinds.gpu.family to its GPU's"
 
-  - it: refuses a family on a host that isn't ROCm
+  - it: refuses a family on a kind that isn't ROCm
     set:
-      hosts:
-        - {node: host-a, family: gfx1100, devices: null}
-        - {node: host-b, devices: null}
+      hostKinds:
+        gpu: {family: gfx1100, devices: null}
     asserts:
       - failedTemplate:
-          errorPattern: "host host-a sets family, which only a rocm host takes"
+          errorPattern: "hostKinds.gpu sets family, which only a rocm kind takes"
 
   - it: refuses to turn a one-host install into several hosts by upgrade
     release:
@@ -187,24 +181,64 @@ tests:
       - failedTemplate:
           errorPattern: "this install runs on one host, and an upgrade can't add hosts"
 
-  - it: refuses two hosts whose Node names make the same object names
+  - it: refuses a server node the cluster doesn't have
     set:
-      hosts:
-        - {node: host.a, devices: null}
-        - {node: host-a, devices: null}
-      engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+      node: server-b
+    kubernetesProvider: *nodes
     asserts:
       - failedTemplate:
-          errorPattern: "hosts host.a and host-a would share the name host-a"
+          errorPattern: "node is server-b, which isn't one of the cluster's Nodes"
+
+  - it: refuses a Node labeled with a host kind hostKinds doesn't define
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: npu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "Node host-a's label node-restriction.kubernetes.io/l8s-host-kind is npu, which hostKinds doesn't define"
+
+  - it: refuses two hosts whose Node names make the same object names
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host.a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "hosts host-a and host.a would share the name host-a"
 
   - it: refuses a host whose Node name would give its Lemonade the gateway's name
-    set:
-      hosts:
-        - {node: Gateway, devices: null}
-        - {node: host-b, devices: null}
-      engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-b}
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: Gateway, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
     asserts:
       - failedTemplate:
           errorPattern: "host Gateway would name its Lemonade lemonade-gateway, the gateway's own name"
@@ -221,7 +255,7 @@ tests:
               files:
                 Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
       engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
     asserts:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B's source is modelscope, but hosts get models from Hugging Face only, for now"
@@ -238,33 +272,29 @@ tests:
       settings: {llamacpp: {vulkan_bin: latest}}
     asserts:
       - failedTemplate:
-          errorPattern: "settings.llamacpp.vulkan_bin is latest, but with hosts each build's image is tagged by the version it holds"
+          errorPattern: "settings.llamacpp.vulkan_bin is latest, but with hostKinds each build's image is tagged by the version it holds"
 
   - it: refuses a llama.cpp build at a path on one host
     set:
       settings: {llamacpp: {cpu_bin: /opt/llama.cpp/build/bin}}
     asserts:
       - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_bin is /opt/llama.cpp/build/bin, but with hosts"
+          errorPattern: "settings.llamacpp.cpu_bin is /opt/llama.cpp/build/bin, but with hostKinds"
 
   - it: refuses ROCm's nightly channel, which has no TheRock runtime to pack
     set:
       settings: {rocm_channel: nightly}
-      hosts:
-        - {node: host-c, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
-      engines:
-        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+      hostKinds:
+        halo: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
     asserts:
       - failedTemplate:
-          errorPattern: "settings.rocm_channel is nightly, but a ROCm host's build comes from the stable channel"
+          errorPattern: "settings.rocm_channel is nightly, but a ROCm host's builds come from the stable channel"
 
   - it: refuses ROCm's wheel install, which hosts don't mount
     set:
       settings: {rocm_install_method: wheel}
-      hosts:
-        - {node: host-c, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
-      engines:
-        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+      hostKinds:
+        halo: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
     asserts:
       - failedTemplate:
           errorPattern: "settings.rocm_install_method is wheel, but a ROCm host's build holds TheRock's tarball install"
@@ -281,16 +311,16 @@ tests:
           metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
         - apiVersion: v1
           kind: Node
-          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64}}
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
         - apiVersion: v1
           kind: Node
-          metadata: {name: host-b, labels: {kubernetes.io/arch: arm64}}
+          metadata: {name: host-b, labels: {kubernetes.io/arch: arm64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
     asserts:
       - failedTemplate:
           errorPattern: "host host-b is arm64, but the server, server-a, is amd64, and builds are installed there"
 
-  - it: takes hosts of the server's architecture
-    kubernetesProvider:
+  - it: takes hosts of the server's architecture, and leaves Nodes of another unlabeled
+    kubernetesProvider: &arm64
       scheme:
         "v1/Node":
           gvr: {version: v1, resource: nodes}
@@ -301,9 +331,9 @@ tests:
           metadata: {name: server-a, labels: {kubernetes.io/arch: arm64}}
         - apiVersion: v1
           kind: Node
-          metadata: {name: host-a, labels: {kubernetes.io/arch: arm64}}
+          metadata: {name: host-a, labels: {kubernetes.io/arch: arm64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
         - apiVersion: v1
           kind: Node
-          metadata: {name: host-b, labels: {kubernetes.io/arch: arm64}}
+          metadata: {name: host-b, labels: {kubernetes.io/arch: amd64}}
     asserts:
       - notFailedTemplate: {}

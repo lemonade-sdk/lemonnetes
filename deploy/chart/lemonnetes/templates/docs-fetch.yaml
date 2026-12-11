@@ -42,7 +42,7 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, where its image is imported and the gateway runs, rather than on a workstation.
       affinity:
         nodeAffinity:
@@ -150,7 +150,7 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, where its image is imported and the gateway runs, rather than on a workstation.
       affinity:
         nodeAffinity:

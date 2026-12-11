@@ -122,8 +122,10 @@
             "type": "integer",
             "minimum": 512
           },
-          "host": {
-            "type": "string"
+          "hostKind": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+            "maxLength": 63
           }
         }
       }
@@ -131,17 +133,16 @@
     "node": {
       "type": "string"
     },
-    "hosts": {
-      "type": ["array", "null"],
-      "items": {
+    "hostKinds": {
+      "type": ["object", "null"],
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+        "maxLength": 63
+      },
+      "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["node"],
         "properties": {
-          "node": {
-            "type": "string",
-            "minLength": 1
-          },
           "backend": {
             "enum": ["vulkan", "cpu", "rocm"]
           },

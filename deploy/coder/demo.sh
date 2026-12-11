@@ -6,7 +6,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|k3d|rancher-desktop" \
-    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE] [--host NODE]" >&2
+    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE]" >&2
   echo "       deploy/coder/demo.sh --sign-ins [--release NAME] [--namespace NAMESPACE]" >&2
   exit 2
 }
@@ -18,19 +18,17 @@ gateway_image=
 build_from_source=
 release=lemonade
 namespace=lemonade
-host=
 named=
 sign_ins=
 while [ $# -gt 0 ]; do
   case $1 in
-    --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace | --host) [ $# -ge 2 ] || usage ;;&
+    --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
     --distribution) distribution=$2 ;;
     --workspace) workspace=$2 ;;
     --workspace-image) workspace_image=$2 ;;
     --gateway-image) gateway_image=$2 ;;
     --release) release=$2 named=yes ;;
     --namespace) namespace=$2 ;;
-    --host) host=$2 ;;
     --build) build_from_source=yes; shift; continue ;;
     --sign-ins) sign_ins=yes; shift; continue ;;
     *) usage ;;
@@ -200,14 +198,9 @@ if ! helm -n "$namespace" status "$release" >/dev/null 2>&1; then
   first=(--labels l8s.lemonade-server.ai/demo=true --set devices=null --set backend=cpu --set service.type=ClusterIP)
 fi
 selector=app.kubernetes.io/instance=$release,app.kubernetes.io/component=lemonade
-hosts=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null | jq -b -r '.hosts // [] | .[].node' || true)
-if [ -n "$hosts" ]; then
-  # Several hosts: the release's node stays as it is, and the agents' engine runs on --host, or the first host.
-  [ -n "$host" ] || host=$(head -n 1 <<< "$hosts")
-  grep -qxF "$host" <<< "$hosts" || { echo "--host $host isn't one of the release's hosts: $(paste -sd " " <<< "$hosts")" >&2; exit 2; }
-  place=(--set "engines[0].host=$host")
-else
-  [ -z "$host" ] || { echo "--host is for a release with several hosts, and $release has none" >&2; exit 2; }
+# Several hosts: the release's node stays the server's, and the agents' engine runs on every host its labels trust.
+place=()
+if [ -z "$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null | jq -b -r '.hostKinds // {} | keys[]' || true)" ]; then
   node=$(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
   [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
   place=(--set node="$node")

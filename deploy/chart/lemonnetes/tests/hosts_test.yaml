@@ -15,8 +15,33 @@ capabilities:
   minorVersion: "37"
 values:
   - hosts-values.yaml
+kubernetesProvider:
+  scheme:
+    "v1/Node":
+      gvr: {version: v1, resource: nodes}
+      namespaced: false
+    "apps/v1/Deployment":
+      gvr: {group: apps, version: v1, resource: deployments}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: coredns, namespace: kube-system}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: server-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-tag-finance: "true"}}
+    - apiVersion: v1
+      kind: Node
+      metadata:
+        name: host-a
+        labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+    - apiVersion: v1
+      kind: Node
+      metadata:
+        name: host-b
+        labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu, l8s-tag-finance: "true", node-restriction.kubernetes.io/l8s-tag-legal: "false"}
 tests:
-  - it: runs a Lemonade on each host, pinned to its node, with its devices and groups
+  - it: runs a Lemonade on each Node labeled with a host kind, pinned to it, with its kind's devices and groups
     template: deployment.yaml
     asserts:
       - hasDocuments:
@@ -50,6 +75,89 @@ tests:
           path: spec.template.spec.securityContext.supplementalGroups
         documentIndex: 1
 
+  - it: places each engine on every host trusted for all its tags, by labels under node-restriction.kubernetes.io set to true
+    template: engines.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            node: host-a
+            model: lemonade-qwen3-0.6b-884e502f
+            trustedFor: []
+            engineService:
+              name: lemonade-lemonade-host-a
+        documentSelector:
+          path: metadata.name
+          value: lemonade-qwen-986d4218
+      - equal:
+          path: spec
+          value:
+            node: host-a
+            model: lemonade-gemma-3-4b-eebda62e
+            trustedFor: [finance]
+            engineService:
+              name: lemonade-lemonade-host-a
+        documentSelector:
+          path: metadata.name
+          value: lemonade-gemma-4707ac34
+      - equal:
+          path: spec
+          value:
+            node: host-b
+            model: lemonade-qwen3-0.6b-884e502f
+            trustedFor: []
+            engineService:
+              name: lemonade-lemonade-host-b
+        documentSelector:
+          path: metadata.name
+          value: lemonade-qwen-a222779f
+      - hasDocuments:
+          count: 5
+
+  - it: places an engine with a hostKind only on hosts of that kind
+    template: engines.yaml
+    set:
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: cpu}
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.node
+          value: host-b
+        documentSelector:
+          path: kind
+          value: ModelDeployment
+
+  - it: makes a newly labeled Node a host at the next render, with the engines it's trusted for
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-c
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+    asserts:
+      - hasDocuments:
+          count: 3
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: lemonade-host-c
+        template: deployment.yaml
+        documentIndex: 2
+      - equal:
+          path: spec.node
+          value: host-c
+        template: engines.yaml
+        documentSelector:
+          path: spec.engineService.name
+          value: lemonade-lemonade-host-c
+          matchMany: true
+      - hasDocuments:
+          count: 7
+        template: engines.yaml
+
   - it: requests memory for the engines on each host only
     template: deployment.yaml
     asserts:
@@ -70,9 +178,9 @@ tests:
           cpu: "2"
         limits:
           memory: 8Gi
-      hosts:
-        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
-        - {node: host-b, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      hostKinds:
+        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].resources
@@ -123,22 +231,7 @@ tests:
         template: service.yaml
         documentIndex: 2
 
-  - it: places each engine on its host, behind that host's Service
-    template: engines.yaml
-    asserts:
-      - equal:
-          path: spec
-          value:
-            node: host-b
-            model: lemonade-qwen3-0.6b-884e502f
-            trustedFor: []
-            engineService:
-              name: lemonade-lemonade-host-b
-        documentSelector:
-          path: metadata.name
-          value: lemonade-qwen-b-a222779f
-
-  - it: gives each host's Lemonade only its engines, their models, and its backend
+  - it: gives each host's Lemonade only its engines, their models, and its kind's backend
     template: configmap.yaml
     asserts:
       - equal:
@@ -174,7 +267,7 @@ tests:
             user.Qwen3-0.6B main listed model-0-main.sha256
         documentIndex: 1
 
-  - it: mounts each of a host's repositories, and its build, read-only from the registry
+  - it: mounts each of a host's repositories, and its llama.cpp build, read-only from the registry
     template: deployment.yaml
     documentIndex: 0
     asserts:
@@ -188,7 +281,7 @@ tests:
       - contains:
           path: spec.template.spec.volumes
           content:
-            name: build
+            name: build-llamacpp
             image:
               reference: registry.example:30500/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
@@ -202,7 +295,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
-            name: build
+            name: build-llamacpp
             mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp
             subPath: llamacpp
             readOnly: true
@@ -216,7 +309,7 @@ tests:
     template: deployment.yaml
     set:
       engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: gpu}
     documentIndex: 1
     asserts:
       - matchRegex:
@@ -287,10 +380,10 @@ tests:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: for build in llamacpp:cpu llamacpp:vulkan; do
 
-  - it: keeps one host's names and selectors without hosts
+  - it: keeps one host's names and selectors without hostKinds
     template: deployment.yaml
     set:
-      hosts: []
+      hostKinds: null
       node: node-a
       deviceGroups: [992]
       engines: []

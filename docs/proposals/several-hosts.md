@@ -4,10 +4,10 @@ Status: partly built, as [design.md](../design.md#several-hosts) describes and t
 
 ## The problem
 
-One host is a single point of failure, and its GPU memory caps the team: a Strix Halo's 62.5 GiB of GTT fits three Qwen3-30B-A3B engines taking 4 requests of 8,192 tokens each, since one took 19.4 GiB of GTT on the prototype (in Docker, one run). The chart's `hosts` serves more hosts behind one gateway, but leaves two questions:
+One host is a single point of failure, and its GPU memory caps the team: a Strix Halo's 62.5 GiB of GTT fits three Qwen3-30B-A3B engines taking 4 requests of 8,192 tokens each, since one took 19.4 GiB of GTT on the prototype (in Docker, one run). The chart's `hostKinds` serves more hosts behind one gateway, each trusted for tags by a cluster admin's labels, but leaves two questions:
 
-- Which hosts may serve which tags? A workstation's owner is root on it, and could read what it serves.
-- How does a host join and leave without an operator editing values?
+- Is a workstation's owner, who is root on it and could read what it serves, cleared for the tags it's trusted for?
+- How does a host leave, or a label take effect, without an operator running `helm upgrade`?
 
 ## The design
 
@@ -15,17 +15,15 @@ Each host joins and leaves with one command on the host, with no `helm upgrade`.
 
 ### Labels only an admin can set
 
-NodeRestriction stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so Lemonnetes keeps its placement facts there:
+NodeRestriction stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so Lemonnetes keeps its placement facts there. The chart reads two at each install and upgrade ([design.md](../design.md#several-hosts)): `l8s-host-kind`, which makes a Node a host of one of `hostKinds`, and `l8s-tag-<tag>`, which trusts it for a tag. Still to come:
 
 | Label | Meaning |
 | --- | --- |
-| `node-restriction.kubernetes.io/l8s-admitted` | The host is admitted |
-| `node-restriction.kubernetes.io/l8s-tag-<tag>` | The host may serve `<tag>`; an engine needs every tag of its label |
 | `node-restriction.kubernetes.io/l8s-trust-group` | The host's trust group, the hosts that may serve the same tags |
 | `node-restriction.kubernetes.io/l8s-owner` | The workstation's owner, a User |
 | `node-restriction.kubernetes.io/l8s-always-on` | A server: may run agents, and may serve tagged work with no owner |
 
-ModelDeployments place engines with a `nodeSelector` over these labels only; a CRD rule enforces the prefix.
+ModelDeployments place engines with a `nodeSelector` over these labels only, so a label takes effect without an upgrade; a CRD rule enforces the prefix.
 
 ### The owner's clearance
 
@@ -94,7 +92,7 @@ When it's down, so is the front door. If only K3s stops, the gateway serves from
 In CI, a K3s server and two K3s agents in containers, joined with a real token:
 
 - each host pulls only its trust group's images;
-- a self-labeled host gets no engine; a tag label beyond its owner's clearance is refused;
+- a tag label beyond its owner's clearance is refused;
 - the Job reaches the internet on 443, and Lemonade doesn't; only the gateway reaches Lemonade on another host;
 - pausing one host keeps a two-host label working, and a one-host label gets the descriptive 503, then recovers;
 - a host deletes its own Node, its streams end, and it can't delete another;

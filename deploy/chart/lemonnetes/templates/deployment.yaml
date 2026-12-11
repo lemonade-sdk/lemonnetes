@@ -1,5 +1,5 @@
 {{- $images := dict }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- $images = include "l8s.images" . | fromJson }}
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
@@ -34,7 +34,11 @@ memory evicts; a memory limit alone already sets the request, as Kubernetes defa
 {{- end }}
 {{- $repos := dict }}
 {{- $only := list }}
+{{- $builds := list }}
 {{- if $lemonade.host }}
+{{- range $lemonade.builds }}
+{{- $builds = append $builds (get $images.builds .) }}
+{{- end }}
 {{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $models .name . }}
@@ -131,7 +135,7 @@ spec:
                 perl -MJSON::PP -0777 -ne 'print join(" ", map { $_->{family} } @{decode_json($_)->{devices}{amd_gpu} // []})')
               for family in ${families:-none}; do
                 [ "$family" = {{ trimPrefix "rocm-" $lemonade.build }} ] || {
-                  echo "l8s: this pod's GPUs are ${families:-none Lemonade sees}, but host {{ $lemonade.node }}'s family in values is {{ trimPrefix "rocm-" $lemonade.build }}, whose ROCm build it mounts; a ROCm host's GPUs must all be of one family"
+                  echo "l8s: this pod's GPUs are ${families:-none Lemonade sees}, but host {{ $lemonade.node }}'s kind, {{ $lemonade.kind }}, has the family {{ trimPrefix "rocm-" $lemonade.build }} in hostKinds, whose ROCm builds it mounts; a ROCm host's GPUs must all be of one family"
                   exit 2
                 }
               done
@@ -172,7 +176,7 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
-            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- include "l8s.imageMounts" (list $repos $builds) | nindent 12 }}
       {{- else if .Values.models }}
       initContainers:
         - name: download
@@ -269,7 +273,7 @@ spec:
           volumeMounts:
             {{- if $lemonade.host }}
             {{- include "l8s.volumeMounts" . | nindent 12 }}
-            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- include "l8s.imageMounts" (list $repos $builds) | nindent 12 }}
             {{- else }}
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
             {{- end }}
@@ -284,10 +288,12 @@ spec:
             reference: {{ (get $repos $repo).ref }}
             pullPolicy: IfNotPresent
         {{- end }}
-        - name: build
+        {{- range $builds }}
+        - name: build-{{ .recipe }}
           image:
-            reference: {{ printf "%s/%s" .Values.registry.address (get $images.builds $lemonade.build).path }}
+            reference: {{ .ref }}
             pullPolicy: IfNotPresent
+        {{- end }}
         {{- else }}
         - name: data
           persistentVolumeClaim:

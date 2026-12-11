@@ -1,6 +1,6 @@
 {{- if .Values.zot.enabled }}
-{{- if not .Values.hosts }}
-{{- fail "zot holds the images hosts mount: set hosts, or zot.enabled=false" }}
+{{- if not .Values.hostKinds }}
+{{- fail "zot holds the images hosts mount: set hostKinds, or zot.enabled=false" }}
 {{- end }}
 {{- if not .Values.registry.clients }}
 {{- fail "with zot, set registry.clients to the addresses nodes pull from, such as the hosts' subnet" }}
