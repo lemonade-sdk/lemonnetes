@@ -197,7 +197,7 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
 
 ## Run it without the gateway
 
-Set `gateway: {enabled: false}` in a values file, at install or upgrade. Lemonade's own Service then takes port 13308. Apps reach it through a port-forward, with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`. Every app shares the one key, and every conversation shares the engines:
+Set `gateway: {enabled: false}` in a values file, at install or upgrade, with `engines: []` if you declared engines, which only the gateway routes to. Lemonade's own Service then takes port 13308. Apps reach it through a port-forward, with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`. Every app shares the one key, and every conversation shares the engines:
 
 ```bash
 kubectl -n lemonade port-forward svc/lemonade 13308 >/dev/null &

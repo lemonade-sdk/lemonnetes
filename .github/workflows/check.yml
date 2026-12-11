@@ -745,7 +745,8 @@ jobs:
           echo "The finance engine's answer to alice's key, through the restarted gateway: $answer"
           grep -q 42 <<< "$answer"
 
-          printf 'gateway: {enabled: false}\n' > no-gateway.yaml
+          # Give each person a key declared engines, so they go too, as the playbook says.
+          printf 'gateway: {enabled: false}\nengines: []\n' > no-gateway.yaml
           helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 15m
           source "$dir/no-gateway/1.sh"
           models=$(curl -sf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models")
