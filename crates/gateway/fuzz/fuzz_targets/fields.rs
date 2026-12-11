@@ -6,12 +6,15 @@
 use gateway::fields::{self, Route};
 use libfuzzer_sys::fuzz_target;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::value::RawValue;
 
+/// The engine's body, its fields raw JSON as the gateway keeps them, so a number past f64's range
+/// in one is no failure.
 #[derive(Deserialize)]
-struct Sent {
+struct Sent<'a> {
     model: String,
-    store: Option<Value>,
+    #[serde(borrow)]
+    store: Option<&'a RawValue>,
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -27,7 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let parsed: Sent = serde_json::from_slice(&sent).expect("the engine's body is a JSON object");
     assert_eq!(parsed.model, "user.engine");
     if route == Route::Responses {
-        assert_eq!(parsed.store, Some(Value::Bool(false)));
+        assert_eq!(parsed.store.map(RawValue::get), Some("false"));
     }
     // The Responses API's added store field can take a body past its field limit.
     match fields::check(route, &sent) {
