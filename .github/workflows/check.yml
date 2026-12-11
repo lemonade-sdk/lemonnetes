@@ -773,20 +773,27 @@ jobs:
         name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
         id: redact-rancher-desktop-logs
         if: ${{ failure() || steps.start-rancher-desktop.outputs.retried == 'true' }}
+        # Diagnostics only: a failure here skips their upload, and never fails a job whose Rancher Desktop started.
+        continue-on-error: true
         run: |
-          mkdir -p "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics"
-          if [ -d "$RUNNER_TEMP/rd-logs" ]; then
-            cp -r "$RUNNER_TEMP/rd-logs/." "$RUNNER_TEMP/rd-logs-redacted"
-          fi
-          find "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics" -type f -exec bash .github/scripts/redact-credentials.sh {} +
-          for log in "$RUNNER_TEMP"/rd-diagnostics/attempt-*/rd-logs/background.log; do
+          # Copies, redacted in place: a running Rancher Desktop holds the last attempt's rdctl.log open, and
+          # Windows refuses sed -i's rename over an open file.
+          for dir in rd-logs rd-diagnostics; do
+            mkdir -p "$RUNNER_TEMP/$dir-redacted"
+            if [ -d "$RUNNER_TEMP/$dir" ]; then
+              cp -r "$RUNNER_TEMP/$dir/." "$RUNNER_TEMP/$dir-redacted"
+              chmod -R u+w "$RUNNER_TEMP/$dir-redacted"
+            fi
+          done
+          find "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics-redacted" -type f -exec bash .github/scripts/redact-credentials.sh {} +
+          for log in "$RUNNER_TEMP"/rd-diagnostics-redacted/attempt-*/rd-logs/background.log; do
             if [ -f "$log" ]; then
               echo "The end of $log:"
               tail -n 50 "$log" | cut -c 1-500
             fi
           done
           if grep -rlF -f <(jq -r '.auths[]?.auth // empty' "$HOME/.docker/config.json" 2>/dev/null || true) \
-            "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics"; then
+            "$RUNNER_TEMP/rd-logs-redacted" "$RUNNER_TEMP/rd-diagnostics-redacted"; then
             echo "::error::these logs still hold the runner's Docker credential, so they aren't uploaded"
             exit 1
           fi
@@ -799,7 +806,7 @@ jobs:
           name: rancher-desktop-${{ github.job }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/rd-logs-redacted
-            ${{ runner.temp }}/rd-diagnostics
+            ${{ runner.temp }}/rd-diagnostics-redacted
           retention-days: 7
 
       - *download-build
