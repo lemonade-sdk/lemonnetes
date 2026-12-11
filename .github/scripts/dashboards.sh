@@ -190,6 +190,6 @@ if [ "$RUNNER_OS" != Windows ]; then
   crds=$(bash -euo pipefail "$RUNNER_TEMP/remove/2.sh")
   echo "The Prometheus Operator's CRDs left: $(tr "\n" " " <<< "$crds")"
   grep -qx 'customresourcedefinition.apiextensions.k8s.io/podmonitors.monitoring.coreos.com' <<< "$crds"
-  kubectl get namespace monitoring 2>&1 | grep -q NotFound
+  [ -z "$(kubectl get namespace monitoring --ignore-not-found -o name)" ]
   [ -z "$(kubectl -n lemonade get podmonitor,prometheusrule -o name)" ]
 fi

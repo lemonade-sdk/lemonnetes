@@ -713,7 +713,7 @@ jobs:
           models=$(curl -sf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models")
           echo "Lemonade lists these models without the gateway: $(jq -c '[.data[].id]' <<< "$models")"
           jq -e '.data | length > 0' <<< "$models"
-          kubectl -n lemonade get deploy lemonade-gateway 2>&1 | grep -q NotFound
+          [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
           # The playbook's port-forward holds the step's output open until it ends.
           pkill -f 'port-forward svc/lemonade 13308'
 
@@ -1514,12 +1514,12 @@ jobs:
           echo "Through l8s forward on port $port, the gateway answers bob's key $accepted, then $refused once it's closed."
           [ "$accepted" = 200 ]
           [ "$refused" = 401 ]
-          kubectl -n agents get secret "l8s-key-$id" 2>&1 | grep -q NotFound
+          [ -z "$(kubectl -n agents get secret "l8s-key-$id" --ignore-not-found -o name)" ]
           pkill -P "$forward"
 
           source "$dir/uninstall/1.sh"
           for object in namespace/coder namespace/agents mutatingadmissionpolicy/agents-user-namespace mutatingadmissionpolicybinding/agents-user-namespace; do
-            kubectl get "$object" 2>&1 | grep -q NotFound || { echo "::error::$object is still there after Uninstall"; exit 1; }
+            [ -z "$(kubectl get "$object" --ignore-not-found -o name)" ] || { echo "::error::$object is still there after Uninstall"; exit 1; }
           done
 
       - name: Cluster state
