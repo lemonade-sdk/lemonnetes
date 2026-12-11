@@ -1434,18 +1434,21 @@ jobs:
       - name: The K3s server, with the playbook's steps 1 to 3 and step 4's join token, as written
         timeout-minutes: 10
         run: |
-          section='## Set up the hosts'
-          block() {
-            awk -v section="$section" -v want="$1" '/^## /{on = $0 == section} on && /^   ```$/{code = 0} on && code == want{print substr($0, 4)} on && /^   ```bash$/{code = ++n}' docs/playbooks/several-hosts.md
-          }
+          dir=$RUNNER_TEMP/setup
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/certificate" --language bash --containing 'openssl req -x509' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/config" --language bash --containing 'node=host-1' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/install" --language bash --containing 'sh k3s-install.sh' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/token" --language bash --containing 'l8s node token' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/join" --language bash --containing 'l8s join --name' --count 1
           script=$RUNNER_TEMP/server.sh
-          { echo 'cd ~'; block 1; block 2; block 3; block 4; block 5; } > "$script"
+          { echo 'cd ~'; cat "$dir"/{certificate,registries,config,install,token}/1.sh; } > "$script"
           grep -qx 'server=server.example.lan' "$script"
           grep -qx '(umask 077; l8s node token > join-token)' "$script"
           docker cp "$script" l8s-join-server:/home/alice/server.sh
           docker exec -u alice l8s-join-server bash -euo pipefail /home/alice/server.sh
           (umask 077 && docker exec l8s-join-server cat /home/alice/join-token > "$RUNNER_TEMP/join-token")
-          block 6 > "$RUNNER_TEMP/join.sh"
+          cp "$dir/join/1.sh" "$RUNNER_TEMP/join.sh"
           grep -qx 'l8s join --name host-2 --token-file join-token' "$RUNNER_TEMP/join.sh"
           [ "$(jq '.onK3sNetworks' "$RUNNER_TEMP/join-token")" = true ]
 
