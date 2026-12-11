@@ -41,9 +41,10 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Write its config file, with the hardening `l8s install` gives K3s ([what](../security.md#the-clusters-own-hardening)): the kernel settings the kubelet checks, the API server's audit policy, and its admission configuration. Then download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
+   Write its config file, with the server's name in K3s's certificate, so clients reach it by name, and the hardening `l8s install` gives K3s ([what](../security.md#the-clusters-own-hardening)): the kernel settings the kubelet checks, the API server's audit policy, and its admission configuration. Then download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
 
    ```bash
+   server=server.example.lan
    node=host-1
    printf '%s\n' vm.panic_on_oom=0 vm.overcommit_memory=1 kernel.panic=10 kernel.panic_on_oops=1 kernel.keys.root_maxkeys=1000000 kernel.keys.root_maxbytes=25000000 | sudo install -D -m 644 /dev/stdin /etc/sysctl.d/90-kubelet.conf
    sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
@@ -87,6 +88,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    EOF
    sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF
    node-name: $node
+   tls-san: [$server]
    disable: [traefik]
    embedded-registry: true
    flannel-backend: wireguard-native
