@@ -4,13 +4,23 @@
 # A release's CLI, which installs its release's chart by default: add --build-arg L8S_VERSION=<the chart's version>
 # The third-party notices alone: docker build --target notices --output <directory> crates
 # The image and the Linux CLI cross-compile, so --platform linux/amd64,linux/arm64 builds both on either.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust
+# Rust's image for the crates' tests, as CONTRIBUTING runs them: docker build --target test -t l8s-crates-test crates
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS debian
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-# The image's own toolchain is the one rust-toolchain.toml pins, without its lint components.
-ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 # Packages come from the Debian snapshot the base image was built from, so a rebuild matches byte for byte.
 RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)\"; Acquire::Check-Valid-Until \"false\";" \
       > /etc/apt/apt.conf.d/snapshot
+
+# Not FROM rust, whose RUSTUP_TOOLCHAIN would skip rust-toolchain.toml's lint components.
+FROM debian AS test
+# l8s join reads the host's routes with iproute2's ip, and its tests read this one's.
+RUN apt-get update; \
+    apt-get install -y --no-install-recommends iproute2; \
+    rm -rf /var/lib/apt/lists/*
+
+FROM debian AS rust
+# The image's own toolchain is the one rust-toolchain.toml pins, without its lint components.
+ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 
 FROM scratch AS zig-amd64
 ADD --checksum=sha256:3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a \
