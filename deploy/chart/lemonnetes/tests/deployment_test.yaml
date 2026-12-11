@@ -132,6 +132,18 @@ tests:
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
 
+  - it: runs on the CPU with an empty devices map too, which values in a custom resource keep where they drop a null
+    template: deployment.yaml
+    set:
+      devices: {}
+      deviceGroups: null
+      backend: cpu
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+
   - it: runs unprivileged, with a read-only root filesystem and no service account token
     template: deployment.yaml
     set:

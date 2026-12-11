@@ -55,5 +55,6 @@ GitOps tools such as Argo CD render the chart without reading the cluster, so se
 - `tls.source` to `cert-manager` or `existing`. They'd make the chart's own certificate again at each render.
 - `apiKey.existingSecret`.
 - `node`, the addresses apps use, and `gateway.apiServer`, from `kubectl get endpointslice -n default kubernetes`.
+- On the CPU, `devices: {}`. A null, as `--set devices=null` gives, doesn't survive in values a custom resource holds, such as Argo CD's `valuesObject`: the API server drops it, and the chart then asks for a GPU.
 - With tools, `tools.agentgateway.existingSecret`, and `clusterDNS.serviceIP`, from `kubectl -n kube-system get service -l k8s-app=kube-dns`.
 - With several hosts, the registry's push password, as [Upgrade, or move from one host](several-hosts.md#upgrade-or-move-from-one-host) says.
