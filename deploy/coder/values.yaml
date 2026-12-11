@@ -14,6 +14,9 @@ coder:
     # Path apps serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as the viewer.
     - name: CODER_DISABLE_PATH_APPS
       value: "true"
+    # Otherwise Coder's owners can open anyone's workspace, and so read its person's key.
+    - name: CODER_DISABLE_OWNER_WORKSPACE_ACCESS
+      value: "true"
   securityContext:
     capabilities:
       drop:
