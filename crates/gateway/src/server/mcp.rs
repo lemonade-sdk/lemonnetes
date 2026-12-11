@@ -457,20 +457,7 @@ impl Gateway {
         };
         let decided = Name::new(tool.as_str())
             .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
-            .and_then(|tool| {
-                self.control.check_tool(key, &tool).map_err(|reply| {
-                    let refusal = Refusal::from(reply);
-                    if refusal.status == StatusCode::FORBIDDEN {
-                        Refusal::new(
-                            StatusCode::FORBIDDEN,
-                            refusal.code,
-                            "this key may not call that tool",
-                        )
-                    } else {
-                        refusal
-                    }
-                })
-            });
+            .and_then(|tool| self.control.check_tool(key, &tool).map_err(Refusal::from));
         if let Err(refusal) = decided {
             // The message was taken, and its call refused, as a JSON-RPC error.
             let status = if refusal.status == StatusCode::FORBIDDEN {
