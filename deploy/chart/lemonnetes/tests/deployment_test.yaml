@@ -671,3 +671,9 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '(?s)touch "\$state/unverified/\$model".*/api/v1/unload'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'map\(\{ \$_ => "models--" \} "", "hf", "huggingface"\), map\(\{ \$_ => "modelscope--models--" \} "ms", "modelscope"\)'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ "\$\(cat "\$state/checked/\$model" "\$state/failed/\$model" 2>/dev/null\)" != "\$checked" \] \|\| continue'

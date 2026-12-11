@@ -775,11 +775,13 @@ register() {
     return 1
   }
 }
-{{- /* Each role of a model file and its repository's directory in the Hugging Face cache; none for another source. */}}
+{{- /* Each role of a model file and its repository's directory in Lemonade's cache, named as Lemonade names a Hugging Face
+or ModelScope repository's, by any of the names Lemonade takes for either; none for another source. */}}
 repositories() {
   MODEL=$1 perl -MJSON::PP -0777 -e 'open my $f, "<", $ENV{MODEL} or die; my $m = decode_json(do { local $/; <$f> });
-    exit if ($m->{source} // "huggingface") ne "huggingface";
-    for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role models--$repo\n" }'
+    my %prefix = (map({ $_ => "models--" } "", "hf", "huggingface"), map({ $_ => "modelscope--models--" } "ms", "modelscope"));
+    my $prefix = $prefix{lc($m->{source} // "")} // exit;
+    for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role $prefix$repo\n" }'
 }
 {{- /* A model's files are checked again whenever its definition, its pins, the volume's download, or any file of its
 repositories changes, by inode, size, and times. */}}
@@ -845,7 +847,9 @@ while :; do
     [ -e "$path" ] || continue
     model=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$path")
     checked=$(tag "$model" "${path##*/}")
-    [ ! -e "$state/checked/$checked" ] && [ ! -e "$state/failed/$checked" ] || continue
+    {{- /* Only the model's last check counts: a definition registered before may since have been replaced. */}}
+    [ "$(cat "$state/checked/$model" "$state/failed/$model" 2>/dev/null)" != "$checked" ] || continue
+    rm -f "$state/checked/$model" "$state/failed/$model"
     {{- /* Lemonade refuses a changed recipe or checkpoint under a name it has registered, so the old registration goes
     first, as in the download Job. */}}
     if had=$(curl -q -sf -H "$key" "$api/v1/models/$model"); then
@@ -856,10 +860,10 @@ while :; do
         lemonade delete "$model" < /dev/null
     fi
     if precheck "$model" "$path" && register "${path##*/}" && check_pins "$model" "$state/roots/$model"; then
-      touch "$state/checked/$checked"
+      echo "$checked" > "$state/checked/$model"
       rm -f "$state/unverified/$model"
     else
-      touch "$state/failed/$checked"
+      echo "$checked" > "$state/failed/$model"
       {{- /* Lemonade can't unregister an engine, so one whose model's files changed after their check takes Lemonade out of
       rotation, by its readiness, until they match again. */}}
       serving=$(awk -v model="$model" '$3 == model { print $1 }' /etc/lemonade/engines.txt 2>/dev/null | grep -xFf "$state/mine")
@@ -882,7 +886,7 @@ while :; do
   while read -r engine engine_file model model_file; do
     if printf '%s\n' "$registered" | grep -qxF "$engine"; then
       grep -qxF "$engine" "$state/mine" || echo "$engine" >> "$state/mine"
-    elif [ -e "$state/checked/$(tag "$model" "$model_file")" ] && register "$engine_file"; then
+    elif [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ] && register "$engine_file"; then
       echo "$engine" >> "$state/mine"
       echo "l8s: registered $engine"
     fi
