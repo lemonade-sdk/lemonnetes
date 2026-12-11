@@ -72,7 +72,7 @@ Issues labeled `good first issue` need no GPU, and each has a note on where to s
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-**On Linux,** you need `sudo`, `curl`, and Helm. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+**On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
