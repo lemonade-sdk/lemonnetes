@@ -979,6 +979,8 @@ jobs:
           if ($PSVersionTable.PSVersion.Major -ne 5) { Write-Output 'Not Windows PowerShell 5.1'; exit 1 }
           EOF
             # The base release's README install, with its model's old name, and a key issued before the upgrade.
+            # PowerShell's $env: variables, which bash must leave as they are.
+            # shellcheck disable=SC2016
             printf '%s\n' \
               '.\l8s.exe install --model Qwen3-4B-Instruct-2507' \
               '.\l8s.exe user add alice' \
