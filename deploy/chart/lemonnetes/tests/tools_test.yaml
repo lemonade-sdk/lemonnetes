@@ -210,7 +210,7 @@ tests:
           value: "9"
         documentSelector: {path: kind, value: ResourceQuota}
 
-  - it: makes each sandbox a pod with no network, token, or grace, ready only once it reaches neither cluster DNS nor the internet
+  - it: makes each sandbox a pod with no network, token, or grace, in its own user namespace, ready only once it reaches neither cluster DNS nor the internet
     template: cluster.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
     asserts:
@@ -225,6 +225,9 @@ tests:
           value: 0
       - notExists:
           path: spec.podTemplate.spec.runtimeClassName
+      - equal:
+          path: spec.podTemplate.spec.hostUsers
+          value: false
       - equal:
           path: spec.podTemplate.spec.containers[0].securityContext
           value:
@@ -253,6 +256,8 @@ tests:
       - equal:
           path: spec.podTemplate.spec.runtimeClassName
           value: kata
+      - notExists:
+          path: spec.podTemplate.spec.hostUsers
 
   - it: keeps one sandbox waiting, and lets the code runner claim, exec in, and delete only sandboxes
     template: cluster.yaml

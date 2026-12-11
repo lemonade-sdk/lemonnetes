@@ -193,7 +193,8 @@ tools:
     sandbox:
       # An image with python3, sh, and cat.
       image: docker.io/library/python:3.14-slim-trixie@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58
-      # A RuntimeClass for the sandboxes, such as a VM runtime's. Empty: the default, which shares the host's kernel.
+      # A RuntimeClass for the sandboxes, such as a VM runtime's, in place of a user namespace each. Empty: the
+      # default, which shares the host's kernel.
       runtimeClassName: ""
       resources:
         requests:

@@ -27,6 +27,8 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
 
    The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
 
+   Each sandbox gets its own user namespace, as an agent's workspace does, so nodes need what [Host agents with Coder](agents-with-coder.md#run-the-demo) lists for it: Linux 6.3 or later and containerd 2.0 or later. On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does, or every sandbox fails with `mounting "sysfs"`.
+
 2. Turn tools on, with the tags whose data the code runner may receive. Without tags, it serves only keys with no tags. Save this as `tools.yaml`:
 
    ```yaml
