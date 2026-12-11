@@ -8,13 +8,11 @@ import json
 import math
 import os
 import pathlib
-import queue
 import random
 import re
 import secrets
 import struct
 import subprocess
-import threading
 import time
 import urllib.request
 import uuid
@@ -22,7 +20,7 @@ import wave
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade, kubectl
+from conftest import Lemonade, engine_cache, gateway_metrics, kubectl
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
@@ -606,6 +604,20 @@ def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):
     assert len(granted) == 2, granted
 
 
+def last_grant() -> dict:
+    """The gateway's latest grant, from control's audit."""
+    granted = {}
+    for line in kubectl("logs", "deploy/lemonade-gateway", "--tail=5000").splitlines():
+        try:
+            fields = json.loads(line).get("fields", {})
+        except json.JSONDecodeError:
+            continue
+        if fields.get("l8s.action") == "granted":
+            granted = fields
+    assert granted, "the gateway's log holds no grant"
+    return granted
+
+
 def grants_at(label: str) -> int:
     """How many grants to a session at `label` the gateway's whole log holds."""
     count = 0
@@ -639,50 +651,6 @@ def masked(text: str, secrets: dict[str, str]) -> list[str]:
         if held:
             found.append(f"line {number}: {line}")
     return found
-
-
-def gateway_metrics() -> str:
-    """The gateway's metrics, read through a port-forward to its metrics port."""
-    with subprocess.Popen(
-        [
-            "kubectl",
-            "-n",
-            "lemonade",
-            "port-forward",
-            "deploy/lemonade-gateway",
-            ":13310",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        encoding="utf-8",
-    ) as forward:
-        try:
-            first: queue.Queue[str] = queue.Queue()
-            threading.Thread(
-                target=lambda: first.put(forward.stdout.readline()), daemon=True
-            ).start()
-            try:
-                line = first.get(timeout=60)
-            except queue.Empty:
-                line = ""
-            # kubectl prints "Forwarding from 127.0.0.1:<port> -> 13310" once it listens, or
-            # its IPv6 line first, with the same port.
-            listening = re.search(
-                r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
-            )
-            if listening is None:
-                forward.terminate()
-                forward.wait(timeout=10)
-                pytest.fail(
-                    f"kubectl port-forward didn't come up: {line.strip()!r}, "
-                    f"{forward.stderr.read().strip()!r}"
-                )
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{listening[1]}/metrics", timeout=30
-            ) as response:
-                return response.read().decode()
-        finally:
-            forward.terminate()
 
 
 def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
@@ -864,14 +832,71 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
     for key in ["finance", "finance", "finance_legal"]:
         status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
         assert status == 200, chat
-        answers.append(chat["usage"])
-    _, again, other_label = answers
+        # The cached-token count would tell another key at the label that the prompt was sent.
+        assert "prompt_tokens_details" not in chat["usage"], chat["usage"]
+        assert "timings" not in chat, chat
+        answers.append(engine_cache(last_grant()["l8s.deployment"]))
+    _, (prompt_tokens, cached), (_, other_label) = answers
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
-    assert (
-        again["prompt_tokens_details"]["cached_tokens"] == again["prompt_tokens"] - 1
-    ), again
+    assert cached == prompt_tokens - 1, answers
     # Every prompt opens with the same 3 template tokens, and an earlier run's nonce may share its first few.
-    assert other_label["prompt_tokens_details"]["cached_tokens"] < 8, other_label
+    assert other_label < 8, answers
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize(
+    "path", ["/v1/chat/completions", "/v1/responses", "/v1/messages"]
+)
+def test_no_answer_tells_how_much_of_its_prompt_was_cached(
+    gateway, model, keys, path, streamed
+):
+    filler = "The quick brown fox jumps over the lazy dog. " * 20
+    content = f"{os.urandom(8).hex()} {filler}Say yes."
+    messages = [{"role": "user", "content": content}]
+    body = {
+        "/v1/chat/completions": {
+            "model": model,
+            "messages": messages,
+            "max_tokens": 4,
+            "enable_thinking": False,
+            "timings_per_token": True,
+            "return_progress": True,
+        },
+        "/v1/responses": {
+            "model": model,
+            "input": content,
+            "max_output_tokens": 16,
+            "reasoning": {"effort": "none"},
+        },
+        "/v1/messages": {"model": model, "max_tokens": 4, "messages": messages},
+    }[path]
+    if streamed:
+        body["stream"] = True
+        if path == "/v1/chat/completions":
+            body["stream_options"] = {"include_usage": True}
+    counted = []
+    for _ in range(2):
+        status, _, answer = gateway.send(
+            gateway.request(path, body, key=keys["finance"]), timeout=600
+        )
+        assert status == 200, answer[:500]
+        text = answer.decode()
+        for told in [
+            "cached_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "timings",
+            "cache_n",
+            "prompt_progress",
+        ]:
+            assert told not in text, (told, text[-800:])
+        counts = re.findall(r'"(?:prompt|input)_tokens":\s*(\d+)', text)
+        assert counts, text[-800:]
+        counted.append(max(map(int, counts)))
+    _, cached = engine_cache(last_grant()["l8s.deployment"])
+    # The second read the prompt from the cache, yet counts as the first did.
+    assert cached > 0, cached
+    assert counted[0] == counted[1], counted
 
 
 def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(

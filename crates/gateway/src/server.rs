@@ -1252,7 +1252,7 @@ impl Gateway {
                 &engine.deployment,
                 fields::usage(&answer).unwrap_or_default(),
             );
-            let answer = fields::with_model(&answer, &requested).map_or(answer, Bytes::from);
+            let answer = fields::for_client(&answer, &requested).map_or(answer, Bytes::from);
             drop((admitted, running));
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
@@ -1382,7 +1382,7 @@ impl Events {
             }
         }
         match (field == b"data")
-            .then(|| fields::with_model(value, &self.model))
+            .then(|| fields::for_client(value, &self.model))
             .flatten()
         {
             Some(data) => {
@@ -2646,6 +2646,109 @@ mod tests {
             assert_eq!(fields["l8s.answer"], answer, "{line}");
         }
         assert!(!text.contains("lighthouse"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn no_route_tells_its_client_how_much_of_the_prompt_was_cached_streamed_or_not() {
+        let timings = r#""timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"predicted_n":3,"predicted_ms":30.1}"#;
+        let progress =
+            r#""prompt_progress":{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
+        let chat_usage = r#""usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}}"#;
+        let responses_usage = r#""usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}"#;
+        let messages_usage =
+            r#""usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3}"#;
+        let answers = [
+            (
+                "/v1/chat/completions",
+                false,
+                format!(
+                    r#"{{"model":"x","choices":[{{"message":{{"content":"hi"}}}}],{chat_usage},{timings}}}"#
+                ),
+            ),
+            (
+                "/v1/chat/completions",
+                true,
+                format!(
+                    "data: {{\"model\":\"x\",\"choices\":[],{progress}}}\n\ndata: {{\"model\":\"x\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}],{timings}}}\n\ndata: {{\"model\":\"x\",\"choices\":[],{chat_usage},{timings}}}\n\ndata: [DONE]\n\n"
+                ),
+            ),
+            (
+                "/v1/responses",
+                false,
+                format!(
+                    r#"{{"id":"resp_1","object":"response","model":"x","output":[],{responses_usage}}}"#
+                ),
+            ),
+            (
+                "/v1/responses",
+                true,
+                format!(
+                    "event: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_1\",\"model\":\"x\",\"output\":[],{responses_usage}}},{timings}}}\n\n"
+                ),
+            ),
+            (
+                "/v1/messages",
+                false,
+                format!(
+                    r#"{{"id":"msg_1","type":"message","content":[],"model":"x",{messages_usage},{timings}}}"#
+                ),
+            ),
+            (
+                "/v1/messages",
+                true,
+                format!(
+                    "event: message_start\ndata: {{\"type\":\"message_start\",\"message\":{{\"id\":\"msg_1\",\"model\":\"x\",{messages_usage}}}}}\n\nevent: message_delta\ndata: {{\"type\":\"message_delta\",\"usage\":{{\"output_tokens\":3}},{timings}}}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
+                ),
+            ),
+        ];
+        for (path, streamed, answer) in answers {
+            let (control, _sessions, engine) = control();
+            let (gateway, engine) = gateway_and_engine(control, engine);
+            let body: &'static str = if path == "/v1/responses" {
+                r#"{"model": "Qwen3-0.6B", "input": "hi"}"#
+            } else {
+                CHAT
+            };
+            let call = tokio::spawn(gateway.handle(chat(KEY, path, body)));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            let media = if streamed {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let given = response.into_body().collect().await.unwrap().to_bytes();
+            let given = String::from_utf8(given.to_vec()).unwrap();
+            for told in [
+                "cached_tokens",
+                "cache_read_input_tokens",
+                "timings",
+                "cache_n",
+                "prompt_progress",
+                "2092",
+            ] {
+                assert!(
+                    !given.contains(told),
+                    "{path}, streamed {streamed}: {given}"
+                );
+            }
+            assert!(given.contains("Qwen3-0.6B"), "{given}");
+            if path == "/v1/messages" {
+                assert!(given.contains(r#""input_tokens":2093"#), "{given}");
+            }
+        }
     }
 
     #[tokio::test]

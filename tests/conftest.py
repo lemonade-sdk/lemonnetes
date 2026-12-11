@@ -4,6 +4,7 @@ import dataclasses
 import email.message
 import json
 import os
+import queue
 import re
 import ssl
 import subprocess
@@ -140,6 +141,78 @@ def kubectl(*args: str) -> str:
         capture_output=True,
         encoding="utf-8",
     ).stdout
+
+
+def gateway_metrics(path: str = "/metrics") -> str:
+    """The gateway's metrics, or Lemonade's it relays, read through a port-forward to its metrics port.
+
+    Args:
+        path: `/metrics` for the gateway's own, or `/metrics/lemonade` for Lemonade's.
+
+    Returns:
+        The metrics' text.
+    """
+    with subprocess.Popen(
+        [
+            "kubectl",
+            "-n",
+            "lemonade",
+            "port-forward",
+            "deploy/lemonade-gateway",
+            ":13310",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+    ) as forward:
+        try:
+            first: queue.Queue[str] = queue.Queue()
+            threading.Thread(
+                target=lambda: first.put(forward.stdout.readline()), daemon=True
+            ).start()
+            try:
+                line = first.get(timeout=60)
+            except queue.Empty:
+                line = ""
+            # kubectl prints "Forwarding from 127.0.0.1:<port> -> 13310" once it listens, or
+            # its IPv6 line first, with the same port.
+            listening = re.search(
+                r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
+            )
+            if listening is None:
+                forward.terminate()
+                forward.wait(timeout=10)
+                pytest.fail(
+                    f"kubectl port-forward didn't come up: {line.strip()!r}, "
+                    f"{forward.stderr.read().strip()!r}"
+                )
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{listening[1]}{path}", timeout=30
+            ) as response:
+                return response.read().decode()
+        finally:
+            forward.terminate()
+
+
+def engine_cache(deployment: str) -> tuple[int, int]:
+    """The prompt tokens of an engine's latest request, and how many its prompt cache served, as
+    Lemonade counts them.
+
+    Args:
+        deployment: The engine's ModelDeployment.
+
+    Returns:
+        The prompt's tokens, and its cached tokens.
+    """
+    counts = {}
+    for line in gateway_metrics("/metrics/lemonade").splitlines():
+        name, _, rest = line.partition("{")
+        if name in ("lemonade_model_prompt_tokens", "lemonade_model_cache_tokens") and (
+            f'model_name="{deployment}"' in rest
+        ):
+            counts[name] = int(float(rest.rsplit(" ", 1)[1]))
+    assert len(counts) == 2, f"Lemonade reports no prompt for {deployment}"
+    return counts["lemonade_model_prompt_tokens"], counts["lemonade_model_cache_tokens"]
 
 
 def pinned(image: str) -> str:
