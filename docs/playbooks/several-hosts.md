@@ -103,6 +103,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    for d in /sys/class/drm/card*/device; do if [ -r $d/mem_info_vram_total ]; then v=$(($(cat $d/mem_info_vram_total) >> 20)) g=$(($(cat $d/mem_info_gtt_total) >> 20)); echo $(( (v >= 8192 ? v : g) - 2048 )); fi; done
    ```
 
+   The values, with each GPU host's `gpuMemoryMiB`:
 
    ```yaml
    node: host-1  # the K3s server's node, where the gateway, zot, and the download Job run

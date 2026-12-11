@@ -56,12 +56,25 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
 
   - For a file with no `lfs` entry, pin a downloaded copy's `sha256sum`.
 - **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run and each start of Lemonade. Network storage takes longer.
-- **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade stays stopped, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade` restores the previous models.
+- **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade keeps serving what it served, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade` restores the previous models.
 
   A file changed later keeps its model's engines unready, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, and a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c register`, or with `hosts`, `deploy/lemonade-<node>`. Lemonade's other engines keep serving. Without the gateway, it keeps Lemonade's pod from starting, with the line in `-c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
 - **A model deleted through Lemonade's API** keeps its files, which only the download Job deletes, and is registered again when Lemonade's pod restarts.
 - **Changing a model:** declared models never update. Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. Lemonade keeps a model's definition, so a changed checkpoint, source, or recipe under the same name fails the import. Give the new files a new name, with their pins, and point its engines at it. Or remove the old model from `models` and upgrade first.
-- **Removing a model** from `models` deletes its files at the next upgrade, except files another model uses, so its engines can finish their answers first. With no models left, no Job runs, and the files stay until an upgrade declares one.
+- **Removing a model** from `models` leaves its files on the volume until the upgrade after, which deletes them, except files another model uses, so its engines can finish their answers first. With no models left, no Job runs, and the files stay until an upgrade declares one.
+
+## What restarts Lemonade
+
+With the gateway, adding, removing, or changing a model or an engine leaves Lemonade running: its pod registers new engines, and unloads removed ones once their answers end. With several hosts, that holds on a host that already has the engine's model. The rest restarts Lemonade, which first gives its open answers up to `drainSeconds`, while the gateway holds new requests up to `gateway.holdSeconds`:
+
+| Change | Restarts |
+| --- | --- |
+| `image`, `backend`, `settings`, `devices`, `deviceGroups`, `resources`, `priority`, or `drainSeconds` | Each Lemonade whose pod the value reaches |
+| A change of engine builds, such as `settings.llamacpp.vulkan_bin` | On one host, Lemonade stops while the download Job installs them. With several hosts, each host whose build changes |
+| With several hosts, a model new to a host | That host's Lemonade, since its models are its pod's image volumes |
+| With several hosts, a host added or removed | That host's Lemonade. The first ROCm host also restarts the others, whose settings then name ROCm's install method |
+
+`engineParallel`, `engineMemoryMiB`, and `gpuMemoryMiB` restart nothing; a new `engineParallel` renames every llama.cpp engine, so each is added and the old one removed.
 
 ## What Lemonade features work, and how to set them
 
