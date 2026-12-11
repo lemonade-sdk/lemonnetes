@@ -12,7 +12,7 @@ usage() {
 }
 
 distribution=
-workspace=deploy/coder/claude-code
+workspace=deploy/coder/workspace
 workspace_image=
 gateway_image=
 build_from_source=
@@ -288,7 +288,7 @@ if [ "$issuer" != "$namespace" ]; then
   printf '%s' "$key" | jq -R -b --arg name "l8s-key-$alice_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
     metadata: {name: $name, annotations: {"l8s.lemonade-server.ai/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
 fi
-"$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
+"$coder" templates push agents -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
   --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
 
@@ -296,7 +296,7 @@ echo "== alice's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then
   "$coder" update demo --yes --use-parameter-defaults
 else
-  "$coder" create --template claude-code demo --yes --use-parameter-defaults
+  "$coder" create --template agents demo --yes --use-parameter-defaults
 fi
 
 echo "== Waiting up to 5 minutes for demo's agent to connect to Coder"

@@ -244,7 +244,7 @@ With the gateway's PodMonitor, the chart adds alerts on mass User deletion, the 
 
 ## Hosted agents
 
-An agent calls a model in a loop and acts with tools. Each person gets a Coder workspace, a pod built from a Terraform template and reached from a browser, running whatever agent its image carries. Claude Code is the documented example; agents that speak chat completions, such as Goose, don't need `/v1/messages`. [Host agents with Coder](playbooks/agents-with-coder.md) installs it from `deploy/coder/`.
+An agent calls a model in a loop and acts with tools. Each person gets a Coder workspace, a pod built from a Terraform template and reached from a browser, running whatever agents its image carries. The documented image carries Claude Code and Codex; agents that speak chat completions, such as Goose, don't need `/v1/messages`. [Host agents with Coder](playbooks/agents-with-coder.md) installs it from `deploy/coder/`.
 
 ```mermaid
 flowchart LR
@@ -272,7 +272,7 @@ Workspaces come from `deploy/coder/template` (Terraform, with the `coder/coder` 
 
 A workspace is one pod in a namespace enforcing restricted Pod Security: uid and gid 1000, `runAsNonRoot`, seccomp `RuntimeDefault`, no privilege escalation, every capability dropped, no ServiceAccount token, its own user namespace, and a PVC for the home directory. The namespace denies all traffic by default; workspaces reach only the gateway on 13308, Coder's control plane, and cluster DNS on 53, so the gateway is the agent's only path to a model. The pod is a container, so agents share the host's kernel, a risk [security.md](security.md) states; Kata and Firecracker need `/dev/kvm`, which no option gives on every distribution and on Windows ([Firecracker proposal](proposals/firecracker-agents.md)). A MutatingAdmissionPolicy in `deploy/coder/agents.yaml` sets `hostUsers: false` on every pod in the workspace namespace, so no template can opt out. The template can't set it: the typed Terraform provider has no `hostUsers` ([issue 2818](https://github.com/hashicorp/terraform-provider-kubernetes/issues/2818)), and its untyped `kubernetes_manifest` lists the cluster's CustomResourceDefinitions, a cluster-wide right Coder's ServiceAccount lacks. `hostUsers: false` needs containerd 2.0 or later (K3s's `v1.37.2+k3s1` bundles 2.3.7-k3s1), and the node's kernel and every volume's filesystem to support idmap mounts (Linux 6.3 or later); on kind and minikube, `demo.sh` also mounts a whole sysfs on each node, which their nodes otherwise lack.
 
-The image carries Claude Code 2.1.334's Linux build from npm, checked by its SHA-256, on `debian:trixie-slim` by digest. Claude Code's license bars redistribution, so the operator builds the image from `deploy/coder/claude-code`. The workspace has no internet, so nothing installs at start.
+The image carries Claude Code 2.1.334's and Codex 0.177.1's Linux builds from npm, each checked by its SHA-256, on `debian:trixie-slim` by digest. Claude Code's license bars redistribution, so the operator builds the image from `deploy/coder/workspace`. The workspace has no internet, so nothing installs at start. Codex's own sandbox, bubblewrap, can't make the namespaces it needs in the pod, so the pod alone contains Codex's commands.
 
 ### The person's key, and reaching the agent
 
@@ -290,7 +290,15 @@ The template sets:
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`;
 - `NODE_EXTRA_CA_CERTS` to the gateway's CA.
 
-Without the output cap, at 32,768 tokens, Claude Code compacted in all 15 task runs on a Strix Halo's GPU; with it, Qwen3.6-35B-A3B passed 15 of 15 and never compacted, at that context and at two slots of 65,536, which one interactive session needs for its side requests ([findings](findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)); at the demo's two of 131,072, it finished the demo's task 3 of 3 times ([findings](findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). gpt-oss-120b also passed 15 of 15 but left 3,076 MiB of GTT free, so Qwen3.6-35B-A3B is the demo's GPU model, with Qwen3-Coder-30B-A3B, at 14, as the fallback ([findings](findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
+Without the output cap, at 32,768 tokens, Claude Code compacted in all 15 task runs on a Strix Halo's GPU; with it, Qwen3.6-35B-A3B passed 15 of 15 and never compacted, at that context and at two slots of 65,536, which one interactive session needs for its side requests ([findings](findings.md#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs)); at the demo's two of 131,072, it finished the demo's task 3 of 3 times ([findings](findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
+
+### Codex's settings
+
+Codex takes a custom provider's address only from a configuration file, so the template writes `/etc/codex/config.toml` from an annotation on the pod, through the downward API: the gateway as the `l8s` provider over the Responses API, the model, `model_context_window` at the engine's context, the home folder trusted, and update checks, web search, analytics, feedback, and metrics off. `CODEX_CA_CERTIFICATE` names the gateway's CA. Codex has no metadata for these models, so it warns and uses its defaults; with Qwen3-0.6B and Qwen3-4B-Instruct-2507, it sent only input items the gateway serves.
+
+### The model for both agents
+
+Both agents ask for the template's one model, so one engine serves a workspace. Qwen3.6-35B-A3B and gpt-oss-120b each passed 15 of 15 Claude Code tasks, but gpt-oss-120b left 3,076 MiB of GTT free, so Qwen3.6-35B-A3B is the demo's GPU model, with Qwen3-Coder-30B-A3B, at 14, as the fallback ([findings](findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)). Codex hasn't run on a GPU; on the CPU, Qwen3-4B-Instruct-2507 fixed the code a failing test covers in 5 of 5 runs, the task CI runs, and Qwen3-0.6B, asked to run a command, answered without calling a tool.
 
 ## Resources
 

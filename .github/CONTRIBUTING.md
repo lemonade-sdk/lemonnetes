@@ -108,7 +108,9 @@ Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hos
    - the chart's NetworkPolicy, by removing it to show other pods then get through, and restoring it;
    - the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#collect-its-metrics) metrics NetworkPolicy as written: a pod it admits reads `/metrics`, and another in its namespace stays out;
    - [Lemonade's tests](../tests/e2e/test_lemonade.py) on its pod, [the gateway's tests](../tests/e2e/test_gateway.py), and, with agent-sandbox, [the tools' tests](../tests/e2e/test_tools.py), over TLS;
-   - the [agents playbook](../docs/playbooks/agents-with-coder.md)'s [demo.sh](../deploy/coder/demo.sh), with [a small workspace](../tests/e2e/workspace), since CI doesn't build Claude Code's. From the workspace, with a person's key, a streamed Messages request with a tool gets its answer, and the internet and Lemonade's pod stay out of reach.
+   - the [agents playbook](../docs/playbooks/agents-with-coder.md)'s [demo.sh](../deploy/coder/demo.sh), with [a small workspace](../tests/e2e/workspace) in place of the agents'. From the workspace, with a person's key, a streamed Messages request with a tool gets its answer, and the internet and Lemonade's pod stay out of reach.
+
+One more job, on kind, runs `demo.sh` with the agents' own workspace and Qwen3-4B-Instruct-2507 in place of `demo.yaml`'s model. Claude Code and Codex each answer there, and in [codex-task.sh](scripts/codex-task.sh), Codex fixes the code a failing test covers.
 
 On each pull request, K3s and Windows run all of it in four jobs each:
 
@@ -178,7 +180,7 @@ pin() { grep -om1 -- "$1[^ \"']*" "${2:-.github/pins/Dockerfile}"; }
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r tests/requirements.txt
 ruff=$(sed -n 's/^  RUFF_VERSION: //p' .github/workflows/check.yml)
-typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deploy/coder/claude-code/Dockerfile)
+typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deploy/coder/workspace/Dockerfile)
 .venv/bin/pip install "ruff==$ruff" "typos==$typos"
 .venv/bin/typos --config .github/typos.toml
 .venv/bin/ruff check
@@ -214,7 +216,7 @@ skip=Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool
 for kubernetes in 1.36.0 "${k3s#v}"; do
   docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -skip "$skip" - < "$out/chart.yaml"
 done
-docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
+docker build --target tools -t l8s-workspace-tools deploy/coder/workspace
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools helm unittest lemonnetes
 ```
 
@@ -223,7 +225,7 @@ The workflows and scripts:
 ```bash
 actionlint=$(pin docker.io/rhysd/actionlint:)
 docker run --rm -v "$PWD:/repo" -w /repo "$actionlint" -color
-docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh tests/e2e/workspace/*.sh
+docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/workspace/*.sh tests/e2e/workspace/*.sh
 docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline .
 ```
 
@@ -356,11 +358,11 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 | Updated by | Pins |
 | --- | --- |
-| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
+| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/workspace, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
-| Hand, in the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile) | Helm, typos, and Claude Code |
+| Hand, in the agents workspace's [Dockerfile](../deploy/coder/workspace/Dockerfile) | Helm, typos, Claude Code, and Codex |
 | Hand, in the chart's [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml) | zot's chart, with `helm dependency update deploy/chart/lemonnetes` for its archive in `charts/` and Chart.lock, and its version in [about.hbs](../crates/about.hbs) |
 | Hand, in [sources.txt](../deploy/docs-fetch/sources.txt) | The sources of the docs fetcher's copyleft code, with each change of its lxml or base image; the Release workflow fails until they match |
 | Hand, elsewhere | The versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), the CLI's [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, with the images in [Open WebUI's values](../deploy/open-webui/values.yaml) and [deploy/monitoring](../deploy/monitoring) |

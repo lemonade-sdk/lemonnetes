@@ -40,7 +40,7 @@ jobs:
 
       - name: Spelling, with the agents workspace's typos
         run: |
-          docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
+          docker build --target tools -t l8s-workspace-tools deploy/coder/workspace
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -w /repo l8s-workspace-tools typos --config .github/typos.toml
 
       - name: Markdown
@@ -97,7 +97,7 @@ jobs:
               -skip Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
           done
           # The unit tests run in the agents' workspace image, without its Claude Code, offline, as an agent there runs them.
-          docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
+          docker build --target tools -t l8s-workspace-tools deploy/coder/workspace
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart \
             l8s-workspace-tools helm unittest lemonnetes
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
@@ -116,7 +116,7 @@ jobs:
 
       - name: The agents workspace's Helm is the version CI runs
         run: |
-          dockerfile=deploy/coder/claude-code/Dockerfile
+          dockerfile=deploy/coder/workspace/Dockerfile
           helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$dockerfile")
           echo "Helm: $helm in $dockerfile, $HELM_VERSION in CI"
           [ -n "$helm" ] && [ "$helm" = "$HELM_VERSION" ]
@@ -133,7 +133,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo \
             "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" -color
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh tests/e2e/workspace/*.sh
+            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/workspace/*.sh tests/e2e/workspace/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 
@@ -1136,7 +1136,7 @@ jobs:
       - name: The workspace image, and Lemonade on the CPU with the test model
         timeout-minutes: 15
         run: |
-          docker build -t l8s-claude-code deploy/coder/claude-code
+          docker build -t l8s-claude-code deploy/coder/workspace
           docker network create l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
@@ -1151,10 +1151,58 @@ jobs:
           source .github/scripts/annotate-failures.sh
           bash .github/scripts/claude-code-permissions.sh l8s-claude-code l8s-claude-code http://lemonade:13305 l8s-ci "$MODEL"
 
+  codex:
+    name: Codex fixes code in the agents' workspace, through the gateway, on kind on the CPU
+    needs: [build, lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Qwen3-0.6B answered a Codex task without calling a tool.
+      MODEL: Qwen3-4B-Instruct-2507-GGUF
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: The agents playbook's demo with the workspace's own image, and the model in place of demo.yaml's, as the playbook says
+        timeout-minutes: 40
+        env:
+          KIND_CLUSTER_NAME: l8s
+        run: |
+          source .github/scripts/annotate-failures.sh 'demo'
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          install -m 755 "$RUNNER_TEMP/build/l8s" .
+          kind load docker-image l8s-gateway:ci --name "$KIND_CLUSTER_NAME"
+          yq -i '.models = [strenv(MODEL)] | .engines[0].model = strenv(MODEL)' deploy/coder/demo.yaml
+          bash deploy/coder/demo.sh --distribution kind --gateway-image l8s-gateway:ci --release lemonade
+
+      - name: Codex fixes the code a failing test covers, in a new repository in the workspace
+        timeout-minutes: 20
+        env:
+          CODER_USE_KEYRING: "false"
+        run: CODER_CONFIG_DIR=$PWD/.demo/coder-config bash .github/scripts/codex-task.sh .demo/bin/coder demo
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: bash .github/scripts/cluster-state.sh kind
+
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code, codex]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

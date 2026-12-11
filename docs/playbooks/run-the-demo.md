@@ -82,7 +82,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    claude
    ```
 
-   The **Claude Code** button opens the home folder instead ([Open Claude Code](agents-with-coder.md#open-claude-code)). Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits. It finished in 3 of 3 runs on a Strix Halo, in 4 to 21 minutes ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). A recording may want sped-up footage.
+   The **Claude Code** button opens the home folder instead ([Open an agent](agents-with-coder.md#open-an-agent)). Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits. It finished in 3 of 3 runs on a Strix Halo, in 4 to 21 minutes ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). A recording may want sped-up footage.
 4. **What the agent can't do:**
    - **Its reach:** `demo.sh`'s last check prints what the workspace reaches:
 
@@ -193,7 +193,7 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README'
 
 - **Model:** `Qwen3.6-35B-A3B-GGUF`, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
 - **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags, each with a `ctxSize` of 131,072 and `engineParallel` 2.
-- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins. The template's `max_output_tokens` caps its answers at 8,192 tokens, and `context_tokens` sets its context to the engine's `ctxSize`.
+- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/workspace/Dockerfile) pins. The template's `max_output_tokens` caps its answers at 8,192 tokens, and `context_tokens` sets its context to the engine's `ctxSize`.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
 
 ## Troubleshooting

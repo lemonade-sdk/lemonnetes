@@ -1,13 +1,13 @@
 # Host agents with Coder
 
-[Coder](https://coder.com), an open-source platform for development workspaces, gives each person a workspace on the cluster: a pod with [Claude Code](https://code.claude.com) and a persistent home folder, opened in the browser or over SSH. Claude Code calls models only through the gateway, with the person's key. So each conversation stays on the engine for that key's tags. The files are in [deploy/coder](../../deploy/coder).
+[Coder](https://coder.com), an open-source platform for development workspaces, gives each person a workspace on the cluster: a pod with [Claude Code](https://code.claude.com), OpenAI's [Codex](https://developers.openai.com/codex), and a persistent home folder, opened in the browser or over SSH. Both agents call models only through the gateway, with the person's key. So each conversation stays on the engine for that key's tags. The files are in [deploy/coder](../../deploy/coder).
 
 ## What it gives a team
 
 ```mermaid
 flowchart LR
   person["A person, in the browser or with coder ssh"] --> coder["Coder"]
-  coder -->|"starts and connects to"| workspace["The person's workspace in the agents namespace: Claude Code, non-root, no Kubernetes token"]
+  coder -->|"starts and connects to"| workspace["The person's workspace in the agents namespace: Claude Code and Codex, non-root, no Kubernetes token"]
   workspace -->|"HTTPS, with the person's key"| gateway["Lemonnetes gateway"]
   gateway --> lemonade["Lemonade and its engines"]
   workspace -.-x|"blocked"| other["The internet, Lemonade directly, other pods"]
@@ -17,7 +17,7 @@ Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It 
 
 ## Run the demo
 
-[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on a distribution that [Run it on other distributions](other-distributions.md) lists, K3s in Docker with k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace in place of Claude Code's, everywhere but Rancher Desktop, and on Windows in WSL2.
+[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code and Codex in a Coder workspace, answering through the gateway, on a distribution that [Run it on other distributions](other-distributions.md) lists, K3s in Docker with k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace in place of the agents', everywhere but Rancher Desktop, and on Windows in WSL2. One more CI job runs it on kind with the agents' own workspace, where Codex fixes the code a failing test covers.
 
 You need:
 
@@ -41,22 +41,22 @@ deploy/coder/demo.sh --distribution k3s
 
 The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, or at a new release's tag, running it again continues from what's there. It:
 
-1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads it from npm and checks its SHA-256 when you build.
+1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/workspace/Dockerfile) downloads it, and Codex, from npm, and checks their SHA-256 when you build.
 2. Installs Lemonnetes on the CPU, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. With `--release lemonade`, it adds its engine to the README's install instead. It replaces the install's models and engines. So run it on a test cluster, or before declaring your own. For a GPU, install Lemonnetes as the README does first.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.0 from its chart, checked by its SHA-256. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out. For a team, put the URL of a managed or operator-run database with backups, such as [CloudNativePG](https://cloudnative-pg.io)'s, in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives alice a Lemonnetes User.
-5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`. Without it, Claude Code assumes 1,000,000 tokens.
-6. Creates alice's workspace, `demo`, or updates it, keeping its home folder. It asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod:
+5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf), `agents`, with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`. Without it, Claude Code assumes 1,000,000 tokens.
+6. Creates alice's workspace, `demo`, or updates it, keeping its home folder. It asks Claude Code and Codex each to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
    ```text
    From the workspace, the gateway answers 200, the internet 000, and Lemonade's pods 000, where 000 is no answer.
    ```
 
-Then sign in to Coder as the script's last lines say, and open Claude Code in `demo`. `demo.sh --sign-ins` prints them again.
+Then sign in to Coder as the script's last lines say, and open Claude Code or Codex in `demo`. `demo.sh --sign-ins` prints them again.
 
 Each run, and `--sign-ins`, leaves a port-forward running in the background, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
-Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B-GGUF ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
+Qwen3-0.6B is too small for real work: asked to run a command, it answered Codex without calling its tool. On a GPU, use Qwen3.6-35B-A3B-GGUF for both agents ([why](../design.md#the-model-for-both-agents)). On the CPU, Qwen3-4B-Instruct-2507-GGUF fixed the code a failing test covers in Codex, as CI checks, in 5 of 5 runs on kind on one host's CPU, each run taking 52 to 133 s. Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
 
 ```yaml
 models: [Qwen3.6-35B-A3B-GGUF]
@@ -103,7 +103,7 @@ export L8S_AS_GROUPS=l8s:operators
    ```
 
    The pipe keeps the key out of the process list. It runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
-3. Then bob creates a workspace from the `claude-code` template, in the dashboard or with `coder create --template claude-code <name>`.
+3. Then bob creates a workspace from the `agents` template, in the dashboard or with `coder create --template agents <name>`.
 
 A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, delete bob's Secret, issue a key into it again, and restart bob's workspaces. To take an agent's access away, close its key, then delete the Secret:
 
@@ -115,15 +115,18 @@ kubectl -n agents delete secret "l8s-key-$id"
 
 When the gateway's certificate changes, copy it into the `l8s-ca` ConfigMap again, as `demo.sh` does. Then restart the workspaces.
 
-## Open Claude Code
+## Open an agent
 
-- **In the browser:** the workspace's **Claude Code** button opens it in a browser terminal. **Terminal** opens a shell.
-- **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo`, then `claude`. For one answer: `coder ssh demo -- 'claude -p "<question>"'`.
+- **In the browser:** the workspace's **Claude Code** and **Codex** buttons open each in a browser terminal. **Terminal** opens a shell.
+- **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh -t demo -- codex`. For one answer: `coder ssh demo -- 'claude -p "<question>"'`, or `coder ssh demo -- 'codex exec "<question>" </dev/null'`; Codex reads a piped standard input as more of its question.
+- **Codex's settings** are in `/etc/codex/config.toml`, which the template writes: the gateway as its only provider, over the Responses API, the model and its context, the home folder trusted, and no update checks, analytics, feedback, or metrics, which the network blocks anyway. Codex warns that it has no metadata for the model and uses its defaults.
 - **The first time,** Claude Code opens ready, trusting the home folder, in the dark style `/theme` changes. It asks once to trust a repository's folder.
 - **The screen:** the image keeps Claude Code's classic renderer, which always shows a permission prompt at the bottom; fullscreen shows one that comes while you've scrolled up only as `Waiting for your answer (ctrl+End)`. For fullscreen anyway, run `CLAUDE_CODE_NO_FLICKER=1 claude`.
 - **Code in and out:** workspaces can't reach the internet. [Work on a repository](#work-on-a-repository) brings code in and out. To let workspaces reach your own Git server, add its address to the NetworkPolicy's egress in [agents.yaml](../../deploy/coder/agents.yaml).
-- **Permissions:** the `permissions` parameter is `ask`, where Claude Code asks first, or `agentic`, where the **Claude Code** button runs edits, Git, Helm, Python, typos, and `/mcp` tools unasked, and refuses anything else. Auto mode needs Claude models, so it's off.
-- **Tools:** the image has Claude Code on a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, and Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
+- **Permissions:** the `permissions` parameter is `ask` or `agentic`.
+  - **Claude Code:** with `ask`, it asks first. With `agentic`, its button runs edits, Git, Helm, Python, typos, and `/mcp` tools unasked, and refuses anything else. Auto mode needs Claude models, so it's off.
+  - **Codex:** its own sandbox needs new namespaces, which a workspace doesn't allow, so its commands fail there. With `ask`, Codex keeps its defaults, and asks to run a command again outside the sandbox. With `agentic`, its button passes `--dangerously-bypass-approvals-and-sandbox`, and Codex runs every command unasked, contained by the workspace alone.
+- **Tools:** the image has Claude Code and Codex on a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, Codex's ripgrep, and Lemonnetes's offline chart checks at CI's versions: Helm, helm-unittest, and typos. A workspace can't install tools, so add the ones your projects need to the [Dockerfile](../../deploy/coder/workspace/Dockerfile).
 
 ## Work on a repository
 
@@ -171,12 +174,12 @@ Git over `coder ssh` brings a repository in from your clone, and the agent's com
 
 ## Add another agent
 
-An agent is an image and the variables that point it at the gateway. Build its image as [deploy/coder/claude-code](../../deploy/coder/claude-code/Dockerfile) does, with uid 1000, home `/home/coder`, and the agent inside. Coder's registry modules that install one at start need the internet.
+An agent is an image and the variables that point it at the gateway. Build its image as [deploy/coder/workspace](../../deploy/coder/workspace/Dockerfile) does, with uid 1000, home `/home/coder`, and the agent inside. Coder's registry modules that install one at start need the internet.
 
-An agent that speaks OpenAI's API takes `/v1/chat/completions` or `/v1/responses` at `https://lemonade.lemonade.svc:13308/v1`, with the key from the same Secret, trusting `/etc/l8s/ca.crt` for the gateway only. Codex CLI, as of rust-v0.172.0, takes only `/v1/responses`, and is untested with Lemonnetes. The gateway refuses Responses input items other than messages, function calls and their outputs, and reasoning, such as Codex's `custom_tool_call` and `local_shell_call`. Turn off its update checks, such as OpenClaw's `update.checkOnStart`, which the network blocks. Then either:
+An agent that speaks OpenAI's API takes `/v1/chat/completions` or `/v1/responses` at `https://lemonade.lemonade.svc:13308/v1`, with the key from the same Secret, trusting `/etc/l8s/ca.crt` for the gateway only, as the template's Codex settings do. The gateway refuses Responses input items other than messages, function calls and their outputs, and reasoning, such as `custom_tool_call` and `local_shell_call`; Codex sent none with Qwen3-0.6B or Qwen3-4B-Instruct-2507. Turn off its update checks, such as OpenClaw's `update.checkOnStart`, which the network blocks. Then either:
 
 - **A template of its own:** copy [deploy/coder/template](../../deploy/coder/template) with the new image and variables, and push it under another name. Each person picks one when creating a workspace.
-- **One image with both:** add a `coder_app` for the new agent to the template, beside Claude Code's.
+- **One image with all:** add a `coder_app` for the new agent to the template, beside Claude Code's and Codex's.
 
 ## Risks
 

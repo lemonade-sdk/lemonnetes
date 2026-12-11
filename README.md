@@ -14,7 +14,7 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 
 - **A key per person,** over HTTPS, with each set of data tags on its own engines.
 - **One URL for several hosts,** where the gateway spreads the load and routes each conversation to the engine holding its cache.
-- **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
+- **Agents and tools, self-hosted:** Claude Code and Codex in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
 **Lemonnetes** is said like the end of Kubernetes, and **l8s** is its short form, as k8s is for Kubernetes.

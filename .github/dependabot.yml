@@ -68,7 +68,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /deploy/coder
-      - /deploy/coder/claude-code
+      - /deploy/coder/workspace
       - /deploy/docs-fetch
       - /tests/e2e/workspace
     schedule:
