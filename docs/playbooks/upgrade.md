@@ -89,14 +89,13 @@ These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l
 
    With cert-manager, the gateway's certificate comes from a CA that the reinstall replaces, so apps trust the new one after the move.
 
-3. Stop everything, move Open WebUI's volume out of K3s's folder, and remove K3s with all it runs. Then remove `l8s`'s settings, which name the removed cluster. Without Open WebUI, leave out the `mkdir` and `mv` lines:
+3. Stop everything, move Open WebUI's volume out of K3s's folder, and remove K3s with all it runs. Without Open WebUI, leave out the `mkdir` and `mv` lines:
 
    ```bash
    sudo k3s-killall.sh
    sudo mkdir -m 700 /var/lib/l8s-upgrade
    sudo mv "$(cat open-webui-volume.txt)" /var/lib/l8s-upgrade/open-webui
    sudo k3s-uninstall.sh
-   rm "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/config.json"
    ```
 
 4. Download this release's `l8s`, install with the saved values, and put back the certificate, Users, and keys. Add `--cpu` if you installed with it. On a GPU, the install now refuses engines that don't fit the GPU's memory, and names each one's size: lower `engineParallel` or an engine's `ctxSize` in `values.yaml`, as [Size engines](models.md#size-engines) says.

@@ -25,7 +25,7 @@ mod status;
 #[cfg(test)]
 mod test_support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
@@ -372,7 +372,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 device_groups,
                 values,
             };
-            let upgrade = install::upgrades(&options, &settings)?;
+            let upgrade = install::upgrades(&options, &settings, Path::new(install::K3S_SERVER))?;
             let (plan, installed) = if upgrade {
                 (
                     install::upgrade(&options, &settings, config::RELEASE_VERSION)?,

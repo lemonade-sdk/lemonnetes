@@ -23,6 +23,8 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
+/// The K3s server's datastore, which `k3s-uninstall.sh` removes with the cluster.
+pub const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
@@ -508,10 +510,15 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
 
 /// Whether `l8s install --values` upgrades the release in place: it exists on the cluster l8s
 /// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
-/// the kubeconfig's cluster isn't the one the install would make, so `installed` never runs then.
-pub fn upgrades(options: &Options, settings: &Settings) -> Result<bool, String> {
+/// or once `k3s-uninstall.sh` removed `k3s_server`, the datastore of the K3s whose kubeconfig l8s
+/// keeps, the kubeconfig's cluster isn't the one the install would make, so `installed` never runs
+/// then.
+pub fn upgrades(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
+    let uninstalled = settings.kubeconfig.as_deref()
+        == Some(settings.dirs.config.join("kubeconfig").as_path())
+        && !k3s_server.exists();
     Ok(!options.values.is_empty()
-        && (options.no_k3s || settings.dirs.file().exists())
+        && (options.no_k3s || (settings.dirs.file().exists() && !uninstalled))
         && installed(settings)?)
 }
 
@@ -876,7 +883,51 @@ mod tests {
         };
         let first = linux_settings(released());
         assert!(!first.dirs.file().exists());
-        assert!(!upgrades(&options, &first).unwrap());
+        assert!(!upgrades(&options, &first, Path::new(K3S_SERVER)).unwrap());
+    }
+
+    /// After `k3s-uninstall.sh`, config.json still names the kubeconfig l8s copied from the removed
+    /// K3s, whose server no longer answers; real Helm runs against it, so only the datastore's
+    /// absence keeps the install from failing as unreachable.
+    #[cfg(unix)]
+    #[test]
+    fn values_files_install_afresh_once_k3s_s_datastore_is_gone_whatever_config_json_says() {
+        let cluster = UnreachableCluster::new();
+        let dir = std::env::temp_dir().join(format!("l8s-uninstalled-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::copy(&cluster.0, &kubeconfig).unwrap();
+        let file = File {
+            kubeconfig: Some(kubeconfig),
+            ..File::default()
+        };
+        file.write(&dir.join("config.json")).unwrap();
+        let installed = Settings::resolve(
+            Flags::default(),
+            file,
+            Dirs {
+                config: dir.clone(),
+                cache: dir.join("cache"),
+            },
+        );
+        let options = Options {
+            values: vec![PathBuf::from("upgrade.yaml")],
+            ..Options::default()
+        };
+        let removed = dir.join("server");
+        let fresh = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &removed)
+        };
+        fs::create_dir_all(&removed).unwrap();
+        let unreachable = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &removed)
+        };
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fresh, Ok(false));
+        let refused = unreachable.unwrap_err();
+        assert!(refused.contains("cluster unreachable"), "{refused}");
     }
 
     #[cfg(unix)]
