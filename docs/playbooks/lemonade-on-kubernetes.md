@@ -105,14 +105,12 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
      - name: qwen-finance
        model: Qwen3-4B-Instruct-2507-GGUF
        tags: [finance]
-       ctxSize: 8192
      - name: qwen-public
        model: Qwen3-4B-Instruct-2507-GGUF
        tags: []
-       ctxSize: 8192
    ```
 
-   [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 12,502 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
 
 2. Upgrade with them, and check that each engine is ready:
 
