@@ -59,6 +59,12 @@
         "top_k": 20,
         "min_p": 0
       },
+      "thinkingSampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
       "checkpoints": {
         "main": {
           "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0",

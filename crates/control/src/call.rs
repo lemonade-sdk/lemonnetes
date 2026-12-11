@@ -1,5 +1,6 @@
 use k8s_openapi::jiff::Timestamp;
 use policy::{Denial, Label};
+use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -67,6 +68,15 @@ pub struct Candidate {
     pub node: String,
     /// The address and port of the ready endpoint, on `node`, of the deployment's `engineService`.
     pub endpoint: String,
+    /// With a `Model` whose thinking is optional, its card's sampling for each mode.
+    pub thinking: Option<ThinkingSwitch>,
+}
+
+/// A model's card's sampling for an answer without thinking and with it, as request fields.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ThinkingSwitch {
+    pub off: Map<String, Value>,
+    pub on: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

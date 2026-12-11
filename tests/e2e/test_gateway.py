@@ -306,27 +306,48 @@ def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
     assert "42" in text, events
 
 
-def test_a_thinking_model_answers_without_thinking_until_a_request_turns_it_on(
-    gateway, model, keys
+@pytest.mark.parametrize(
+    ("path", "asked", "thinks"),
+    [
+        ("/v1/chat/completions", {}, False),
+        (
+            "/v1/chat/completions",
+            {"chat_template_kwargs": {"enable_thinking": True}},
+            True,
+        ),
+        ("/v1/chat/completions", {"reasoning_effort": "high"}, True),
+        ("/v1/chat/completions", {"reasoning_effort": "none"}, False),
+        ("/v1/chat/completions", {"reasoning_effort": "minimal"}, False),
+        (
+            "/v1/chat/completions",
+            {
+                "reasoning_effort": "high",
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+            False,
+        ),
+        ("/v1/responses", {}, False),
+        ("/v1/responses", {"reasoning": {"effort": "high"}}, True),
+        ("/v1/responses", {"reasoning": {"effort": "none"}}, False),
+    ],
+)
+def test_a_thinking_model_thinks_only_for_a_request_that_asks(
+    gateway, model, keys, path, asked, thinks
 ):
-    ask = {"model": model, "messages": ANSWER["messages"], "temperature": 0}
-    status, plain, _ = gateway.call(
-        "/v1/chat/completions", {**ask, "max_tokens": 32}, key=keys["finance"]
+    question = ANSWER["messages"][0]["content"]
+    if path == "/v1/responses":
+        body = {"input": question, "max_output_tokens": 128}
+    else:
+        body = {"messages": ANSWER["messages"], "max_tokens": 128}
+    status, answer, _ = gateway.call(
+        path, {"model": model, "temperature": 0, **body, **asked}, key=keys["finance"]
     )
-    assert status == 200, plain
-    assert not plain["choices"][0]["message"].get("reasoning_content"), plain
-    assert "42" in plain["choices"][0]["message"]["content"], plain
-    status, thought, _ = gateway.call(
-        "/v1/chat/completions",
-        {
-            **ask,
-            "max_tokens": 128,
-            "chat_template_kwargs": {"enable_thinking": True},
-        },
-        key=keys["finance"],
-    )
-    assert status == 200, thought
-    assert thought["choices"][0]["message"].get("reasoning_content"), thought
+    assert status == 200, answer
+    if path == "/v1/responses":
+        reasoned = any(item["type"] == "reasoning" for item in answer["output"])
+    else:
+        reasoned = bool(answer["choices"][0]["message"].get("reasoning_content"))
+    assert reasoned == thinks, answer
 
 
 @pytest.mark.smoke

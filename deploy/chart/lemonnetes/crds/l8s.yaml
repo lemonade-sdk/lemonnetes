@@ -484,12 +484,88 @@
                     "type": "object",
                     "x-kubernetes-preserve-unknown-fields": true
                   },
+                  "sampling": {
+                    "description": "Its card's sampling for an answer without thinking, which the gateway adds to a request\nthat turns thinking off, beside the fields it sets itself.",
+                    "nullable": true,
+                    "properties": {
+                      "min_p": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "presence_penalty": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "top_k": {
+                        "format": "uint32",
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "top_p": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "source": {
                     "default": "huggingface",
                     "description": "The registry every checkpoint comes from, as Lemonade names it.",
                     "maxLength": 63,
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "thinking": {
+                    "description": "How it thinks before it answers: `optional`, by a chat template that takes\n`enable_thinking`, which the gateway sets from a request's reasoning effort; or `always`.",
+                    "enum": [
+                      "optional",
+                      "always",
+                      null
+                    ],
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "thinkingSampling": {
+                    "description": "Its card's sampling for an answer with thinking, which the gateway adds to a request that\nturns thinking on, beside the fields it sets itself.",
+                    "nullable": true,
+                    "properties": {
+                      "min_p": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "presence_penalty": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "top_k": {
+                        "format": "uint32",
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "top_p": {
+                        "format": "double",
+                        "nullable": true,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
                   }
                 },
                 "required": [

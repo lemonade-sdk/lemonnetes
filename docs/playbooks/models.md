@@ -122,15 +122,19 @@ The catalog marks `thinking: optional` on a model whose chat template takes `ena
 {"chat_template_kwargs": {"enable_thinking": true}}
 ```
 
-Other fields, measured on Qwen3-0.6B with Lemonade v2026.50.10, which the gateway passes on as they are:
+A request can ask by its reasoning effort too. For an optional model, the gateway sets `enable_thinking` from it, unless the request sets `chat_template_kwargs` itself, and adds the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out:
 
-- `reasoning_effort: "none"` turns thinking off; `"high"` doesn't turn it on for a template that reads only `enable_thinking`.
-- Lemonade's own `enable_thinking: true` doesn't turn it on; Lemonade drops it. `enable_thinking: false` turns it off.
-- On `/v1/messages`, `thinking` turns it neither on nor off: Lemonade passes it on in a field llama-server ignores, so an optional model doesn't think there.
+| Route | Field | Thinking |
+| --- | --- | --- |
+| `/v1/chat/completions` | `reasoning_effort` | Off for `none` or `minimal`, on for any other |
+| `/v1/responses` | `reasoning.effort` | The same |
+| `/v1/messages` | `thinking` | Stays off |
 
-A thinking answer counts its thinking in `max_tokens`, so give it room: on Qwen3.6-35B-A3B at 1,024 tokens, 16 of 30 answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)). An engine that sets `thinking: true` keeps thinking on, with its model's `thinkingSampling`, for clients that can't turn it on, such as Claude Code on `/v1/messages`. The chart refuses it on a model that isn't `thinking: optional`. For a model you declare, set `thinking: optional` to start its engines without thinking.
+Without the gateway, llama-server turns thinking off for an effort of `none`, but never on. On `/v1/messages`, Lemonade v2026.50.10 builds a new request, which carries `thinking` in a field llama-server ignores and no `chat_template_kwargs`, so a request there can't turn thinking on. Lemonade's own `enable_thinking: false` turns it off, and `enable_thinking: true` doesn't turn it on, since Lemonade drops it. These were measured on Qwen3-0.6B.
 
-A catalog model's `sampling` is its card's recommended `temperature`, `top_p`, `top_k`, `min_p`, and `presence_penalty` for the mode its engines start in, and `thinkingSampling` the card's set for thinking, which a request that turns thinking on should send too. A `llamacpp` model's `sampling` becomes llama-server's defaults, and a request's own fields override each. `l8s models show` gives both, and [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links each card at the revision read. Lemonade's own defaults for a model's architecture, where Lemonade v2026.50.10 has them, such as Qwen3.5's thinking set, fill in each field `sampling` leaves out, and then the GGUF's own or llama.cpp's.
+A thinking answer counts its thinking in `max_tokens`, so give it room: on Qwen3.6-35B-A3B at 1,024 tokens, 16 of 30 answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)). An engine that sets `thinking: true` keeps thinking on, with its model's `thinkingSampling`, for clients that can't turn it on, such as Claude Code on `/v1/messages`; a request's effort of `none` still turns it off. The chart refuses it on a model that isn't `thinking: optional`. For a model you declare, set `thinking: optional` to start its engines without thinking.
+
+A catalog model's `sampling` is its card's recommended `temperature`, `top_p`, `top_k`, `min_p`, and `presence_penalty` for the mode its engines start in, and `thinkingSampling` the card's set for thinking, which the gateway adds to a request that turns thinking on. A `llamacpp` model's `sampling` becomes llama-server's defaults, and a request's own fields override each. `l8s models show` gives both, and [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links each card at the revision read. Lemonade's own defaults for a model's architecture, where Lemonade v2026.50.10 has them, such as Qwen3.5's thinking set, fill in each field `sampling` leaves out, and then the GGUF's own or llama.cpp's.
 
 - llama.cpp applies `presence_penalty` over the last 64 tokens, the prompt's included (`repeat_last_n`).
 - The cards' `repetition_penalty` isn't carried: llama.cpp's covers the same 64 tokens, and Hugging Face's the whole sequence.

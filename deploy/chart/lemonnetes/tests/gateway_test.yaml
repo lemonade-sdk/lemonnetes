@@ -591,6 +591,24 @@ tests:
           path: data["engine-3.json"]
           pattern: '"llamacpp_args": "-b 2048 -ub 2048 -fa on --cache-ram 0 --parallel 4"'
 
+  - it: gives a Model whose thinking is optional its card's sampling for each mode, for the gateway to add to a request that turns thinking on or off
+    template: engines.yaml
+    documentIndex: 0
+    set:
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines:
+        - {name: chat, model: Qwen3.6-35B-A3B-GGUF, tags: [finance], ctxSize: 8192}
+    asserts:
+      - equal:
+          path: spec.thinking
+          value: optional
+      - equal:
+          path: spec.sampling
+          value: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5}
+      - equal:
+          path: spec.thinkingSampling
+          value: {temperature: 1, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 1.5}
+
   - it: keeps thinking on for an engine that sets thinking, with its model's sampling for thinking
     template: download.yaml
     documentIndex: 0
