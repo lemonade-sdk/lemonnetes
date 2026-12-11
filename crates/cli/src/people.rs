@@ -43,7 +43,8 @@ pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
     Ok(duration)
 }
 
-/// How long an old key keeps working after a rotation, such as `1h`, or `0s` to close it at once.
+/// How long an old key keeps working after a rotation, such as `1h`, or `0s` to close it at once,
+/// as `--now` does.
 pub fn overlap(text: &str) -> Result<SignedDuration, String> {
     let duration = text
         .parse::<Span>()
@@ -382,7 +383,12 @@ impl Issuer {
             .and_then(|t| Timestamp::from_second(t.as_second()))
             .map_err(|e| e.to_string())?;
         let restart = format!(
-            "Pods that read the key into a variable as they started need a restart before then, such as kubectl -n {} rollout restart deployment.",
+            "Pods that read the key into a variable as they started need a restart{}, such as kubectl -n {} rollout restart deployment.",
+            if overlap.is_zero() {
+                ""
+            } else {
+                " before then"
+            },
             secret.namespace
         );
         if overlap.is_zero() {

@@ -31,7 +31,7 @@ l8s key rotate --secret demo-app/l8s-key
 kubectl -n demo-app rollout restart deployment
 ```
 
-`l8s key rotate` writes the same person a key at the same label into the Secret. The old key keeps working for an hour, or the `--overlap` you give, then stops, so restart the app within that time. An app that reads the key from the Secret's file, mounted as a volume, rather than from a variable, picks up the new key without a restart, if it reads the file again for each request or each few minutes. When the gateway's certificate changes, run `l8s connect` again, and restart the app.
+`l8s key rotate` writes the same person a key at the same label into the Secret. The old key keeps working for an hour, or the `--overlap` you give, then stops, so restart the app within that time. For a key that leaked, `--now` closes the old key at once. An app that reads the key from the Secret's file, mounted as a volume, rather than from a variable, picks up the new key without a restart, if it reads the file again for each request or each few minutes. When the gateway's certificate changes, run `l8s connect` again, and restart the app.
 
 ## Open WebUI
 

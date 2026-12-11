@@ -105,7 +105,7 @@ export L8S_AS_GROUPS=l8s:operators
    The pipe keeps the key out of the process list. It runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
 3. Then bob creates a workspace from the `agents` template, in the dashboard or with `coder create --template agents <name>`.
 
-A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, run `l8s key rotate --secret "agents/l8s-key-$id"`. Workspaces read the key from the Secret as the file `/etc/l8s/key`, so they pick up the new key without a restart: on kind, the file changed 31 s after a rotation, and once the old key ended, Claude Code and Codex answered in the same pod. Claude Code reads the file again every 5 minutes and after a 401, through its `apiKeyHelper`, and so does Codex, through its provider's `auth` command, by their defaults. To take an agent's access away, close its key, then delete the Secret:
+A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, run `l8s key rotate --secret "agents/l8s-key-$id"`, which keeps the old key for an hour; for a key that leaked, add `--now` to close it at once. Workspaces read the key from the Secret as the file `/etc/l8s/key`, so they pick up the new key without a restart: on kind, the file changed 31 s after a rotation, and once the old key ended, Claude Code and Codex answered in the same pod. Claude Code reads the file again every 5 minutes and after a 401, through its `apiKeyHelper`, and so does Codex, through its provider's `auth` command, by their defaults. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
 id=$(coder users show bob -o json | jq -b -r .id)

@@ -322,6 +322,9 @@ enum KeyCommand {
         /// How long the old key keeps working, such as 1h, or 0s to close it at once.
         #[arg(long, default_value = "1h", value_parser = people::overlap)]
         overlap: SignedDuration,
+        /// Close the old key at once, as for a key that leaked.
+        #[arg(long, conflicts_with = "overlap")]
+        now: bool,
     },
     /// Close a key: give its ID from l8s key list, or the key on standard input, never as an
     /// argument.
@@ -597,6 +600,7 @@ impl KeyCommand {
                 secret,
                 expires,
                 overlap,
+                now,
             } => {
                 let issuer = people::Issuer {
                     operator: client,
@@ -604,6 +608,7 @@ impl KeyCommand {
                     namespace: namespace.clone(),
                     dry_run,
                 };
+                let overlap = if now { SignedDuration::ZERO } else { overlap };
                 issuer.rotate(&secret, expires, overlap).await
             }
             KeyCommand::List => {
