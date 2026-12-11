@@ -4,6 +4,7 @@ templates:
   - scale.yaml
   - download.yaml
   - deployment.yaml
+  - configmap.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -278,6 +279,66 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-start
+
+  - it: builds a family again when an engine needs a build of it no host runs
+    release:
+      upgrade: true
+    set:
+      models: [Qwen3-0.6B, Whisper-Tiny]
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: transcriptions, model: Whisper-Tiny, tags: [], hostKind: w7900}
+    kubernetesProvider:
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: lemonade-host-d, namespace: lemonade, generation: 2.0}
+          spec:
+            template:
+              spec:
+                volumes:
+                  - name: build-llamacpp
+                    image:
+                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                  - name: build-therock
+                    image:
+                      reference: registry.example:30500/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+          status: {observedGeneration: 2.0, readyReplicas: 1.0}
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-build-rocm-gfx1100
+        template: build.yaml
+        documentIndex: 0
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'for build in llamacpp:rocm whispercpp:rocm; do'
+        template: build.yaml
+        documentIndex: 0
+      - equal:
+          path: data["build-rocm-gfx1100.txt"]
+          value: |
+            build l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e llamacpp
+            build l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e therock
+            build l8s/builds/whispercpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e whispercpp
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-whispercpp
+            image:
+              reference: registry.example:30500/l8s/builds/whispercpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        template: deployment.yaml
+        documentIndex: 1
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"whispercpp": \{\n *"backend": "rocm"\n *\}'
+        template: configmap.yaml
+        documentIndex: 1
 
   - it: stops a ROCm host's Lemonade when its pod's GPU isn't of the family its build is for
     template: deployment.yaml

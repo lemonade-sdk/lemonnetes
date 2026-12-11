@@ -9,7 +9,6 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **`llamacpp-hrx` across hosts:** when a team needs it ([#75](https://github.com/lemonade-sdk/lemonnetes/issues/75)).
 - **`vllm` across hosts:** when a team needs it ([#76](https://github.com/lemonade-sdk/lemonnetes/issues/76)).
 - **`flm` on NPU hosts:** when a team brings one ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77)).
-- **`whispercpp`, `kokoro`, and `sd-cpp` across hosts:** when a team needs them ([#84](https://github.com/lemonade-sdk/lemonnetes/issues/84)).
 - **Several CPU architectures:** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope:** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
 - **More for several hosts:** owner labels, with the owner's consent, and a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; and the registry's egress capped. When hosts join without an operator, or a workstation joins ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34), [proposal](docs/proposals/several-hosts.md)).

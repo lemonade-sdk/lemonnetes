@@ -1,6 +1,6 @@
 """Several hosts: a host serves the tags a cluster admin's node labels trust it for, a label on two
-hosts takes the idler one and keeps each session on its own, and each host gets its models from
-the registry or another host, checked against their pins."""
+hosts takes the idler one and keeps each session on its own, and each host gets its models and
+builds from the registry or another host, checked against their pins."""
 
 import json
 import os
@@ -191,6 +191,8 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
                 "finance-legal",
                 "embeddings",
                 "rerank",
+                "transcriptions",
+                "speech",
             ]
         },
     }
@@ -214,6 +216,30 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
     )
     assert trusted.returncode != 0, trusted.stdout
     assert "is not allowed to modify labels" in trusted.stderr, trusted.stderr
+
+
+@pytest.mark.smoke
+def test_a_host_mounts_each_recipes_build_from_the_registry(gateway):
+    deployment = json.loads(
+        kubectl("get", "deploy", f"lemonade-{TRUSTED}", "-o", "json")
+    )
+    builds = {
+        volume["name"]: volume["image"]["reference"].rsplit(":", 1)[0]
+        for volume in deployment["spec"]["template"]["spec"]["volumes"]
+        if volume["name"].startswith("build-")
+    }
+    assert builds == {
+        f"build-{recipe}": f"{REGISTRY}/l8s/builds/{recipe}/cpu"
+        for recipe in ["kokoro", "llamacpp", "whispercpp"]
+    }
+    untrusted = json.loads(
+        kubectl("get", "deploy", f"lemonade-{UNTRUSTED}", "-o", "json")
+    )
+    assert [
+        volume["name"]
+        for volume in untrusted["spec"]["template"]["spec"]["volumes"]
+        if volume["name"].startswith("build-")
+    ] == ["build-llamacpp"]
 
 
 @pytest.mark.smoke

@@ -30,7 +30,7 @@ inputs:
       download Job's tests; or none, for a job whose own steps come next.
     default: all
   engines:
-    description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, only those whose recipe is llamacpp. A test marked with engines the install doesn't declare is deselected.
+    description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, hosts.yaml's engines replace them. A test marked with engines the install doesn't declare is deselected.
     default: ""
 
 runs:
@@ -96,9 +96,10 @@ runs:
         if unknown:
             raise SystemExit(f"tests/e2e/engines.json has no engines {sorted(unknown)}")
         if os.environ["HOSTS"] == "true":
-            # Hosts serve llamacpp models only, for now, and hosts.yaml places their engines.
-            recipes = {model["name"]: model["recipe"] for model in values["models"]}
-            keep = [name for name in keep if recipes[engines[name]["model"]] == "llamacpp"]
+            # Each host's kind sets its recipes' backend.
+            for model in values["models"]:
+                options = model.get("recipeOptions", {})
+                options.pop(f"{model['recipe']}_backend", None)
         values["engines"] = [engine for engine in values["engines"] if engine["name"] in keep]
         served = {engine["model"] for engine in values["engines"]}
         values["models"] = [model for model in values["models"] if model["name"] in served]

@@ -231,7 +231,7 @@ tests:
         template: service.yaml
         documentIndex: 2
 
-  - it: gives each host's Lemonade only its engines, their models, and its kind's backend
+  - it: gives each host's Lemonade only its engines, their models, and its kind's backend for every recipe
     template: configmap.yaml
     asserts:
       - equal:
@@ -246,7 +246,13 @@ tests:
                 "backend": "cpu"
               },
               "max_loaded_models": 1,
-              "offline": true
+              "offline": true,
+              "sdcpp": {
+                "backend": "cpu"
+              },
+              "whispercpp": {
+                "backend": "cpu"
+              }
             }
         documentIndex: 1
       - exists:
@@ -414,3 +420,130 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
+
+  - it: mounts the build of each recipe a host's engines use, on its kind's backend, and Kokoro's on the CPU
+    template: deployment.yaml
+    set: &recipes
+      models:
+        - Qwen3-0.6B
+        - Whisper-Tiny
+        - kokoro-v1
+        - name: SD-Turbo-GGUF
+          recipe: sd-cpp
+          checkpoints:
+            main:
+              checkpoint: Green-Sky/SD-Turbo-GGUF:sd_turbo-f16-q8_0.gguf
+              files:
+                sd_turbo-f16-q8_0.gguf: d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: transcriptions, model: Whisper-Tiny, tags: [finance]}
+        - {name: speech, model: kokoro-v1, tags: []}
+        - {name: images, model: SD-Turbo-GGUF, tags: [finance]}
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-kokoro
+            image:
+              reference: registry.example:30500/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-llamacpp
+            image:
+              reference: registry.example:30500/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-sd-cpp
+            image:
+              reference: registry.example:30500/l8s/builds/sd-cpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-whispercpp
+            image:
+              reference: registry.example:30500/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: build-sd-cpp
+            mountPath: /var/lib/lemonade/.cache/lemonade/bin/sd-cpp
+            subPath: sd-cpp
+            readOnly: true
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-kokoro
+            image:
+              reference: registry.example:30500/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        documentIndex: 1
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-llamacpp
+            image:
+              reference: registry.example:30500/l8s/builds/llamacpp/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent
+        documentIndex: 1
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-whispercpp
+          any: true
+        documentIndex: 1
+
+  - it: downloads every recipe's build the hosts mount on the server, and lists each for packing at Lemonade's layout
+    template: download.yaml
+    set: *recipes
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: for build in kokoro:cpu llamacpp:cpu llamacpp:vulkan sd-cpp:vulkan whispercpp:vulkan; do
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: data["images.txt"]
+          pattern: |-
+            build l8s/builds/kokoro/cpu:[0-9a-f]{64} kokoro/cpu
+            build l8s/builds/llamacpp/cpu:[0-9a-f]{64} llamacpp/cpu
+            build l8s/builds/llamacpp/vulkan:[0-9a-f]{64} llamacpp/vulkan
+            build l8s/builds/sd-cpp/vulkan:[0-9a-f]{64} sd-cpp/vulkan
+            build l8s/builds/whispercpp/vulkan:[0-9a-f]{64} whispercpp/vulkan
+        documentSelector:
+          path: kind
+          value: ConfigMap
+
+  - it: tags a recipe's build by the release its settings name
+    template: deployment.yaml
+    documentIndex: 0
+    set:
+      <<: *recipes
+      settings: {sdcpp: {vulkan_bin: master-1106-b115a63}}
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-sd-cpp
+            image:
+              reference: registry.example:30500/l8s/builds/sd-cpp/vulkan:c1fe0bfd941cfe736f0295b8ecaae5af2964ee2be91e0bac4a0931d3487349c1
+              pullPolicy: IfNotPresent
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-whispercpp
+            image:
+              reference: registry.example:30500/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              pullPolicy: IfNotPresent

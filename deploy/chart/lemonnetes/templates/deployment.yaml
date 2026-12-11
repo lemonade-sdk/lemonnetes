@@ -89,7 +89,7 @@ spec:
         {{- end }}
       annotations:
         {{- if $lemonade.host }}
-        checksum/defaults: {{ include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | sha256sum }}
+        checksum/defaults: {{ include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend "host" $lemonade.host) | sha256sum }}
         {{- else }}
         checksum/defaults: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- end }}

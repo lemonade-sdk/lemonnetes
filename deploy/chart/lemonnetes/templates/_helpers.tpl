@@ -165,10 +165,12 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- fail (printf "set hostKinds.%s.deviceGroups to the groups that may open its devices, such as its hosts' render group from getent group render | cut -d: -f3, or [] if they need none" $name) }}
 {{- end }}
 {{- end }}
+{{- $recipes := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
-{{- if ne .recipe "llamacpp" }}
-{{- fail (printf "model %s's recipe is %s, but hosts serve llamacpp models only, for now" .name .recipe) }}
+{{- if not (has .recipe (list "llamacpp" "whispercpp" "kokoro" "sd-cpp")) }}
+{{- fail (printf "model %s's recipe is %s, but hosts serve llamacpp, whispercpp, kokoro, and sd-cpp models only, for now" .name .recipe) }}
 {{- end }}
+{{- $_ := set $recipes .name .recipe }}
 {{- $option := printf "%s_backend" .recipe }}
 {{- if ne (get (.recipeOptions | default dict) $option | default "auto") "auto" }}
 {{- fail (printf "model %s sets %s, but with hostKinds each host's kind sets it" .name $option) }}
@@ -180,9 +182,11 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if ne (get $settings "default_model_source" | default "huggingface") "huggingface" }}
 {{- fail (printf "settings.default_model_source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" (get $settings "default_model_source")) }}
 {{- end }}
-{{- range $key, $value := get $settings "llamacpp" | default dict }}
+{{- range $section := list "llamacpp" "whispercpp" "sdcpp" "kokoro" }}
+{{- range $key, $value := get $settings $section | default dict }}
 {{- if and (hasSuffix "_bin" $key) (or (eq (toString $value) "latest") (isAbs (toString $value))) }}
-{{- fail (printf "settings.llamacpp.%s is %s, but with hostKinds each build's image is tagged by the version it holds: set a llama.cpp release, such as b6500, or builtin" $key (toString $value)) }}
+{{- fail (printf "settings.%s.%s is %s, but with hostKinds each build's image is tagged by the version it holds: set a release, or builtin" $section $key (toString $value)) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $names := dict }}
@@ -254,6 +258,11 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- if $fits }}
+{{- $recipe := get $recipes .model }}
+{{- if and (eq $recipe "kokoro") (ne $arch "amd64") }}
+{{- fail (printf "engine %s would run on host %s, which is %s, but Lemonade runs kokoro models on x86-64 only: set the engine's hostKind to a kind of x86-64 hosts" .name $host ($arch | default "of no architecture its labels name")) }}
+{{- end }}
+{{- $builds = append $builds (printf "%s/%s" $recipe (ternary "cpu" $build (eq $recipe "kokoro"))) }}
 {{- $on = append $on (merge (dict "node" $host "service" $service) (deepCopy .)) }}
 {{- end }}
 {{- end }}
@@ -541,6 +550,9 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
 {{- $defaults := mergeOverwrite (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- if .host }}
+{{- $defaults = mergeOverwrite $defaults (dict "whispercpp" (dict "backend" .backend) "sdcpp" (dict "backend" .backend)) }}
+{{- end }}
 {{- range $root.Values.hostKinds }}
 {{- if eq (.backend | default $root.Values.backend) "rocm" }}
 {{- $_ := set $defaults "rocm_install_method" "tarball" }}
@@ -892,7 +904,7 @@ image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum (join "" $pins)) }}
 {{- $_ := set $models $repo (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
 {{- end }}
-{{- $sections := dict "llamacpp" "llamacpp" }}
+{{- $sections := dict "llamacpp" "llamacpp" "whispercpp" "whispercpp" "sd-cpp" "sdcpp" "kokoro" "kokoro" }}
 {{- $builds := dict }}
 {{- range include "l8s.lemonades" . | fromJsonArray }}
 {{- range .builds }}

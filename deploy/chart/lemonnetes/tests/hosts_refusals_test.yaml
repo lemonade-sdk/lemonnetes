@@ -51,22 +51,22 @@ tests:
       - failedTemplate:
           errorPattern: "hostKinds.gpu's backend is cuda: hosts take vulkan, cpu, or rocm"
 
-  - it: refuses a model that sets its own llama.cpp backend
+  - it: refuses a model that sets its own recipe's backend
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_backend: rocm}
+        - name: Whisper-Tiny
+          recipe: whispercpp
+          recipeOptions: {whispercpp_backend: cpu}
           checkpoints:
             main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
               files:
-                Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
+                ggml-tiny.bin: be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
       engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: transcriptions, model: Whisper-Tiny, tags: []}
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llamacpp_backend, but with hostKinds each host's kind sets it"
+          errorPattern: "model Whisper-Tiny sets whispercpp_backend, but with hostKinds each host's kind sets it"
 
   - it: refuses a kind's devices without its groups
     set:
@@ -88,7 +88,7 @@ tests:
         - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-0.6B's recipe is vllm, but hosts serve llamacpp models only"
+          errorPattern: "model Qwen3-0.6B's recipe is vllm, but hosts serve llamacpp, whispercpp, kokoro, and sd-cpp models only"
 
   - it: refuses hostKinds without the registry's address
     set:
@@ -274,12 +274,19 @@ tests:
       - failedTemplate:
           errorPattern: "settings.llamacpp.vulkan_bin is latest, but with hostKinds each build's image is tagged by the version it holds"
 
-  - it: refuses a llama.cpp build at a path on one host
+  - it: refuses a whisper.cpp build at a path on one host
     set:
-      settings: {llamacpp: {cpu_bin: /opt/llama.cpp/build/bin}}
+      settings: {whispercpp: {cpu_bin: /opt/whisper.cpp/build/bin}}
     asserts:
       - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_bin is /opt/llama.cpp/build/bin, but with hostKinds"
+          errorPattern: "settings.whispercpp.cpu_bin is /opt/whisper.cpp/build/bin, but with hostKinds"
+
+  - it: refuses the latest stable-diffusion.cpp release
+    set:
+      settings: {sdcpp: {rocm_bin: latest}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.sdcpp.rocm_bin is latest, but with hostKinds"
 
   - it: refuses ROCm's nightly channel, which has no TheRock runtime to pack
     set:
@@ -337,3 +344,13 @@ tests:
           metadata: {name: host-b, labels: {kubernetes.io/arch: amd64}}
     asserts:
       - notFailedTemplate: {}
+
+  - it: refuses a kokoro engine on an arm64 host, since Lemonade runs Kokoro on x86-64 only
+    set:
+      models: [Qwen3-0.6B, kokoro-v1]
+      engines:
+        - {name: speech, model: kokoro-v1, tags: []}
+    kubernetesProvider: *arm64
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine speech would run on host host-a, which is arm64, but Lemonade runs kokoro models on x86-64 only"
