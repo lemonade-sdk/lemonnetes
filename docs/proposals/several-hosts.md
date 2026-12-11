@@ -35,14 +35,11 @@ A host trusted for tags carries a taint only its trust group's engines tolerate,
 
 ### Joining
 
-- **`l8s node token`**, run by an admin with kubectl, creates a bootstrap token that expires in 30 minutes, bundled with the registry's CA.
-- **`l8s join`**, on the host:
-  1. reads the token from standard input or a file, never the command line;
-  2. lists the privileged components, which make cluster admins root on the host, and warns that an engine or agent escape could reach the owner's home directory, SSH keys, and VPN credentials; the owner accepts, or the join stops;
-  3. writes the conformance facts (below) and sysctl drop-ins (`kernel.yama.ptrace_scope` of 1 or more, and KSM off), and refuses a clock offset over 1 s;
-  4. writes containerd's registry configuration;
-  5. runs K3s's install script, pinned by SHA-256, at the cluster's exact version, with `--with-node-id` and the taint `l8s.lemonade-server.ai/unadmitted:NoSchedule`;
-  6. leaves the token file, readable only by root, since K3s's agent waits for it at every start; the token expires harmlessly.
+`l8s node token` and `l8s join` join a host ([design.md](../design.md#one-cli-over-k3ss-installer-helm-and-the-kubernetes-api)). Still to come, `l8s join`:
+
+1. lists the privileged components, which make cluster admins root on the host, and warns that an engine or agent escape could reach the owner's home directory, SSH keys, and VPN credentials; the owner accepts, or the join stops;
+2. writes the conformance facts (below) and sysctl drop-ins (`kernel.yama.ptrace_scope` of 1 or more, and KSM off), and refuses a clock offset over 1 s;
+3. adds `--with-node-id` and the taint `l8s.lemonade-server.ai/unadmitted:NoSchedule` to K3s's agent.
 
 An admission policy requires that taint on every new Node, so nothing lands until an admin admits the host. Another refuses static pods in every Lemonnetes namespace, with a test that its list is complete; cluster-wide, it would refuse kubeadm's and RKE2's control-plane static pods.
 

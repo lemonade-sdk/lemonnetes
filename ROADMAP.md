@@ -4,7 +4,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Several hosts
 
-- **`l8s join`:** joining and leaving with one command; when hosts join without an operator ([#81](https://github.com/lemonade-sdk/lemonnetes/issues/81)).
+- **`l8s leave`, and engines placed by node labels:** when hosts join without an operator ([#81](https://github.com/lemonade-sdk/lemonnetes/issues/81)).
 - **One host to several by an upgrade:** when a one-host team grows ([#80](https://github.com/lemonade-sdk/lemonnetes/issues/80)).
 - **`llamacpp-hrx` across hosts:** when a team needs it ([#75](https://github.com/lemonade-sdk/lemonnetes/issues/75)).
 - **`vllm` across hosts:** when a team needs it ([#76](https://github.com/lemonade-sdk/lemonnetes/issues/76)).

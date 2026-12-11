@@ -27,19 +27,38 @@ pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
 
+/// What a command reads on standard input.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Input {
+    /// A file l8s opens as you.
+    File(PathBuf),
+    /// Bytes l8s holds, such as a token, which the plan names as `shown` and never prints.
+    Bytes { bytes: Vec<u8>, shown: String },
+}
+
+impl fmt::Debug for Input {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Input::File(path) => write!(f, "File({path:?})"),
+            Input::Bytes { shown, .. } => write!(f, "Bytes({shown:?})"),
+        }
+    }
+}
+
 /// A command, run as you or, with `root`, through sudo. Root reads `stdin` from l8s and writes
 /// `stdout` to l8s, so it never opens a file in your directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub root: bool,
     pub argv: Vec<String>,
-    pub stdin: Option<PathBuf>,
-    /// The SHA-256 `stdin` must have: l8s reads it once, checks it, and passes on the bytes it
-    /// checked.
+    pub stdin: Option<Input>,
+    /// The SHA-256 a `stdin` file must have: l8s reads it once, checks it, and passes on the
+    /// bytes it checked.
     pub stdin_sha256: Option<&'static str>,
     /// Replaced only once the command succeeds, by a file only you may read.
     pub stdout: Option<PathBuf>,
-    /// How long the command may run before l8s stops it, and says `stuck` of it.
+    /// How long the command may run before l8s stops it, and says `stuck` of it. Root runs it under
+    /// `timeout`, which stops everything it started, as root.
     pub deadline: Option<(Duration, &'static str)>,
     /// Takes the command's output and errors in place of l8s's own, which a command may hand on
     /// to a process that outlives l8s, as rdctl start does to Rancher Desktop.
@@ -66,23 +85,41 @@ impl Run {
         }
     }
 
+    /// `argv`, under `timeout` when root runs it with a deadline: `timeout` signals the command's
+    /// whole process group, then kills it 10 s on.
+    fn command(&self) -> Vec<String> {
+        match (self.root, self.deadline) {
+            (true, Some((limit, _))) => ["timeout", "-k", "10"]
+                .map(str::to_owned)
+                .into_iter()
+                .chain([limit.as_secs().to_string()])
+                .chain(self.argv.iter().cloned())
+                .collect(),
+            _ => self.argv.clone(),
+        }
+    }
+
     fn run(&self) -> Result<(), String> {
-        let (program, args) = match (self.root, self.argv.split_first()) {
-            (true, _) => ("sudo", self.argv.as_slice()),
+        let command_line = self.command();
+        let (program, args) = match (self.root, command_line.split_first()) {
+            (true, _) => ("sudo", command_line.as_slice()),
             (false, Some((program, args))) => (program.as_str(), args),
             (false, None) => return Ok(()),
         };
         let mut command = Command::new(program);
         command.args(args);
-        let mut checked = None;
-        if let Some(path) = &self.stdin {
-            if let Some(sha256) = self.stdin_sha256 {
-                checked = Some(checked_read(path, sha256)?);
-                command.stdin(Stdio::piped());
-            } else {
+        let checked = match (&self.stdin, self.stdin_sha256) {
+            (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
+            (Some(Input::File(path)), None) => {
                 let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 command.stdin(Stdio::from(file));
+                None
             }
+            (Some(Input::Bytes { bytes, .. }), _) => Some(bytes.clone()),
+            (None, _) => None,
+        };
+        if checked.is_some() {
+            command.stdin(Stdio::piped());
         }
         if let Some(path) = &self.log {
             let dir = path.parent().unwrap_or(Path::new("."));
@@ -116,14 +153,26 @@ impl Run {
                 let Some((limit, stuck)) = self.deadline else {
                     return child.wait().map_err(|e| format!("{program}: {e}"));
                 };
+                if self.root {
+                    let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
+                    // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
+                    return match status.code() {
+                        Some(124 | 137) => Err(format!(
+                            "{program} didn't return within {}; {stuck}",
+                            spoken(limit)
+                        )),
+                        _ => Ok(status),
+                    };
+                }
                 let started = Instant::now();
                 loop {
                     if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
                         return Ok(status);
                     }
                     if started.elapsed() >= limit {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        if child.kill().is_ok() {
+                            let _ = child.wait();
+                        }
                         return Err(format!(
                             "{program} didn't return within {}; {stuck}",
                             spoken(limit)
@@ -204,7 +253,7 @@ impl fmt::Display for Run {
     /// The command as an equivalent shell line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut line = self
-            .argv
+            .command()
             .iter()
             .map(|a| quote(a))
             .collect::<Vec<_>>()
@@ -212,8 +261,10 @@ impl fmt::Display for Run {
         if self.root {
             line = format!("sudo {line}");
         }
-        if let Some(path) = &self.stdin {
-            write!(line, " < {}", quote(&path.display().to_string()))?;
+        match &self.stdin {
+            Some(Input::File(path)) => write!(line, " < {}", quote(&path.display().to_string()))?,
+            Some(Input::Bytes { shown, .. }) => write!(line, " < [{shown}]")?,
+            None => {}
         }
         if let Some(path) = &self.log {
             write!(line, " > {} 2>&1", quote(&path.display().to_string()))?;
@@ -388,7 +439,7 @@ impl fmt::Display for Plan {
         writeln!(f, "\nPlan:")?;
         for step in &self.0 {
             if let Step::Run(run) | Step::Helm(run) = step
-                && let (Some(path), Some(sha256)) = (&run.stdin, run.stdin_sha256)
+                && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
                 writeln!(
                     f,
@@ -624,7 +675,7 @@ mod tests {
         fs::write(&out, "old").unwrap();
         fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
         let mut cat = Run::new(["cat"]);
-        cat.stdin = Some(script.clone());
+        cat.stdin = Some(Input::File(script.clone()));
         cat.stdout = Some(out.clone());
         cat.stdin_sha256 = Some("0000000000000000000000000000000000000000000000000000000000000000");
         assert!(cat.run().unwrap_err().contains("not the pinned"));
@@ -715,6 +766,42 @@ mod tests {
         let mut quick = Run::new(["true"]);
         quick.deadline = Some((Duration::from_secs(10), "quit it, and try again"));
         quick.run().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "runs sudo, which mustn't ask for a password, as on CI's Linux runners"]
+    fn a_root_command_past_its_deadline_is_stopped_with_all_it_started() {
+        let dir = scratch("root-deadline");
+        let pids = dir.join("pids");
+        let mut hangs = Run::root([
+            "sh",
+            "-c",
+            r#"sleep 60 & echo $! > "$1"; sh -c 'sleep 60' & echo $! >> "$1"; wait"#,
+            "sh",
+            &pids.display().to_string(),
+        ]);
+        hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
+        let started = Instant::now();
+        assert_eq!(
+            hangs.run().unwrap_err(),
+            "sudo didn't return within 1 s; quit it, and try again"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pids = fs::read_to_string(&pids).unwrap();
+        assert_eq!(pids.lines().count(), 2, "{pids}");
+        let gone = Instant::now();
+        while pids
+            .lines()
+            .any(|pid| Path::new("/proc").join(pid).exists())
+        {
+            assert!(
+                gone.elapsed() < Duration::from_secs(5),
+                "{pids} outlived the deadline"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
