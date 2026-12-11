@@ -22,6 +22,10 @@ set:
   models:
     - name: Qwen3-0.6B
       recipe: llamacpp
+      weightsMiB: 365
+      kvCacheKiBPerToken: 112
+      computeKiBPerToken: 57
+      kvCacheMiBPerSlot: 0
       checkpoints:
         main:
           checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -335,6 +339,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -381,6 +389,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           approvedFor: [finance]
           checkpoints:
             main:
@@ -407,6 +419,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           approvedFor: [legal, finance, legal]
           checkpoints:
             main:
@@ -438,6 +454,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -445,6 +465,10 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: qwen3-0.6b
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -470,6 +494,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           approvedFor: []
           checkpoints:
             main:
@@ -529,6 +557,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {llamacpp_args: "-fa on"}
           checkpoints:
             main:
@@ -645,6 +677,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp-hrx
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {hrx_args: "-fa on -cram=1024"}
           checkpoints:
             main:
@@ -661,6 +697,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {llamacpp_args: "\"--cache-ram\" 1024"}
           checkpoints:
             main:
@@ -678,6 +718,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -696,6 +740,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp-hrx
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {hrx_args: "-fa on"}
           checkpoints:
             main:
@@ -713,6 +761,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {llamacpp_args: "'--parallel' 8"}
           checkpoints:
             main:
@@ -730,6 +782,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp-hrx
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {hrx_args: "-fa on"}
           checkpoints:
             main:
@@ -760,6 +816,8 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
@@ -794,6 +852,8 @@ tests:
       models:
         - name: Whisper-Tiny
           recipe: whispercpp
+          weightsMiB: 75
+          computeMiB: 80
           checkpoints:
             main:
               checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
@@ -801,6 +861,10 @@ tests:
                 ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: nomic-embed-text-v1-GGUF
           recipe: llamacpp
+          weightsMiB: 75
+          kvCacheKiBPerToken: 0
+          computeKiBPerToken: 52
+          kvCacheMiBPerSlot: 0
           labels: [embeddings]
           checkpoints:
             main:
@@ -925,6 +989,8 @@ tests:
       models:
         - name: Whisper-Tiny
           recipe: whispercpp
+          weightsMiB: 75
+          computeMiB: 80
           checkpoints:
             main:
               checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
@@ -932,6 +998,10 @@ tests:
                 ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -1023,6 +1093,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions: {llamacpp_args: "-np 2"}
           checkpoints:
             main:

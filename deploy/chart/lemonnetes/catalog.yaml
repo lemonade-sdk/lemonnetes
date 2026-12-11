@@ -1,9 +1,11 @@
 # .github/scripts/catalog.py writes this from Lemonade v2026.50.10's suggested models on the recipes CI serves, and
 # Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every
 # file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole
-# context, or a comment says why not. thinking: optional marks a model whose chat template takes enable_thinking,
-# and always one whose card says it always thinks. sampling is the card's for how its engines start, and
-# thinkingSampling its card's for a request that turns thinking on; catalog-inputs.json links each card.
+# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from
+# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them. thinking:
+# optional marks a model whose chat template takes enable_thinking, and always one whose card says it always
+# thinks. sampling is the card's for how its engines start, and thinkingSampling its card's for a request that
+# turns thinking on; catalog-inputs.json links each card.
 models:
   - name: Muse-Glimmer-30B-GGUF
     recipe: llamacpp
@@ -30,6 +32,8 @@ models:
     recipe: llamacpp
     weightsMiB: 365
     kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 57
     thinking: optional
     labels: [chat, reasoning]
     sampling: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0}
@@ -107,6 +111,8 @@ models:
     recipe: llamacpp
     weightsMiB: 2382
     kvCacheKiBPerToken: 144
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 165
     labels: [chat, tool-calling]
     sampling: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0}
     checkpoints:
@@ -132,6 +138,8 @@ models:
     recipe: llamacpp
     weightsMiB: 16575
     kvCacheKiBPerToken: 96
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 177
     moe: true
     labels: [chat, tool-calling]
     sampling: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0}
@@ -144,6 +152,8 @@ models:
     recipe: llamacpp
     weightsMiB: 17698
     kvCacheKiBPerToken: 96
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 177
     moe: true
     labels: [chat, coding, tool-calling, hot]
     sampling: {temperature: 0.7, top_p: 0.8, top_k: 20}
@@ -197,6 +207,9 @@ models:
     recipe: llamacpp
     weightsMiB: 3187
     kvCacheKiBPerToken: 20
+    kvCacheMiBPerSlot: 174
+    computeKiBPerToken: 174
+    computeMiB: 122
     ctxSize: 65536
     labels: [chat, vision]
     checkpoints:
@@ -393,6 +406,8 @@ models:
     recipe: llamacpp
     weightsMiB: 2377
     kvCacheKiBPerToken: 128
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 157
     labels: [chat]
     checkpoints:
       main:
@@ -568,6 +583,8 @@ models:
     recipe: llamacpp
     weightsMiB: 1966
     kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 157
     labels: [chat]
     checkpoints:
       main:
@@ -846,6 +863,9 @@ models:
     recipe: llamacpp
     weightsMiB: 22183
     kvCacheKiBPerToken: 20
+    kvCacheMiBPerSlot: 63
+    computeKiBPerToken: 153
+    computeMiB: 249
     ctxSize: 65536
     moe: true
     thinking: optional
@@ -996,6 +1016,8 @@ models:
     recipe: llamacpp
     weightsMiB: 610
     kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 57
     labels: [embeddings]
     checkpoints:
       main:
@@ -1026,6 +1048,8 @@ models:
     recipe: llamacpp
     weightsMiB: 607
     kvCacheKiBPerToken: 0
+    kvCacheMiBPerSlot: 0
+    computeKiBPerToken: 41
     labels: [reranking]
     checkpoints:
       main:
@@ -1056,6 +1080,8 @@ models:
     recipe: llamacpp
     weightsMiB: 60451
     kvCacheKiBPerToken: 36
+    kvCacheMiBPerSlot: 81
+    computeKiBPerToken: 196
     moe: true
     thinking: always
     labels: [chat, hot, reasoning, tool-calling]
@@ -1068,6 +1094,8 @@ models:
     recipe: llamacpp
     weightsMiB: 11549
     kvCacheKiBPerToken: 24
+    kvCacheMiBPerSlot: 54
+    computeKiBPerToken: 196
     ctxSize: 65536
     moe: true
     thinking: always
@@ -1180,6 +1208,7 @@ models:
   - name: Whisper-Tiny
     recipe: whispercpp
     weightsMiB: 75
+    computeMiB: 80
     labels: [transcription, realtime-transcription]
     checkpoints:
       main:
@@ -1225,6 +1254,7 @@ models:
   - name: Whisper-Large-v3-Turbo
     recipe: whispercpp
     weightsMiB: 1550
+    computeMiB: 188
     labels: [transcription, realtime-transcription, hot]
     checkpoints:
       main:
@@ -1364,6 +1394,7 @@ models:
   - name: kokoro-v1
     recipe: kokoro
     weightsMiB: 338
+    computeMiB: 2706
     labels: [tts]
     checkpoints:
       main:

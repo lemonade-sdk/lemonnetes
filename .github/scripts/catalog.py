@@ -2,11 +2,14 @@
 
 Each model Lemonade suggests on a recipe Lemonnetes checks gets every file's pin and size from Hugging
 Face's listing, and a GGUF model its expert count and KV cache per token from its header, which is what
-llama.cpp reads, and whether it thinks from its chat template. A reviewed reading of each model's card,
-kept in catalog-inputs.json, gives its recommended sampling, and marks the models that always think.
-Files resolve as Lemonade resolves them, and the download Job checks each against its pin, so a file
-this gets wrong fails the download rather than serving unpinned. A run records what it read in
-catalog-inputs.json, and --offline writes the catalog from that record alone.
+llama.cpp reads, and whether it thinks from its chat template. Files resolve as Lemonade resolves them, and
+the download Job checks each against its pin, so a file this gets wrong fails the download rather than
+serving unpinned. A run records what it read in catalog-inputs.json, and --offline writes the catalog from
+that record alone. The record also keeps two maps a run doesn't fetch. The measured map holds what can't be
+read from a file: an engine's memory on the CPU beyond its weights and KV cache, from measure-compute.py or
+findings.md, by the pin of the main checkpoint's largest file; a run keeps the entries whose pin it still
+uses, so a new file drops its measurement. The cards map is a reviewed reading of each model's card: its
+recommended sampling, and whether it always thinks.
 """
 
 import argparse
@@ -53,6 +56,10 @@ SHARED_CACHE_DRAFTS = {"gemma4-assistant"}
 # src/models: every nth one beside sliding-window layers, or beside recurrent ones.
 SLIDING_PERIOD = {"gemma3": 6, "gpt-oss": 2, "muse-glimmer": 4, "phi3": 1}
 FULL_ATTENTION_INTERVAL = {"qwen3next": 4}
+# Sizes measured on the CPU, which the measured map holds: llama.cpp's compute buffer per batch token, fixed
+# KV cache and recurrent state per slot, and a vision projector's compute buffer, or another engine's memory
+# beyond its weights.
+MEASURED = ("kvCacheMiBPerSlot", "computeKiBPerToken", "computeMiB")
 # Lemonade's quantization token, from src/cpp/server/hf_variants.cpp.
 QUANT = re.compile(
     r"(?:^|[-._/])((?:UD[-_])?(?:Q\d+(?:_\d)?(?:_K)?(?:_(?:M|S|L|XL|XXL))?|IQ\d+(?:_(?:M|S|L|XS|XXS|NL))?"
@@ -113,18 +120,18 @@ class Inputs:
     and chat templates, fetched into `recorded` when `live`, or else read back from it; and a
     reviewed reading of model cards, which a live run keeps."""
 
-    def __init__(self, recorded: dict, live: bool) -> None:
-        self.live = live
-        self.recorded = recorded
-        if live:
-            self.recorded |= {
-                "lemonade": "",
-                "models": {},
-                "repositories": {},
-                "headers": {},
-                "templates": {},
-                "texts": {},
-            }
+    def __init__(self, recorded: dict | None, measured: dict, cards: dict) -> None:
+        self.live = recorded is None
+        self.recorded = recorded or {
+            "lemonade": "",
+            "models": {},
+            "repositories": {},
+            "headers": {},
+            "templates": {},
+            "texts": {},
+            "cards": cards,
+            "measured": measured,
+        }
         self.listed: dict[str, dict[str, list] | None] = {}
         self.used: set[tuple[str, str]] = set()
 
@@ -216,6 +223,12 @@ class Inputs:
     def write(self, path: pathlib.Path) -> None:
         """The record, one entry a line: each repository's pinned files with their size and pin,
         and its other GGUF files, which Lemonade chooses a variant among, by name alone."""
+        pins = {self.listed[repo][path][1] for repo, path in self.used}
+        self.recorded["measured"] = {
+            pin: sizes
+            for pin, sizes in self.recorded["measured"].items()
+            if pin in pins
+        }
         self.recorded["repositories"] = {
             repo: None
             if files is None
@@ -234,6 +247,7 @@ class Inputs:
             "templates",
             "texts",
             "cards",
+            "measured",
         ):
             items = self.recorded[section].items()
             if section != "models":
@@ -245,7 +259,7 @@ class Inputs:
             lines += [
                 f'  "{section}": {{',
                 ",\n".join(entries),
-                "  }" + ("" if section == "cards" else ","),
+                "  }" + ("" if section == "measured" else ","),
             ]
         path.write_text("\n".join(lines) + "\n}\n")
 
@@ -482,6 +496,7 @@ def entry(name: str, model: dict, inputs: Inputs, slots: int) -> tuple[dict, str
         checkpoints.pop(role, None)
     pinned: dict[str, dict] = {}
     size = 0
+    largest = (0, "")
     for role, checkpoint in checkpoints.items():
         repo = checkpoint.split(":", 1)[0]
         files = {}
@@ -489,12 +504,17 @@ def entry(name: str, model: dict, inputs: Inputs, slots: int) -> tuple[dict, str
             sha256, length = inputs.pin(repo, path)
             files[path] = sha256
             size += length
+            if role == "main":
+                largest = max(largest, (length, sha256))
         pinned[role] = {"checkpoint": checkpoint, "files": files}
     written: dict = {
         "name": name,
         "recipe": recipe,
         "weightsMiB": -(-size // (1 << 20)),
     }
+    for key, value in inputs.recorded["measured"].get(largest[1], {}).items():
+        if key in MEASURED:
+            written[key] = value
     note = ""
     if recipe == "llamacpp":
         kv = 0
@@ -584,9 +604,11 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         f"# .github/scripts/catalog.py writes this from Lemonade {tag}'s suggested models on the recipes CI serves, and",
         "# Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every",
         "# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole",
-        "# context, or a comment says why not. thinking: optional marks a model whose chat template takes enable_thinking,",
-        "# and always one whose card says it always thinks. sampling is the card's for how its engines start, and",
-        "# thinkingSampling its card's for a request that turns thinking on; catalog-inputs.json links each card.",
+        "# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from",
+        "# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them. thinking:",
+        "# optional marks a model whose chat template takes enable_thinking, and always one whose card says it always",
+        "# thinks. sampling is the card's for how its engines start, and thinkingSampling its card's for a request that",
+        "# turns thinking on; catalog-inputs.json links each card.",
         "models:",
     ]
     for model, note in models:
@@ -597,6 +619,7 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
             "recipe",
             "weightsMiB",
             "kvCacheKiBPerToken",
+            *MEASURED,
             "ctxSize",
             "moe",
             "thinking",
@@ -643,7 +666,12 @@ def main() -> None:
     ).group(1)
     tag = args.tag or pinned
     slots = int(re.search(r"^engineParallel: (\d+)$", values, re.MULTILINE).group(1))
-    inputs = Inputs(json.loads(args.inputs.read_text()), not args.offline)
+    record = json.loads(args.inputs.read_text()) if args.inputs.exists() else {}
+    inputs = Inputs(
+        record if args.offline else None,
+        record.setdefault("measured", {}),
+        record.setdefault("cards", {}),
+    )
     if args.offline and inputs.recorded["lemonade"] != tag:
         sys.exit(
             f"the catalog is for Lemonade {tag}, but the recorded inputs are Lemonade {inputs.recorded['lemonade']}'s: run catalog.py without --offline"
