@@ -98,6 +98,8 @@ sudo systemctl restart k3s
 kubectl -n kube-system rollout restart deploy/coredns
 ```
 
+**A computer on a VPN or Wi-Fi gets no replies from a host, SSH included.** Its address falls in a pod, Service, or Docker network on the host, which routes the replies there; `ip route` shows the host's routes. Move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says. A cluster `l8s install --no-k3s` installed on keeps its own networks; `kubectl get servicecidr kubernetes` and `kubectl get nodes -o custom-columns=NODE:.metadata.name,PODS:.spec.podCIDRs` show them.
+
 **The port-forward fails.** Another program holds port 13308. Forward another local port, and use it in the URL:
 
 ```bash
