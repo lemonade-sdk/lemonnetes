@@ -790,10 +790,9 @@ async fn serving(
 /// `lemonade load` options that take llama-server's arguments.
 const LLAMA_SERVER_ARGS: [&str; 3] = ["--llamacpp-args", "--hrx-args", "--rocmfpx-args"];
 
-/// llama-server's arguments in `text` as Lemonade v2026.50.10's `custom_args.h` reads them, as the
-/// chart's l8s.llamaArgs does: split on spaces, with quotes grouping and dropping out, then each flag,
-/// without an `=value`, to its last occurrence's values.
-pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
+/// llama-server's arguments in `text` split as Lemonade v2026.50.10's `custom_args.h` splits them, as
+/// the chart's l8s.llamaArgs does: on spaces, with quotes grouping and dropping out.
+pub fn llama_server_tokens(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut quote = None;
@@ -812,9 +811,33 @@ pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
     if !current.is_empty() {
         tokens.push(current);
     }
+    tokens
+}
+
+/// The slots llama-server's arguments `text` set: the last of either spelling, as llama-server takes
+/// it, where Lemonade lists merged arguments --parallel first, then -np.
+pub fn llama_server_slots(text: &str) -> Option<u64> {
+    let tokens = llama_server_tokens(text);
+    let mut slots = None;
+    for (i, token) in tokens.iter().enumerate() {
+        let value = match token.split_once('=') {
+            Some((flag, value)) if ["--parallel", "-np"].contains(&flag) => Some(value),
+            None if ["--parallel", "-np"].contains(&token.as_str()) => {
+                tokens.get(i + 1).map(String::as_str)
+            }
+            _ => continue,
+        };
+        slots = value.and_then(|n| n.parse().ok());
+    }
+    slots
+}
+
+/// The flags in llama-server's arguments `text`, as `llama_server_tokens` splits them: each, without an
+/// `=value`, to its last occurrence's values.
+pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
     let mut flags: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut last = None;
-    for token in tokens {
+    for token in llama_server_tokens(text) {
         if token.starts_with('-') && !negative_number(&token) {
             let (flag, values) = match token.split_once('=') {
                 Some((flag, value)) => (flag.to_owned(), vec![value.to_owned()]),

@@ -268,12 +268,7 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             .and_then(|o| o.get("llamacpp_args"))
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let flags = crate::models::llama_server_flags(args);
-        let slots = ["--parallel", "-np"]
-            .iter()
-            .find_map(|f| flags.get(*f))
-            .and_then(|values| values.first())
-            .and_then(|n| n.parse().ok());
+        let slots = crate::models::llama_server_slots(args);
         let context = total.map(|total| total / slots.filter(|s| *s > 0).unwrap_or(1));
         let loaded = loaded.contains(&id);
         engines.insert(
@@ -601,6 +596,14 @@ mod tests {
                 slots: Some(4),
                 loaded: false
             })
+        );
+        let both = parse_lemonade(
+            "models {\"data\": [{\"id\": \"user.lemonade-finance-1\", \"recipe_options\": {\"ctx_size\": 16384, \"llamacpp_args\": \"--cache-ram 0 --parallel 2 -np 4\"}}]}\nhealth {\"all_models_loaded\": []}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            both.engines.get("lemonade-finance-1").and_then(|e| e.slots),
+            Some(4)
         );
         let quoted = parse_lemonade(
             r#"models {"data": [{"id": "user.lemonade-finance-1", "recipe_options": {"ctx_size": 16384, "llamacpp_args": "--cache-ram 0 \"--parallel\"  2"}}]}
