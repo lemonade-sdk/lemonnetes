@@ -4,11 +4,12 @@
 use std::collections::BTreeMap;
 
 use clap::Args;
+use control::KeyHash;
 use k8s_openapi::api::admissionregistration::v1::MutatingAdmissionPolicy;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Service};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::jiff::SignedDuration;
-use kube::api::{ObjectMeta, Patch, PatchParams};
+use kube::api::{ObjectMeta, Patch, PatchParams, PostParams};
 use kube::{Api, Client, ResourceExt};
 use pem::{EncodeConfig, LineEnding, Pem};
 use rustls_pki_types::CertificateDer;
@@ -16,7 +17,7 @@ use rustls_pki_types::pem::PemObject;
 use serde_json::{Value, json};
 
 use crate::config::Settings;
-use crate::people::{self, Issuer, KeySecret, create_key, holder, tags};
+use crate::people::{self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags};
 use crate::plan::FIELD_MANAGER;
 use crate::status::{certified_address, gateway_certificates, gateway_url, service_port};
 
@@ -25,6 +26,8 @@ const GATEWAY_CA_LABEL: &str = "l8s.lemonade-server.ai/gateway-ca";
 /// The `ConfigMap` the policy mounts in each container, at `/etc/l8s-ca-bundle`.
 const BUNDLE: &str = "l8s-ca-bundle";
 const NETWORK_POLICY: &str = "l8s-gateway";
+/// The policy's annotation naming the key whose run opened it to the internet.
+const INTERNET_FOR: &str = "l8s.lemonade-server.ai/internet-for-key";
 /// The addresses `--internet` leaves out, as the chart's download does: private, shared, loopback,
 /// link-local, IETF protocol, benchmarking, reserved, and NAT64 ranges.
 const NOT_INTERNET_V4: [&str; 10] = [
@@ -65,7 +68,7 @@ pub struct Request {
     #[arg(long, default_value = "l8s-key")]
     pub secret: String,
     /// Also let the namespace's pods reach HTTPS sites: port 443 outside private and cluster
-    /// addresses.
+    /// addresses. Public keys only.
     #[arg(long)]
     pub internet: bool,
 }
@@ -73,6 +76,12 @@ pub struct Request {
 impl Request {
     /// Connects the namespace, and returns the variables its apps set, as a container's `env`.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<String, String> {
+        if self.internet && !self.label.is_empty() {
+            return Err(format!(
+                "--internet would let data at {} leave for the internet, so it takes no --label: connect tagged apps without --internet, and apps that need the internet in another namespace, with a public key",
+                tags(&self.label)
+            ));
+        }
         let own = settings.client(false).await?;
         let issuer = Issuer {
             operator: settings.client(true).await?,
@@ -82,10 +91,19 @@ impl Request {
         };
         let namespace = &self.namespace;
         let (url, ca) = gateway(own.clone(), settings).await?;
-        let secret = KeySecret {
+        let target = KeySecret {
             namespace: namespace.clone(),
             name: self.secret.clone(),
         };
+        // Before the Secret, for `close`: a run that writes a key there after `held` reads it opens
+        // the policy after this read.
+        let policy = Api::<NetworkPolicy>::namespaced(own.clone(), namespace)
+            .get_opt(NETWORK_POLICY)
+            .await
+            .map_err(|e| format!("reading NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"))?
+            .and_then(|p| p.resource_version());
+        let held = issuer.held(&target).await?;
+        self.check(settings, &target, &held)?;
         let mut apply = PatchParams::apply(FIELD_MANAGER);
         apply.dry_run = dry_run;
         let namespaces = Api::<Namespace>::all(own);
@@ -123,7 +141,8 @@ impl Request {
             if dry_run { "Would apply" } else { "Applied" }
         );
         if existed || !dry_run {
-            self.fill(&issuer, settings, &ca, &secret, apply).await?;
+            self.fill(&issuer, settings, &ca, &target, held, policy)
+                .await?;
         } else {
             create_key(
                 issuer.operator,
@@ -135,7 +154,7 @@ impl Request {
             )
             .await?;
             eprintln!(
-                "Would then apply ConfigMap {namespace}/{BUNDLE} and NetworkPolicy {namespace}/{NETWORK_POLICY}, and issue a key to {} into Secret {secret}.",
+                "Would then apply ConfigMap {namespace}/{BUNDLE} and NetworkPolicy {namespace}/{NETWORK_POLICY}, and issue a key to {} into Secret {target}.",
                 self.user
             );
         }
@@ -145,32 +164,93 @@ impl Request {
         Ok(format!(
             "env:\n  - name: OPENAI_BASE_URL\n    value: {url}\n  - name: L8S_MCP_URL\n    value: {}/mcp\n  - name: OPENAI_API_KEY\n    valueFrom:\n      secretKeyRef: {{name: {}, key: key}}\n",
             url.trim_end_matches("/v1"),
-            secret.name
+            target.name
         ))
     }
 
-    /// Applies the namespace's CA bundle and network policy, and puts a live key in `secret`: the
-    /// one there if it's the User's at the label asked for, or else a new one.
+    /// Refuses what `target` holds unless it's no key, or a key this install can check: a live key
+    /// of the User's at the label asked for, or one this install issued that has since closed or
+    /// expired.
+    fn check(&self, settings: &Settings, target: &KeySecret, held: &Held) -> Result<(), String> {
+        if let Some(session) = &held.live {
+            let mut kept = session.spec.label.clone();
+            kept.sort();
+            let mut asked = self.label.clone();
+            asked.sort();
+            if holder(session) != self.user || kept != asked {
+                return Err(format!(
+                    "Secret {target} holds {}'s live key at {}: l8s key close {} closes it, or pass --secret with another name",
+                    holder(session),
+                    tags(&kept),
+                    session.name_any()
+                ));
+            }
+        } else if let Some(found) = &held.secret
+            && let Some(key) = found.data.as_ref().and_then(|d| d.get(SECRET_KEY))
+        {
+            match found.annotations().get(ISSUER) {
+                Some(from) if *from == settings.namespace => {}
+                Some(from) => {
+                    let id = String::from(KeyHash::of(String::from_utf8_lossy(&key.0).trim()));
+                    return Err(format!(
+                        "Secret {target} holds a key from the install in {from}, which this one can't check: close it with l8s -n {from} key close {id}, then delete the Secret, or pass --secret with another name"
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "Secret {target} holds a key no install is recorded as issuing, which l8s can't check: delete the Secret, or pass --secret with another name"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts a live key in `target`, keeping the one `held` there, which `run` checked, or writing a
+    /// new one that fails if the Secret changed since, so of two runs at once, one stops there.
+    /// Without `--internet`, it closes the network policy first; with it, it opens the policy after.
     async fn fill(
         &self,
         issuer: &Issuer,
         settings: &Settings,
         ca: &[u8],
-        secret: &KeySecret,
-        apply: PatchParams,
+        target: &KeySecret,
+        held: Held,
+        policy: Option<String>,
     ) -> Result<(), String> {
         let namespace = &self.namespace;
-        let verb = if issuer.dry_run {
-            "Would apply"
-        } else {
-            "Applied"
-        };
-        let (gateway_ca, bundle) = bundle(ca)?;
         // Forced: l8s owns these, so a run puts back what an edit changed.
         let force = PatchParams {
-            force: true,
-            ..apply
+            dry_run: issuer.dry_run,
+            ..PatchParams::apply(FIELD_MANAGER).force()
         };
+        let policies = Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace);
+        if !self.internet {
+            self.close(settings, target, &policies, &force, policy)
+                .await?;
+        }
+        let key = match held.live {
+            Some(session) => {
+                eprintln!(
+                    "Secret {target} keeps its live key, expiring at {}; l8s key rotate --secret {target} replaces it.",
+                    session.spec.expires_at.0
+                );
+                session.name_any()
+            }
+            None => String::from(KeyHash::of(
+                &issuer
+                    .write(
+                        target,
+                        held.secret,
+                        &self.user,
+                        self.label.clone(),
+                        self.expires,
+                    )
+                    .await?
+                    .key,
+            )),
+        };
+        let (gateway_ca, bundle) = bundle(ca)?;
         let config_map = ConfigMap {
             metadata: ObjectMeta {
                 name: Some(BUNDLE.to_owned()),
@@ -187,97 +267,168 @@ impl Request {
             .await
             .map_err(|e| format!("applying ConfigMap {namespace}/{BUNDLE}: {e}"))?;
         eprintln!(
-            "{verb} ConfigMap {namespace}/{BUNDLE}: the gateway's CA, and the {} public ones of Mozilla's list this l8s carries.",
+            "{} ConfigMap {namespace}/{BUNDLE}: the gateway's CA, and the {} public ones of Mozilla's list this l8s carries.",
+            if issuer.dry_run {
+                "Would apply"
+            } else {
+                "Applied"
+            },
             webpki_root_certs::TLS_SERVER_ROOT_CERTS.len()
         );
-        Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace)
-            .patch(
-                NETWORK_POLICY,
-                &force,
-                &Patch::Apply(&self.network_policy(settings)),
-            )
-            .await
-            .map_err(|e| format!("applying NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"))?;
-        eprintln!(
-            "{verb} NetworkPolicy {namespace}/{NETWORK_POLICY}: pods there reach only cluster DNS, the gateway, and each other{}.",
-            if self.internet {
-                ", and HTTPS outside private addresses"
-            } else {
-                ""
-            }
-        );
-        let held = issuer.held(secret).await?;
-        let Some(session) = held.live else {
-            return issuer
-                .write(
-                    secret,
-                    held.secret,
-                    &self.user,
-                    self.label.clone(),
-                    self.expires,
-                )
-                .await
-                .map(drop);
-        };
-        let mut kept = session.spec.label.clone();
-        kept.sort();
-        let mut asked = self.label.clone();
-        asked.sort();
-        if holder(&session) != self.user || kept != asked {
-            return Err(format!(
-                "Secret {secret} holds {}'s live key at {}: l8s key close {} closes it, or pass --secret with another name",
-                holder(&session),
-                tags(&kept),
-                session.name_any()
-            ));
+        if self.internet {
+            self.open(issuer, settings, target, &policies, &force, &key)
+                .await?;
         }
+        Ok(())
+    }
+
+    /// Closes the network policy to the internet before a key is written, unless it changed since
+    /// `run` read it at `version`, or was made since, if it was missing. A run that writes the
+    /// Secret after `run` read it, so that this run's write fails, opens the policy after that
+    /// read, so this run can't close the policy over that run's.
+    async fn close(
+        &self,
+        settings: &Settings,
+        target: &KeySecret,
+        policies: &Api<NetworkPolicy>,
+        force: &PatchParams,
+        version: Option<String>,
+    ) -> Result<(), String> {
+        let namespace = &self.namespace;
+        let mut closed: NetworkPolicy =
+            serde_json::from_value(network_policy(settings, None)).map_err(|e| e.to_string())?;
+        let applied = if version.is_some() {
+            closed.metadata.resource_version = version;
+            policies
+                .patch(NETWORK_POLICY, force, &Patch::Apply(&closed))
+                .await
+        } else {
+            let create = PostParams {
+                dry_run: force.dry_run,
+                field_manager: force.field_manager.clone(),
+            };
+            policies.create(&create, &closed).await
+        };
+        applied.map_err(|e| match e {
+            kube::Error::Api(status) if status.code == 409 => format!(
+                "NetworkPolicy {namespace}/{NETWORK_POLICY} changed since l8s read it, as when another run applies it at the same time; run again to see what Secret {target} holds"
+            ),
+            e => format!("applying NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"),
+        })?;
         eprintln!(
-            "Secret {secret} keeps its live key, expiring at {}; l8s key rotate --secret {secret} replaces it.",
-            session.spec.expires_at.0
+            "{} NetworkPolicy {namespace}/{NETWORK_POLICY}: pods there reach only cluster DNS, the gateway, and each other.",
+            if force.dry_run {
+                "Would apply"
+            } else {
+                "Applied"
+            }
         );
         Ok(())
     }
 
-    /// Egress from every pod in the namespace to cluster DNS, the gateway, the namespace's own pods,
-    /// and with `--internet`, HTTPS outside private addresses.
-    fn network_policy(&self, settings: &Settings) -> Value {
-        let mut egress = vec![
-            json!({
-                "to": [{
-                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                }],
-                "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}],
-            }),
-            json!({
-                "to": [{
-                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": settings.namespace}},
-                    "podSelector": {"matchLabels": {
-                        "app.kubernetes.io/name": "l8s",
-                        "app.kubernetes.io/instance": settings.release,
-                        "app.kubernetes.io/component": "gateway",
-                    }},
-                }],
-                "ports": [{"port": "https", "protocol": "TCP"}],
-            }),
-            json!({"to": [{"podSelector": {}}]}),
-        ];
-        if self.internet {
-            egress.push(json!({
-                "to": [
-                    {"ipBlock": {"cidr": "0.0.0.0/0", "except": NOT_INTERNET_V4}},
-                    {"ipBlock": {"cidr": "::/0", "except": NOT_INTERNET_V6}},
-                ],
-                "ports": [{"port": 443, "protocol": "TCP"}],
-            }));
+    /// Opens the network policy to the internet for `key`, then checks that `target` still holds
+    /// it, and closes the policy again if not, or if it can't tell: a tagged run that wrote the
+    /// Secret since closed the policy before it wrote, and this run may have opened it after.
+    async fn open(
+        &self,
+        issuer: &Issuer,
+        settings: &Settings,
+        target: &KeySecret,
+        policies: &Api<NetworkPolicy>,
+        force: &PatchParams,
+        key: &str,
+    ) -> Result<(), String> {
+        let namespace = &self.namespace;
+        policies
+            .patch(
+                NETWORK_POLICY,
+                force,
+                &Patch::Apply(&network_policy(settings, Some(key))),
+            )
+            .await
+            .map_err(|e| format!("applying NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"))?;
+        if !issuer.dry_run {
+            let unsure = match issuer.held(target).await {
+                Ok(now) if now.live.as_ref().is_some_and(|s| s.name_any() == key) => None,
+                Ok(_) => Some(format!("Secret {target} changed while l8s connect ran")),
+                Err(e) => Some(format!(
+                    "{e}, so l8s can't tell whether Secret {target} still holds a public key"
+                )),
+            };
+            if let Some(unsure) = unsure {
+                return Err(
+                    match policies
+                        .patch(
+                            NETWORK_POLICY,
+                            force,
+                            &Patch::Apply(&network_policy(settings, None)),
+                        )
+                        .await
+                    {
+                        Ok(_) => format!(
+                            "{unsure}, so NetworkPolicy {namespace}/{NETWORK_POLICY} lets pods reach only cluster DNS, the gateway, and each other again; check the Secret, then run l8s connect again"
+                        ),
+                        Err(e) => format!(
+                            "{unsure}, and closing NetworkPolicy {namespace}/{NETWORK_POLICY} to the internet again failed: {e}; empty its egress rules now, which stops all egress from the namespace's pods, with kubectl -n {namespace} patch networkpolicy {NETWORK_POLICY} --type json -p \"[{{op: add, path: /spec/egress, value: []}}]\""
+                        ),
+                    },
+                );
+            }
         }
-        json!({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
-            "metadata": {"name": NETWORK_POLICY},
-            "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": egress},
-        })
+        eprintln!(
+            "{} NetworkPolicy {namespace}/{NETWORK_POLICY}: pods there reach only cluster DNS, the gateway, and each other, and HTTPS outside private addresses.",
+            if issuer.dry_run {
+                "Would apply"
+            } else {
+                "Applied"
+            }
+        );
+        Ok(())
     }
+}
+
+/// Egress from every pod in the namespace to cluster DNS, the gateway, the namespace's own pods,
+/// and with `internet_for`, a key's ID, HTTPS outside private addresses. The policy names that key,
+/// so opening it for a new key always changes it.
+fn network_policy(settings: &Settings, internet_for: Option<&str>) -> Value {
+    let mut egress = vec![
+        json!({
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
+            "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}],
+        }),
+        json!({
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": settings.namespace}},
+                "podSelector": {"matchLabels": {
+                    "app.kubernetes.io/name": "l8s",
+                    "app.kubernetes.io/instance": settings.release,
+                    "app.kubernetes.io/component": "gateway",
+                }},
+            }],
+            "ports": [{"port": "https", "protocol": "TCP"}],
+        }),
+        json!({"to": [{"podSelector": {}}]}),
+    ];
+    let mut annotations = BTreeMap::new();
+    if let Some(key) = internet_for {
+        egress.push(json!({
+            "to": [
+                {"ipBlock": {"cidr": "0.0.0.0/0", "except": NOT_INTERNET_V4}},
+                {"ipBlock": {"cidr": "::/0", "except": NOT_INTERNET_V6}},
+            ],
+            "ports": [{"port": 443, "protocol": "TCP"}],
+        }));
+        annotations.insert(INTERNET_FOR, key);
+    }
+    json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": NETWORK_POLICY, "annotations": annotations},
+        "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": egress},
+    })
 }
 
 /// The gateway's URL in the cluster, at the Service name its certificate names, and its `ca.crt`,
@@ -332,6 +483,8 @@ fn bundle(ca: &[u8]) -> Result<(String, String), String> {
 mod tests {
     use super::*;
 
+    use kube::api::DeleteParams;
+
     use crate::config::{Dirs, File, Flags};
 
     #[test]
@@ -361,16 +514,9 @@ mod tests {
                 cache: "cache".into(),
             },
         );
-        let mut request = Request {
-            namespace: "demo-app".to_owned(),
-            user: "bob".to_owned(),
-            label: vec![],
-            expires: SignedDuration::from_hours(24),
-            secret: "l8s-key".to_owned(),
-            internet: false,
-        };
-        let closed = request.network_policy(&settings);
+        let closed = network_policy(&settings, None);
         assert_eq!(closed["spec"]["policyTypes"], json!(["Egress"]));
+        assert_eq!(closed["metadata"]["annotations"], json!({}));
         let egress = closed["spec"]["egress"].as_array().unwrap();
         assert_eq!(egress.len(), 3);
         assert_eq!(
@@ -381,11 +527,227 @@ mod tests {
             egress[1]["ports"],
             json!([{"port": "https", "protocol": "TCP"}])
         );
-        request.internet = true;
-        let open = request.network_policy(&settings);
+        let open = network_policy(&settings, Some("0123"));
+        assert_eq!(open["metadata"]["annotations"][INTERNET_FOR], "0123");
         let https = &open["spec"]["egress"][3];
         assert_eq!(https["ports"], json!([{"port": 443, "protocol": "TCP"}]));
         assert_eq!(https["to"][0]["ipBlock"]["except"][1], "10.0.0.0/8");
         assert_eq!(https["to"][1]["ipBlock"]["cidr"], "::/0");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_internet_is_refused_to_a_tagged_key_before_anything_is_applied() {
+        let settings = Settings::resolve(
+            Flags::default(),
+            File::default(),
+            Dirs {
+                config: "config".into(),
+                cache: "cache".into(),
+            },
+        );
+        let request = Request {
+            namespace: "demo-app".to_owned(),
+            user: "alice".to_owned(),
+            label: vec!["finance".to_owned(), "legal".to_owned()],
+            expires: SignedDuration::from_hours(24),
+            secret: "l8s-key".to_owned(),
+            internet: true,
+        };
+        let refused = request.run(&settings, false).await.unwrap_err();
+        assert!(
+            refused.starts_with("--internet would let data at finance,legal leave"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_key_is_kept_or_replaced_only_when_this_install_can_check_it() {
+        let settings = Settings::resolve(
+            Flags::default(),
+            File::default(),
+            Dirs {
+                config: "config".into(),
+                cache: "cache".into(),
+            },
+        );
+        let request = Request {
+            namespace: "demo-app".to_owned(),
+            user: "alice".to_owned(),
+            label: vec![],
+            expires: SignedDuration::from_hours(24),
+            secret: "l8s-key".to_owned(),
+            internet: true,
+        };
+        let target = KeySecret {
+            namespace: "demo-app".to_owned(),
+            name: "l8s-key".to_owned(),
+        };
+        let stored = |issuer: Option<&str>| -> Option<k8s_openapi::api::core::v1::Secret> {
+            let annotations = issuer.map(|i| json!({ISSUER: i})).unwrap_or(json!({}));
+            Some(
+                serde_json::from_value(json!({
+                    "metadata": {"name": "l8s-key", "annotations": annotations},
+                    "data": {SECRET_KEY: "bDhzLWtleQ=="},
+                }))
+                .unwrap(),
+            )
+        };
+        let session = |user: &str, label: &[&str]| -> Option<control::crd::Session> {
+            Some(
+                serde_json::from_value(json!({
+                    "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                    "kind": "Session",
+                    "metadata": {"name": "0".repeat(64), "ownerReferences": [{
+                        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                        "kind": "User", "name": user, "uid": "u",
+                    }]},
+                    "spec": {"label": label, "expiresAt": "2100-01-01T00:00:00Z"},
+                }))
+                .unwrap(),
+            )
+        };
+        let held = |secret, live| Held { secret, live };
+        let check = |h: &Held| request.check(&settings, &target, h);
+        assert_eq!(check(&held(None, None)), Ok(()));
+        assert_eq!(check(&held(stored(Some("lemonade")), None)), Ok(()));
+        assert_eq!(
+            check(&held(stored(Some("lemonade")), session("alice", &[]))),
+            Ok(())
+        );
+        let foreign = check(&held(stored(Some("other")), None)).unwrap_err();
+        assert!(
+            foreign.starts_with("Secret demo-app/l8s-key holds a key from the install in other,"),
+            "{foreign}"
+        );
+        assert!(
+            foreign.contains(&format!(
+                "l8s -n other key close {}",
+                String::from(KeyHash::of("l8s-key"))
+            )),
+            "{foreign}"
+        );
+        let unknown = check(&held(stored(None), None)).unwrap_err();
+        assert!(
+            unknown.starts_with("Secret demo-app/l8s-key holds a key no install is recorded"),
+            "{unknown}"
+        );
+        let tagged = check(&held(
+            stored(Some("lemonade")),
+            session("alice", &["finance"]),
+        ))
+        .unwrap_err();
+        assert!(
+            tagged.starts_with("Secret demo-app/l8s-key holds alice's live key at finance:"),
+            "{tagged}"
+        );
+        assert!(check(&held(stored(Some("lemonade")), session("bob", &[]))).is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_close_from_a_stale_read_leaves_the_policy_an_internet_run_opened_since() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let settings = Settings::resolve(
+            Flags {
+                kubeconfig: Some(kubeconfig.into()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: "config".into(),
+                cache: "cache".into(),
+            },
+        );
+        let client = settings.client(false).await.unwrap();
+        let namespace = format!("l8s-cli-close-{}", std::process::id());
+        let force = PatchParams::apply(FIELD_MANAGER).force();
+        let namespaces = Api::<Namespace>::all(client.clone());
+        namespaces
+            .patch(
+                &namespace,
+                &force,
+                &Patch::Apply(json!({
+                    "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}
+                })),
+            )
+            .await
+            .unwrap();
+        let request = Request {
+            namespace: namespace.clone(),
+            user: "alice".to_owned(),
+            label: vec!["finance".to_owned()],
+            expires: SignedDuration::from_hours(24),
+            secret: "l8s-key".to_owned(),
+            internet: false,
+        };
+        let target = KeySecret {
+            namespace: namespace.clone(),
+            name: "l8s-key".to_owned(),
+        };
+        let policies = Api::<NetworkPolicy>::namespaced(client.clone(), &namespace);
+        // Read missing, then made by an --internet run, as `open` applies it.
+        policies
+            .patch(
+                NETWORK_POLICY,
+                &force,
+                &Patch::Apply(&network_policy(&settings, Some("first"))),
+            )
+            .await
+            .unwrap();
+        let over_made = request
+            .close(&settings, &target, &policies, &force, None)
+            .await;
+        // Read open for a key that has since expired, then opened for a new one.
+        let stale = policies
+            .get(NETWORK_POLICY)
+            .await
+            .unwrap()
+            .resource_version();
+        policies
+            .patch(
+                NETWORK_POLICY,
+                &force,
+                &Patch::Apply(&network_policy(&settings, Some("second"))),
+            )
+            .await
+            .unwrap();
+        let over_opened = request
+            .close(&settings, &target, &policies, &force, stale)
+            .await;
+        let kept = policies.get(NETWORK_POLICY).await.unwrap();
+        let current = request
+            .close(
+                &settings,
+                &target,
+                &policies,
+                &force,
+                kept.resource_version(),
+            )
+            .await;
+        let closed = policies.get(NETWORK_POLICY).await.unwrap();
+        namespaces
+            .delete(&namespace, &DeleteParams::default())
+            .await
+            .unwrap();
+
+        let applied = |key| serde_json::from_value::<NetworkPolicy>(network_policy(&settings, key));
+        for refused in [&over_made, &over_opened] {
+            let refused = refused.as_ref().unwrap_err();
+            assert!(
+                refused.starts_with(&format!(
+                    "NetworkPolicy {namespace}/{NETWORK_POLICY} changed since l8s read it"
+                )),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            kept.annotations().get(INTERNET_FOR).map(String::as_str),
+            Some("second")
+        );
+        assert_eq!(kept.spec, applied(Some("second")).unwrap().spec);
+        assert_eq!(current, Ok(()));
+        assert!(closed.annotations().get(INTERNET_FOR).is_none());
+        assert_eq!(closed.spec, applied(None).unwrap().spec);
     }
 }

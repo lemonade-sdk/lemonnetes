@@ -280,3 +280,73 @@ tests:
         exp_samples:
           - labels: '{engine="engine-a"}'
             value: 292
+  - name: GPU memory reads the pool holding most, GTT on an APU and VRAM on a discrete GPU, and the tile the fullest
+    interval: 1m
+    input_series:
+      - series: node_drm_memory_vram_used_bytes{instance="host-a", card="card1"}
+        values: 300x5
+      - series: node_drm_memory_vram_size_bytes{instance="host-a", card="card1"}
+        values: 500x5
+      - series: node_drm_memory_gtt_used_bytes{instance="host-a", card="card1"}
+        values: 40000x5
+      - series: node_drm_memory_gtt_size_bytes{instance="host-a", card="card1"}
+        values: 64000x5
+      - series: node_drm_memory_vram_used_bytes{instance="host-b", card="card0"}
+        values: 30000x5
+      - series: node_drm_memory_vram_size_bytes{instance="host-b", card="card0"}
+        values: 32000x5
+      - series: node_drm_memory_gtt_used_bytes{instance="host-b", card="card0"}
+        values: 100x5
+      - series: node_drm_memory_gtt_size_bytes{instance="host-b", card="card0"}
+        values: 64000x5
+    promql_expr_test:
+      - expr: "max by (instance, card) ((node_drm_memory_vram_used_bytes / node_drm_memory_vram_size_bytes and on (instance, card) (node_drm_memory_vram_used_bytes >= on (instance, card) node_drm_memory_gtt_used_bytes)) or on (instance, card) (node_drm_memory_gtt_used_bytes / node_drm_memory_gtt_size_bytes))"
+        eval_time: 4m
+        exp_samples:
+          - labels: '{instance="host-a", card="card1"}'
+            value: 0.625
+          - labels: '{instance="host-b", card="card0"}'
+            value: 0.9375
+      - expr: "max((node_drm_memory_vram_used_bytes / node_drm_memory_vram_size_bytes and on (instance, card) (node_drm_memory_vram_used_bytes >= on (instance, card) node_drm_memory_gtt_used_bytes)) or on (instance, card) (node_drm_memory_gtt_used_bytes / node_drm_memory_gtt_size_bytes))"
+        eval_time: 4m
+        exp_samples:
+          - labels: '{}'
+            value: 0.9375
+  - name: the tiles count nodes and engines not ready, and read 0 when all are
+    interval: 1m
+    input_series:
+      - series: kube_node_info{node="node-a"}
+        values: 1x5
+      - series: kube_node_info{node="node-b"}
+        values: 1x5
+      - series: kube_node_status_condition{node="node-a", condition="Ready", status="true"}
+        values: 1x5
+      - series: kube_node_status_condition{node="node-b", condition="Ready", status="true"}
+        values: 1 1 0 0 1 1
+      - series: kube_node_status_condition{node="node-b", condition="Ready", status="unknown"}
+        values: 0 0 1 1 0 0
+      - series: l8s_modeldeployment_condition{modeldeployment="engine-a", type="Ready"}
+        values: 1 1 0 0 1 1
+      - series: l8s_modeldeployment_condition{modeldeployment="engine-b", type="Ready"}
+        values: 1x5
+    promql_expr_test:
+      - expr: "count(kube_node_info) - sum(kube_node_status_condition{condition=\"Ready\", status=\"true\"})"
+        eval_time: 1m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: "count(kube_node_info) - sum(kube_node_status_condition{condition=\"Ready\", status=\"true\"})"
+        eval_time: 3m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: "count(l8s_modeldeployment_condition{type=\"Ready\"}) - sum(l8s_modeldeployment_condition{type=\"Ready\"})"
+        eval_time: 3m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: "count(l8s_modeldeployment_condition{type=\"Ready\"}) - sum(l8s_modeldeployment_condition{type=\"Ready\"})"
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 0

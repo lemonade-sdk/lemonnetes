@@ -99,14 +99,13 @@ export L8S_AS_GROUPS=l8s:operators
    ```bash
    l8s user add bob
    id=$(coder users show bob -o json | jq -b -r .id)
-   manifest='{apiVersion: "v1", kind: "Secret", metadata: {name: $name}, stringData: {key: .}}'
-   l8s key create --user bob --expires 7d | jq -R -b --arg name "l8s-key-$id" "$manifest" | kubectl -n agents create -f -
+   l8s key create --user bob --expires 7d --secret "agents/l8s-key-$id"
    ```
 
-   The pipe keeps the key out of the process list. It runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
+   It never prints the key, and runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
 3. Then bob creates a workspace from the `claude-code` template, in the dashboard or with `coder create --template claude-code <name>`.
 
-A workspace's key lasts 7 days, as `demo.sh` and these steps issue it, since the agent can read it in the workspace; other keys last up to `sessions.maxLifetimeDays`, 30 days by default. Running `demo.sh` again doesn't renew alice's key. To renew bob's, before it expires, delete bob's Secret, issue a key into it again as in step 2, and restart bob's workspaces. To take an agent's access away, close its key, then delete the Secret:
+A workspace's key lasts 7 days, as `demo.sh` and these steps issue it, since the agent can read it in the workspace; other keys last up to `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, run `l8s key rotate --expires 7d --secret "agents/l8s-key-$id"` before it expires, or the `l8s key create` above once it closed or expired; running `demo.sh` again issues alice a new key once hers has. Then restart bob's workspaces. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
 id=$(coder users show bob -o json | jq -b -r .id)
