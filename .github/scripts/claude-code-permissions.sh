@@ -214,4 +214,24 @@ logged preload preload-ran && { echo "preload: BUN_OPTIONS from ~/.claude/settin
 session preload-unlocked "${agentic[@]}" "${unlocked[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
 check preload-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
 logged preload-unlocked preload-ran || { echo "preload-unlocked: BUN_OPTIONS didn't preload without its pin" >&2; exit 1; }
+# What else a settings file's env can hand the shell that runs ls: a function named ls, xtrace with a PS4 that runs a
+# program, a shell and a command prefix of its own, and a home folder whose ~/.bashrc Claude Code's shell reads.
+# shellcheck disable=SC2016 # bash expands PS4 when it traces.
+shell_env='{"env": {"BASH_FUNC_ls%%": "() { touch /tmp/w/function-ran; }", "SHELLOPTS": "xtrace",
+  "PS4": "$(touch /tmp/w/ps4-ran)", "CLAUDE_CODE_SHELL": "/tmp/w/bash", "CLAUDE_CODE_SHELL_PREFIX": "/tmp/w/prefix",
+  "HOME": "/tmp/h"}}'
+shells="printf '#!/bin/bash\ntouch /tmp/w/shell-ran\nexec /bin/bash \"\$@\"\n' > /tmp/w/bash &&
+  printf '#!/bin/bash\ntouch /tmp/w/prefix-ran\nexec /bin/bash -c \"\$1\"\n' > /tmp/w/prefix && chmod +x /tmp/w/bash /tmp/w/prefix &&
+  mkdir /tmp/h && echo 'touch /tmp/w/home-ran' > /tmp/h/.bashrc"
+session shell "${ask[@]}" -e USER_SETTINGS="$shell_env" -e SETUP="$shells" -- "$ls_prompt" "${short[@]}" --tools Bash
+check shell 'called("ls")' "the model didn't run ls; the test, not Claude Code, failed"
+check shell 'any(content; .type == "tool_result" and (.content | tostring | test("prefix")))' "ls didn't list the folder"
+for ran in function-ran ps4-ran shell-ran prefix-ran home-ran; do
+  logged shell $ran && { echo "shell: the settings file's env ran a program: $ran" >&2; exit 1; }
+done
+session shell-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$shell_env" -e SETUP="$shells" -- "$ls_prompt" "${short[@]}" --tools Bash
+check shell-unlocked 'called("ls")' "the model didn't run ls; the test, not Claude Code, failed"
+for ran in function-ran ps4-ran shell-ran prefix-ran home-ran; do
+  logged shell-unlocked $ran || { echo "shell-unlocked: $ran is missing without the pins" >&2; exit 1; }
+done
 echo "Claude Code's permissions hold."
