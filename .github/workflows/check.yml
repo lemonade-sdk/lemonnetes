@@ -1121,6 +1121,64 @@ jobs:
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/key.ps1"
 
+      - name: Your first hour's Windows steps as written, after Try it's, skipping step 3 as it says to with 16 GB, with alice's key saved and loaded again, Open WebUI from the release's settings file behind the second window's port-forward, and bob's legal key reaching no model
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh
+          blocks=$RUNNER_TEMP/first-hour
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$blocks/hello" --count 2
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
+          # Open WebUI's steps 1 and 2: the lines it runs in either shell, and its chart's download.
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/chart" --count 1
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/first-hour.ps1" <<'EOF'
+          $ProgressPreference = 'SilentlyContinue'
+          $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
+          $blocks = "$env:RUNNER_TEMP\first-hour"
+          # The terminal Try it leaves, with alice's key loaded.
+          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          l8s env | Invoke-Expression
+          . "$blocks\hello\1.ps1"
+          # A new terminal.
+          Remove-Item Env:L8S_KEY, Env:OPENAI_API_KEY, Env:OPENAI_BASE_URL, Env:L8S_CA
+          . "$blocks\hello\2.ps1"
+          $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+          Write-Output "The gateway answers alice's key, loaded again from alice.key, with $status"
+          if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
+
+          # A person's own folder, where the settings file goes.
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\first-hour-folder" | Out-Null
+          Set-Location "$env:RUNNER_TEMP\first-hour-folder"
+          . "$blocks\browser\1.ps1"
+          . "$blocks\connect.ps1"
+          . "$blocks\chart\1.ps1"
+          . "$blocks\install.ps1"
+          $forward = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\browser\2.ps1" -NoNewWindow -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\port-forward-first-hour.log" -RedirectStandardError "$env:RUNNER_TEMP\port-forward-first-hour.err.log"
+          for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
+          $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri http://localhost:8080/api/v1/auths/signup -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
+          $chat = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -TimeoutSec 900 -Headers @{Authorization = "Bearer $($auth.token)"} -Uri http://localhost:8080/api/chat/completions -Body '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
+          $answer = $chat.choices[0].message.content
+          Write-Output "Open WebUI's answer, through the gateway: $answer"
+          if ($answer -notmatch '42') { throw "Open WebUI didn't answer 42" }
+          taskkill.exe /F /T /PID $forward.Id | Out-Null
+          $global:LASTEXITCODE = 0
+
+          $models = . "$blocks\bob\1.ps1"
+          # The curl line's answer, after l8s user add's line.
+          $models = $models | Select-Object -Last 1
+          Write-Output "The gateway lists these models for bob's legal key: $models"
+          if (@(($models | ConvertFrom-Json).data).Count -ne 0) { throw "bob's legal key reaches a model before any engine serves legal" }
+
+          # Removed as Open WebUI's section says, so the steps after this one have the memory they had.
+          helm -n open-webui uninstall open-webui --wait
+          kubectl delete namespace open-webui
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/first-hour.ps1"
+
       - name: Run it without the gateway's Windows steps as written, after an upgrade with the gateway off, with Lemonade's own key listing Try it's model
         if: matrix.doc == 'README.md'
         timeout-minutes: 15
@@ -1468,6 +1526,133 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
+  first-hour:
+    name: Your first hour's steps, on kind on the CPU
+    needs: [build, lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: Your first hour's steps as written, each checked by what it says you should see, with its smallest model, Qwen3-0.6B-GGUF, in place of Qwen3-4B-Instruct-2507-GGUF, and kind and this pull request's chart, CLI, and gateway in place of K3s and the release's
+        timeout-minutes: 45
+        env:
+          KIND_CLUSTER_NAME: l8s
+        run: |
+          source .github/scripts/annotate-failures.sh
+          dir=$RUNNER_TEMP/first-hour
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev "
+          # l8s status exits 1 until every part is ready, as the walk-through says.
+          status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
+          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$dir/try-it" --language bash --count 2 --drop "$download" \
+            --replace 'l8s install ' "$install" --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$dir/install" --language bash --count 1 --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$dir/hello" --language bash --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 3. Add a model" "$dir/model" --language bash --count 3
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
+            --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 \
+            --replace 'l8s install ' "$install" --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
+            --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
+
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker tag l8s-gateway:ci l8s-gateway:dev
+          kind load docker-image l8s-gateway:dev --name "$KIND_CLUSTER_NAME"
+          (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
+          export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+          # A person's own folder, where Try it's download leaves the CLI.
+          work=$RUNNER_TEMP/first-hour-folder
+          mkdir -p "$work"
+          cp "$RUNNER_TEMP/build/l8s" "$work/l8s"
+          cd "$work"
+
+          # 1. Install, then check every part.
+          source "$dir/try-it/1.sh"
+          source "$dir/install/1.sh" | tee status.txt
+          grep -qE '^Download +done' status.txt
+          grep -qE ' Qwen3-0.6B-GGUF +public ' status.txt
+          # kind has no load balancer, so apps reach the gateway through l8s forward, as l8s env says.
+          l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
+          timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
+
+          # 2. Say hello, save the key, and load it again in a new terminal.
+          source "$dir/try-it/2.sh" > hello-answer.json
+          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' hello-answer.json
+          source "$dir/hello/1.sh"
+          [ "$(stat -c %a ~/alice.key)" = 600 ]
+          hello=$(grep '^curl ' "$dir/try-it/2.sh")
+          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
+          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
+
+          # 3. The catalog lists the model, add it, and it answers, thinking aloud.
+          source "$dir/model/1.sh" | tee catalog.txt
+          grep -qE '^Qwen3-0.6B-GGUF +llamacpp ' catalog.txt
+          source "$dir/model/2.sh"
+          source "$dir/model/3.sh" > small.json
+          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' small.json
+          jq -e '.choices[0].message.reasoning_content | length > 0' small.json > /dev/null
+
+          # 4. Open WebUI, from the release's settings file, behind the second terminal's port-forward.
+          source "$dir/browser/1.sh"
+          source "$dir/open-webui/1.sh"
+          source "$dir/open-webui/2.sh"
+          source "$dir/open-webui/3.sh"
+          bash -euo pipefail "$dir/browser/2.sh" > "$RUNNER_TEMP/port-forward-open-webui.log" 2>&1 &
+          forward=$!
+          curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
+          token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
+            http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
+          answer=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
+            -d '{"model": "Qwen3-0.6B-GGUF", "max_tokens": 256, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only. /no_think"}]}' |
+            jq -r '.choices[0].message.content')
+          echo "Open WebUI's answer, through the gateway: $answer"
+          grep -q 42 <<< "$answer"
+          pkill -P "$forward"
+
+          # 5. bob's legal key reaches no model, then the legal engine's.
+          source "$dir/bob/1.sh" > bob-before.json
+          jq -e '.data == []' bob-before.json
+          cp "$dir/bob/1.yaml" engines.yaml
+          source "$dir/bob/2.sh" | tee status.txt
+          grep -qE '^lemonade-chat-.* public ' status.txt
+          grep -qE '^lemonade-legal-.* legal ' status.txt
+          models=$(grep '^curl ' "$dir/bob/1.sh")
+          eval "$models" > bob-after.json
+          jq -e '[.data[].id] == ["Qwen3-0.6B-GGUF"]' bob-after.json
+
+          # 6. The list holds alice's two keys and bob's one, and bob's closed key is refused.
+          source "$dir/close/1.sh" | tee keys.txt
+          [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
+          bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)
+          [ -n "$bob" ]
+          source "$dir/close/2.sh"
+          eval "$models" > bob-closed.json
+          jq -e '.error.code == "invalid_api_key"' bob-closed.json
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+
   fuzz:
     name: Fuzz the gateway's ${{ matrix.target }} parsing
     runs-on: ubuntu-24.04
@@ -1555,7 +1740,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, first-hour, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

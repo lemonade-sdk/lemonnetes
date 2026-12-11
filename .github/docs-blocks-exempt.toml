@@ -16,6 +16,9 @@
 ["docs/playbooks/dashboards.md"."## Open it"]
 "ssh -N -L 8081:localhost:8081" = "Forwards the port over SSH from another computer"
 
+["docs/playbooks/first-hour.md"."## 3. Add a model"]
+"Set-Content hello-small.json" = "Step 3, which the walk-through says to skip on Windows with 16 GB of memory, as the Windows runner has. The kind job runs its bash twin"
+
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Verify a release"]
 "gh attestation verify" = "Verifies a published release's attestations, which a pull request has none of"
 
