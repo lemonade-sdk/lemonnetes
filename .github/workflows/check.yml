@@ -739,7 +739,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download Rancher Desktop
+      - &rancher-desktop-download
+        name: Download Rancher Desktop
         run: |
           source .github/scripts/annotate-failures.sh
           curl -fsSL -o rancher-desktop.msi \
@@ -747,7 +748,8 @@ jobs:
           echo "4d75ded96424bcf0429fa310cbf61fb057fbd7860f6376eecbc20ed2623372a393f5fb242efd6767ccb4b0091b096ee77e62c07097011864cc4be30014275ff0  rancher-desktop.msi" |
             sha512sum -c -
 
-      - name: Install Rancher Desktop
+      - &rancher-desktop-install
+        name: Install Rancher Desktop
         shell: pwsh
         run: |
           $log = "$env:RUNNER_TEMP\rancher-desktop-install.log"
@@ -757,7 +759,8 @@ jobs:
           # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
           "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      - name: Start Kubernetes in Rancher Desktop
+      - &rancher-desktop-start
+        name: Start Kubernetes in Rancher Desktop
         id: start-rancher-desktop
         timeout-minutes: 20
         shell: pwsh
@@ -765,7 +768,8 @@ jobs:
           RD_LOGS_DIR: ${{ runner.temp }}/rd-logs
         run: ./.github/scripts/start-rancher-desktop.ps1
 
-      - name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
+      - &rancher-desktop-redact
+        name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
         id: redact-rancher-desktop-logs
         if: ${{ failure() || steps.start-rancher-desktop.outputs.retried == 'true' }}
         run: |
@@ -786,7 +790,8 @@ jobs:
             exit 1
           fi
 
-      - name: Rancher Desktop's diagnostics, when it failed to start or needed a second try
+      - &rancher-desktop-diagnostics
+        name: Rancher Desktop's diagnostics, when it failed to start or needed a second try
         if: ${{ !cancelled() && steps.redact-rancher-desktop-logs.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -872,7 +877,8 @@ jobs:
             exit "$status"
           fi
 
-      - name: Cluster state
+      - &rancher-desktop-cluster-state
+        name: Cluster state
         if: ${{ !success() }}
         run: |
           kubectl get pods,pvc,events -A || true
@@ -882,6 +888,121 @@ jobs:
           kubectl -n lemonade logs deploy/lemonade-gateway --tail=200 || true
           tail -n 200 "$RUNNER_TEMP"/rd-logs/{k3s,background,wsl}.log "$LOCALAPPDATA"/rancher-desktop/logs/{k3s,background,wsl}.log "$LOCALAPPDATA/l8s/rdctl-start.log" 2>&1 |
             bash .github/scripts/redact-credentials.sh || true
+
+  upgrade-base:
+    name: The release the upgrade playbook upgrades from, if it's the latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.base.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The latest release, and whether the upgrade playbook's title names it
+        id: base
+        run: |
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
+          if [ -z "$latest" ] || ! grep -qx "# Upgrade from v${latest%-alpha}" docs/playbooks/upgrade.md; then
+            echo "::notice::The upgrade playbook doesn't upgrade from ${latest:-a release}, the latest release, so upgrade-windows is skipped."
+            exit 0
+          fi
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+  upgrade-windows:
+    name: The upgrade playbook's in-place steps on Windows, from the latest release, in Rancher Desktop
+    needs: [build, lint, helm3, comment-slop, upgrade-base]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() && needs.upgrade-base.outputs.version }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - *rancher-desktop-download
+      - *rancher-desktop-install
+      - *rancher-desktop-start
+      - *rancher-desktop-redact
+      - *rancher-desktop-diagnostics
+      - *download-build
+
+      - name: The latest release's README install, then the playbook's in-place upgrade as written, in Windows PowerShell, with the build job's CLI and image, and this pull request's packaged chart through L8S_CHART, in place of the new release's
+        timeout-minutes: 50
+        env:
+          BASE: ${{ needs.upgrade-base.outputs.version }}
+        run: |
+          source .github/scripts/annotate-failures.sh 'upgrade'
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          doc=$RUNNER_TEMP/upgrade.md
+          tr -d '\r' < docs/playbooks/upgrade.md > "$doc"
+          # The playbook's own lines, each checked here, so a change to them fails this job until it's updated.
+          block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
+          [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
+          [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
+          download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          upgrade='.\l8s.exe install --values upgrade.yaml'
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
+          work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
+          curl -fsSL --retry 3 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
+          curl -fsSL --retry 3 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
+          (cd "$work" && sha256sum -c SHA256SUMS --ignore-missing | grep -qx 'l8s-windows-amd64.exe: OK' && mv l8s-windows-amd64.exe l8s.exe)
+          block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
+          nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
+          values=deploy/chart/lemonnetes/values.yaml
+          [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
+          sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
+          helm package -d "$work" deploy/chart/lemonnetes
+          build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
+          {
+            cat <<'EOF'
+          $ErrorActionPreference = 'Stop'
+          trap {
+            $at = if ($_.InvocationInfo -and $_.InvocationInfo.Line) { "Line $($_.InvocationInfo.ScriptLineNumber), $($_.InvocationInfo.Line.Trim())," } else { 'The script' }
+            $message = "$at failed: $($_.Exception.Message)" -replace 'l8s[-_][0-9a-f]{16,}', '<redacted>' -replace '([Bb]earer)\s+\S+', '$1 <redacted>' -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Output "::error title=Upgrade step failed::$message"
+            exit 1
+          }
+          $env:Path = "$env:SystemRoot\System32;$env:Path"
+          if ($PSVersionTable.PSVersion.Major -ne 5) { Write-Output 'Not Windows PowerShell 5.1'; exit 1 }
+          EOF
+            # The base release's README install, with its model's old name, and a key issued before the upgrade.
+            printf '%s\n' \
+              '.\l8s.exe install --model Qwen3-4B-Instruct-2507' \
+              '.\l8s.exe user add alice' \
+              '$env:L8S_KEY = .\l8s.exe key create --user alice' \
+              "$(block '## Rename the models' '```bash')" \
+              "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
+              "Copy-Item '$build' l8s.exe" \
+              "$upgrade" \
+              '.\l8s.exe key list' \
+              '.\l8s.exe env | Invoke-Expression' \
+              "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
+              'curl.exe --ssl-revoke-best-effort --fail-with-body --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"' |
+              while IFS= read -r line; do
+                printf '%s\n' "$line"
+                printf "if (\$LASTEXITCODE) { Write-Output ('::error title=Upgrade step failed::%s exited with ' + \$LASTEXITCODE); exit \$LASTEXITCODE }\n" "${line//\'/\'\'}"
+              done
+          } > "$work/upgrade.ps1"
+          cd "$work"
+          set +e
+          trap - ERR
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File upgrade.ps1 2>&1 | tee "$RUNNER_TEMP/upgrade.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          trap annotate_failure ERR
+          if [ "$status" != 0 ]; then
+            echo "::error title=Upgrade step failed::Windows PowerShell exited with $status"
+            exit "$status"
+          fi
+          grep -q 'l8s: upgraded lemonade with the values given.' "$RUNNER_TEMP/upgrade.log"
+          grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/upgrade.log"
+
+      - *rancher-desktop-cluster-state
 
   e2e-flavors:
     name: End-to-end on ${{ matrix.flavor }} (${{ matrix.shard }})
@@ -1154,7 +1275,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
