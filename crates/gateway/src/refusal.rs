@@ -76,7 +76,32 @@ impl From<ErrorReply> for Refusal {
             ErrorCode::Denied => Self::new(
                 StatusCode::FORBIDDEN,
                 reason.unwrap_or("denied"),
-                "this key may not use that model",
+                match reply.denial {
+                    Some(Denial::NoDeploymentForLabel { .. }) => {
+                        "no engine serves that model at this key's tags: use a model that /v1/models lists, or ask an operator to declare an engine for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key shows"
+                    }
+                    Some(Denial::LabelExceedsClearance { .. }) => {
+                        "this key's tags are beyond its person's clearance: ask an operator for a key within that clearance"
+                    }
+                    Some(
+                        Denial::UnknownDeployment
+                        | Denial::DeploymentServesOtherLabel
+                        | Denial::DeploymentServesOtherModel { .. }
+                        | Denial::RequestCut,
+                    ) => {
+                        "the model's engine was removed, replaced, or retagged during this request: send it again"
+                    }
+                    Some(Denial::UnknownTool) => {
+                        "no tool of that name serves this key: call one that tools/list lists"
+                    }
+                    Some(Denial::ToolServesOtherLabel) => {
+                        "that tool isn't approved for every tag of this key: call one that tools/list lists, or ask an operator to approve it for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/shared-tools.md#turn-tools-on shows"
+                    }
+                    Some(Denial::InternetToolPublicOnly) => {
+                        "that tool reaches the internet, so it serves only keys without tags: call it with a key that has none"
+                    }
+                    _ => "this key may not use that model: use a model that /v1/models lists",
+                },
             ),
             ErrorCode::NotReady => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -91,7 +116,7 @@ impl From<ErrorReply> for Refusal {
             ErrorCode::InvalidApiKey | ErrorCode::BadCall => Self::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 reason.unwrap_or("internal_error"),
-                "the gateway lost track of this request",
+                "the gateway lost track of this request: send it again, and if it recurs, report it with l8s logs gateway",
             ),
         }
     }
@@ -123,6 +148,36 @@ mod tests {
         ];
         for (reply, status) in cases {
             assert_eq!(Refusal::from(reply.clone()).status, status, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_key_learns_where_its_fix_is_documented() {
+        for denial in [
+            Denial::NoDeploymentForLabel {
+                model: "m".to_owned(),
+            },
+            Denial::ToolServesOtherLabel,
+        ] {
+            let refusal = Refusal::from(ErrorReply::from(denial));
+            let (page, anchor) = refusal
+                .message
+                .split_once("/blob/main/")
+                .and_then(|(_, rest)| rest.split_once(' '))
+                .and_then(|(link, _)| link.split_once('#'))
+                .expect(&refusal.message);
+            let doc = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(page),
+            )
+            .unwrap();
+            assert!(
+                doc.lines()
+                    .filter_map(|l| l.strip_prefix("## "))
+                    .any(|h| h.to_lowercase().replace(' ', "-") == anchor),
+                "{page} has no heading for #{anchor}"
+            );
         }
     }
 

@@ -24,6 +24,7 @@ You need:
 - `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`.
 - Docker on Linux, or Rancher Desktop's `nerdctl` on Windows, where the script runs in Git Bash.
 - The `l8s` CLI on your PATH, from the README's [Try it](../../README.md#try-it).
+- Nodes on Linux 6.3 or later, with containerd 2.0 or later, and volumes whose filesystem supports idmap mounts, for each workspace's own [user namespace](../design.md#the-hardened-workspace-pod).
 
 On kind, minikube, and k3d, their own CLI loads the images. On K3s, RKE2, kubeadm, and k0s, `sudo` does. Run the script from a clone at the release's tag, so it installs the release's chart:
 
@@ -56,13 +57,13 @@ Then sign in to Coder as the script's last lines say, and open Claude Code in `d
 
 Each run, and `--sign-ins`, leaves a port-forward running in the background, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
-Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
+Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B-GGUF ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the README does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
 
 ```yaml
-models: [Qwen3.6-35B-A3B]
+models: [Qwen3.6-35B-A3B-GGUF]
 engines:
   - name: agents
-    model: Qwen3.6-35B-A3B
+    model: Qwen3.6-35B-A3B-GGUF
     tags: []
     ctxSize: 131072
 engineParallel: 2
@@ -214,7 +215,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 
 **Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent), and restart the workspace.
 
-**Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: this key may not use that model".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
+**Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: no engine serves that model at this key's tags: …".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
 
 **`claude -p` prints `[claude-code:unrecognized_model]` on stderr.** Claude Code doesn't know the model. Its fixes, `modelOverrides` and `behavesAs`, would give it a Claude model's context, 200,000 tokens or more, over `context_tokens`.
 

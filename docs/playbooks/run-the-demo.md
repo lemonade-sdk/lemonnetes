@@ -22,10 +22,10 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
 1. Get the `l8s` CLI from the README's [Try it](../../README.md#try-it). Install Lemonnetes on the hosts with [Run it on several hosts](several-hosts.md) steps 1 to 6. Put these `models`, `engines`, and `engineParallel` in step 5's values, with your nodes' names from `kubectl get nodes` in place of `host-2` and `host-3`:
 
    ```yaml
-   models: [Qwen3.6-35B-A3B]
+   models: [Qwen3.6-35B-A3B-GGUF]
    engines:
-     - {name: qwen-1, model: Qwen3.6-35B-A3B, tags: [], ctxSize: 131072, host: host-2}
-     - {name: qwen-2, model: Qwen3.6-35B-A3B, tags: [], ctxSize: 131072, host: host-3}
+     - {name: qwen-1, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 131072, host: host-2}
+     - {name: qwen-2, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 131072, host: host-3}
    engineParallel: 2
    ```
 
@@ -68,7 +68,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
 ## What you'll see
 
 1. **The hosts, ready:** `l8s status` on the K3s server lists each host, its Lemonade, the gateway, and the two engines, each on its host and ready.
-2. **A chat that reads documentation:** in Open WebUI, ask Qwen3.6-35B-A3B a question that needs a page, such as:
+2. **A chat that reads documentation:** in Open WebUI, ask Qwen3.6-35B-A3B-GGUF a question that needs a page, such as:
 
    ```text
    Read https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/ with the docs fetcher, and tell me when to use an annotation rather than a label.
@@ -134,7 +134,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
      The tool refuses bob's key:
 
      ```text
-     {"error":{"code":-32602,"message":"internet_tool_public_only: this key may not call that tool"},"id":1,"jsonrpc":"2.0"}
+     {"error":{"code":-32602,"message":"internet_tool_public_only: that tool reaches the internet, so it serves only keys without tags: call it with a key that has none"},"id":1,"jsonrpc":"2.0"}
      ```
 
      The dashboard's **Refused, by reason** then lists it by its code.
@@ -170,10 +170,10 @@ Do these steps in order:
 
 ## On one host
 
-In place of step 1, get the CLI from the README's [Try it](../../README.md#try-it), and install with the demo's model. In place of step 2, put the Qwen3.6-35B-A3B entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml's `models`, `engines`, and `engineParallel`. Then run the script without `--host`. Steps 3 to 7 are the same.
+In place of step 1, get the CLI from the README's [Try it](../../README.md#try-it), and install with the demo's model. In place of step 2, put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml's `models`, `engines`, and `engineParallel`. Then run the script without `--host`. Steps 3 to 7 are the same.
 
 ```bash
-l8s install --model Qwen3.6-35B-A3B
+l8s install --model Qwen3.6-35B-A3B-GGUF
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
 l8s status
 deploy/coder/demo.sh --distribution k3s --release lemonade
@@ -183,7 +183,7 @@ Ask Open WebUI's question first. With one engine, a chat may wait while Claude C
 
 ## On the CPU
 
-Follow [On one host](#on-one-host), with `--cpu --model Qwen3-0.6B` in place of `--model Qwen3.6-35B-A3B`. Leave demo.yaml as it is. Everything answers, but Qwen3-0.6B is too small for the coding task. CI runs this path on kind, through step 3 and Open WebUI's install ([CONTRIBUTING.md](../../.github/CONTRIBUTING.md#the-install-steps-as-written)).
+Follow [On one host](#on-one-host), with `--cpu --model Qwen3-0.6B-GGUF` in place of `--model Qwen3.6-35B-A3B-GGUF`. Leave demo.yaml as it is. Everything answers, but Qwen3-0.6B is too small for the coding task. CI runs this path on kind, through step 3 and Open WebUI's install ([CONTRIBUTING.md](../../.github/CONTRIBUTING.md#the-install-steps-as-written)).
 
 ## On Windows
 
@@ -191,7 +191,7 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the README'
 
 ## The demo's settings
 
-- **Model:** Qwen3.6-35B-A3B, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
+- **Model:** `Qwen3.6-35B-A3B-GGUF`, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
 - **Engines:** `qwen-1` and `qwen-2`, one on each of two hosts, for keys with no tags, each with a `ctxSize` of 131,072 and `engineParallel` 2.
 - **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins. The template's `max_output_tokens` caps its answers at 8,192 tokens, and `context_tokens` sets its context to the engine's `ctxSize`.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.

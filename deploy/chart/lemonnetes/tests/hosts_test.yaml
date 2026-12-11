@@ -161,7 +161,13 @@ tests:
               "llamacpp": {
                 "backend": "cpu"
               },
-              "offline": true
+              "offline": true,
+              "sdcpp": {
+                "backend": "cpu"
+              },
+              "whispercpp": {
+                "backend": "cpu"
+              }
             }
         documentIndex: 1
       - exists:
@@ -181,6 +187,35 @@ tests:
           value: |
             user.Qwen3-0.6B main listed model-0-main.sha256
         documentIndex: 1
+
+  - it: gives an engine that sets no context its host's, 16384 on a device and 4096 on the CPU, for each of its slots
+    template: configmap.yaml
+    set:
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], host: host-a}
+        - {name: qwen-b, model: Qwen3-0.6B, tags: [], host: host-b}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
+        documentIndex: 0
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+        documentIndex: 1
+
+  - it: gives an engine on a host with a device 16384, under a top-level CPU backend
+    template: configmap.yaml
+    set:
+      backend: cpu
+      hosts:
+        - {node: host-a, backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 30720}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], host: host-a}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
 
   - it: mounts each of a host's repositories, and its build, read-only from the registry
     template: deployment.yaml

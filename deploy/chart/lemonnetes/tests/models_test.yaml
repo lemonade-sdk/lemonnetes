@@ -238,11 +238,11 @@ tests:
     template: download.yaml
     documentIndex: 0
     set:
-      models: [Qwen3-4B-Instruct-2507]
+      models: [Qwen3-4B-Instruct-2507-GGUF]
     asserts:
       - matchRegex:
           path: data["model-0.json"]
-          pattern: '"main": "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M"'
+          pattern: '"main": "unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf"'
       - equal:
           path: data["model-0-main.sha256"]
           value: |
@@ -250,7 +250,7 @@ tests:
       - equal:
           path: data["models.txt"]
           value: |
-            user.Qwen3-4B-Instruct-2507 main listed model-0-main.sha256
+            user.Qwen3-4B-Instruct-2507-GGUF main listed model-0-main.sha256
 
   - it: takes the catalog's speech models, kokoro's pinned by its index and the files the index names
     template: download.yaml
@@ -278,14 +278,14 @@ tests:
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-4B-Instruct-2507
+        - name: Qwen3-4B-Instruct-2507-GGUF
           recipe: llamacpp
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q8_0
               files:
                 Qwen3-4B-Instruct-2507-Q8_0.gguf: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-        - Qwen3-0.6B
+        - Qwen3-0.6B-GGUF
     asserts:
       - equal:
           path: data["model-0-main.sha256"]

@@ -172,7 +172,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n *lemonade import "\$model"'
+          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n(.*\n)* *lemonade import "\$model"'
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'lemonade import "\$model"(.*\n)*.*lemonade backends install'

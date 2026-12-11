@@ -495,6 +495,23 @@ pub fn upgrade(
             settings.release
         ));
     }
+    upgrade_with(
+        settings,
+        version,
+        options
+            .values
+            .iter()
+            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+    )
+}
+
+/// Upgrades the existing release with `values`, Helm's flags that set them, from the chart and
+/// version it already uses, keeping its other settings.
+pub fn upgrade_with(
+    settings: &Settings,
+    version: Option<&str>,
+    values: impl IntoIterator<Item = String>,
+) -> Result<Plan, String> {
     let mut chart = settings.chart(version)?;
     if Path::new(&chart.reference).exists() {
         chart.reference = std::path::absolute(&chart.reference)
@@ -536,12 +553,7 @@ pub fn upgrade(
             .into_iter()
             .map(str::to_owned),
     );
-    args.extend(
-        options
-            .values
-            .iter()
-            .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
-    );
+    args.extend(values);
     steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
@@ -709,7 +721,7 @@ mod tests {
     #[test]
     fn linux_installs_k3s_the_device_plugin_and_the_chart() {
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
             image_archive: Some(PathBuf::from("gateway.tar")),
             ..Options::default()
@@ -776,7 +788,7 @@ mod tests {
             &upgrade(&options, &linux_settings(released()), None).unwrap(),
         );
         let with_model = Options {
-            models: vec!["Qwen3-0.6B".to_owned()],
+            models: vec!["Qwen3-0.6B-GGUF".to_owned()],
             ..options
         };
         assert_eq!(
@@ -961,7 +973,10 @@ mod tests {
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
         let options = Options {
-            models: vec!["Qwen3-0.6B".to_owned(), "Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec![
+                "Qwen3-0.6B-GGUF".to_owned(),
+                "Qwen3-4B-Instruct-2507-GGUF".to_owned(),
+            ],
             cpu: true,
             ..Options::default()
         };
@@ -1012,7 +1027,7 @@ mod tests {
             gpu_memory_mib: None,
         };
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
             ..Options::default()
         };
@@ -1151,7 +1166,7 @@ mod tests {
     #[test]
     fn a_released_l8s_installs_its_release_s_chart_on_linux() {
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             ..Options::default()
         };
         golden(
@@ -1176,7 +1191,7 @@ mod tests {
             gpu_memory_mib: None,
         };
         let options = Options {
-            models: vec!["Qwen3-4B-Instruct-2507".to_owned()],
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             ..Options::default()
         };
         let settings = settings(

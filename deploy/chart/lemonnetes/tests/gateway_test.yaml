@@ -798,7 +798,7 @@ tests:
     documentIndex: 0
     set:
       models:
-        - bge-reranker-v2-m3
+        - bge-reranker-v2-m3-GGUF
         - name: other-reranker
           recipe: llamacpp
           labels: [reranking]
@@ -810,7 +810,7 @@ tests:
               files:
                 other-reranker.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       engines:
-        - {name: rerank, model: bge-reranker-v2-m3, tags: [finance], ctxSize: 8192}
+        - {name: rerank, model: bge-reranker-v2-m3-GGUF, tags: [finance], ctxSize: 8192}
         - {name: other, model: other-reranker, tags: [finance], ctxSize: 8192}
     asserts:
       - matchRegex:
@@ -825,7 +825,7 @@ tests:
     documentIndex: 0
     set:
       models:
-        - Qwen3-30B-A3B-Instruct-2507
+        - Qwen3-30B-A3B-Instruct-2507-GGUF
         - name: other-moe
           recipe: llamacpp
           moe: true
@@ -836,11 +836,11 @@ tests:
               checkpoint: example/other-moe-GGUF:Q8_0
               files:
                 other-moe.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-        - Qwen3-4B-Instruct-2507
+        - Qwen3-4B-Instruct-2507-GGUF
       engines:
-        - {name: moe, model: Qwen3-30B-A3B-Instruct-2507, tags: [finance], ctxSize: 8192}
+        - {name: moe, model: Qwen3-30B-A3B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192}
         - {name: other, model: other-moe, tags: [finance], ctxSize: 8192}
-        - {name: dense, model: Qwen3-4B-Instruct-2507, tags: [finance], ctxSize: 8192}
+        - {name: dense, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192}
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
@@ -916,16 +916,40 @@ tests:
       - failedTemplate:
           errorPattern: "engine speech sets ctxSize, but its model's recipe, whispercpp, takes no context size"
 
-  - it: needs a context for an engine whose recipe takes one
-    template: engines.yaml
+  - it: gives an engine whose recipe takes a context, and that sets none, a default engine's, and keeps one that's set
+    template: configmap.yaml
     set:
       engines:
         - name: chat
           model: Qwen3-0.6B
           tags: [finance]
+        - name: legal
+          model: Qwen3-0.6B
+          tags: [legal]
+          ctxSize: 8192
     asserts:
-      - failedTemplate:
-          errorPattern: "engine chat needs ctxSize: its model's recipe, llamacpp, takes a context size"
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384,'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"ctx_size": 32768,'
+
+  - it: on a device, gives an engine that sets no context 16384, as a default engine
+    template: configmap.yaml
+    set:
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      gpuMemoryMiB: 61994
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - name: chat
+          model: Qwen3-0.6B-GGUF
+          tags: [finance]
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536,'
 
   - it: refuses a model whose own arguments set the engines' slots
     template: engines.yaml

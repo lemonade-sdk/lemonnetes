@@ -1,5 +1,5 @@
 # Each paragraph stays on one line, so an edit doesn't reflow it.
 MD013: false
-# The README's header and footer center the wordmark, the slogan, and Capt. Lemon, which needs HTML.
+# The README's header and footer center the wordmark, the slogan, and Capt. Lemon, and its getting-started sections fold, which needs HTML.
 MD033:
-  allowed_elements: [h1, picture, source, img, h3, p, br, sub]
+  allowed_elements: [h1, picture, source, img, h3, p, br, sub, details, summary]
