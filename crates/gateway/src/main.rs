@@ -17,6 +17,7 @@
 mod fields;
 mod label;
 mod metrics;
+mod progress;
 mod refusal;
 mod server;
 mod sources;
@@ -44,6 +45,7 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
 
+use crate::progress::WriteProgress;
 use crate::server::{Gateway, HEADERS_TIMEOUT, SLOT_WAIT};
 use crate::sources::Sources;
 
@@ -63,10 +65,11 @@ const CONNECTIONS_PER_SOURCE: usize = 64;
 /// has as many slots.
 const ENGINE_PARALLEL: usize = 4;
 /// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
-/// twice, as read and as sent on, and is never parsed into more.
+/// twice while it's read and checked, then as sent on, and is never parsed into more.
 const BODY_BUDGET: u32 = 128 << 20;
 /// Lemonade sends `: ping` every second while a chat completions or Responses stream is open,
-/// prefill included, so a minute of silence means it's gone.
+/// prefill included, so a minute of silence means it's gone; a client that reads nothing for as
+/// long loses its connection.
 const IDLE_TIMEOUT_SECONDS: u64 = 60;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
@@ -133,6 +136,7 @@ async fn run() -> Result<(), String> {
     let lemonade_key: String = setting("LEMONADE_API_KEY", None)?;
     let max_days: u64 = setting("L8S_MAX_SESSION_DAYS", None)?;
     let idle_seconds: u64 = setting("L8S_IDLE_TIMEOUT_SECONDS", Some(IDLE_TIMEOUT_SECONDS))?;
+    let idle = Duration::from_secs(idle_seconds);
     let per_source: usize = setting("L8S_CONNECTIONS_PER_SOURCE", Some(CONNECTIONS_PER_SOURCE))?;
     let engine_parallel: usize = setting("L8S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?;
     let headers: u64 = setting(
@@ -152,15 +156,9 @@ async fn run() -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     let gateway = Arc::new(
-        Gateway::new(
-            control,
-            lemonade_key,
-            BODY_BUDGET,
-            Duration::from_secs(idle_seconds),
-            engine_parallel,
-        )
-        .with_waits(Duration::from_secs(headers), Duration::from_secs(slot_wait))
-        .with_tools(std::env::var("L8S_AGENTGATEWAY_URL").ok()),
+        Gateway::new(control, lemonade_key, BODY_BUDGET, idle, engine_parallel)
+            .with_waits(Duration::from_secs(headers), Duration::from_secs(slot_wait))
+            .with_tools(std::env::var("L8S_AGENTGATEWAY_URL").ok()),
     );
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
@@ -210,7 +208,7 @@ async fn run() -> Result<(), String> {
                 let watcher = graceful.watcher();
                 tokio::spawn(async move {
                     let _held = (permit, admitted);
-                    serve_tls(stream, &acceptor, gateway, watcher).await;
+                    serve_tls(stream, idle, &acceptor, gateway, watcher).await;
                 });
             }
             ended = control_tasks.join_next() => {
@@ -229,21 +227,32 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Serves one front-door connection over TLS until it ends, or until `watcher` says to stop.
+/// Serves one front-door connection over TLS until it ends, its client reads nothing for `idle`
+/// while an answer waits to go out, or `watcher` says to stop.
 async fn serve_tls(
     stream: TcpStream,
+    idle: Duration,
     acceptor: &TlsAcceptor,
     gateway: Arc<Gateway>,
     watcher: Watcher,
 ) {
+    let stream = WriteProgress::new(stream, idle);
     let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
         return;
     };
+    serve(tls, gateway, watcher).await;
+}
+
+/// Serves the gateway's HTTP on one connection until it ends, or until `watcher` says to stop.
+async fn serve<I>(io: I, gateway: Arc<Gateway>, watcher: Watcher)
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let service = service_fn(move |request| gateway.clone().handle(request));
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(tls), service);
+        .serve_connection(TokioIo::new(io), service);
     if let Err(error) = watcher.watch(connection).await {
         tracing::debug!(%error, "a connection ended with an error");
     }

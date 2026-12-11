@@ -14,7 +14,7 @@ use std::time::Duration;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use common::{DEPLOYMENT, MODEL, denial, deployment, key_hash, model, name, user};
 use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
-use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
+use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
@@ -919,7 +919,7 @@ async fn a_deleted_model_deployment_refuses_its_started_request() {
     .await
     .unwrap_err();
     assert_eq!(
-        denial(control.complete_request(&key_hash("key-b"), request)),
+        denial(control.complete_request(&key_hash("key-b"), request, Answer::Held)),
         Denial::UnknownDeployment
     );
     cluster.delete_namespace().await;
@@ -978,7 +978,7 @@ async fn a_user_or_session_being_deleted_is_refused_at_once() {
     let refused = until_decided(|| control.check_key(&key_hash("key-a")), Result::is_err).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
     assert_eq!(
-        denial(control.complete_request(&key_hash("key-a"), alices)),
+        denial(control.complete_request(&key_hash("key-a"), alices, Answer::Held)),
         Denial::UserRevoked
     );
     let alices_key = String::from(key_hash("key-a"));
@@ -993,7 +993,7 @@ async fn a_user_or_session_being_deleted_is_refused_at_once() {
     let refused = until_decided(|| control.check_key(&key_hash("key-b")), Result::is_err).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
     assert_eq!(
-        denial(control.complete_request(&key_hash("key-b"), bobs)),
+        denial(control.complete_request(&key_hash("key-b"), bobs, Answer::Held)),
         Denial::SessionClosed
     );
     assert!(sessions.get_opt(&bobs_key).await.unwrap().is_some());

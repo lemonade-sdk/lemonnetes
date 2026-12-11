@@ -10,8 +10,8 @@ import time
 import urllib.parse
 
 import pytest
-from conftest import Lemonade, kubectl, pinned
-from test_gateway import gateway_metrics, masked
+from conftest import Lemonade, gateway_metrics, kubectl, pinned
+from test_gateway import masked
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
 RUN = "code-runner_run"

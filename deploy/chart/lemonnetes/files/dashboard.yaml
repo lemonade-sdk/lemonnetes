@@ -1092,7 +1092,7 @@ spec:
       spec:
         display:
           name: Request bodies held
-          description: "The gateway: bytes of request bodies it holds, twice each body's length, against its budget; a request that finds no room for 30 s is refused as gateway_busy."
+          description: "The gateway: bytes of request bodies it holds, twice each body's length while it's read, then the size it sends on, against its budget; a request that finds no room for 30 s is refused as gateway_busy."
         plugin:
           kind: TimeSeriesChart
           spec:

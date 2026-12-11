@@ -148,7 +148,7 @@ gateway:
     limits:
       cpu: "1"
       memory: 1Gi
-  # Seconds a streamed answer may be silent before it ends as cut off; on /v1/messages, at least 10 minutes.
+  # Seconds a streamed answer may be silent before it ends as cut off, on /v1/messages at least 10 minutes; and a client may read none of an answer before its connection closes.
   idleTimeoutSeconds: 60
   # Seconds a request waits for one of its engine's slots before 429 engine_busy: a model's load and a long answer ahead.
   slotWaitSeconds: 300

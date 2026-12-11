@@ -9,7 +9,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, kubectl, pinned
+from conftest import Lemonade, engine_cache, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -177,17 +177,12 @@ def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
     _, second = keys
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = f"{os.urandom(8).hex()} {filler}Say yes."
-    first_answer, on = ask(gateway, second, prompt)
-    again, again_on = ask(gateway, second, prompt)
+    _, on = ask(gateway, second, prompt)
+    _, again_on = ask(gateway, second, prompt)
     assert again_on == on
-    usage = again["usage"]
+    prompt_tokens, cached = engine_cache(grants()[-1]["l8s.deployment"])
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
-    assert (
-        usage["prompt_tokens_details"]["cached_tokens"] == usage["prompt_tokens"] - 1
-    ), (
-        first_answer["usage"],
-        usage,
-    )
+    assert cached == prompt_tokens - 1, (prompt_tokens, cached)
 
 
 def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):

@@ -313,10 +313,12 @@ impl Tools {
 }
 
 impl Gateway {
-    /// Passes one request on `/mcp` to agentgateway, for `key`'s session at `label`.
+    /// Passes one request on `/mcp` to agentgateway, for `key`'s session at `label`, held by
+    /// `user`.
     pub(super) async fn call_tools<B>(
         &self,
         key: KeyHash,
+        user: &str,
         label: &Label,
         request: Request<B>,
     ) -> Response<super::Body>
@@ -368,7 +370,7 @@ impl Gateway {
         // Sessions don't record their caller's kind yet.
         upstream = upstream.header(CallerKind::HEADER, CallerKind::Unknown.as_str());
         let (body, id, held) = if method == Method::POST {
-            match self.message(&key, tools, request).await {
+            match self.message(&key, user, tools, request).await {
                 Ok(taken) => taken,
                 Err(refusal) => return *refusal,
             }
@@ -426,11 +428,13 @@ impl Gateway {
         out
     }
 
-    /// Reads and checks one message for `key`, decides its tool call, if it's one, and admits it
-    /// among `key`'s calls. Returns the body to send on, its id, and the call's admission.
+    /// Reads and checks one message for `key`, held by `user`, decides its tool call, if it's
+    /// one, and admits it among `key`'s calls. Returns the body to send on, its id, and the call's
+    /// admission.
     async fn message<B>(
         &self,
         key: &KeyHash,
+        user: &str,
         tools: &Tools,
         request: Request<B>,
     ) -> Result<(Bytes, Value, Option<OwnedSemaphorePermit>), Box<Response<super::Body>>>
@@ -439,7 +443,7 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let received = self
-            .read(key, request, MAX_MESSAGE)
+            .read(key, user, request, MAX_MESSAGE)
             .await
             .map_err(|refusal| Box::new(refused(refusal.status, &refusal, &Value::Null)))?;
         let message = check(&received.body)
@@ -683,6 +687,7 @@ mod tests {
         let response = gateway
             .call_tools(
                 KeyHash::of(KEY),
+                "uid-alice",
                 &Label::new(["fin\nance"]),
                 post(KEY, None, INITIALIZE),
             )

@@ -145,6 +145,21 @@ pub const MAX_DEPTH: usize = 64;
 /// each alternative costs the engine memory until the answer ends.
 const MAX_TOP_LOGPROBS: i64 = 20;
 
+/// An answer's fields that say how much of its prompt the engine's cache served or how long its
+/// parts took: llama-server's `timings`, which holds `cache_n`, and the `prompt_progress` it sends
+/// with `return_progress`, which holds `cache`.
+const CACHE_FIELDS: [&str; 2] = ["timings", "prompt_progress"];
+
+/// The fields of an answer's `usage` that count its prompt's cached tokens: chat completions'
+/// `prompt_tokens_details`, the Responses API's `input_tokens_details`, and the Messages API's
+/// cache counts.
+const CACHE_USAGE: [&str; 4] = [
+    "prompt_tokens_details",
+    "input_tokens_details",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+];
+
 /// Fields that make one request several: each must be 1, since a request takes one slot.
 const ONE_ANSWER_FIELDS: [&str; 3] = ["n", "n_cmpl", "best_of"];
 
@@ -717,8 +732,8 @@ pub async fn check_form(
 }
 
 /// An object of `fields` as they came in, but with the value `set` gives each field it names, in
-/// place, and the rest of `set` after them.
-fn object(fields: &[(String, &RawValue)], set: &[(&str, String)]) -> String {
+/// place, or without the field where that's `None`, and the rest of `set` after them.
+fn object(fields: &[(String, &RawValue)], set: &[(&str, Option<String>)]) -> String {
     let size = fields
         .iter()
         .map(|(k, v)| k.len() + v.get().len() + 4)
@@ -726,19 +741,20 @@ fn object(fields: &[(String, &RawValue)], set: &[(&str, String)]) -> String {
     let mut out = String::with_capacity(size + 128);
     out.push('{');
     for (key, value) in fields {
+        let value = match set.iter().find(|(name, _)| name == key) {
+            Some((_, None)) => continue,
+            Some((_, Some(raw))) => raw.as_str(),
+            None => value.get(),
+        };
         out.push_str(&Value::String(key.clone()).to_string());
         out.push(':');
-        out.push_str(
-            set.iter()
-                .find(|(name, _)| name == key)
-                .map_or(value.get(), |(_, raw)| raw),
-        );
+        out.push_str(value);
         out.push(',');
     }
-    for (key, raw) in set
-        .iter()
-        .filter(|(name, _)| !fields.iter().any(|(k, _)| k == name))
-    {
+    for (key, raw) in set.iter().filter_map(|(name, raw)| {
+        let raw = raw.as_ref()?;
+        (!fields.iter().any(|(k, _)| k == name)).then_some((name, raw))
+    }) {
         out.push_str(&Value::String((*key).to_owned()).to_string());
         out.push(':');
         out.push_str(raw);
@@ -757,9 +773,12 @@ impl Checked<'_> {
     pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
-                let mut set = vec![("model", Value::String(engine_model.to_owned()).to_string())];
+                let mut set = vec![(
+                    "model",
+                    Some(Value::String(engine_model.to_owned()).to_string()),
+                )];
                 if self.route == Route::Responses {
-                    set.push(("store", "false".to_owned()));
+                    set.push(("store", Some("false".to_owned())));
                 }
                 object(fields, &set).into_bytes()
             }
@@ -802,27 +821,64 @@ impl Checked<'_> {
     }
 }
 
-/// An answer, or one streamed event's data, with each `model` it names set to `model`: its own,
-/// and that of the `message` or `response` it carries, as Messages and Responses streams start.
-/// `None` if it's not an object or names no model, so it goes on as it came.
-pub fn with_model(answer: &[u8], model: &str) -> Option<String> {
+/// An answer, or one streamed event's data, as its client gets it: each `model` it names set to
+/// `model`, and without what says how much of its prompt the engine's cache served, or how long
+/// the prompt took, which would let one key test whether another at its label sent a prompt. Both
+/// hold for the answer, and for the `message` or `response` it carries, as Messages and Responses
+/// streams do. `None` if it's not an object or has neither, so it goes on as it came.
+pub fn for_client(answer: &[u8], model: &str) -> Option<String> {
     let fields = top_level(answer).ok()?;
-    let name = Value::String(model.to_owned()).to_string();
-    let set: Vec<(&str, String)> = fields
+    rebuilt(&fields, &Value::String(model.to_owned()).to_string(), true)
+}
+
+/// `fields` as `for_client` gives them, naming the model `name`, and so for the `message` or
+/// `response` they carry if `carrying`; `None` if that changes nothing.
+fn rebuilt(fields: &[(String, &RawValue)], name: &str, carrying: bool) -> Option<String> {
+    let set: Vec<(&str, Option<String>)> = fields
         .iter()
         .filter_map(|(key, value)| match key.as_str() {
-            "model" => Some(("model", name.clone())),
-            "message" | "response" => {
-                let carried = top_level(value.get().as_bytes()).ok()?;
-                carried
+            "model" => Some(("model", Some(name.to_owned()))),
+            "usage" => {
+                let usage = top_level(value.get().as_bytes()).ok()?;
+                usage
                     .iter()
-                    .any(|(k, _)| k == "model")
-                    .then(|| (key.as_str(), object(&carried, &[("model", name.clone())])))
+                    .any(|(k, _)| CACHE_USAGE.contains(&k.as_str()))
+                    .then(|| ("usage", Some(uncached(&usage))))
             }
+            "message" | "response" if carrying => {
+                let carried = top_level(value.get().as_bytes()).ok()?;
+                Some((key.as_str(), Some(rebuilt(&carried, name, false)?)))
+            }
+            field if CACHE_FIELDS.contains(&field) => Some((field, None)),
             _ => None,
         })
         .collect();
-    (!set.is_empty()).then(|| object(&fields, &set))
+    (!set.is_empty()).then(|| object(fields, &set))
+}
+
+/// `usage` without its counts of cached tokens. The Messages API leaves cached tokens out of
+/// `input_tokens`, so they go back in.
+fn uncached(usage: &[(String, &RawValue)]) -> String {
+    let count = |name: &str| {
+        usage
+            .iter()
+            .find(|(k, _)| k == name)
+            .and_then(|(_, v)| serde_json::from_str::<u64>(v.get()).ok())
+    };
+    let mut set: Vec<(&str, Option<String>)> = CACHE_USAGE.map(|k| (k, None)).to_vec();
+    if let (Some(input), Some(read)) = (count("input_tokens"), count("cache_read_input_tokens")) {
+        let created = count("cache_creation_input_tokens").unwrap_or(0);
+        set.push((
+            "input_tokens",
+            Some(
+                input
+                    .saturating_add(read)
+                    .saturating_add(created)
+                    .to_string(),
+            ),
+        ));
+    }
+    object(usage, &set)
 }
 
 /// Whether a streamed event's data carries generated output, not a role, a lifecycle event, or a
@@ -1379,6 +1435,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_form_of_many_parts_or_many_headers_is_refused_at_the_first_part_it_cant_take() {
+        let content_type = Some("multipart/form-data; boundary=b0");
+        let many: Vec<(&str, Option<&str>, &[u8])> = std::iter::once(("model", None, &b"m"[..]))
+            .chain(std::iter::repeat_n(
+                ("file", Some("a.wav"), &b"RIFF"[..]),
+                100_000,
+            ))
+            .collect();
+        let unserved: Vec<(&str, Option<&str>, &[u8])> =
+            std::iter::repeat_n(("x", None, &b"1"[..]), 100_000).collect();
+        let mut headers = b"--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n".to_vec();
+        for n in 0..10_000 {
+            headers.extend_from_slice(format!("X-{n}: 1\r\n").as_bytes());
+        }
+        headers.extend_from_slice(b"\r\nm\r\n--b0--\r\n");
+        for (body, code) in [
+            (form("b0", &many), "duplicate_field"),
+            (form("b0", &unserved), "field_not_served"),
+            (Bytes::from(headers), "invalid_form"),
+        ] {
+            let started = std::time::Instant::now();
+            assert_eq!(form_refused(content_type, body).await, code);
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        }
+    }
+
     #[test]
     fn stored_state_is_refused_on_the_responses_api() {
         for body in [
@@ -1456,12 +1539,12 @@ mod tests {
     fn an_answer_gives_back_the_model_as_the_client_named_it() {
         let answer = br#"{"model": "user.engine", "choices": [{"message": {"content": "42"}}]}"#;
         let given: Value =
-            serde_json::from_str(&with_model(answer, "Qwen3-0.6B").unwrap()).unwrap();
+            serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap()).unwrap();
         assert_eq!(
             given,
             json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]})
         );
-        assert!(with_model(b"data: not json", "m").is_none());
+        assert!(for_client(b"data: not json", "m").is_none());
     }
 
     #[test]
@@ -1480,7 +1563,7 @@ mod tests {
                 r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"Qwen3-0.6B","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
             ),
         ] {
-            assert_eq!(with_model(event.as_bytes(), "Qwen3-0.6B").unwrap(), given);
+            assert_eq!(for_client(event.as_bytes(), "Qwen3-0.6B").unwrap(), given);
         }
         for event in [
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"model"}}"#,
@@ -1488,10 +1571,77 @@ mod tests {
             "[DONE]",
         ] {
             assert!(
-                with_model(event.as_bytes(), "Qwen3-0.6B").is_none(),
+                for_client(event.as_bytes(), "Qwen3-0.6B").is_none(),
                 "{event}"
             );
         }
+    }
+
+    /// llama-server's timings, as it adds them to an answer's last event or, with
+    /// `timings_per_token`, to every event.
+    const TIMINGS: &str = r#"{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7}"#;
+
+    #[test]
+    fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
+        let progress = r#"{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
+        for (shape, answer, given) in [
+            (
+                "chat completions",
+                format!(
+                    r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":"hi"}}}}],"model":"user.engine","object":"chat.completion","usage":{{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{{"cached_tokens":2092}}}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"Qwen3-0.6B","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096}}"#,
+            ),
+            (
+                "a chat completions chunk with progress",
+                format!(
+                    r#"{{"choices":[{{"index":0,"delta":{{"content":"h"}}}}],"model":"user.engine","object":"chat.completion.chunk","timings":{TIMINGS},"prompt_progress":{progress}}}"#
+                ),
+                r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
+            ),
+            (
+                "the Responses API",
+                r#"{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}"#.to_owned(),
+                r#"{"id":"resp_1","model":"Qwen3-0.6B","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}"#,
+            ),
+            (
+                "the Responses API's last event",
+                format!(
+                    r#"{{"type":"response.completed","response":{{"id":"resp_1","object":"response","status":"completed","model":"user.engine","output":[],"usage":{{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{{"cached_tokens":2092}}}}}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"Qwen3-0.6B","output":[],"usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}}"#,
+            ),
+            (
+                "the Messages API",
+                format!(
+                    r#"{{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","stop_reason":"end_turn","usage":{{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","stop_reason":"end_turn","usage":{"input_tokens":2093,"output_tokens":3}}"#,
+            ),
+            (
+                "the Messages API's first event",
+                r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":0}}}"#.to_owned(),
+                r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","usage":{"input_tokens":2093,"output_tokens":0}}}"#,
+            ),
+            (
+                "the Messages API's last delta",
+                format!(
+                    r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{"output_tokens":3}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
+            ),
+        ] {
+            assert_eq!(
+                for_client(answer.as_bytes(), "Qwen3-0.6B").as_deref(),
+                Some(given),
+                "{shape}"
+            );
+        }
+        let text = r#"{"choices":[{"delta":{"content":"\"timings\": {\"cache_n\": 1}"}}]}"#;
+        assert!(
+            for_client(text.as_bytes(), "m").is_none(),
+            "content stays as it came"
+        );
     }
 
     #[test]

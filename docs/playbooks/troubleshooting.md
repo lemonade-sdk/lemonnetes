@@ -17,9 +17,9 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429 | `engine_busy` | The model's engine at the key's label has `engineParallel` requests running and 32 waiting, or this one waited `gateway.slotWaitSeconds`, 300 by default. Retry after `Retry-After: 1` |
-| 429 | `key_bodies_busy` | The key is sending 32 MiB of request bodies, a quarter of the gateway's budget, or 16 at once. Retry after `Retry-After: 1` |
-| 503 | `gateway_busy` | The gateway holds 128 MiB of request bodies, each counted twice: as read, and as sent on. Retry after `Retry-After: 1` |
+| 429 | `engine_busy` | The model's engine at the key's label has `engineParallel` requests running and 32 waiting, this one waited `gateway.slotWaitSeconds`, 300 by default, or the requests waiting at the key's label hold 32 MiB, a quarter of the gateway's body budget. Retry after `Retry-After: 1` |
+| 429 | `user_bodies_busy` | The key's person is sending 32 MiB of request bodies across their keys, a quarter of the gateway's budget, or 16 at once. Retry after `Retry-After: 1` |
+| 503 | `gateway_busy` | The gateway holds 128 MiB of request bodies, each counted at twice its length while read, then at the size sent on. Retry after `Retry-After: 1` |
 | 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung. `l8s logs` shows why. `engine_answer_truncated` also means an unstreamed JSON answer passed 8 MiB. Ask for less at once |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway. See `l8s logs gateway` |
 | 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped. Retry after `Retry-After: 5`. `l8s status` shows each engine's readiness, and why |
