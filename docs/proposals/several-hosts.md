@@ -42,7 +42,7 @@ A host trusted for tags carries a taint only its trust group's engines tolerate,
   5. runs K3s's install script, pinned by SHA-256, at the cluster's exact version, with `--with-node-id` and the taint `l8s.lemonade-server.ai/unadmitted:NoSchedule`;
   6. leaves the token file, readable only by root, since K3s's agent waits for it at every start; the token expires harmlessly.
 
-An admission policy requires that taint on every new Node, so nothing lands until an admin admits the host. Another refuses static pods in every Lemonnetes namespace, with a test that its list is complete; cluster-wide, it would refuse kubeadm's and RKE2's control-plane static pods.
+An admission policy requires that taint on every new Node, so nothing lands until an admin admits the host. Another already refuses static pods' mirrors in the release's namespace, its sandboxes', and those labeled `l8s.lemonade-server.ai/on-server`; still to come, a test that this list is complete. Cluster-wide, it would refuse kubeadm's and RKE2's control-plane static pods.
 
 ### Conformance
 
@@ -62,7 +62,7 @@ For a Strix Halo, the expected values start from AMD's ROCm 7.2 documentation: k
 
 - **The gateway, the registry, and the control plane** stay on the server, with a stable name through DNS or kube-vip.
 - **Engines** run on any admitted host trusted for every tag of their label; [engine pods](engine-pods.md) covers how they share a GPU.
-- **Coder, its workspaces, and agentgateway** run only on always-on hosts, and off the control-plane host once there are two.
+- **Coder, its workspaces, and agentgateway** run on the K3s server today; with more always-on hosts, on those only, and off the control-plane host once there are two.
 - **A Lemonade key per trust group,** in its own Secret, rotated when a host leaves the group.
 
 The gateway notices a lost host with its own check, as the prototype's did ([the evidence](#the-evidence)), before NotReady; [live cuts](live-cuts.md#honest-endings) end a sleeping host's streams, and `TCP_USER_TIMEOUT` bounds a request the host never acknowledges. A label with no ready engine gets a 503 that says why (every trusted host asleep, a host still pulling, or none trusted), not today's `not_ready`.

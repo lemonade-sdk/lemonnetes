@@ -219,6 +219,69 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
 
 
 @pytest.mark.smoke
+def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemonade(
+    gateway,
+):
+    """A host's root can run a static pod, but its mirror Pod is refused, so no NetworkPolicy
+    takes it for the gateway."""
+    lemonade = json.loads(
+        kubectl(
+            "get",
+            "pods",
+            "-l",
+            f"l8s.lemonade-server.ai/host={TRUSTED}",
+            "-o",
+            "json",
+        )
+    )["items"][0]["status"]["podIP"]
+    manifest = "/var/lib/rancher/k3s/agent/pod-manifests/l8s-probe.yaml"
+    probe = f"""apiVersion: v1
+kind: Pod
+metadata:
+  name: l8s-probe
+  namespace: lemonade
+  labels:
+    app.kubernetes.io/name: l8s
+    app.kubernetes.io/instance: lemonade
+    app.kubernetes.io/component: gateway
+spec:
+  containers:
+    - name: probe
+      image: {pinned("docker.io/library/busybox")}
+      command: [sh, -c, "while true; do wget -q -T 5 -O /dev/null http://{lemonade}:13305/live && echo REACHED || echo BLOCKED; sleep 2; done"]
+"""
+    subprocess.run(
+        ["docker", "exec", "-i", UNTRUSTED, "sh", "-c", f"cat > {manifest}"],
+        input=probe,
+        text=True,
+        check=True,
+    )
+    try:
+        deadline = time.monotonic() + 180
+        lines: list[str] = []
+        while len(lines) < 3:
+            assert time.monotonic() < deadline, "the static pod never ran"
+            time.sleep(2)
+            lines = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    UNTRUSTED,
+                    "sh",
+                    "-c",
+                    'id=$(crictl ps --name probe -q | head -n 1); [ -z "$id" ] || crictl logs $id',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.split()
+        assert set(lines) == {"BLOCKED"}, lines
+        assert not kubectl("get", "pods", "-o", "name").count("l8s-probe")
+    finally:
+        subprocess.run(["docker", "exec", UNTRUSTED, "rm", "-f", manifest], check=True)
+
+
+@pytest.mark.smoke
 def test_a_host_mounts_each_recipes_build_from_the_registry(gateway):
     deployment = json.loads(
         kubectl("get", "deploy", f"lemonade-{TRUSTED}", "-o", "json")

@@ -4,6 +4,8 @@ metadata:
   name: agents
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    # With several hosts, the chart runs this namespace's pods, which hold people's keys, on the server.
+    l8s.lemonade-server.ai/on-server: "true"
 ---
 # Every workspace pod gets its own user namespace, set here because Terraform's typed Deployment has no hostUsers
 # (hashicorp/terraform-provider-kubernetes issue 2818) and its untyped one needs cluster-wide rights Coder lacks.

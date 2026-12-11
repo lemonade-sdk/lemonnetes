@@ -7,6 +7,8 @@ templates:
   - scale.yaml
   - download.yaml
   - gateway.yaml
+  - cluster.yaml
+  - status.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -593,3 +595,90 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
+
+  - it: runs the scale and registry-status Jobs, which hold tokens, on the server
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value:
+            - {key: metadata.name, operator: In, values: [server-a]}
+        template: scale.yaml
+        documentSelector:
+          path: kind
+          value: Job
+          matchMany: true
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value:
+            - {key: metadata.name, operator: In, values: [server-a]}
+        template: status.yaml
+        documentSelector:
+          path: kind
+          value: Job
+
+  - it: puts pods that hold people's keys on the server, in a namespace l8s connect labels or one labeled on-server
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.mutations
+          value:
+            - patchType: JSONPatch
+              jsonPatch:
+                expression: '[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": "server-a"}}]'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/gateway-ca: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-1
+
+  - it: refuses every pod a node creates, a static pod's mirror, in the release's namespace, its sandboxes', and those labeled on-server
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.validations[0].expression
+          value: "!('system:nodes' in request.userInfo.groups)"
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchExpressions
+          value:
+            - {key: kubernetes.io/metadata.name, operator: In, values: [lemonade, lemonade-sandboxes]}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-1
+
+  - it: pins no namespace's pods to a node on one host, and still refuses a node's pods there
+    template: cluster.yaml
+    set:
+      hostKinds: null
+      node: node-a
+      deviceGroups: [992]
+    asserts:
+      - hasDocuments:
+          count: 0
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+          skipEmptyTemplates: true
+      - exists:
+          path: spec.validations
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
