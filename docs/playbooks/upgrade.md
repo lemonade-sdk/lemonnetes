@@ -112,7 +112,7 @@ These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l
    jq --slurpfile users users.json '($users[0].items | map({key: .metadata.name, value: .metadata.uid}) | from_entries) as $uid | .items |= map(select(.kind == "Session") | {apiVersion, kind, metadata: {name: .metadata.name, ownerReferences: [.metadata.ownerReferences[0] | .uid = $uid[.name]]}, spec})' people.json | kubectl -n lemonade create --as "$USER" --as-group l8s:operators -f -
    ```
 
-   `~/l8s key list` lists the keys again, and each person's key works with the CA file they already have. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 75 seconds after `k3s-killall.sh`, and Open WebUI was back after step 5, at 2 minutes 32 seconds.
+   `~/l8s key list` lists the keys again, and each person's key works with the CA file they already have. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 82 seconds after `k3s-killall.sh`, and Open WebUI was back after step 5, at 2 minutes 45 seconds.
 
 5. With Open WebUI, install it again, as [Connect apps](connect-apps.md#open-webui) does in its steps 1 and 2. Then stop it, put back its volume, and start it:
 
