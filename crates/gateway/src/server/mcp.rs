@@ -577,9 +577,10 @@ mod tests {
                 "metadata": meta(name),
                 "spec": {
                     "server": {"service": {"name": name}, "port": 8080},
-                    "capabilities": {"internet": internet, "credential": false, "sideEffects": false},
+                    "capabilities": {"internet": internet},
                     "approvedFor": ["finance"],
                     "isolation": "perCall",
+                    "tools": ["run"],
                 },
             }))
             .unwrap();

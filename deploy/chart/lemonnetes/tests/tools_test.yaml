@@ -186,9 +186,10 @@ tests:
           path: spec
           value:
             server: {service: {name: lemonade-code-runner}, port: 8080}
-            capabilities: {internet: false, credential: false, sideEffects: false}
+            capabilities: {internet: false}
             approvedFor: [finance, legal]
             isolation: perCall
+            tools: [run]
 
   - it: puts sandboxes in a restricted namespace of their own that denies all traffic and caps their pods
     template: cluster.yaml
@@ -210,7 +211,7 @@ tests:
           value: "9"
         documentSelector: {path: kind, value: ResourceQuota}
 
-  - it: makes each sandbox a pod with no network, token, or grace, ready only once it reaches neither cluster DNS nor the internet
+  - it: makes each sandbox a pod with no network, token, or grace, in its own user namespace, ready only once it reaches neither cluster DNS nor the internet
     template: cluster.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
     asserts:
@@ -225,6 +226,9 @@ tests:
           value: 0
       - notExists:
           path: spec.podTemplate.spec.runtimeClassName
+      - equal:
+          path: spec.podTemplate.spec.hostUsers
+          value: false
       - equal:
           path: spec.podTemplate.spec.containers[0].securityContext
           value:
@@ -253,6 +257,8 @@ tests:
       - equal:
           path: spec.podTemplate.spec.runtimeClassName
           value: kata
+      - notExists:
+          path: spec.podTemplate.spec.hostUsers
 
   - it: keeps one sandbox waiting, and lets the code runner claim, exec in, and delete only sandboxes
     template: cluster.yaml
@@ -388,7 +394,7 @@ tests:
           path: spec.podTemplate.spec.volumes[0].emptyDir
           value: {medium: Memory, sizeLimit: 64Mi}
 
-  - it: runs the code runner on the server with several hosts, where the gateway's image is, and leaves agentgateway, whose image is public, to the scheduler
+  - it: runs the code runner and agentgateway, which carries every label's tool calls, on the server with several hosts
     template: tools.yaml
     set:
       node: server-a
@@ -398,11 +404,12 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: code-runner}
-      - notExists:
-          path: spec.template.spec.affinity
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
 
-  - it: leaves the code runner to the scheduler on one host
+  - it: leaves the code runner and agentgateway to the scheduler on one host
     template: tools.yaml
     asserts:
       - notExists:

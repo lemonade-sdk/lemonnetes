@@ -128,6 +128,14 @@ case "$flavor" in
 esac
 
 timeout 300 bash -c 'until kubectl get nodes | grep -q " Ready"; do sleep 2; done' || { kubectl get nodes -o wide; exit 1; }
+# kind's and minikube's nodes cover sysfs files, so runc can't mount sysfs in a pod's user namespace, as the code
+# runner's sandboxes and the agents' workspaces have, until the node has a whole sysfs mounted elsewhere
+# (kubernetes-sigs/kind issue 3436).
+whole_sysfs='mountpoint -q /mnt/sysfs || { mkdir -p /mnt/sysfs && mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /mnt/sysfs; }'
+case $flavor in
+  kind) for node in $(kind get nodes --name l8s); do docker exec "$node" sh -c "$whole_sysfs"; done ;;
+  minikube) for node in $(minikube node list | cut -f1); do minikube ssh -n "$node" -- "sudo sh -c '$whole_sysfs'"; done ;;
+esac
 # kubectl wait resolves its selector once, and a network plugin may replace the DNS pods it found, as
 # Cilium's operator does, so each attempt looks them up again.
 {

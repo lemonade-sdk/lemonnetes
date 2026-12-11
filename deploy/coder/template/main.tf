@@ -75,7 +75,7 @@ data "coder_parameter" "permissions" {
   option {
     name        = "Agentic"
     value       = "agentic"
-    description = "Edits, Git, Helm, Python, typos, and the gateway's tools run without asking; anything else is refused, not waited on."
+    description = "Edits, Git, Helm, Python, pytest, typos, and the gateway's tools run without asking, and other commands are refused, not waited on. Git and Python run any program, so the pod is the boundary."
   }
 }
 
@@ -126,7 +126,7 @@ resource "coder_app" "claude" {
   slug         = "claude"
   display_name = "Claude Code"
   icon         = "/icon/claude.svg"
-  command      = data.coder_parameter.permissions.value == "agentic" ? "claude --settings /etc/claude-code/agentic.json" : "claude"
+  command      = "claude"
 }
 
 resource "kubernetes_persistent_volume_claim_v1" "home" {
@@ -178,6 +178,32 @@ resource "kubernetes_deployment_v1" "main" {
           fs_group        = 1000
           seccomp_profile {
             type = "RuntimeDefault"
+          }
+        }
+        # Managed settings can't come from the home folder, which the agent writes, so the mode's rules, and the gateway
+        # as the one endpoint Claude Code may use, go from here into a volume the agent's container sees read-only.
+        init_container {
+          name    = "mode"
+          image   = var.image
+          command = ["sh", "-c", "cp \"/etc/claude-code/$MODE.json\" /managed-settings.d/ && printf '%s\\n' \"$PIN\" > /managed-settings.d/gateway.json"]
+          env {
+            name  = "MODE"
+            value = data.coder_parameter.permissions.value
+          }
+          env {
+            name  = "PIN"
+            value = jsonencode({ env = { ANTHROPIC_BASE_URL = var.gateway } })
+          }
+          security_context {
+            run_as_non_root            = true
+            allow_privilege_escalation = false
+            capabilities {
+              drop = ["ALL"]
+            }
+          }
+          volume_mount {
+            name       = "managed-settings"
+            mount_path = "/managed-settings.d"
           }
         }
         container {
@@ -241,6 +267,11 @@ resource "kubernetes_deployment_v1" "main" {
             mount_path = "/etc/l8s"
             read_only  = true
           }
+          volume_mount {
+            name       = "managed-settings"
+            mount_path = "/etc/claude-code/managed-settings.d"
+            read_only  = true
+          }
         }
         volume {
           name = "home"
@@ -253,6 +284,10 @@ resource "kubernetes_deployment_v1" "main" {
           config_map {
             name = "l8s-ca"
           }
+        }
+        volume {
+          name = "managed-settings"
+          empty_dir {}
         }
       }
     }

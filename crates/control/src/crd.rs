@@ -258,7 +258,7 @@ impl JsonSchema for Files {
     printcolumn = r#"{"name":"Ready","type":"string","jsonPath":".status.conditions[?(@.type==\"Ready\")].status"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-#[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation")
+#[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools")
     .message("only descriptions change: create a new Tool"))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolSpec {
@@ -273,11 +273,34 @@ pub struct ToolSpec {
     /// `perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance
     /// per label in use.
     pub isolation: Isolation,
+    /// The server's tools this Tool approves, by the server's names, such as `fetch`. agentgateway
+    /// lists and calls no other, so a tool the server adds later needs a new Tool.
+    #[schemars(with = "ToolNames")]
+    pub tools: Vec<String>,
     /// Descriptions that replace the server's own, by the server's name for each tool, such as
     /// `fetch`, so a model reads what this install lets the tool do.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(with = "Descriptions")]
     pub descriptions: BTreeMap<String, String>,
+}
+
+/// The schema of `ToolSpec::tools`: a set of 1 to 32 names, as the server names its tools.
+struct ToolNames;
+
+impl JsonSchema for ToolNames {
+    fn schema_name() -> Cow<'static, str> {
+        "ToolNames".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "x-kubernetes-list-type": "set",
+            "items": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$"},
+        })
+    }
 }
 
 /// The schema of `ToolSpec::descriptions`: at most 32, each of at most 4,096 characters, and
@@ -331,10 +354,6 @@ fn mcp_path() -> String {
 pub struct Capabilities {
     /// It reaches the internet.
     pub internet: bool,
-    /// It holds a credential of its own, such as an API key.
-    pub credential: bool,
-    /// It changes something outside its answer, such as a file or a ticket.
-    pub side_effects: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]

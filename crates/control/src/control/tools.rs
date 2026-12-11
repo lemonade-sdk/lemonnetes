@@ -171,9 +171,11 @@ impl Control {
                     json!(approved)
                 )
             };
-            rules.push(
-                json!({"allow": format!("mcp.tool.target == {} && {receives}", json!(name))}),
-            );
+            rules.push(json!({"allow": format!(
+                "mcp.tool.target == {} && mcp.tool.name in {} && {receives}",
+                json!(name),
+                json!(tool.spec.tools)
+            )}));
         }
         let routes = if tools.is_empty() {
             Vec::new()
@@ -317,9 +319,10 @@ mod tests {
             "metadata": meta(name),
             "spec": {
                 "server": {"service": {"name": name}, "port": 8080},
-                "capabilities": {"internet": internet, "credential": false, "sideEffects": false},
+                "capabilities": {"internet": internet},
                 "approvedFor": approved_for,
                 "isolation": "perCall",
+                "tools": ["run"],
             },
         }))
         .unwrap()
@@ -517,9 +520,9 @@ mod tests {
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
                 "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpAuthorization": {"rules": [
-                    {"allow": r#"mcp.tool.target == "notes" && request.headers["l8s-tags"] == """#},
-                    {"allow": r#"mcp.tool.target == "runner" && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},
-                    {"allow": r#"mcp.tool.target == "search" && request.headers["l8s-tags"] == """#},
+                    {"allow": r#"mcp.tool.target == "notes" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
+                    {"allow": r#"mcp.tool.target == "runner" && mcp.tool.name in ["run"] && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},
+                    {"allow": r#"mcp.tool.target == "search" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
                 ]}},
                 "backends": [{"mcp": {"prefixMode": "always", "failureMode": "failOpen", "targets": [
                     {"name": "notes", "mcp": {"host": "http://notes.lemonade.svc:8080/mcp"}},

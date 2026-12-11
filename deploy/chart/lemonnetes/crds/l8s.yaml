@@ -648,23 +648,13 @@
                   "capabilities": {
                     "description": "What the tool can do beyond its answer.",
                     "properties": {
-                      "credential": {
-                        "description": "It holds a credential of its own, such as an API key.",
-                        "type": "boolean"
-                      },
                       "internet": {
                         "description": "It reaches the internet.",
-                        "type": "boolean"
-                      },
-                      "sideEffects": {
-                        "description": "It changes something outside its answer, such as a file or a ticket.",
                         "type": "boolean"
                       }
                     },
                     "required": [
-                      "credential",
-                      "internet",
-                      "sideEffects"
+                      "internet"
                     ],
                     "type": "object"
                   },
@@ -733,19 +723,32 @@
                       "service"
                     ],
                     "type": "object"
+                  },
+                  "tools": {
+                    "description": "The server's tools this Tool approves, by the server's names, such as `fetch`. agentgateway\nlists and calls no other, so a tool the server adds later needs a new Tool.",
+                    "items": {
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   }
                 },
                 "required": [
                   "approvedFor",
                   "capabilities",
                   "isolation",
-                  "server"
+                  "server",
+                  "tools"
                 ],
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
                     "message": "only descriptions change: create a new Tool",
-                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation"
+                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools"
                   }
                 ]
               },
