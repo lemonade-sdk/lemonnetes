@@ -7,6 +7,10 @@
 
 <h3 align="center">Refreshingly orchestrated local AI</h3>
 
+<p align="center">
+  <a href="https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/lemonade-sdk/lemonnetes/badge"></a>
+</p>
+
 > [!WARNING]
 > Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on Lemonnetes.
 

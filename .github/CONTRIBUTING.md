@@ -187,6 +187,8 @@ Then it runs each CLI on its platform.
 
 Weekly, and whenever `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, with every value set and with several hosts. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab. Releases scan their images as they build them, and the weekly scan checks the latest release's. A pull request that changes those values fails on such a vulnerability. [trivyignore.yaml](trivyignore.yaml) lists the exceptions, each until its `expired_at`, about 30 days after it's added.
 
+Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) scores the repository's supply-chain practices, lists what it finds on the **Security** tab, and publishes the score to the [Scorecard API](https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes), which the README's badge shows.
+
 ### Run the checks yourself
 
 You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.2, Python 3.12, `jq`, and `openssl`, and no GPU. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name.
@@ -379,14 +381,14 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 | Updated by | Pins |
 | --- | --- |
-| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
+| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Open WebUI's image in [its values](../deploy/open-webui/values.yaml); Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
 | Hand, in the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile) | Helm, typos, and Claude Code |
-| Hand, in the chart's [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml) | zot's chart, with `helm dependency update deploy/chart/lemonnetes` for its archive in `charts/` and Chart.lock, and its version in [about.hbs](../crates/about.hbs) |
+| Dependabot, then hand | zot's chart: Dependabot bumps [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml) and Chart.lock, then `helm dependency update deploy/chart/lemonnetes` on its branch writes the archive in `charts/`, which the lint job checks, and its version goes in [about.hbs](../crates/about.hbs) |
 | Hand, in [sources.txt](../deploy/docs-fetch/sources.txt) | The sources of the docs fetcher's copyleft code, with each change of its lxml or base image; the Release workflow fails until they match |
-| Hand, elsewhere | The versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), the CLI's [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, with the images in [Open WebUI's values](../deploy/open-webui/values.yaml) and [deploy/monitoring](../deploy/monitoring) |
+| Hand, elsewhere | The versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), the CLI's [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, with the images in [deploy/monitoring](../deploy/monitoring) |
 
 A pin by hand changes with its checksum or digest. A new Rust or zig, or a new MinGW-w64 or GCC in the Dockerfile's Debian, also updates [about.hbs](../crates/about.hbs)'s versions and license texts. Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 

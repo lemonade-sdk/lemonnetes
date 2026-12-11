@@ -69,6 +69,10 @@ jobs:
 
       - name: Chart
         run: |
+          # Dependabot bumps zot in Chart.yaml and Chart.lock, but not its archive in charts/, which helm lint doesn't check.
+          stale=$(helm dependency list deploy/chart/lemonnetes | awk 'NR > 1 && NF && $NF != "ok"')
+          [ -z "$stale" ] ||
+            { echo "::error::charts/ doesn't hold what Chart.yaml lists: $stale. Run helm dependency update deploy/chart/lemonnetes, and commit charts/"; exit 1; }
           every=deploy/chart/lemonnetes/tests/all-values.yaml
           # The Kubernetes of the K3s the CLI installs.
           k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
