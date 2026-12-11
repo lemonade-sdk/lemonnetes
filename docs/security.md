@@ -31,14 +31,40 @@ This page states what Lemonnetes protects, from whom, what it trusts, and what r
 
 | Asset | Where it lives | Who can read it |
 | --- | --- | --- |
-| **Conversations:** prompts, answers, and tool results | In transit over TLS, then the pod network; in memory in the gateway, Lemonade, and the label's engine; in an agent's workspace; in plaintext in [Open WebUI](playbooks/connect-apps.md#open-webui)'s volume, every chat it keeps; on the host's disk only as an engine's core dump, where `core_pattern` pipes cores to a handler that ignores the pod's core limit of 0 (systemd-coredump honors it) | The sender, the label's engine, the gateway, the host's root, and Open WebUI's admins |
-| **State derived from them:** prompt caches, KV caches, GPU memory, and engine logs | The label's engine and the GPU; whether Lemonade and its engines log prompt content isn't checked | The label's engine; others at the label can test a guessed prompt against its cache (a stated risk) |
+| **Conversations:** prompts, answers, and tool results | In memory in flight, and kept only by apps, such as Open WebUI and an agent's workspace ([where they go](#where-your-data-goes-and-how-long-it-stays)); on the host's disk otherwise only as an engine's core dump, where `core_pattern` pipes cores to a handler that ignores the pod's core limit of 0 (systemd-coredump honors it) | The sender, the label's engine, the gateway, the host's root, and Open WebUI's admins |
+| **State derived from them:** prompt caches, KV caches, GPU memory, and engine logs | The label's engine and the GPU; no log holds a prompt or an answer, as CI checks | The label's engine; others at the label can test a guessed prompt against its cache (a stated risk) |
 | **Credentials:** people's keys, Lemonade's two keys, the gateway's CA and TLS key, and service account tokens | People's keys only as SHA-256 hashes, Sessions' names in etcd; Lemonade's keys in a Secret and in its pod's environment, which every engine inherits, the `api-key` also in the gateway and, with Lemonade's PodMonitor, Prometheus; a workspace's key in its Secret and container | A key in plaintext only on its client, in its workspace, and once on the issuing operator's terminal; anyone who can create a pod or Deployment in the workspace namespace reads every workspace's key |
 | **Policy:** Users, Sessions, Models, ModelDeployments, Tools, and the audit trail | Objects in etcd; audit lines on stdout, and in the API server's audit log where the cluster turns it on | Admins and operators, through RBAC; control; audit lines, anyone reading the gateway's pod logs |
 | **Availability:** the front door, people's response times, and a workstation owner's own use | The gateway, one replica; the engines' slots and the GPU's memory; the host's CPU | Everyone with a key, and the owner |
 | **Integrity of models and software** | Model files pinned by SHA-256, except `vllm` and `flm` models, approved by name; images by digest | Changed only by the download Job, the release workflow, and admins |
 | **Agents' workspaces** | A persistent volume per workspace on the host's disk; on K3s's local-path storage, a deleted volume's files stay on disk, not overwritten | The workspace's agent; Coder |
 | **A workstation owner's own data:** home directory, SSH keys, and VPN credentials | On the host, outside every pod | The owner; cluster admins; any pod that escapes |
+
+## Where your data goes, and how long it stays
+
+A prompt and its answer pass through the gateway and the label's engine, and nothing in Lemonnetes writes either down; apps may. Keys are in [the table above](#what-it-protects). Chat, the Responses and Messages APIs, embeddings, and audio take the same path; image generation does too, but no trace below covers it.
+
+```mermaid
+flowchart LR
+  apps["API clients, Open WebUI, and agents"] -->|"TLS"| gateway["Gateway: in memory, in flight"]
+  gateway --> engine["The label's engine: in memory, and its prompt cache"]
+  gateway -->|"/mcp"| tools["agentgateway and the tools: in flight; a sandbox per call"]
+  gateway -.->|"no content"| logs["Logs, audit lines, events, and metrics"]
+```
+
+| Place | What it keeps | How long |
+| --- | --- | --- |
+| TLS | The gateway ends TLS itself; no proxy sits in front | Nothing kept |
+| The gateway | The request, and the answer as it passes | Until the request ends |
+| Lemonade and the label's engine | The same, in memory | Until the request ends |
+| The engine's prompt cache | The prompt and answer as cached tokens, which a repeat of the prompt reuses ([a stated risk](#threats)) | Until a later request takes the slot, or the engine unloads or restarts |
+| Logs of the gateway, Lemonade, its engines, and the tools; Kubernetes events; `/metrics` | No prompt, answer, or key, as [CI checks](../tests/e2e) | The kubelet's log rotation, 5 files of 10 MiB by default |
+| [Audit lines](design.md#audit) | People and keys by UID, and requests by number, with the label, model, engine, node, and a tool call's tool; no content | The same, or the cluster's log collector's retention |
+| The code runner | A program and its output, in memory | Until the call ends; its sandbox is deleted then |
+| The docs fetcher | A page's URL and text, in flight | Until the call ends; the URL also lands in the site's logs |
+| Open WebUI's volume | Every chat it keeps, in plaintext | As long as Open WebUI keeps it |
+| A workspace's home volume | Claude Code's transcripts, prompts and answers included, under `~/.claude/projects` | Until deleted; stopping a workspace keeps its volume, and on K3s's local-path storage a deleted volume's files stay on disk, not overwritten |
+| Coder's database | No prompt or answer sent through `coder ssh` | Nothing kept |
 
 ## Who it defends against
 
