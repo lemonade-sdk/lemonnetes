@@ -8,7 +8,6 @@ release:
   namespace: lemonade
 set:
   devices: null
-  gpuMemoryMiB: 32768
   gateway.image: l8s-gateway:test
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]

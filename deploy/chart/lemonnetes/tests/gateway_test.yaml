@@ -940,7 +940,6 @@ tests:
     set:
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
-      gpuMemoryMiB: 61994
       models: [Qwen3-0.6B-GGUF]
       engines:
         - name: chat

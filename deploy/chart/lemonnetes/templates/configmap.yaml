@@ -6,50 +6,9 @@
 {{- end }}
 {{- end }}
 {{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
-{{- $sizes := include "l8s.engineSizes" (list $ $lemonade) | fromJson }}
-{{- $previous := dict }}
-{{- if $sizes }}
-{{- $where := ternary (printf "host %s" $lemonade.node) "the host" (ne $lemonade.host "") }}
-{{- $budget := required (printf "set %s's gpuMemoryMiB to the GPU memory its engines may take, in MiB: l8s install sets it, and the models playbook's Size engines section gives the rule" $where) $lemonade.gpuMemoryMiB | int }}
-{{- $total := 0 }}
-{{- $each := list }}
-{{- range $sizes }}
-{{- $total = add $total .mib }}
-{{- $each = append $each (printf "%s on %s, %d MiB" .engine .model (int .mib)) }}
-{{- end }}
-{{- if gt $total $budget }}
-{{- fail (printf "%s's engines take %d MiB of GPU memory, past its gpuMemoryMiB, %d: %s. Each counts its model's weightsMiB, its KV cache for engineParallel slots of its ctxSize, and 1,536 MiB more; remove an engine, or lower a ctxSize or engineParallel" $where $total $budget (join "; " (sortAlpha $each))) }}
-{{- end }}
-{{- $lines := list }}
-{{- range $name, $size := $sizes }}
-{{- $lines = append $lines (printf "%s %d\n" $name (int $size.mib)) }}
-{{- end }}
-{{- $_ := set $files "sizes.txt" (join "" $lines) }}
-{{- /* The engines the last release listed, which the registrar may still hold while new ones load. */}}
-{{- range splitList "\n" (dig "data" "sizes.txt" "" (lookup "v1" "ConfigMap" $.Release.Namespace $lemonade.config | default dict)) }}
-{{- $line := splitList " " . }}
-{{- if eq (len $line) 2 }}
-{{- $_ := set $previous (index $line 0) (atoi (index $line 1)) }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- if $.Values.gateway.enabled }}
-{{- /* Whether Lemonade's pod may load a changed engine before it unloads the old one: on the CPU, whose memory isn't a
-device's, or when the last release's engines and these fit the GPU together. */}}
-{{- $surge := or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
-{{- if $previous }}
-{{- $union := 0 }}
-{{- range $name, $mib := $previous }}
-{{- if not (hasKey $sizes $name) }}
-{{- $union = add $union $mib }}
-{{- end }}
-{{- end }}
-{{- range $sizes }}
-{{- $union = add $union .mib }}
-{{- end }}
-{{- $surge = le (int $union) (int $lemonade.gpuMemoryMiB) }}
-{{- end }}
-{{- $_ := set $files "surge" (printf "%t\n" $surge) }}
+{{- /* Whether Lemonade's pod may load a changed engine before it unloads the old one: on the CPU, whose memory isn't a device's. */}}
+{{- $_ := set $files "surge" (printf "%t\n" (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}
 {{- end }}
 {{- if $i }}
 ---

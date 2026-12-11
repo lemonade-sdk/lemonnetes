@@ -10,7 +10,6 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, Settings};
-use crate::live::{Card, Pool};
 use crate::plan::{Kube, Plan, Run, Step};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
@@ -60,8 +59,6 @@ pub struct Host {
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
-    /// The GPU memory engines may take, in MiB, from the GPU's own counters.
-    pub gpu_memory_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -98,12 +95,10 @@ impl Host {
             }
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
-        let gpu_memory_mib = if local_gpu { gpu_memory_mib()? } else { None };
         Ok(Self {
             os,
             login,
             render_gid,
-            gpu_memory_mib,
         })
     }
 }
@@ -190,42 +185,6 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
             helm.display()
         )),
     }
-}
-
-/// The least GPU memory engines may take on any of this host's GPUs, from the totals the amdgpu
-/// driver gives in sysfs, as `l8s status` reads them in Lemonade's pod.
-fn gpu_memory_mib() -> Result<Option<u64>, String> {
-    let entries = match fs::read_dir("/sys/class/drm") {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("/sys/class/drm: {e}")),
-    };
-    let total = |device: &Path, counter: &str| {
-        fs::read_to_string(device.join(format!("mem_info_{counter}_total")))
-            .ok()
-            .and_then(|bytes| bytes.trim().parse().ok())
-            .map(|total| Pool { used: 0, total })
-    };
-    let mut least = None;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name
-            .strip_prefix("card")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        {
-            continue;
-        }
-        let device = entry.path().join("device");
-        let card = Card {
-            vram: total(&device, "vram"),
-            gtt: total(&device, "gtt"),
-            name,
-        };
-        if let Some(mib) = card.engine_memory_mib() {
-            least = Some(least.map_or(mib, |least: u64| least.min(mib)));
-        }
-    }
-    Ok(least)
 }
 
 fn render_gid() -> Result<u32, String> {
@@ -335,7 +294,6 @@ pub fn plan(
                 options.device_groups.clone()
             }
         }),
-        host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
     Ok((Plan(steps), installed))
 }
@@ -343,14 +301,11 @@ pub fn plan(
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
-/// `gpu_memory_mib`, this host's GPU's, sets the chart's `gpuMemoryMiB`; without it, the
-/// release's stays.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
     device_groups: Option<Vec<u32>>,
-    gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     steps.push(Step::Kube(Kube::WaitNode));
@@ -414,9 +369,6 @@ fn chart_steps(
     }
     if let Some(image) = &options.gateway_image {
         set("gateway.image", json!(image));
-    }
-    if let Some(mib) = gpu_memory_mib {
-        set("gpuMemoryMiB", json!(mib));
     }
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
@@ -701,7 +653,6 @@ mod tests {
             os: Os::Linux,
             login: "alice".to_owned(),
             render_gid: Some(992),
-            gpu_memory_mib: Some(61_994),
         }
     }
 
@@ -982,7 +933,6 @@ mod tests {
         };
         let host = Host {
             render_gid: None,
-            gpu_memory_mib: None,
             ..linux()
         };
         let released = Flags {
@@ -1024,7 +974,6 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
-            gpu_memory_mib: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1188,7 +1137,6 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
-            gpu_memory_mib: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],

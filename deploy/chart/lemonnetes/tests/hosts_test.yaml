@@ -57,10 +57,9 @@ tests:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "2560"
         documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
-      # On host-b's CPU, 512 + 1,024, plus weights 365, plus KV 112 KiB × 4,096 × 4.
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
-          value: "3693"
+          value: "1536"
         documentSelector: {path: metadata.name, value: lemonade-host-b-defaults}
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
@@ -77,8 +76,8 @@ tests:
         limits:
           memory: 8Gi
       hosts:
-        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 30720}
-        - {node: host-b, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44], gpuMemoryMiB: 30720}
+        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        - {node: host-b, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
     asserts:
       - notExists:
           path: spec.template.spec.initContainers
@@ -209,7 +208,7 @@ tests:
     set:
       backend: cpu
       hosts:
-        - {node: host-a, backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 30720}
+        - {node: host-a, backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
       engines:
         - {name: qwen-a, model: Qwen3-0.6B, tags: [], host: host-a}
     asserts:
@@ -351,7 +350,6 @@ tests:
       hosts: []
       node: node-a
       deviceGroups: [992]
-      gpuMemoryMiB: 30720
       engines: []
     asserts:
       - equal:
@@ -380,14 +378,3 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
-
-  - it: checks each host's engines against its own gpuMemoryMiB
-    template: configmap.yaml
-    set:
-      hosts:
-        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 8000}
-        - {node: host-b, backend: cpu, devices: null}
-    asserts:
-      # Qwen3-0.6B 365 + 112 KiB × 4,096 × 4 + 1,536, and Gemma-3-4b 3,000 + 40 KiB × 4,096 × 4 + 1,536.
-      - failedTemplate:
-          errorMessage: "host host-a's engines take 8869 MiB of GPU memory, past its gpuMemoryMiB, 8000: gemma-a on Gemma-3-4b, 5176 MiB; qwen-a on Qwen3-0.6B, 3693 MiB. Each counts its model's weightsMiB, its KV cache for engineParallel slots of its ctxSize, and 1,536 MiB more; remove an engine, or lower a ctxSize or engineParallel"

@@ -8,7 +8,6 @@ release:
   namespace: lemonade
 set:
   deviceGroups: [992]
-  gpuMemoryMiB: 32768
 tests:
   - it: requests the GPU and adds the groups that may open it
     template: deployment.yaml
@@ -139,8 +138,6 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -412,8 +409,6 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -654,106 +649,3 @@ tests:
       - notEqual:
           path: spec.template.metadata.annotations["checksum/defaults"]
           value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
-
-  - it: refuses engines on a GPU past its gpuMemoryMiB, naming each engine's size
-    template: configmap.yaml
-    set: &fit
-      node: node-a
-      gpuMemoryMiB: 10000
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
-        - {name: legal, model: Qwen3-0.6B, tags: [legal], ctxSize: 8192}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      # Each 365 + 112 KiB × 8,192 × 4 + 1,536.
-      - failedTemplate:
-          errorMessage: "the host's engines take 10970 MiB of GPU memory, past its gpuMemoryMiB, 10000: finance on Qwen3-0.6B, 5485 MiB; legal on Qwen3-0.6B, 5485 MiB. Each counts its model's weightsMiB, its KV cache for engineParallel slots of its ctxSize, and 1,536 MiB more; remove an engine, or lower a ctxSize or engineParallel"
-
-  - it: needs gpuMemoryMiB, and each served model's sizes, for engines on a GPU
-    template: configmap.yaml
-    set:
-      <<: *fit
-      gpuMemoryMiB: null
-    asserts:
-      - failedTemplate:
-          errorPattern: "set the host's gpuMemoryMiB to the GPU memory its engines may take"
-
-  - it: needs each model's weightsMiB for its engines on a GPU
-    template: configmap.yaml
-    set:
-      <<: *fit
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B needs weightsMiB, its files' size: engine finance on a GPU counts it against gpuMemoryMiB"
-
-  - it: lists each engine's size, and unloads before it loads when Helm can't read the last release's engines, as with helm template
-    template: configmap.yaml
-    set:
-      <<: *fit
-      gpuMemoryMiB: 10970
-    asserts:
-      - matchRegex:
-          path: data["sizes.txt"]
-          pattern: "^user\\.lemonade-finance-[0-9a-f]{8} 5485\\nuser\\.lemonade-legal-[0-9a-f]{8} 5485\\n$"
-      - equal:
-          path: data.surge
-          value: "false\n"
-
-  - it: loads a changed engine before it unloads the old one only when the last release's engines and these fit the GPU together
-    template: configmap.yaml
-    set:
-      <<: *fit
-      gpuMemoryMiB: 16455
-    kubernetesProvider:
-      scheme:
-        "v1/ConfigMap":
-          gvr: {version: v1, resource: configmaps}
-          namespaced: true
-      objects:
-        - kind: ConfigMap
-          apiVersion: v1
-          metadata: {name: lemonade-defaults, namespace: lemonade}
-          data: {sizes.txt: "user.lemonade-finance-00000000 5485\n"}
-    asserts:
-      - equal:
-          path: data.surge
-          value: "true\n"
-
-  - it: unloads first when the last release's engines and these don't fit the GPU together
-    template: configmap.yaml
-    set:
-      <<: *fit
-      gpuMemoryMiB: 16454
-    kubernetesProvider:
-      scheme:
-        "v1/ConfigMap":
-          gvr: {version: v1, resource: configmaps}
-          namespaced: true
-      objects:
-        - kind: ConfigMap
-          apiVersion: v1
-          metadata: {name: lemonade-defaults, namespace: lemonade}
-          data: {sizes.txt: "user.lemonade-finance-00000000 5485\n"}
-    asserts:
-      - equal:
-          path: data.surge
-          value: "false\n"

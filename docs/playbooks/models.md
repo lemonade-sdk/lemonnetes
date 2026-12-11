@@ -85,7 +85,7 @@ With the gateway, adding, removing, or changing a model or an engine leaves Lemo
 | With several hosts, a model new to a host | That host's Lemonade, since its models are its pod's image volumes |
 | With several hosts, a host added or removed | That host's Lemonade. The first ROCm host also restarts the others, whose settings then name ROCm's install method |
 
-`engineParallel`, `engineMemoryMiB`, and `gpuMemoryMiB` restart nothing; a new `engineParallel` renames every llama.cpp engine, so each is added and the old one removed.
+`engineParallel` and `engineMemoryMiB` restart nothing; a new `engineParallel` renames every llama.cpp engine, so each is added and the old one removed.
 
 ## What Lemonade features work, and how to set them
 
@@ -148,8 +148,6 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory, plus `engineMe
 - each engine's `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`.
 
 The catalog sets both where it can. Give yours both, or the scheduler overfills the node, and the kernel's OOM killer may end every engine.
-
-On a GPU, the chart refuses engines past `gpuMemoryMiB`, naming each engine's size: its model's `weightsMiB`, plus `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, plus 1,536 MiB, a margin until a lab measures what an engine takes beyond its weights and KV cache. So a model an engine serves on a GPU needs `weightsMiB` and `kvCacheKiBPerToken`. Qwen3-4B-Instruct-2507 at a `ctxSize` of 16,384 takes 2,382 + 9,216 + 1,536 = 13,134 MiB. `l8s install` sets `gpuMemoryMiB` from the GPU's own totals, on Linux with K3s: its VRAM once that's 8 GiB or more, as on a discrete GPU, else the GTT it maps, less 2 GiB for the rest of the host. Elsewhere, set it by the same rule; the [several-hosts playbook](several-hosts.md) gives a command that prints it. When the last release's engines and the new ones fit together, Lemonade loads a changed engine before it unloads the old one; otherwise the old one unloads first, and the new one's requests wait in the gateway's hold.
 
 `engineMemoryMiB` covers the windowed layers' fixed cache, such as Gemma's, and llama.cpp's working buffers. A lower `engineParallel` fits more engines, with more requests waiting at the gateway. An engine past the GPU's memory still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
 

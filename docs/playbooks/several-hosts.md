@@ -97,13 +97,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
    Leave the token file. K3s reads it at every start, and waits until it exists. After the join, the expired token is harmless. On the K3s server, `kubectl get nodes` then lists the host.
 
-5. Write the hosts into values, such as `hosts.yaml`. Each engine names its host, and a label on two hosts takes an engine on each. A host with a GPU needs `gpuMemoryMiB`, the GPU memory its engines may take ([Size engines](models.md#size-engines)), which this prints on the host, for each GPU:
-
-   ```bash
-   for d in /sys/class/drm/card*/device; do if [ -r $d/mem_info_vram_total ]; then v=$(($(cat $d/mem_info_vram_total) >> 20)) g=$(($(cat $d/mem_info_gtt_total) >> 20)); echo $(( (v >= 8192 ? v : g) - 2048 )); fi; done
-   ```
-
-   The values, with each GPU host's `gpuMemoryMiB`:
+5. Write the hosts into values, such as `hosts.yaml`. Each engine names its host, and a label on two hosts takes an engine on each:
 
    ```yaml
    node: host-1  # the K3s server's node, where the gateway, zot, and the download Job run
@@ -119,13 +113,11 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        backend: vulkan  # by default, the top-level backend
        devices: {amd.com/gpu: 1}
        deviceGroups: [992]  # the host's render group: getent group render | cut -d: -f3
-       gpuMemoryMiB: 61994  # what the command above printed on the host
      - node: host-3
        backend: rocm
        family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
-       gpuMemoryMiB: 22528
    models: [Qwen3-4B-Instruct-2507-GGUF]
    engines:
      - {name: qwen-1, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192, host: host-2}

@@ -19,10 +19,6 @@ engineParallel: 4
 # requests; on the CPU, it also requests those, from each model's sizes: docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
 
-# On a device, the GPU memory engines may take, in MiB; with hosts, a host's own overrides it. l8s install
-# sets it. The render refuses engines past it: docs/playbooks/models.md, Size engines.
-gpuMemoryMiB: null
-
 # Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.
 drainSeconds: 60
 
