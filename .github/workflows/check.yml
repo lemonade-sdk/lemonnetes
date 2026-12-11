@@ -1159,7 +1159,7 @@ jobs:
         timeout-minutes: 15
         run: |
           docker build -t l8s-claude-code deploy/coder/claude-code
-          docker network create l8s-claude-code
+          bash .github/scripts/docker-network.sh l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
           curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13305/live

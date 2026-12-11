@@ -48,7 +48,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.
 - **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
 - **Fields:** `weightsMiB` and `kvCacheKiBPerToken` size Lemonade's memory request on the CPU, and `ctxSize` is an engine's default context on a device ([Size engines](#size-engines)). `thinking`, `sampling`, and `thinkingSampling` set how its engines start ([Thinking and sampling](#thinking-and-sampling)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
-- **Recipes:** `recipe` is one Lemonade serves on Linux without a container. With `hosts`, only `llamacpp` works.
+- **Recipes:** `recipe` is one of the [seven the chart accepts](../design.md#the-recipes-the-chart-accepts). With `hosts`, only `llamacpp` works.
   - Chat: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`.
   - Embeddings and reranking: `llamacpp`, labeled `embeddings` or `reranking`.
   - Speech to text: `whispercpp`.
@@ -92,7 +92,7 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | `/v1/embeddings` and `/v1/rerank` | With a `llamacpp` model labeled `embeddings` or `reranking`, on one host or several | Yes |
 | Ollama's `/api/chat` and others | No | From an app that sends the key |
 | Lemonade's `/mcp` | No: the gateway's `/mcp` serves [shared tools](shared-tools.md) | Yes |
-| `lemonade load` and unload | No: an engine loads at its first request | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
+| `lemonade load` and unload | No: the gateway asks Lemonade to load each engine once it's ready | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
 | `lemonade pull` and update | No | No: [declare models](#declare-models) instead |
 | `lemonade delete` | No | No: the pod can't write the volume, so remove the model from `models` and upgrade |
 | `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` | With a `whispercpp`, `kokoro`, or `sd-cpp` model, on one host for now, uploads only, with bounds on each request's work | Yes |
