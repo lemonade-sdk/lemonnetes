@@ -37,7 +37,7 @@ kubectl -n demo-app rollout restart deployment
 
 [Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.13.5, from its Helm chart 18.5.0, in the cluster. [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
 
-Its server sends one key for all its users, so install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
+One install shares one key: its server sends the same key for everyone signed in to it, so the gateway can't tell them apart. They all act as the key's person, at its label, and the gateway's audit names only that person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
 
 Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the release's tag, for its `deploy/open-webui/values.yaml`. [Run the demo](agents-with-coder.md#run-the-demo) makes one.
 
