@@ -162,6 +162,7 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
 | `L8sControlStale` | Control hasn't been current for 2 minutes. The gateway refuses every request. Its log names the failing watch. |
 | `L8sInvalidKeys` | More than 1 request a second with an unknown key, for 5 minutes. Keys are 256 random bits, and the OpenAI and Anthropic SDKs don't retry a refused key. So it's a scan, or a script retrying a revoked key. The requests graph's `invalid_api_key` line shows its course. |
 | `L8sLemonadeUnreachable` | The gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart. Lemonade is down. |
+| `L8sGatewayBusy` | The gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes. Its 128 MiB body budget stays full, from bodies that arrive slowly or not at all, or from queues behind full engines at several labels. The **Request bodies held** graph shows the budget, and the requests graph's `gateway_busy` line shows the refusals. |
 
 ### What the metrics name
 
