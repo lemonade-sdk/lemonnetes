@@ -101,6 +101,7 @@ spec:
   capabilities: {internet: false}
   approvedFor: [finance]
   isolation: perCall
+  tools: [search_notes]
 ```
 
-Its tools appear as `notes_<tool>`. An optional `descriptions`, keyed by the server's tool names, replaces their descriptions. It can change in place. A tool with `internet: true` serves only keys with no tags, whatever its own tags. Control refuses `isolation: perLabel` unless `internet: true`. Nothing checks `internet` or `isolation`: they're your claims. Your NetworkPolicy decides what the server reaches, and a server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
+Its tools appear as `notes_<tool>`. `tools` names the server's tools the Tool approves: agentgateway lists and calls no other, so a tool the server adds or renames later stays hidden and refused until you create a new Tool that names it. An optional `descriptions`, keyed by the server's tool names, replaces their descriptions. It can change in place. A tool with `internet: true` serves only keys with no tags, whatever its own tags. Control refuses `isolation: perLabel` unless `internet: true`. Nothing checks `internet` or `isolation`: they're your claims. Your NetworkPolicy decides what the server reaches, and a server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.

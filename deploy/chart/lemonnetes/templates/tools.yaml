@@ -284,4 +284,5 @@ spec:
     internet: false
   approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
   isolation: perCall
+  tools: [run]
 {{- end }}

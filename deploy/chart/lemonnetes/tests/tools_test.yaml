@@ -189,6 +189,7 @@ tests:
             capabilities: {internet: false}
             approvedFor: [finance, legal]
             isolation: perCall
+            tools: [run]
 
   - it: puts sandboxes in a restricted namespace of their own that denies all traffic and caps their pods
     template: cluster.yaml

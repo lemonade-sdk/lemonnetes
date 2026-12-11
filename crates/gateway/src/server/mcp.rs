@@ -580,6 +580,7 @@ mod tests {
                     "capabilities": {"internet": internet},
                     "approvedFor": ["finance"],
                     "isolation": "perCall",
+                    "tools": ["run"],
                 },
             }))
             .unwrap();

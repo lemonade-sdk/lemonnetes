@@ -1261,7 +1261,14 @@ async fn the_api_server_enforces_the_tool_rules() {
         "capabilities": {"internet": false},
         "approvedFor": ["finance"],
         "isolation": "perCall",
+        "tools": ["run"],
     });
+    let mut unnamed = spec.clone();
+    unnamed.as_object_mut().unwrap().remove("tools");
+    let mut none = spec.clone();
+    none["tools"] = json!([]);
+    let mut odd_tool = spec.clone();
+    odd_tool["tools"] = json!(["run code"]);
     let mut unstated = spec.clone();
     unstated["capabilities"] = json!({});
     let mut shared = spec.clone();
@@ -1274,6 +1281,9 @@ async fn the_api_server_enforces_the_tool_rules() {
     many["descriptions"] = json!({"run": "x".repeat(4096), "list": "x".repeat(4096), "stop": "x"});
     for (name, spec, refused) in [
         ("code_runner", spec.clone(), "DNS label"),
+        ("runner", unnamed, "tools"),
+        ("runner", none, "should have at least 1 items"),
+        ("runner", odd_tool, "should match"),
         ("runner", unstated, "internet"),
         ("runner", shared, "isolation"),
         ("runner", odd_name, "a tool's name is letters"),
@@ -1296,6 +1306,7 @@ async fn the_api_server_enforces_the_tool_rules() {
         json!({"spec": {"capabilities": {"internet": true}}}),
         json!({"spec": {"server": {"port": 9090}}}),
         json!({"spec": {"isolation": "perLabel"}}),
+        json!({"spec": {"tools": ["run", "export"]}}),
     ] {
         let (code, message) = refusal(
             tools
@@ -1342,6 +1353,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
                 "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
                 "isolation": isolation,
+                "tools": ["run"],
             },
         }))
         .unwrap()

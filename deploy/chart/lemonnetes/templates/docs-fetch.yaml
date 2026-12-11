@@ -261,6 +261,7 @@ spec:
     internet: true
   approvedFor: []
   isolation: perLabel
+  tools: [fetch]
   descriptions:
     fetch: {{ $description | quote }}
 {{- end }}
