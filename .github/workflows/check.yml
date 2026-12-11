@@ -671,11 +671,11 @@ jobs:
           key=$(bash -euo pipefail "$dir/key/3.sh")
           models=$(source "$dir/key/4.sh")
           echo "The gateway lists these models for alice's finance key: $(jq -c '[.data[].id]' <<< "$models")"
-          jq -e 'any(.data[]; .id == "Qwen3-4B-Instruct-2507")' <<< "$models"
+          jq -e 'any(.data[]; .id == "Qwen3-4B-Instruct-2507-GGUF")' <<< "$models"
           ask() {
             eval "$(L8S_KEY=$key l8s env)"
             curl -sf --max-time 600 --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' "$OPENAI_BASE_URL/chat/completions" \
-              -d '{"model": "Qwen3-4B-Instruct-2507", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}' |
+              -d '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}' |
               jq -r '.choices[0].message.content'
           }
           answer=$(ask)
@@ -1117,7 +1117,7 @@ jobs:
           $models = . "$env:RUNNER_TEMP\key\1.ps1"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "The gateway lists these models for alice's key: $ids"
-          if ($ids -notcontains 'Qwen3-4B-Instruct-2507') { throw "The gateway doesn't list Qwen3-4B-Instruct-2507 for alice's key" }
+          if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "The gateway doesn't list Qwen3-4B-Instruct-2507-GGUF for alice's key" }
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/key.ps1"
 
@@ -1135,7 +1135,7 @@ jobs:
           $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "Lemonade lists these models, without the gateway: $ids"
-          if ($ids -notcontains 'Qwen3-4B-Instruct-2507') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507 through the port-forward" }
+          if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507-GGUF through the port-forward" }
           Get-Job | Stop-Job
           EOF
           CHART_VERSION=$version powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/no-gateway.ps1"
@@ -1159,7 +1159,7 @@ jobs:
           l8s user add alice
           $env:L8S_KEY = l8s key create --user alice --expires 1h
           l8s env | Invoke-Expression
-          Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
+          Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
           $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
           $content = (($answer -join "`n") | ConvertFrom-Json).choices[0].message.content
           Write-Output "The answer through the gateway the clone built: $content"
