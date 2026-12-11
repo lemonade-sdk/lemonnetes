@@ -116,6 +116,7 @@ To configure Lemonade:
   - An `embeddings` or `reranking` model's engine also gets `-b` and `-ub` of its `ctxSize`. llama-server can't split one input across batches, and otherwise refuses one past 512 tokens. A `moe: true` model gets `-b 2048 -ub 2048` instead, which sped up mixture-of-experts models' prefill in the same findings. A model that sets either keeps its own.
   - The chart refuses `--cache-ram`, `--kv-unified` (`-kvu`), `--kv-unified-per-slot`, and `--slot-save-path` in any model's `llamacpp_args` or `hrx_args`, and slots or `--cache-idle-slots`, quoted or not, in a model an engine serves ([why](../design.md#llamacpps-host-memory-cache-off)).
   - It also refuses a batch, slots, flash attention, the prompt-cache flags, or the shared KV cache and saved slots in `settings.llamacpp`'s or `settings.hrx`'s arguments, which Lemonade adds to every model's: set the first four in the model's own.
+  - It refuses a flag spelled two ways in one model's arguments or one setting, such as `--ubatch_size` and `--ubatch-size`, which llama.cpp reads as one flag: Lemonade sorts the arguments it passes on, so either may come last.
   - `l8s models load` refuses the same in `--llamacpp-args`, `--hrx-args`, or `--rocmfpx-args`, and adds `--cache-ram 0` after them, since they replace the chart's.
   - For a model an engine serves, `l8s models load` refuses `--llamacpp-args`, `--hrx-args`, `--rocmfpx-args`, and `--save-options` outright, since they'd replace the engine's. Set `recipeOptions.llamacpp_args` or `hrx_args`, and `engineParallel`, in values.
 

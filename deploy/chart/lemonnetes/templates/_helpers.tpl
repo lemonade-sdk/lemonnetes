@@ -819,6 +819,7 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- $tokens = append $tokens $current }}
 {{- end }}
 {{- $flags := dict }}
+{{- $spellings := dict }}
 {{- $flag := "" }}
 {{- range $tokens }}
 {{- if and (hasPrefix "-" .) (not (regexMatch "^-([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?$" .)) }}
@@ -828,6 +829,11 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- if hasPrefix "--" $flag }}
 {{- $flag = replace "_" "-" $flag }}
 {{- end }}
+{{- /* Lemonade sorts the arguments it passes on, so of two spellings of one flag, either may come last. */}}
+{{- if and (hasKey $spellings $flag) (ne (get $spellings $flag) $parts._0) }}
+{{- fail (printf "%s llama-server arguments spell %s two ways, %s and %s, and Lemonade sorts its arguments, so either may reach llama.cpp; keep one" (ternary "Lemonade's" (printf "model %s's" $.name) (kindIs "string" $)) $flag (get $spellings $flag) $parts._0) }}
+{{- end }}
+{{- $_ := set $spellings $flag $parts._0 }}
 {{- $_ := set $flags $flag (ternary (list $parts._1) (list) (contains "=" .)) }}
 {{- else if $flag }}
 {{- $_ := set $flags $flag (append (get $flags $flag) .) }}

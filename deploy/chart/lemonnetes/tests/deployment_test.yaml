@@ -767,6 +767,34 @@ tests:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 3191Mi
 
+  - it: refuses a flag spelled two ways, since Lemonade sorts its arguments and either may reach llama.cpp
+    template: download.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: --ubatch_size 4096 --ubatch-size 512 -b 4096
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B's llama-server arguments spell --ubatch-size two ways, --ubatch_size and --ubatch-size"
+
   - it: on the CPU, caps a model's own -ub at llama.cpp's default batch of 2,048 when it sets no -b
     template: deployment.yaml
     set:
