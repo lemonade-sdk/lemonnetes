@@ -556,17 +556,18 @@ FILLER = "The quick brown fox jumps over the lazy dog. "
 
 
 def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
-    """A prompt the finance engine takes at least `seconds` to read, by its own timings.
+    """A prompt the finance engine's answer takes at least `seconds` to start, as a client times it.
 
-    A host's prefill rate decides how long a prompt takes, so the filler is sized from the rate
-    each try measured, at most three tries, within the engine's slot. Each prompt starts with a
-    new random prefix, so no slot's cache holds it.
+    A host's prefill rate decides how long a prompt takes, so the filler is sized from each try's
+    time to its whole one-token answer, at most three tries, within the engine's slot. Each prompt
+    starts with a new random prefix, so no slot's cache holds it, and the time a client sees is
+    the prefill and a little more.
 
     Args:
         gateway: The gateway.
         model: The model, which the finance engine serves.
         key: A finance key.
-        seconds: The prefill the prompt must take, at least.
+        seconds: The wait the prompt must cause, at least.
 
     Returns:
         The prompt's filler, which takes about as long behind any other random prefix.
@@ -587,6 +588,7 @@ def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
     repetitions = 100
     for _ in range(3):
         filler = FILLER * repetitions
+        started = time.monotonic()
         status, answer, _ = gateway.call(
             "/v1/chat/completions",
             {
@@ -599,20 +601,21 @@ def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
             key=key,
             timeout=FIRST_USE,
         )
+        took = time.monotonic() - started
         assert status == 200, answer
-        timings = answer["timings"]
-        if timings["prompt_ms"] >= seconds * 1000:
+        if took >= seconds:
             return filler
+        tokens = answer["usage"]["prompt_tokens"]
         # Prefill slows as the prompt grows, so this rate errs long.
-        wanted = math.ceil(repetitions * seconds * 1000 / timings["prompt_ms"] * 1.2)
-        room = int((slot - 256) * repetitions / timings["prompt_n"])
+        wanted = math.ceil(repetitions * seconds / took * 1.2)
+        room = int((slot - 256) * repetitions / tokens)
         assert repetitions < room, (
-            f"the finance engine read {timings['prompt_n']} tokens in {timings['prompt_ms']:.0f} ms, "
+            f"the finance engine answered {tokens} tokens in {took:.2f} s, "
             f"and its {slot}-token slot holds no prompt that takes {seconds} s"
         )
         repetitions = min(wanted, room)
     raise AssertionError(
-        f"no prompt of three tries took {seconds} s to read: {timings}"
+        f"no prompt of three tries took {seconds} s: the last {took:.2f} s"
     )
 
 
