@@ -356,6 +356,7 @@ rust cargo test -p gateway --features shuttle --bins --locked
 bash .github/scripts/docker-network.sh l8s-kind
 KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored
+rust cargo test -p cli --bins --locked -- --ignored
 kind delete cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig
 docker network rm l8s-kind
 ```

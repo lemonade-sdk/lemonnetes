@@ -3,20 +3,41 @@
 //!     L8S_KUBECONFIG=<a test cluster's kubeconfig> cargo test -p cli --test kube -- --ignored
 
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use control::crd;
-use k8s_openapi::api::core::v1::{Namespace, Service};
+use control::{KeyHash, crd};
+use k8s_openapi::ByteString;
+use k8s_openapi::api::admissionregistration::v1::MutatingAdmissionPolicy;
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Secret, Service};
+use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{DeleteParams, Patch, PatchParams};
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
+use kube::api::{ApiResource, DeleteParams, DynamicObject, GroupVersionKind, Patch, PatchParams};
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::runtime::wait::{await_condition, conditions};
 use kube::{Api, Client, Config, ResourceExt};
 use serde_json::{Value, json};
 
 const READER: &str = "l8s-cli-test-reader";
+const ISSUER: &str = "l8s-cli-test-issuer";
+
+/// Applies Lemonnetes's custom resource definitions, and waits for each to be served.
+async fn define_kinds(client: Client, apply: &PatchParams) {
+    let crds = Api::<CustomResourceDefinition>::all(client);
+    for definition in crd::definitions() {
+        let name = definition.name_any();
+        crds.patch(&name, apply, &Patch::Apply(definition))
+            .await
+            .unwrap();
+        let established = await_condition(crds.clone(), &name, conditions::is_crd_established());
+        tokio::time::timeout(Duration::from_secs(30), established)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
@@ -31,18 +52,7 @@ async fn status_reports_a_refused_list_instead_of_no_engines() {
     .unwrap();
     let client = Client::try_from(config).unwrap();
     let apply = PatchParams::apply("l8s-cli-test").force();
-    let crds = Api::<CustomResourceDefinition>::all(client.clone());
-    for definition in crd::definitions() {
-        let name = definition.name_any();
-        crds.patch(&name, &apply, &Patch::Apply(definition))
-            .await
-            .unwrap();
-        let established = await_condition(crds.clone(), &name, conditions::is_crd_established());
-        tokio::time::timeout(Duration::from_secs(30), established)
-            .await
-            .unwrap()
-            .unwrap();
-    }
+    define_kinds(client.clone(), &apply).await;
     let namespace = format!("l8s-cli-test-{}", std::process::id());
     let namespaces = Api::<Namespace>::all(client.clone());
     namespaces
@@ -275,6 +285,432 @@ async fn env_reaches_rancher_desktop_s_load_balancer_at_localhost_and_others_at_
     assert!(
         stderr.contains("reading Deployment lemonade-gateway"),
         "{stderr}"
+    );
+}
+
+/// As much of a gateway as `l8s connect` reads, with no pod, in `namespace`, which
+/// `fixtures/connect.pem` names, and alice, cleared for finance; returns a client of the cluster.
+async fn connect_gateway(namespace: &str) -> Client {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = Config::from_custom_kubeconfig(
+        Kubeconfig::read_from(&path).unwrap(),
+        &KubeConfigOptions::default(),
+    )
+    .await
+    .unwrap();
+    let client = Client::try_from(config).unwrap();
+    let apply = PatchParams::apply("l8s-cli-test").force();
+    define_kinds(client.clone(), &apply).await;
+    Api::<Namespace>::all(client.clone())
+        .patch(
+            namespace,
+            &apply,
+            &Patch::Apply(
+                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
+            ),
+        )
+        .await
+        .unwrap();
+    let certificate = ByteString(include_bytes!("fixtures/connect.pem").to_vec());
+    let labels = json!({"app.kubernetes.io/name": "l8s", "app.kubernetes.io/component": "gateway"});
+    let objects = [
+        json!({
+            "apiVersion": "v1", "kind": "Secret", "metadata": {"name": "lemonade-gateway-tls"},
+            "data": {"ca.crt": certificate, "tls.crt": certificate}
+        }),
+        json!({
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "lemonade-gateway", "labels": labels},
+            "spec": {"replicas": 0, "selector": {"matchLabels": labels}, "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "containers": [{"name": "gateway", "image": "registry.invalid/l8s-gateway",
+                        "env": [{"name": "L8S_MAX_SESSION_DAYS", "value": "30"}]}],
+                    "volumes": [{"name": "tls", "secret": {"secretName": "lemonade-gateway-tls"}}]
+                }
+            }}
+        }),
+        json!({
+            "apiVersion": "v1", "kind": "Service", "metadata": {"name": "lemonade"},
+            "spec": {"ports": [{"name": "https", "port": 13308}]}
+        }),
+        json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "User",
+            "metadata": {"name": "alice"}, "spec": {"clearance": ["finance"]}
+        }),
+    ];
+    for object in objects {
+        let typed: DynamicObject = serde_json::from_value(object.clone()).unwrap();
+        let kind = GroupVersionKind::try_from(typed.types.as_ref().unwrap()).unwrap();
+        Api::<DynamicObject>::namespaced_with(
+            client.clone(),
+            namespace,
+            &ApiResource::from_gvk(&kind),
+        )
+        .patch(&typed.name_any(), &apply, &Patch::Apply(object))
+        .await
+        .unwrap();
+    }
+    Api::<MutatingAdmissionPolicy>::all(client.clone())
+        .patch(
+            &format!("l8s-{namespace}-lemonade-gateway-ca"),
+            &apply,
+            &Patch::Apply(json!({
+                "apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingAdmissionPolicy",
+                "metadata": {"name": format!("l8s-{namespace}-lemonade-gateway-ca")},
+                "spec": {
+                    "matchConstraints": {"resourceRules": [{"apiGroups": [""], "apiVersions": ["v1"],
+                        "operations": ["CREATE"], "resources": ["pods"]}]},
+                    "failurePolicy": "Fail",
+                    "reinvocationPolicy": "Never",
+                    "mutations": [{"patchType": "ApplyConfiguration",
+                        "applyConfiguration": {"expression": "Object{}"}}]
+                }
+            })),
+        )
+        .await
+        .unwrap();
+    client
+}
+
+/// Deletes the gateway `connect_gateway` made in `namespace`, and the namespaces `apps`.
+async fn disconnect(client: Client, namespace: &str, apps: &[String]) {
+    let namespaces = Api::<Namespace>::all(client.clone());
+    for namespace in apps.iter().map(String::as_str).chain([namespace]) {
+        namespaces
+            .delete(namespace, &DeleteParams::default())
+            .await
+            .unwrap();
+    }
+    Api::<MutatingAdmissionPolicy>::all(client)
+        .delete(
+            &format!("l8s-{namespace}-lemonade-gateway-ca"),
+            &DeleteParams::default(),
+        )
+        .await
+        .unwrap();
+}
+
+/// `l8s` with `args`, for the gateway in `namespace`, its output piped.
+fn l8s(namespace: &str, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_l8s"));
+    command
+        .args(args)
+        .args(["-n", namespace])
+        .env("XDG_CONFIG_HOME", std::env::temp_dir().join(namespace))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn connect_refuses_a_key_it_cant_check_or_a_tagged_one_before_it_changes_anything() {
+    let gateway = "l8s-cli-refused";
+    let client = connect_gateway(gateway).await;
+    let apps = format!("{gateway}-apps");
+    let namespaces = Api::<Namespace>::all(client.clone());
+    let apply = PatchParams::apply("l8s-cli-test").force();
+    namespaces
+        .patch(
+            &apps,
+            &apply,
+            &Patch::Apply(
+                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": apps}}),
+            ),
+        )
+        .await
+        .unwrap();
+    let issuers = [
+        ("unrecorded", json!({})),
+        (
+            "foreign",
+            json!({"l8s.lemonade-server.ai/namespace": "elsewhere"}),
+        ),
+    ];
+    for (name, annotations) in issuers {
+        Api::<Secret>::namespaced(client.clone(), &apps)
+            .patch(
+                name,
+                &apply,
+                &Patch::Apply(json!({
+                    "apiVersion": "v1", "kind": "Secret",
+                    "metadata": {"name": name, "annotations": annotations},
+                    "data": {"key": ByteString(b"l8s-issued-elsewhere".to_vec())}
+                })),
+            )
+            .await
+            .unwrap();
+    }
+    let tagged = format!("{apps}/tagged");
+    let created = l8s(
+        gateway,
+        &[
+            "key", "create", "--user", "alice", "--label", "finance", "--secret", &tagged,
+        ],
+    )
+    .output()
+    .unwrap();
+    let refused: Vec<(&str, Output)> = [
+        ("unrecorded", "a key no install is recorded as issuing"),
+        ("foreign", "a key from the install in elsewhere"),
+        ("tagged", "alice's live key at finance"),
+    ]
+    .into_iter()
+    .map(|(secret, holds)| {
+        let connect = [
+            "connect",
+            &apps,
+            "--user",
+            "alice",
+            "--internet",
+            "--secret",
+            secret,
+        ];
+        (holds, l8s(gateway, &connect).output().unwrap())
+    })
+    .collect();
+    let untouched = namespaces.get(&apps).await.unwrap();
+    let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &apps)
+        .get_opt("l8s-gateway")
+        .await
+        .unwrap();
+    let bundle = Api::<ConfigMap>::namespaced(client.clone(), &apps)
+        .get_opt("l8s-ca-bundle")
+        .await
+        .unwrap();
+    disconnect(client, gateway, &[apps]).await;
+
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    for (holds, output) in &refused {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stderr.starts_with("l8s: Secret ")
+                && stderr.contains(holds),
+            "{stderr}"
+        );
+    }
+    assert!(
+        !untouched
+            .labels()
+            .contains_key("pod-security.kubernetes.io/enforce"),
+        "{:?}",
+        untouched.labels()
+    );
+    assert!(policy.is_none() && bundle.is_none());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn of_a_tagged_connect_and_an_internet_one_at_once_one_stops_and_no_tagged_key_reaches_the_internet()
+ {
+    let gateway = "l8s-cli-raced";
+    let client = connect_gateway(gateway).await;
+    // Odd rounds race in a namespace already open to the internet, for a public key that has
+    // expired: 5m5s, less the 5 minutes kept for clock skew, lasts at most 5 s.
+    let expired: Vec<Output> = (1..16)
+        .step_by(2)
+        .map(|round| {
+            let apps = format!("{gateway}-apps-{round}");
+            let connect = ["connect", &apps, "--user", "alice", "--internet"];
+            l8s(gateway, &connect)
+                .args(["--expires", "5m5s"])
+                .output()
+                .unwrap()
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let mut raced = Vec::new();
+    for round in 0..16 {
+        let apps = format!("{gateway}-apps-{round}");
+        let runs = [
+            l8s(
+                gateway,
+                &["connect", &apps, "--user", "alice", "--label", "finance"],
+            )
+            .spawn(),
+            l8s(
+                gateway,
+                &["connect", &apps, "--user", "alice", "--internet"],
+            )
+            .spawn(),
+        ]
+        .map(|run| run.unwrap().wait_with_output().unwrap());
+        let key = Api::<Secret>::namespaced(client.clone(), &apps)
+            .get("l8s-key")
+            .await
+            .unwrap()
+            .data
+            .unwrap()
+            .remove("key")
+            .unwrap();
+        let session = Api::<crd::Session>::namespaced(client.clone(), gateway)
+            .get(&String::from(KeyHash::of(
+                std::str::from_utf8(&key.0).unwrap(),
+            )))
+            .await
+            .unwrap();
+        let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &apps)
+            .get("l8s-gateway")
+            .await
+            .unwrap();
+        let opened_for = policy
+            .annotations()
+            .get("l8s.lemonade-server.ai/internet-for-key")
+            .cloned();
+        let open = policy
+            .spec
+            .and_then(|s| s.egress)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|rule| rule.ports.iter().flatten())
+            .any(|p| p.port == Some(IntOrString::Int(443)));
+        let id = session.name_any();
+        raced.push((apps, runs, session.spec.label, open, opened_for, id));
+    }
+    let apps: Vec<String> = raced.iter().map(|(apps, ..)| apps.clone()).collect();
+    disconnect(client, gateway, &apps).await;
+
+    for opened in &expired {
+        assert!(
+            opened.status.success(),
+            "{}",
+            String::from_utf8_lossy(&opened.stderr)
+        );
+    }
+    for (apps, [tagged, public], label, open, opened_for, id) in &raced {
+        let tagged_said = String::from_utf8_lossy(&tagged.stderr);
+        let said = format!(
+            "{apps}: the tagged run said {tagged_said}, and the --internet one {}",
+            String::from_utf8_lossy(&public.stderr)
+        );
+        assert_ne!(tagged.status.success(), public.status.success(), "{said}");
+        assert_eq!(public.status.success(), label.is_empty(), "{said}");
+        assert_eq!(*open, label.is_empty(), "{said}");
+        assert_eq!(opened_for.is_some(), *open, "{said}");
+        assert!(opened_for.as_ref().is_none_or(|key| key == id), "{said}");
+        if tagged.status.success() {
+            let closed = tagged_said.find("Applied NetworkPolicy");
+            let issued = tagged_said.find("Issued a key");
+            assert!(
+                matches!((closed, issued), (Some(c), Some(i)) if c < i),
+                "{said}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn an_internet_connect_that_cant_read_its_key_again_closes_the_policy() {
+    let gateway = "l8s-cli-unread";
+    let client = connect_gateway(gateway).await;
+    let apps = format!("{gateway}-apps");
+    let apply = PatchParams::apply("l8s-cli-test").force();
+    // All connect needs, but reading a Session, which it does only to check a key it found: here,
+    // after it wrote one and opened the policy.
+    let roles = Api::<ClusterRole>::all(client.clone());
+    roles
+        .patch(
+            ISSUER,
+            &apply,
+            &Patch::Apply(json!({
+                "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole",
+                "metadata": {"name": ISSUER},
+                "rules": [
+                    {"apiGroups": [""], "resources": ["namespaces", "configmaps"],
+                        "verbs": ["get", "create", "patch"]},
+                    {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get", "create"]},
+                    {"apiGroups": [""], "resources": ["services"], "verbs": ["get"]},
+                    {"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["get", "list"]},
+                    {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"],
+                        "verbs": ["get", "create", "patch"]},
+                    {"apiGroups": ["admissionregistration.k8s.io"],
+                        "resources": ["mutatingadmissionpolicies"], "verbs": ["get"]},
+                    {"apiGroups": ["l8s.lemonade-server.ai"], "resources": ["users"], "verbs": ["get"]},
+                    {"apiGroups": ["l8s.lemonade-server.ai"], "resources": ["sessions"],
+                        "verbs": ["create"]}
+                ]
+            })),
+        )
+        .await
+        .unwrap();
+    let bindings = Api::<ClusterRoleBinding>::all(client.clone());
+    bindings
+        .patch(
+            ISSUER,
+            &apply,
+            &Patch::Apply(json!({
+                "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
+                "metadata": {"name": ISSUER},
+                "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": ISSUER},
+                "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": ISSUER}]
+            })),
+        )
+        .await
+        .unwrap();
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let mut kubeconfig: Value =
+        serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    for user in kubeconfig["users"].as_array_mut().unwrap() {
+        user["user"]["as"] = json!(ISSUER);
+    }
+    let issuer = std::env::temp_dir().join(format!("{gateway}.json"));
+    fs::write(&issuer, kubeconfig.to_string()).unwrap();
+    let output = l8s(
+        gateway,
+        &["connect", &apps, "--user", "alice", "--internet"],
+    )
+    .env("L8S_KUBECONFIG", &issuer)
+    .output()
+    .unwrap();
+    fs::remove_file(&issuer).unwrap();
+    let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &apps)
+        .get_opt("l8s-gateway")
+        .await
+        .unwrap();
+    bindings
+        .delete(ISSUER, &DeleteParams::default())
+        .await
+        .unwrap();
+    roles
+        .delete(ISSUER, &DeleteParams::default())
+        .await
+        .unwrap();
+    disconnect(client, gateway, std::slice::from_ref(&apps)).await;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("l8s: reading the Session of {apps}/l8s-key's key: "))
+            && stderr.contains("cannot get resource \"sessions\"")
+            && stderr.contains(&format!(
+                ", so l8s can't tell whether Secret {apps}/l8s-key still holds a public key, so NetworkPolicy {apps}/l8s-gateway lets pods reach only cluster DNS, the gateway, and each other again;"
+            )),
+        "{stderr}"
+    );
+    let policy = policy.unwrap();
+    assert!(
+        !policy
+            .annotations()
+            .contains_key("l8s.lemonade-server.ai/internet-for-key"),
+        "{policy:?}"
+    );
+    assert!(
+        !policy
+            .spec
+            .and_then(|s| s.egress)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|rule| rule.ports.iter().flatten())
+            .any(|p| p.port == Some(IntOrString::Int(443)))
     );
 }
 
