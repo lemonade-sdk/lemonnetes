@@ -176,7 +176,7 @@ The gateway serves chat completions, the model list, the Responses API, Anthropi
 
 ### Field rules per route
 
-On every route, the gateway refuses the operator's top-level fields (`ctx_size`, `n_ctx`, `lora`, and any ending in `_args`) and the cache and slot controls (`cache_prompt` other than `true`, the default, `n_cache_reuse`, and `id_slot`), since Lemonade hands fields to the engine. Other fields pass: an allowlist would have to track every engine's fields, so a new steering field passes until the list names it.
+On every route, the gateway refuses the operator's top-level fields (`ctx_size`, `n_ctx`, `lora`, and any ending in `_args`) and the cache and slot controls (`cache_prompt` other than `true`, the default, `n_cache_reuse`, and `id_slot`), since Lemonade hands fields to the engine. The same rules, and the bounds below, apply inside `extra_params`, whose fields llama-server merges into a Responses or Messages request it converts; it reads these fields nowhere else but the top level, so a copy nested anywhere else does nothing. Other fields pass: an allowlist would have to track every engine's fields, so a new steering field passes until the list names it.
 
 - **Passed on purpose:** `cache_salt`, which only narrows vLLM's sharing within the label, and `n_discard`, whose out-of-bounds write (CVE-2026-21869) is fixed in llama.cpp b8908; the pinned Lemonade runs b12973 on Vulkan, the CPU, CUDA, and ROCm's stable channel.
 - **Responses API:** references to stored responses and items are refused, and `store` is forced off.
