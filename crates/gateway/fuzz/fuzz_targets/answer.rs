@@ -6,11 +6,13 @@
 
 #![no_main]
 
+use std::collections::HashMap;
+
 use gateway::fields;
 use gateway::server::Events;
 use libfuzzer_sys::fuzz_target;
 use serde::de::IgnoredAny;
-use serde_json::Value;
+use serde_json::value::RawValue;
 
 const MODEL: &str = "Qwen3-0.6B";
 
@@ -36,16 +38,22 @@ fn lines(stream: &[u8]) -> Vec<&[u8]> {
     lines
 }
 
-/// Checks an answer, or an event's data, that `with_model` renamed to `renamed`.
+/// Checks an answer, or an event's data, that `with_model` renamed to `renamed`. Its fields stay
+/// raw JSON, as the gateway keeps them, so a number past f64's range in one is no failure.
 fn renamed_well(renamed: &str) {
-    let parsed: Value = serde_json::from_str(renamed).expect("a renamed answer is JSON");
-    let object = parsed.as_object().expect("a renamed answer is an object");
-    for carried in [Some(&parsed), object.get("message"), object.get("response")]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(model) = carried.get("model") {
-            assert_eq!(model, MODEL, "an answer names another model: {renamed}");
+    let answer: HashMap<String, &RawValue> =
+        serde_json::from_str(renamed).expect("a renamed answer is a JSON object");
+    let carried = ["message", "response"]
+        .iter()
+        .filter_map(|key| answer.get(*key))
+        .filter_map(|value| serde_json::from_str::<HashMap<String, &RawValue>>(value.get()).ok());
+    for object in [answer.clone()].into_iter().chain(carried) {
+        if let Some(model) = object.get("model") {
+            assert_eq!(
+                serde_json::from_str::<String>(model.get()).ok().as_deref(),
+                Some(MODEL),
+                "an answer names another model: {renamed}"
+            );
         }
     }
     assert_eq!(
