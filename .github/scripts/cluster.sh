@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start a cluster with a default storage class and a network plugin that enforces NetworkPolicy: one
 # node, or with k3d, a server and two agents. Outside GitHub Actions, it keeps its files in a new
-# temporary directory and prints the variables to use it.
+# temporary directory and prints the variables to use it. kind, minikube, and k3d run on a Docker
+# network docker-network.sh makes, and K3s and k3d take l8s install's pod and Service networks.
 set -euo pipefail
 
 flavor=${1:?usage: cluster.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d}
@@ -39,14 +40,15 @@ case "$flavor" in
     sha256=$(cli_pin K3S_INSTALL_SH_SHA256)
     fetch "https://raw.githubusercontent.com/k3s-io/k3s/$k3s/install.sh" "$sha256" "$RUNNER_TEMP/k3s-install.sh"
     INSTALL_K3S_VERSION="$k3s" INSTALL_K3S_SYMLINK=force \
-      INSTALL_K3S_EXEC="--disable=traefik" sh "$RUNNER_TEMP/k3s-install.sh"
+      INSTALL_K3S_EXEC="--disable=traefik $(cli_pin K3S_NETWORKS)" sh "$RUNNER_TEMP/k3s-install.sh"
     (umask 077 && sudo k3s kubectl config view --raw | tee "$kubeconfig" >/dev/null)
     ;;
   kind)
     fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
       aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d "$bin/kind"
     chmod +x "$bin/kind"
-    kind create cluster --name l8s --wait 5m --retain \
+    bash "$(dirname "$0")/docker-network.sh" l8s-kind
+    KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s --wait 5m --retain \
       --image "$(pin kindest/node:)"
     ;;
   k0s)
@@ -68,7 +70,9 @@ case "$flavor" in
     # minikube's default node, 2 CPUs and a quarter of the runner's memory, is smaller than the whole
     # runner every other flavor uses, so it gets the same.
     # v1.37.0 is the newest minikube v1.39.0 lists; a newer one makes it ask GitHub's rate-limited API.
-    minikube start --driver=docker --cni=calico --kubernetes-version=v1.37.0 --cpus=max --memory=max --wait=all
+    # minikube finds the host's address on the network named for its profile.
+    bash "$(dirname "$0")/docker-network.sh" minikube
+    minikube start --driver=docker --network=minikube --cni=calico --kubernetes-version=v1.37.0 --cpus=max --memory=max --wait=all
     ;;
   rke2)
     fetch "https://raw.githubusercontent.com/rancher/rke2/v1.37.2+rke2r1/install.sh" \
@@ -108,9 +112,14 @@ case "$flavor" in
     if [ -n "${REGISTRIES_YAML:-}" ]; then
       registry=(--registry-config "$REGISTRIES_YAML" --volume "$REGISTRY_CA:/etc/rancher/k3s/l8s-registry-ca.crt@all")
     fi
-    k3d cluster create l8s --agents 2 --subnet 172.28.0.0/16 --wait --timeout 5m \
+    networks=()
+    for flag in $(cli_pin K3S_NETWORKS); do
+      networks+=(--k3s-arg "$flag@server:0")
+    done
+    bash "$(dirname "$0")/docker-network.sh" l8s-k3d
+    k3d cluster create l8s --agents 2 --network l8s-k3d --wait --timeout 5m \
       --image "$(pin docker.io/rancher/k3s:)" \
-      --k3s-arg "--disable=traefik@server:0" --k3s-arg "--embedded-registry@server:0" "${registry[@]}"
+      --k3s-arg "--disable=traefik@server:0" --k3s-arg "--embedded-registry@server:0" "${networks[@]}" "${registry[@]}"
     ;;
   *)
     echo "unknown flavor: $flavor" >&2

@@ -22,8 +22,8 @@ use crate::plan::FIELD_MANAGER;
 const CLOCK_SKEW_MARGIN: SignedDuration = SignedDuration::from_mins(5);
 /// The field of a key Secret that holds the key, and its annotations: the install that issued
 /// the key, and when it expires.
-const SECRET_KEY: &str = "key";
-const ISSUER: &str = "l8s.lemonade-server.ai/namespace";
+pub const SECRET_KEY: &str = "key";
+pub const ISSUER: &str = "l8s.lemonade-server.ai/namespace";
 const EXPIRES: &str = "l8s.lemonade-server.ai/expires-at";
 /// The gateway's setting for the longest a key works, which the chart sets from
 /// `sessions.maxLifetimeDays`.
@@ -248,12 +248,12 @@ pub struct Issuer {
 }
 
 impl Issuer {
-    /// What `secret` holds, by its key's Session.
-    pub async fn held(&self, secret: &KeySecret) -> Result<Held, String> {
-        let found = Api::<Secret>::namespaced(self.own.clone(), &secret.namespace)
-            .get_opt(&secret.name)
+    /// What `target` holds, by its key's Session.
+    pub async fn held(&self, target: &KeySecret) -> Result<Held, String> {
+        let found = Api::<Secret>::namespaced(self.own.clone(), &target.namespace)
+            .get_opt(&target.name)
             .await
-            .map_err(|e| format!("reading Secret {secret}: {e}"))?;
+            .map_err(|e| format!("reading Secret {target}: {e}"))?;
         let key = found
             .as_ref()
             .and_then(|s| s.data.as_ref()?.get(SECRET_KEY))
@@ -263,7 +263,7 @@ impl Issuer {
             Some(key) => sessions
                 .get_opt(&String::from(KeyHash::of(key.trim())))
                 .await
-                .map_err(|e| refusal(&e, &format!("reading the Session of {secret}'s key")))?
+                .map_err(|e| refusal(&e, &format!("reading the Session of {target}'s key")))?
                 .filter(|s| {
                     s.metadata.deletion_timestamp.is_none()
                         && s.spec.expires_at.0 > Timestamp::now()
@@ -276,12 +276,12 @@ impl Issuer {
         })
     }
 
-    /// Issues a key to `user` at `label` into `secret`, which holds no live key: `replacing` is
+    /// Issues a key to `user` at `label` into `target`, which holds no live key: `replacing` is
     /// the Secret as read, kept but for its key and annotations, so a change since the read fails.
     /// If the Secret can't be written, the new key closes again.
     pub async fn write(
         &self,
-        secret: &KeySecret,
+        target: &KeySecret,
         replacing: Option<Secret>,
         user: &str,
         label: Vec<String>,
@@ -305,7 +305,7 @@ impl Issuer {
         let replace = replacing.is_some();
         let mut written = replacing.unwrap_or_else(|| Secret {
             metadata: ObjectMeta {
-                name: Some(secret.name.clone()),
+                name: Some(target.name.clone()),
                 ..ObjectMeta::default()
             },
             type_: Some("Opaque".to_owned()),
@@ -322,14 +322,19 @@ impl Issuer {
             dry_run: self.dry_run,
             ..PostParams::default()
         };
-        let secrets = Api::<Secret>::namespaced(self.own.clone(), &secret.namespace);
+        let secrets = Api::<Secret>::namespaced(self.own.clone(), &target.namespace);
         let wrote = if replace {
-            secrets.replace(&secret.name, &params, &written).await
+            secrets.replace(&target.name, &params, &written).await
         } else {
             secrets.create(&params, &written).await
         };
         if let Err(e) = wrote {
-            let failed = format!("writing Secret {secret}: {e}");
+            let failed = match e {
+                kube::Error::Api(status) if status.code == 409 => format!(
+                    "Secret {target} changed since l8s read it, as when another run writes it at the same time; run again to see what it holds"
+                ),
+                e => format!("writing Secret {target}: {e}"),
+            };
             let id = String::from(KeyHash::of(&issued.key));
             return Err(match sessions.delete(&id, &close).await {
                 Ok(_) => format!("{failed}; closed the new key"),
@@ -342,34 +347,34 @@ impl Issuer {
         let expires_at = issued.expires_at;
         if self.dry_run {
             eprintln!(
-                "Would issue a key to {user} at {tags}, expiring at {expires_at}, into Secret {secret}; the dry run issued none."
+                "Would issue a key to {user} at {tags}, expiring at {expires_at}, into Secret {target}; the dry run issued none."
             );
         } else {
             eprintln!(
-                "Issued a key to {user} at {tags}, expiring at {expires_at}, into Secret {secret}."
+                "Issued a key to {user} at {tags}, expiring at {expires_at}, into Secret {target}."
             );
         }
         Ok(issued)
     }
 
-    /// Replaces the live key in `secret` with a new one for the same User and label. The old key
+    /// Replaces the live key in `target` with a new one for the same User and label. The old key
     /// keeps working for `overlap`, its Session's `expiresAt` moved up to then, so a client that
     /// rereads the Secret's file picks up the new key first; with no overlap, it closes at once.
     pub async fn rotate(
         &self,
-        secret: &KeySecret,
+        target: &KeySecret,
         expires: SignedDuration,
         overlap: SignedDuration,
     ) -> Result<(), String> {
-        let held = self.held(secret).await?;
+        let held = self.held(target).await?;
         let (Some(found), Some(old)) = (held.secret, held.live) else {
             return Err(format!(
-                "Secret {secret} holds no live key from {}: l8s key create --user <name> --secret {secret} writes one, as does l8s connect",
+                "Secret {target} holds no live key from {}: l8s key create --user <name> --secret {target} writes one, as does l8s connect",
                 self.namespace
             ));
         };
         self.write(
-            secret,
+            target,
             Some(found),
             holder(&old),
             old.spec.label.clone(),
@@ -389,7 +394,7 @@ impl Issuer {
             } else {
                 " before then"
             },
-            secret.namespace
+            target.namespace
         );
         if overlap.is_zero() {
             let close = DeleteParams {
@@ -665,12 +670,12 @@ mod tests {
 
     #[test]
     fn a_key_secret_is_its_namespace_and_name() {
-        let secret: KeySecret = "demo-app/l8s-key".parse().unwrap();
+        let target: KeySecret = "demo-app/l8s-key".parse().unwrap();
         assert_eq!(
-            (secret.namespace.as_str(), secret.name.as_str()),
+            (target.namespace.as_str(), target.name.as_str()),
             ("demo-app", "l8s-key")
         );
-        assert_eq!(secret.to_string(), "demo-app/l8s-key");
+        assert_eq!(target.to_string(), "demo-app/l8s-key");
         for bad in ["l8s-key", "/l8s-key", "demo-app/", "a/b/c"] {
             assert!(bad.parse::<KeySecret>().is_err(), "{bad}");
         }

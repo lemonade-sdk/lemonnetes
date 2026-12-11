@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
@@ -19,13 +19,33 @@ use kube::{Api, Client};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop,
-    rancher_desktop_settings,
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_k3s_networks, check_rancher_desktop,
+    k3s_network, rancher_desktop_settings,
 };
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
+/// How often a rollout's wait asks whether the scheduler has found no Node with room for a pod.
+const SCHEDULING_POLL: Duration = Duration::from_secs(10);
+
+/// What a command reads on standard input.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Input {
+    /// A file l8s opens as you.
+    File(PathBuf),
+    /// Bytes l8s holds, such as a token, which the plan names as `shown` and never prints.
+    Bytes { bytes: Vec<u8>, shown: String },
+}
+
+impl fmt::Debug for Input {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Input::File(path) => write!(f, "File({path:?})"),
+            Input::Bytes { shown, .. } => write!(f, "Bytes({shown:?})"),
+        }
+    }
+}
 
 /// A command, run as you or, with `root`, through sudo. Root reads `stdin` from l8s and writes
 /// `stdout` to l8s, so it never opens a file in your directories.
@@ -33,13 +53,14 @@ const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
 pub struct Run {
     pub root: bool,
     pub argv: Vec<String>,
-    pub stdin: Option<PathBuf>,
-    /// The SHA-256 `stdin` must have: l8s reads it once, checks it, and passes on the bytes it
-    /// checked.
+    pub stdin: Option<Input>,
+    /// The SHA-256 a `stdin` file must have: l8s reads it once, checks it, and passes on the
+    /// bytes it checked.
     pub stdin_sha256: Option<&'static str>,
     /// Replaced only once the command succeeds, by a file only you may read.
     pub stdout: Option<PathBuf>,
-    /// How long the command may run before l8s stops it, and says `stuck` of it.
+    /// How long the command may run before l8s stops it, and says `stuck` of it. Root runs it under
+    /// `timeout`, which stops everything it started, as root.
     pub deadline: Option<(Duration, &'static str)>,
     /// Takes the command's output and errors in place of l8s's own, which a command may hand on
     /// to a process that outlives l8s, as rdctl start does to Rancher Desktop.
@@ -66,23 +87,41 @@ impl Run {
         }
     }
 
+    /// `argv`, under `timeout` when root runs it with a deadline: `timeout` signals the command's
+    /// whole process group, then kills it 10 s on.
+    fn command(&self) -> Vec<String> {
+        match (self.root, self.deadline) {
+            (true, Some((limit, _))) => ["timeout", "-k", "10"]
+                .map(str::to_owned)
+                .into_iter()
+                .chain([limit.as_secs().to_string()])
+                .chain(self.argv.iter().cloned())
+                .collect(),
+            _ => self.argv.clone(),
+        }
+    }
+
     fn run(&self) -> Result<(), String> {
-        let (program, args) = match (self.root, self.argv.split_first()) {
-            (true, _) => ("sudo", self.argv.as_slice()),
+        let command_line = self.command();
+        let (program, args) = match (self.root, command_line.split_first()) {
+            (true, _) => ("sudo", command_line.as_slice()),
             (false, Some((program, args))) => (program.as_str(), args),
             (false, None) => return Ok(()),
         };
         let mut command = Command::new(program);
         command.args(args);
-        let mut checked = None;
-        if let Some(path) = &self.stdin {
-            if let Some(sha256) = self.stdin_sha256 {
-                checked = Some(checked_read(path, sha256)?);
-                command.stdin(Stdio::piped());
-            } else {
+        let checked = match (&self.stdin, self.stdin_sha256) {
+            (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
+            (Some(Input::File(path)), None) => {
                 let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 command.stdin(Stdio::from(file));
+                None
             }
+            (Some(Input::Bytes { bytes, .. }), _) => Some(bytes.clone()),
+            (None, _) => None,
+        };
+        if checked.is_some() {
+            command.stdin(Stdio::piped());
         }
         if let Some(path) = &self.log {
             let dir = path.parent().unwrap_or(Path::new("."));
@@ -116,14 +155,26 @@ impl Run {
                 let Some((limit, stuck)) = self.deadline else {
                     return child.wait().map_err(|e| format!("{program}: {e}"));
                 };
+                if self.root {
+                    let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
+                    // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
+                    return match status.code() {
+                        Some(124 | 137) => Err(format!(
+                            "{program} didn't return within {}; {stuck}",
+                            spoken(limit)
+                        )),
+                        _ => Ok(status),
+                    };
+                }
                 let started = Instant::now();
                 loop {
                     if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
                         return Ok(status);
                     }
                     if started.elapsed() >= limit {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        if child.kill().is_ok() {
+                            let _ = child.wait();
+                        }
                         return Err(format!(
                             "{program} didn't return within {}; {stuck}",
                             spoken(limit)
@@ -204,7 +255,7 @@ impl fmt::Display for Run {
     /// The command as an equivalent shell line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut line = self
-            .argv
+            .command()
             .iter()
             .map(|a| quote(a))
             .collect::<Vec<_>>()
@@ -212,8 +263,10 @@ impl fmt::Display for Run {
         if self.root {
             line = format!("sudo {line}");
         }
-        if let Some(path) = &self.stdin {
-            write!(line, " < {}", quote(&path.display().to_string()))?;
+        match &self.stdin {
+            Some(Input::File(path)) => write!(line, " < {}", quote(&path.display().to_string()))?,
+            Some(Input::Bytes { shown, .. }) => write!(line, " < [{shown}]")?,
+            None => {}
         }
         if let Some(path) = &self.log {
             write!(line, " > {} 2>&1", quote(&path.display().to_string()))?;
@@ -281,12 +334,12 @@ impl fmt::Display for Kube {
                 deployment,
             } => write!(
                 f,
-                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}",
+                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless no Node has the memory its pod requests",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
-                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}",
+                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless no Node has the memory a pod requests",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Crds(path) => write!(
@@ -321,6 +374,9 @@ pub enum Step {
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
+    /// Stops if a cluster answers at the kubeconfig the plan installs for, on networks other than
+    /// those l8s install gives K3s.
+    K3sNetworks,
 }
 
 impl Step {
@@ -329,7 +385,7 @@ impl Step {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
-            Step::Check { .. } | Step::RancherDesktop => "check",
+            Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks => "check",
             Step::Write { .. } => "write",
             Step::Kube(_) => "kube",
         }
@@ -355,6 +411,12 @@ impl fmt::Display for Step {
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
             ),
+            Step::K3sNetworks => write!(
+                f,
+                "stop if a cluster already answers at the kubeconfig with pods outside {} or Services outside {}",
+                k3s_network("--cluster-cidr"),
+                k3s_network("--service-cidr")
+            ),
         }
     }
 }
@@ -379,7 +441,7 @@ impl fmt::Display for Plan {
         writeln!(f, "\nPlan:")?;
         for step in &self.0 {
             if let Step::Run(run) | Step::Helm(run) = step
-                && let (Some(path), Some(sha256)) = (&run.stdin, run.stdin_sha256)
+                && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
                 writeln!(
                     f,
@@ -406,6 +468,7 @@ impl Plan {
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
+                Step::K3sNetworks => check_k3s_networks(settings).await?,
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -466,10 +529,10 @@ impl Kube {
                 namespace,
                 deployment,
             } => {
-                let api: Api<Deployment> = Api::namespaced(client, namespace);
+                let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 match api.get_opt(deployment).await.map(|d| d.is_some()) {
                     Ok(false) => Ok(()),
-                    Ok(true) => rollout(&api, std::slice::from_ref(deployment)).await,
+                    Ok(true) => rollout(client, namespace, std::slice::from_ref(deployment)).await,
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
@@ -501,7 +564,7 @@ impl Kube {
                 namespace,
                 selector,
             } => {
-                let api: Api<Deployment> = Api::namespaced(client, namespace);
+                let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 let names: Vec<String> = api
                     .list(&ListParams::default().labels(selector))
                     .await
@@ -513,14 +576,16 @@ impl Kube {
                 if names.is_empty() {
                     return Err(format!("{namespace} has no Deployment of Lemonade"));
                 }
-                rollout(&api, &names).await
+                rollout(client, namespace, &names).await
             }
         }
     }
 }
 
-/// Waits for each of `deployments` to roll out, for at most `ROLLOUT_TIMEOUT` in all.
-async fn rollout(api: &Api<Deployment>, deployments: &[String]) -> Result<(), String> {
+/// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
+/// all, and stops sooner once the scheduler finds no Node with the memory one of their pods requests.
+async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Result<(), String> {
+    let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
     let all = async {
         for deployment in deployments {
             await_condition(api.clone(), deployment, |d: Option<&Deployment>| {
@@ -531,15 +596,99 @@ async fn rollout(api: &Api<Deployment>, deployments: &[String]) -> Result<(), St
         }
         Ok(())
     };
-    tokio::time::timeout(ROLLOUT_TIMEOUT, all)
-        .await
-        .unwrap_or_else(|_| {
-            Err(format!(
-                "{} didn't roll out in {}; l8s status says why",
-                deployments.join(", "),
-                spoken(ROLLOUT_TIMEOUT)
-            ))
-        })
+    let unschedulable = async {
+        let pods: Api<Pod> = Api::namespaced(client.clone(), namespace);
+        let nodes: Api<Node> = Api::all(client.clone());
+        loop {
+            tokio::time::sleep(SCHEDULING_POLL).await;
+            for deployment in deployments {
+                let Some(labels) = api
+                    .get_opt(deployment)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|d| d.spec.selector.match_labels)
+                else {
+                    continue;
+                };
+                let selector = labels
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let Ok(listed) = pods.list(&ListParams::default().labels(&selector)).await else {
+                    continue;
+                };
+                let hosts = nodes
+                    .list(&ListParams::default())
+                    .await
+                    .map_or_else(|_| Vec::new(), |l| l.items);
+                if let Some(reason) = short_of_memory(&listed.items, &hosts) {
+                    return Err(reason);
+                }
+            }
+        }
+    };
+    Box::pin(tokio::time::timeout(ROLLOUT_TIMEOUT, async {
+        tokio::select! {
+            done = all => done,
+            stuck = unschedulable => stuck,
+        }
+    }))
+    .await
+    .unwrap_or_else(|_| {
+        Err(format!(
+            "{} didn't roll out in {}; l8s status says why",
+            deployments.join(", "),
+            spoken(ROLLOUT_TIMEOUT)
+        ))
+    })
+}
+
+/// Why one of `pods` can't start, if the scheduler found no Node with the memory it requests, with
+/// how to give WSL more where one of `nodes` runs in it, as Rancher Desktop's on Windows does.
+pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<String> {
+    let (pod, message) = pods.iter().find_map(|pod| {
+        pod.status
+            .as_ref()?
+            .conditions
+            .as_ref()?
+            .iter()
+            .find(|c| {
+                c.type_ == "PodScheduled"
+                    && c.status == "False"
+                    && c.reason.as_deref() == Some("Unschedulable")
+                    && c.message
+                        .as_deref()
+                        .is_some_and(|m| m.contains("Insufficient memory"))
+            })
+            .and_then(|c| c.message.clone())
+            .map(|message| (pod, message))
+    })?;
+    let requested = pod.spec.as_ref().map_or_else(String::new, |s| {
+        s.containers
+            .iter()
+            .filter_map(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
+            .map(|q| q.0.clone())
+            .collect::<Vec<_>>()
+            .join(" and ")
+    });
+    let wsl = nodes.iter().any(|node| {
+        node.status
+            .as_ref()
+            .and_then(|s| s.node_info.as_ref())
+            .is_some_and(|info| info.kernel_version.contains("WSL2"))
+    });
+    let fix = if wsl {
+        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
+    } else {
+        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
+    };
+    Some(format!(
+        "{}'s pod requests {requested} of memory, and no Node has it free: {} To fit it, {fix}",
+        pod.metadata.name.as_deref().unwrap_or("a pod"),
+        message.trim()
+    ))
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
@@ -581,6 +730,126 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 mod tests {
     use super::*;
 
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let namespace = "l8s-plan-test-memory";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        let deployment: Deployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "too-big"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "too-big"}},
+                "template": {
+                    "metadata": {"labels": {"app": "too-big"}},
+                    "spec": {
+                        "securityContext": {"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [{
+                            "name": "pause",
+                            "image": "registry.k8s.io/pause:3.10",
+                            "resources": {"requests": {"memory": "1000Ti"}},
+                            "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        Api::<Deployment>::namespaced(client.clone(), namespace)
+            .patch(
+                "too-big",
+                &PatchParams::apply("l8s-plan-test").force(),
+                &Patch::Apply(&deployment),
+            )
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let refused = Kube::Rollout {
+            namespace: namespace.to_owned(),
+            deployment: "too-big".to_owned(),
+        }
+        .run(client.clone())
+        .await;
+        let elapsed = started.elapsed();
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let refused = refused.unwrap_err();
+        assert!(elapsed < Duration::from_mins(1), "{elapsed:?}");
+        assert!(refused.starts_with("too-big-"), "{refused}");
+        assert!(
+            refused.contains("'s pod requests 1000Ti of memory, and no Node has it free: 0/1 nodes are available: 1 Insufficient memory."),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_rollout_stops_once_no_node_has_a_pod_s_memory_and_says_how_to_give_wsl_more() {
+        let pod = |reason: &str, message: &str| -> Pod {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "lemonade-5db48fcd7d-pkhhl"},
+                "spec": {"containers": [{"name": "lemonade", "resources": {"requests": {"cpu": "500m", "memory": "7698Mi"}}}]},
+                "status": {"phase": "Pending", "conditions": [
+                    {"type": "PodScheduled", "status": "False", "reason": reason, "message": message}
+                ]}
+            }))
+            .unwrap()
+        };
+        let node = |kernel: &str| -> Node {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "host-a"},
+                "status": {"nodeInfo": {
+                    "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
+                    "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
+                    "osImage": "", "systemUUID": ""
+                }}
+            }))
+            .unwrap()
+        };
+        let short = pod(
+            "Unschedulable",
+            "0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.",
+        );
+        let wsl = short_of_memory(
+            std::slice::from_ref(&short),
+            &[node("6.6.87.2-microsoft-standard-WSL2")],
+        )
+        .unwrap();
+        assert!(
+            wsl.starts_with("lemonade-5db48fcd7d-pkhhl's pod requests 7698Mi of memory, and no Node has it free: 0/1 nodes are available: 1 Insufficient memory."),
+            "{wsl}"
+        );
+        assert!(
+            wsl.ends_with("put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"),
+            "{wsl}"
+        );
+        let linux =
+            short_of_memory(std::slice::from_ref(&short), &[node("7.0.0-42-generic")]).unwrap();
+        assert!(
+            linux.ends_with("a lower engineParallel, and run l8s install again"),
+            "{linux}"
+        );
+        let taint = pod(
+            "Unschedulable",
+            "0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/not-ready: }.",
+        );
+        assert_eq!(short_of_memory(&[taint], &[node("7.0.0-42-generic")]), None);
+    }
+
     #[test]
     fn a_word_is_quoted_unless_the_shell_reads_it_as_it_is() {
         assert_eq!(quote("--set"), "--set");
@@ -614,7 +883,7 @@ mod tests {
         fs::write(&out, "old").unwrap();
         fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
         let mut cat = Run::new(["cat"]);
-        cat.stdin = Some(script.clone());
+        cat.stdin = Some(Input::File(script.clone()));
         cat.stdout = Some(out.clone());
         cat.stdin_sha256 = Some("0000000000000000000000000000000000000000000000000000000000000000");
         assert!(cat.run().unwrap_err().contains("not the pinned"));
@@ -705,6 +974,42 @@ mod tests {
         let mut quick = Run::new(["true"]);
         quick.deadline = Some((Duration::from_secs(10), "quit it, and try again"));
         quick.run().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "runs sudo, which mustn't ask for a password, as on CI's Linux runners"]
+    fn a_root_command_past_its_deadline_is_stopped_with_all_it_started() {
+        let dir = scratch("root-deadline");
+        let pids = dir.join("pids");
+        let mut hangs = Run::root([
+            "sh",
+            "-c",
+            r#"sleep 60 & echo $! > "$1"; sh -c 'sleep 60' & echo $! >> "$1"; wait"#,
+            "sh",
+            &pids.display().to_string(),
+        ]);
+        hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
+        let started = Instant::now();
+        assert_eq!(
+            hangs.run().unwrap_err(),
+            "sudo didn't return within 1 s; quit it, and try again"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pids = fs::read_to_string(&pids).unwrap();
+        assert_eq!(pids.lines().count(), 2, "{pids}");
+        let gone = Instant::now();
+        while pids
+            .lines()
+            .any(|pid| Path::new("/proc").join(pid).exists())
+        {
+            assert!(
+                gone.elapsed() < Duration::from_secs(5),
+                "{pids} outlived the deadline"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

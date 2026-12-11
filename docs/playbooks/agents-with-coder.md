@@ -24,6 +24,7 @@ You need:
 - `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`.
 - Docker on Linux, or Rancher Desktop's `nerdctl` on Windows, where the script runs in Git Bash.
 - The `l8s` CLI on your PATH, from the README's [Try it](../../README.md#try-it).
+- Nodes on Linux 6.3 or later, with containerd 2.0 or later, and volumes whose filesystem supports idmap mounts, for each workspace's own [user namespace](../design.md#the-hardened-workspace-pod).
 
 On kind, minikube, and k3d, their own CLI loads the images. On K3s, RKE2, kubeadm, and k0s, `sudo` does. Run the script from a clone at the release's tag, so it installs the release's chart:
 
@@ -98,14 +99,13 @@ export L8S_AS_GROUPS=l8s:operators
    ```bash
    l8s user add bob
    id=$(coder users show bob -o json | jq -b -r .id)
-   manifest='{apiVersion: "v1", kind: "Secret", metadata: {name: $name}, stringData: {key: .}}'
-   l8s key create --user bob --expires 30d | jq -R -b --arg name "l8s-key-$id" "$manifest" | kubectl -n agents create -f -
+   l8s key create --user bob --expires 30d --secret "agents/l8s-key-$id"
    ```
 
-   The pipe keeps the key out of the process list. It runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
+   It never prints the key, and runs as written in Git Bash on Windows too. To give the key tags, add `--label`. An engine must then serve the template's model for exactly those tags.
 3. Then bob creates a workspace from the `agents` template, in the dashboard or with `coder create --template agents <name>`.
 
-A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, run `l8s key rotate --secret "agents/l8s-key-$id"`, which keeps the old key for an hour; for a key that leaked, add `--now` to close it at once. Workspaces read the key from the Secret as the file `/etc/l8s/key`, so they pick up the new key without a restart: on kind, the file changed 31 s after a rotation, and once the old key ended, Claude Code and Codex answered in the same pod. Claude Code reads the file again every 5 minutes and after a 401, through its `apiKeyHelper`, and so does Codex, through its provider's `auth` command, by their defaults. To take an agent's access away, close its key, then delete the Secret:
+A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To renew bob's key, run `l8s key rotate --secret "agents/l8s-key-$id"`, which keeps the old key for an hour; for a key that leaked, add `--now` to close it at once. Once a key closed or expired, the `l8s key create` above writes a new one. Workspaces read the key from the Secret as the file `/etc/l8s/key`, so they pick up the new key without a restart: on kind, the file changed 31 s after a rotation, and once the old key ended, Claude Code and Codex answered in the same pod. Claude Code reads the file again every 5 minutes and after a 401, through its `apiKeyHelper`, and so does Codex, through its provider's `auth` command, by their defaults. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
 id=$(coder users show bob -o json | jq -b -r .id)
@@ -223,7 +223,7 @@ The keys work at the gateway until you close them or delete their Users. End the
 
 **Claude Code says "Not logged in · Please run /login".** The gateway refused the key with a 401: it was closed or expired, or its User was deleted. Claude Code retries for about three minutes first. Issue a new key into the person's Secret, as in [Give a person an agent](#give-a-person-an-agent). The next `claude` reads it from the file, with no restart.
 
-**Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: this key may not use that model".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
+**Claude Code says "Failed to authenticate. API Error: 403 no_deployment_for_label: no engine serves that model at this key's tags: …".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
 
 **`claude -p` prints `[claude-code:unrecognized_model]` on stderr.** Claude Code doesn't know the model. Its fixes, `modelOverrides` and `behavesAs`, would give it a Claude model's context, 200,000 tokens or more, over `context_tokens`.
 

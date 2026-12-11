@@ -29,14 +29,15 @@ if ($LASTEXITCODE -ne 0 -or $address -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "
 $install = (Get-Content -Raw crates/cli/src/install.rs) -replace '\s+', ' '
 $k3sVersion = [regex]::Match($install, 'const K3S_VERSION: &str = "([^"]+)"').Groups[1].Value
 $scriptSha256 = [regex]::Match($install, 'const K3S_INSTALL_SH_SHA256: &str = "([^"]+)"').Groups[1].Value
-if (-not $k3sVersion -or -not $scriptSha256) { throw "crates/cli/src/install.rs no longer names K3S_VERSION and K3S_INSTALL_SH_SHA256" }
+$networks = [regex]::Match($install, 'const K3S_NETWORKS: &str = "([^"]+)"').Groups[1].Value
+if (-not $k3sVersion -or -not $scriptSha256 -or -not $networks) { throw "crates/cli/src/install.rs no longer names K3S_VERSION, K3S_INSTALL_SH_SHA256, and K3S_NETWORKS" }
 $script = Join-Path $dir 'k3s-install.sh'
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh" -OutFile $script -MaximumRetryCount 3 -RetryIntervalSec 5
 $hash = (Get-FileHash -Algorithm SHA256 $script).Hash
 if ($hash -ne $scriptSha256) { throw "K3s's install.sh at $k3sVersion is $hash, not $scriptSha256" }
 $server = Join-Path $dir 'k3s-server.sh'
 # WSL mounts / private, and kubelet needs shared propagation for its volume mounts.
-[IO.File]::WriteAllText($server, "mount --make-rshared /`nexec k3s server --disable=traefik --tls-san $address --write-kubeconfig-mode=0644 >>/var/log/k3s.log 2>&1`n")
+[IO.File]::WriteAllText($server, "mount --make-rshared /`nexec k3s server --disable=traefik $networks --tls-san $address --write-kubeconfig-mode=0644 >>/var/log/k3s.log 2>&1`n")
 $wslDir = wsl.exe -d $Distro -u root -e wslpath -a $dir
 if ($LASTEXITCODE -ne 0) { throw "wslpath exited $LASTEXITCODE" }
 wsl.exe -d $Distro -u root -e env "INSTALL_K3S_VERSION=$k3sVersion" INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true sh "$wslDir/k3s-install.sh"

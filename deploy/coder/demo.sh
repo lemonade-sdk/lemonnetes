@@ -270,23 +270,21 @@ else
     --first-user-email alice@example.com --first-user-full-name Alice --first-user-trial=false
 fi
 alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
-# A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another.
+# A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another,
+# as does a run after the key closed or expired.
 issuer=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
-if [ "$issuer" != "$namespace" ]; then
-  if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
-    # Its Session may be gone already: expired, closed by hand, or closed by a run that stopped before the new key.
-    old=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
-    session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o name)
-    if [ -n "$session" ]; then
-      "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
-    else
-      echo "The old key's Session in $issuer was already gone"
-    fi
-  fi
-  key=$("$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 30d)
-  kubectl -n agents delete secret "l8s-key-$alice_id" --ignore-not-found
-  printf '%s' "$key" | jq -R -b --arg name "l8s-key-$alice_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
-    metadata: {name: $name, annotations: {"l8s.lemonade-server.ai/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
+session=
+if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
+  old=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+  # A Session that expired or is being deleted may linger, with its key refused already.
+  session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
+    jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name')
+fi
+if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
+  "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
+fi
+if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
+  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 30d --secret "agents/l8s-key-$alice_id"
 fi
 "$coder" templates push agents -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
