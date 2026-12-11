@@ -11,7 +11,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use k8s_openapi::api::core::v1::{Node, Service};
+use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::networking::v1::ServiceCIDR;
 use k8s_openapi::jiff::{SignedDuration, Span, SpanRelativeTo};
 use kube::Api;
 use kube::api::ListParams;
@@ -21,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use x509_cert::der::Decode;
 
 use crate::config::Settings;
-use crate::install::{K3S_PID_CAP, Os, check_ptrace_scope, k3s_steps, render_gid};
+use crate::install::{
+    K3S_PID_CAP, Os, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks, render_gid,
+};
 use crate::plan::{Input, Plan, Run, Step};
 
 /// Where every host keeps the registry's configuration and CA, as several-hosts.md step 2 writes
@@ -34,10 +37,11 @@ const K3S_DATA: &str = "/var/lib/rancher/k3s";
 const K3S_BINARY: &str = "/usr/local/bin/k3s";
 const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
 const UFW: &str = "/etc/ufw/ufw.conf";
-/// K3s's default pod and service ranges, which ufw must let in, as K3s's requirements say.
+/// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
+/// K3s's requirements say, with each one's ufw comment.
 const K3S_RANGES: [(&str, &str); 2] = [
-    ("10.42.0.0/16", "K3s pods"),
-    ("10.43.0.0/16", "K3s services"),
+    ("--cluster-cidr", "K3s pods"),
+    ("--service-cidr", "K3s services"),
 ];
 /// The ports the other hosts reach this one on, by K3s's inbound rules for the cluster
 /// `l8s install` and the playbook make: flannel's `wireguard-native` backend, the kubelet, which
@@ -68,8 +72,8 @@ pub struct JoinToken {
     pub token: String,
     /// The registry's CA, in PEM.
     pub registry_ca: String,
-    /// The cluster's pods and Services take addresses only in K3s's default IPv4 ranges.
-    pub default_ranges: bool,
+    /// The cluster's pods and Services take addresses only in `K3S_NETWORKS`'s networks.
+    pub on_k3s_networks: bool,
 }
 
 impl JoinToken {
@@ -241,44 +245,6 @@ fn one_kubeconfig(
     }
 }
 
-/// Whether `text`, an IPv4 address or `address/prefix`, lies in the IPv4 `range`, such as
-/// `10.42.0.0/16`.
-fn within(text: &str, range: &str) -> bool {
-    let parse = |text: &str| -> Option<(u32, u32)> {
-        let (address, prefix) = text.split_once('/').unwrap_or((text, "32"));
-        let prefix = prefix.parse::<u32>().ok().filter(|p| *p <= 32)?;
-        Some((u32::from(address.parse::<Ipv4Addr>().ok()?), prefix))
-    };
-    let (Some((address, prefix)), Some((network, length))) = (parse(text), parse(range)) else {
-        return false;
-    };
-    let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
-    prefix >= length && address & mask == network
-}
-
-/// Whether every pod range of `nodes` and every address of `kubernetes`, the API server's Service,
-/// lies in K3s's default IPv4 ranges, the ones `l8s join` lets through ufw.
-fn default_ranges(nodes: &[Node], kubernetes: &Service) -> bool {
-    let [(pods, _), (services, _)] = K3S_RANGES;
-    let pod_ranges: Vec<&String> = nodes
-        .iter()
-        .flat_map(|node| {
-            node.spec
-                .iter()
-                .flat_map(|spec| spec.pod_cidrs.iter().flatten())
-        })
-        .collect();
-    let addresses: Vec<&String> = kubernetes
-        .spec
-        .iter()
-        .flat_map(|spec| spec.cluster_ips.iter().flatten())
-        .collect();
-    !pod_ranges.is_empty()
-        && !addresses.is_empty()
-        && pod_ranges.iter().all(|range| within(range, pods))
-        && addresses.iter().all(|address| within(address, services))
-}
-
 #[derive(Deserialize)]
 struct Route {
     dev: String,
@@ -418,11 +384,11 @@ pub async fn node_token(
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
-    let kubernetes = Api::<Service>::namespaced(client, "default")
+    let services = Api::<ServiceCIDR>::all(client)
         .get("kubernetes")
         .await
-        .map_err(|e| format!("reading the API server's Service: {e}"))?;
-    let default_ranges = default_ranges(&nodes, &kubernetes);
+        .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
+    let on_k3s_networks = on_k3s_networks(&nodes, &services);
     let create = token_command(&kubeconfig, ttl);
     if dry_run {
         print!("{}", Plan(vec![Step::Run(create)]));
@@ -448,7 +414,7 @@ pub async fn node_token(
         k3s,
         token: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         registry_ca,
-        default_ranges,
+        on_k3s_networks,
     };
     let line = serde_json::to_string(&token).map_err(|e| e.to_string())?;
     JoinToken::parse(&line)?;
@@ -522,7 +488,7 @@ impl NewHost {
 
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
 /// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
-/// ranges, and its ports from `lan`, the hosts' LAN.
+/// networks, and its ports from `lan`, the hosts' LAN.
 pub fn plan(
     token: &JoinToken,
     name: &str,
@@ -574,15 +540,22 @@ pub fn plan(
         ])));
     }
     if let Some(lan) = lan {
-        if !token.default_ranges {
+        if !token.on_k3s_networks {
             return Err(format!(
-                "this cluster's pods or Services take addresses outside K3s's default IPv4 ranges, {}, the only ones l8s join lets through ufw: with ufw off, l8s join changes no rules, and you let the cluster's ranges and K3s's ports through yourself",
-                K3S_RANGES.map(|(range, _)| range).join(" and ")
+                "this cluster's pods or Services take addresses outside {}, the networks l8s install and the several-hosts playbook give K3s, and the only ones l8s join lets through ufw: with ufw off, l8s join changes no rules, and you let the cluster's networks and K3s's ports through yourself",
+                K3S_RANGES.map(|(flag, _)| k3s_network(flag)).join(" and ")
             ));
         }
-        before.extend(K3S_RANGES.map(|(range, comment)| {
+        before.extend(K3S_RANGES.map(|(flag, comment)| {
             Step::Run(Run::root([
-                "ufw", "allow", "from", range, "to", "any", "comment", comment,
+                "ufw",
+                "allow",
+                "from",
+                k3s_network(flag),
+                "to",
+                "any",
+                "comment",
+                comment,
             ]))
         }));
         before.extend(K3S_PORTS.map(|(port, protocol, comment)| {
@@ -654,7 +627,6 @@ mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
     use crate::plan::golden;
-    use k8s_openapi::api::core::v1::{NodeSpec, ServiceSpec};
 
     const CA: &str = include_str!("../tests/fixtures/gateway.pem");
 
@@ -676,7 +648,7 @@ mod tests {
                 "k3s": "v1.37.1+k3s1",
                 "token": format!("K10{}::abcdef.0123456789abcdef", "0a".repeat(32)),
                 "registryCa": CA,
-                "defaultRanges": true,
+                "onK3sNetworks": true,
             })
             .to_string(),
         )
@@ -701,7 +673,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn ufw_lets_in_k3s_s_ranges_and_ports_from_the_lan_and_timesyncd_takes_the_time_server() {
+    fn ufw_lets_in_k3s_s_networks_and_ports_from_the_lan_and_timesyncd_takes_the_time_server() {
         let plan = plan(
             &token(),
             "host-3",
@@ -714,9 +686,9 @@ mod tests {
     }
 
     #[test]
-    fn ufw_refuses_a_cluster_outside_k3s_s_default_ipv4_ranges() {
+    fn ufw_refuses_a_cluster_outside_k3s_s_networks() {
         let other = JoinToken {
-            default_ranges: false,
+            on_k3s_networks: false,
             ..token()
         };
         let refused = plan(
@@ -728,54 +700,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            refused.contains("10.42.0.0/16 and 10.43.0.0/16"),
+            refused.contains("198.18.0.0/16 and 198.19.0.0/17"),
             "{refused}"
         );
         assert!(plan(&other, "host-3", None, None, &settings(Flags::default())).is_ok());
-    }
-
-    #[test]
-    fn the_ranges_are_k3s_s_defaults_only_when_every_one_is_in_them() {
-        let nodes = |ranges: &[&str]| -> Vec<Node> {
-            ranges
-                .iter()
-                .map(|range| Node {
-                    spec: Some(NodeSpec {
-                        pod_cidrs: Some(vec![(*range).to_owned()]),
-                        ..NodeSpec::default()
-                    }),
-                    ..Node::default()
-                })
-                .collect()
-        };
-        let kubernetes = |addresses: &[&str]| Service {
-            spec: Some(ServiceSpec {
-                cluster_ips: Some(addresses.iter().map(|a| (*a).to_owned()).collect()),
-                ..ServiceSpec::default()
-            }),
-            ..Service::default()
-        };
-        let ipv4 = kubernetes(&["10.43.0.1"]);
-        assert!(default_ranges(
-            &nodes(&["10.42.0.0/24", "10.42.1.0/24"]),
-            &ipv4
-        ));
-        assert!(!default_ranges(
-            &nodes(&["10.42.0.0/24", "fd00:42::/64"]),
-            &ipv4
-        ));
-        assert!(!default_ranges(
-            &nodes(&["fd00:42::/64"]),
-            &kubernetes(&["fd00:43::1"])
-        ));
-        assert!(!default_ranges(&nodes(&["10.52.0.0/24"]), &ipv4));
-        assert!(!default_ranges(
-            &nodes(&["10.42.0.0/24"]),
-            &kubernetes(&["10.43.0.1", "fd00:43::1"])
-        ));
-        assert!(!default_ranges(&nodes(&["10.42.0.0/15"]), &ipv4));
-        assert!(!default_ranges(&[], &ipv4));
-        assert!(!default_ranges(&nodes(&["10.42.0.0/24"]), &kubernetes(&[])));
     }
 
     #[cfg(target_os = "linux")]

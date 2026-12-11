@@ -1048,7 +1048,7 @@ jobs:
           CMD ["/sbin/init"]
           EOF
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/l8s"
-          docker network create l8s-join
+          bash .github/scripts/docker-network.sh l8s-join
           for host in server host-2 host-3 host-4; do
             alias=()
             if [ "$host" = server ]; then alias=(--network-alias server.example.lan); fi
@@ -1077,7 +1077,7 @@ jobs:
           (umask 077 && docker exec l8s-join-server cat /home/alice/join-token > "$RUNNER_TEMP/join-token")
           block 6 > "$RUNNER_TEMP/join.sh"
           grep -qx 'l8s join --name host-2 --token-file join-token' "$RUNNER_TEMP/join.sh"
-          [ "$(jq '.defaultRanges' "$RUNNER_TEMP/join-token")" = true ]
+          [ "$(jq '.onK3sNetworks' "$RUNNER_TEMP/join-token")" = true ]
 
       - name: host-2 and host-3 join with step 4's command as written, host-3 with ufw on, letting in only what l8s join adds
         timeout-minutes: 10
@@ -1093,7 +1093,8 @@ jobs:
             if grep -qF "$secret" "$RUNNER_TEMP/dry-run-$host.txt"; then echo "::error::l8s join --dry-run printed the token"; exit 1; fi
             docker exec -u alice -w /home/alice "l8s-join-$host" bash -euo pipefail join.sh
           done
-          grep -q 'ufw allow from 10.42.0.0/16' "$RUNNER_TEMP/dry-run-host-3.txt"
+          grep -q 'ufw allow from 198.18.0.0/16 ' "$RUNNER_TEMP/dry-run-host-3.txt"
+          grep -q 'ufw allow from 198.19.0.0/17 ' "$RUNNER_TEMP/dry-run-host-3.txt"
           lan=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' l8s-join)
           for port in '51820 proto udp' '10250 proto tcp' '5001,6443 proto tcp'; do
             grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
