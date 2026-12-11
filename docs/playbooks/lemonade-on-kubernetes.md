@@ -8,6 +8,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it). [des
 - [Run it on other distributions and Windows](other-distributions.md).
 - [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), and [Watch the hosts on a dashboard](dashboards.md).
 - [Troubleshooting and questions](troubleshooting.md).
+- [Upgrade from v0.1.0](upgrade.md).
 
 ## Requirements
 

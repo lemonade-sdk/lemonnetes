@@ -1,0 +1,132 @@
+# Upgrade from v0.1.0
+
+This release changes two things a v0.1.0 install must act on:
+
+- **Model names:** the catalog takes Lemonade's own names, and the chart refuses the old ones, so every upgrade renames them first.
+- **Networks:** `l8s install` gives a new K3s cluster pods in 198.18.0.0/16 and Services in 198.19.0.0/17, where no VPN or Wi-Fi hands a client an address ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps K3s's defaults, 10.42.0.0/16 and 10.43.0.0/16, since K3s can't move a cluster's networks. `l8s install` without `--values` refuses it, and offers `--no-k3s` or `k3s-uninstall.sh`.
+
+Then choose one:
+
+- **[Upgrade in place](#upgrade-in-place),** on Linux or Windows. Everything stays: Users, keys, the certificate apps trust, Open WebUI, Coder, and the models. The cluster keeps its networks.
+- **[Move to the new networks](#move-to-the-new-networks),** on one Linux host, when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host. It reinstalls K3s, which deletes everything the cluster holds. The steps keep Users, keys, the certificate apps trust, and Open WebUI's accounts and chats. Models download again. Coder's workspaces aren't kept: Coder's own backup is a dump of its PostgreSQL database ([Coder's guide](https://coder.com/docs/admin/infrastructure/validated-architectures)), which holds no workspace's home folder, so upgrade in place where Coder runs. Rancher Desktop on Windows keeps its own networks, inside its WSL2 distribution, so it never needs this.
+
+## Rename the models
+
+With `KUBECONFIG` [pointed at the cluster](lemonade-on-kubernetes.md#point-kubectl-and-helm-at-the-cluster), print the settings the install was given, in either shell:
+
+```bash
+helm -n lemonade get values lemonade
+```
+
+Write the renamed `models`, and `engines` with each engine's `model` renamed if it lists any, in a new file, `upgrade.yaml`. For the README's install:
+
+```yaml
+models: [Qwen3-4B-Instruct-2507-GGUF]
+```
+
+| v0.1.0 | This release |
+| --- | --- |
+| `Qwen3-0.6B` | `Qwen3-0.6B-GGUF` |
+| `Qwen3-4B-Instruct-2507` | `Qwen3-4B-Instruct-2507-GGUF` |
+| `Qwen3-30B-A3B-Instruct-2507` | `Qwen3-30B-A3B-Instruct-2507-GGUF` |
+| `Qwen3-Coder-30B-A3B-Instruct` | `Qwen3-Coder-30B-A3B-Instruct-GGUF` |
+| `Qwen3.6-35B-A3B` | `Qwen3.6-35B-A3B-GGUF` |
+| `gpt-oss-20b` | `gpt-oss-20b-mxfp4-GGUF` |
+| `gpt-oss-120b` | `gpt-oss-120b-mxfp-GGUF` |
+| `Gemma-3-4b-it` | `Gemma-3-4b-it-GGUF` |
+| `Llama-3.2-3B-Instruct` | `Llama-3.2-3B-Instruct-GGUF` |
+| `Phi-4-mini-instruct` | `Phi-4-mini-instruct-GGUF` |
+| `Qwen3-Embedding-0.6B` | `Qwen3-Embedding-0.6B-GGUF` |
+| `bge-reranker-v2-m3` | `bge-reranker-v2-m3-GGUF` |
+
+A model you declared with its own pins keeps its name. Apps name models by these names too, so change them in each app's settings. Lemonade keeps each renamed model's file, so it doesn't download again, with two exceptions:
+
+- **`Qwen3-30B-A3B-Instruct-2507-GGUF`** is Lemonade's Q4_0 file, 16,575 MiB, where v0.1.0 had Q4_K_M, so it downloads.
+- **On the CPU,** the chart now requests each engine's measured memory, and refuses a model the catalog hasn't measured there, such as `Qwen3-Coder-30B-A3B-Instruct-GGUF`, `Qwen3.6-35B-A3B-GGUF`, and `gpt-oss-120b-mxfp-GGUF`. A model you declared needs its sizes, as [Size engines](models.md#size-engines) says.
+
+## Upgrade in place
+
+In the folder that holds v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, which keeps the install's other settings:
+
+```bash
+curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
+./l8s install --values upgrade.yaml
+```
+
+```powershell
+curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+.\l8s.exe install --values upgrade.yaml
+```
+
+It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models, as at any upgrade: on the CPU with Qwen3-0.6B-GGUF, the upgrade took 31 seconds, and the model answered again 34 seconds after it began.
+
+On Linux, a later `l8s install` without `--values` stops at the networks check. Add `--no-k3s` to it, or move to the new networks.
+
+## Move to the new networks
+
+These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, and kubectl and Helm pointed at the cluster. They expect K3s's default storage, which `l8s install` sets up. Lemonnetes keeps only each key's SHA-256, in a Session, so restoring the Sessions keeps every key working until it expires. A key closed after step 2 comes back, so close keys first.
+
+1. Make a folder that only you can read, since it will hold the gateway's private key:
+
+   ```bash
+   mkdir -m 700 ~/l8s-upgrade && cd ~/l8s-upgrade
+   ```
+
+   With Open WebUI, close its key, since step 5 issues a new one, and note where its volume is:
+
+   ```bash
+   kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}' | ~/l8s key close
+   kubectl get pv "$(kubectl -n open-webui get pvc open-webui -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.hostPath.path}{.spec.local.path}{"\n"}' > open-webui-volume.txt
+   ```
+
+2. Save the install's values, its Users and keys, and the gateway's certificate, then rename the models in `values.yaml` as [above](#rename-the-models), in `models` and in each engine's `model`:
+
+   ```bash
+   helm -n lemonade get values lemonade -o yaml > values.yaml
+   kubectl -n lemonade get users,sessions -o json > people.json
+   kubectl -n lemonade get secret lemonade-gateway-tls -o json > gateway-tls.json
+   ```
+
+   With cert-manager, the gateway's certificate comes from a CA that the reinstall replaces, so apps trust the new one after the move.
+
+3. Stop everything, move Open WebUI's volume out of K3s's folder, and remove K3s with all it runs. Then remove `l8s`'s settings, which name the removed cluster. Without Open WebUI, leave out the `mkdir` and `mv` lines:
+
+   ```bash
+   sudo k3s-killall.sh
+   sudo mkdir -m 700 /var/lib/l8s-upgrade
+   sudo mv "$(cat open-webui-volume.txt)" /var/lib/l8s-upgrade/open-webui
+   sudo k3s-uninstall.sh
+   rm "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/config.json"
+   ```
+
+4. Download this release's `l8s`, install with the saved values, and put back the certificate, Users, and keys. Add `--cpu` if you installed with it. On a GPU, the install now refuses engines that don't fit the GPU's memory, and names each one's size: lower `engineParallel` or an engine's `ctxSize` in `values.yaml`, as [Size engines](models.md#size-engines) says.
+
+   The gateway's certificate goes back with its key and the annotations that keep it across upgrades. The Users go back with their names and clearances. Each Session goes back with its name, the key's SHA-256, its tags and expiry, and its owner reference pointed at its User's new UID, since the cluster gives each restored User a new one. Restoring Sessions takes `l8s:operators`, as issuing a key does:
+
+   ```bash
+   curl -fsSL -o ~/l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x ~/l8s
+   ~/l8s install --values values.yaml
+   jq 'del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields)' gateway-tls.json | kubectl -n lemonade replace -f -
+   kubectl -n lemonade rollout restart deploy/lemonade-gateway
+   jq '.items |= map(select(.kind == "User") | {apiVersion, kind, metadata: {name: .metadata.name}, spec})' people.json | kubectl -n lemonade create -f -
+   kubectl -n lemonade get users -o json > users.json
+   jq --slurpfile users users.json '($users[0].items | map({key: .metadata.name, value: .metadata.uid}) | from_entries) as $uid | .items |= map(select(.kind == "Session") | {apiVersion, kind, metadata: {name: .metadata.name, ownerReferences: [.metadata.ownerReferences[0] | .uid = $uid[.name]]}, spec})' people.json | kubectl -n lemonade create --as "$USER" --as-group l8s:operators -f -
+   ```
+
+   `~/l8s key list` lists the keys again, and each person's key works with the CA file they already have. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 75 seconds after `k3s-killall.sh`, and Open WebUI was back after step 5, at 2 minutes 32 seconds.
+
+5. With Open WebUI, install it again, as [Connect apps](connect-apps.md#open-webui) does in its steps 1 and 2. Then stop it, put back its volume, and start it:
+
+   ```bash
+   kubectl -n open-webui scale statefulset/open-webui --replicas 0
+   kubectl -n open-webui wait --for=delete pod/open-webui-0 --timeout=2m
+   new=$(kubectl get pv "$(kubectl -n open-webui get pvc open-webui -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.hostPath.path}{.spec.local.path}')
+   sudo rm -r "$new"
+   sudo mv /var/lib/l8s-upgrade/open-webui "$new"
+   kubectl -n open-webui scale statefulset/open-webui --replicas 1
+   kubectl -n open-webui rollout status statefulset/open-webui --timeout=5m
+   ```
+
+   Its accounts and chats are back, and it answers with its new key.
+
+6. Check, then remove the saved files: `~/l8s status`, then `rm -r ~/l8s-upgrade` and `sudo rmdir /var/lib/l8s-upgrade`.
