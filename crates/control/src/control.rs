@@ -252,11 +252,18 @@ impl Control {
     }
 
     /// Waits until every cache holds a complete list, which a decision needs: until then, a
-    /// missing object reads as deleted.
-    // Not `Store::wait_until_ready`, which wakes one waiter only: kube-rs/kube#2180.
+    /// missing object reads as deleted. A cache whose watch has ended counts as done.
     pub async fn synced(&self) {
-        let mut listed = self.inner.listed.subscribe();
-        drop(listed.wait_for(|kinds| kinds.len() == WATCHED).await);
+        let stores = &self.inner.stores;
+        _ = tokio::join!(
+            stores.users.wait_until_ready(),
+            stores.sessions.wait_until_ready(),
+            stores.models.wait_until_ready(),
+            stores.deployments.wait_until_ready(),
+            stores.nodes.wait_until_ready(),
+            stores.endpoint_slices.wait_until_ready(),
+            stores.tools.wait_until_ready(),
+        );
     }
 
     /// Whether the caches can be decided from: all listed, and no watch failing past
@@ -1047,6 +1054,59 @@ mod tests {
 
     use super::{Control, STALE_AFTER, Stores};
     use crate::crd::{Session, SessionSpec, User};
+
+    #[tokio::test(start_paused = true)]
+    async fn every_task_waiting_for_the_caches_wakes_once_the_last_lists() {
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let (models, mut models_writer) = reflector::store();
+        let (deployments, mut deployments_writer) = reflector::store();
+        let (nodes, mut nodes_writer) = reflector::store();
+        let (endpoint_slices, mut slices_writer) = reflector::store();
+        let (tools, mut tools_writer) = reflector::store();
+        let client = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+                tools,
+            },
+            Api::namespaced(client, "lemonade"),
+            "lemonade",
+            Duration::from_secs(3600),
+        );
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                tokio::spawn({
+                    let control = control.clone();
+                    async move { control.synced().await }
+                })
+            })
+            .collect();
+        users_writer.apply_watcher_event(&watcher::Event::InitDone);
+        sessions_writer.apply_watcher_event(&watcher::Event::InitDone);
+        models_writer.apply_watcher_event(&watcher::Event::InitDone);
+        deployments_writer.apply_watcher_event(&watcher::Event::InitDone);
+        nodes_writer.apply_watcher_event(&watcher::Event::InitDone);
+        slices_writer.apply_watcher_event(&watcher::Event::InitDone);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(
+            waiting.iter().all(|task| !task.is_finished()),
+            "one cache hasn't listed"
+        );
+
+        tools_writer.apply_watcher_event(&watcher::Event::InitDone);
+        for (i, task) in waiting.into_iter().enumerate() {
+            tokio::time::timeout(Duration::from_secs(1), task)
+                .await
+                .unwrap_or_else(|_| panic!("waiter {i} wasn't woken"))
+                .unwrap();
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn control_wakes_for_the_next_expiry_and_for_a_watch_reaching_stale_after() {

@@ -329,6 +329,7 @@ jobs:
       - name: Tests
         run: |
           bash ../.github/scripts/cargo-test.sh --workspace --locked
+          bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_root_command_past_its_deadline_is_stopped_with_all_it_started
           bash ../.github/scripts/cargo-test.sh -p control --features shuttle --lib --locked
           bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --bins --locked
 
@@ -1052,6 +1053,132 @@ jobs:
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3d
 
+  e2e-join:
+    name: l8s join, with the several-hosts playbook's steps, on hosts in containers
+    needs: [build, lint, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - *download-build
+
+      - name: Four hosts, Ubuntu with systemd and sudo in containers, the K3s server named server.example.lan
+        run: |
+          docker build -t l8s-join-host - <<EOF
+          FROM $(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates openssl iproute2 iptables conntrack ufw kmod && rm -rf /var/lib/apt/lists/*
+          RUN useradd -m -s /bin/bash alice && echo 'alice ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/alice
+          STOPSIGNAL SIGRTMIN+3
+          CMD ["/sbin/init"]
+          EOF
+          install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/l8s"
+          bash .github/scripts/docker-network.sh l8s-join
+          for host in server host-2 host-3 host-4; do
+            alias=()
+            if [ "$host" = server ]; then alias=(--network-alias server.example.lan); fi
+            docker run -d --name "l8s-join-$host" --hostname "$host" --network l8s-join "${alias[@]}" --privileged --cgroupns=private \
+              --tmpfs /run --tmpfs /run/lock -v /var/lib/rancher -v /var/lib/kubelet -v /var/log -v /lib/modules:/lib/modules:ro l8s-join-host
+            docker cp "$RUNNER_TEMP/l8s" "l8s-join-$host:/usr/local/bin/l8s"
+          done
+          docker cp "$(command -v helm)" l8s-join-server:/usr/local/bin/helm
+          for host in server host-2 host-3 host-4; do
+            timeout 60 bash -c "until docker exec l8s-join-$host systemctl is-system-running --wait 2>/dev/null | grep -qE '^(running|degraded)$'; do sleep 1; done"
+          done
+
+      - name: The K3s server, with the playbook's steps 1 to 3 and step 4's join token, as written
+        timeout-minutes: 10
+        run: |
+          section='## Set up the hosts'
+          block() {
+            awk -v section="$section" -v want="$1" '/^## /{on = $0 == section} on && /^   ```$/{code = 0} on && code == want{print substr($0, 4)} on && /^   ```bash$/{code = ++n}' docs/playbooks/several-hosts.md
+          }
+          script=$RUNNER_TEMP/server.sh
+          { echo 'cd ~'; block 1; block 2; block 3; block 4; block 5; } > "$script"
+          grep -qx 'server=server.example.lan' "$script"
+          grep -qx '(umask 077; l8s node token > join-token)' "$script"
+          docker cp "$script" l8s-join-server:/home/alice/server.sh
+          docker exec -u alice l8s-join-server bash -euo pipefail /home/alice/server.sh
+          (umask 077 && docker exec l8s-join-server cat /home/alice/join-token > "$RUNNER_TEMP/join-token")
+          block 6 > "$RUNNER_TEMP/join.sh"
+          grep -qx 'l8s join --name host-2 --token-file join-token' "$RUNNER_TEMP/join.sh"
+          [ "$(jq '.onK3sNetworks' "$RUNNER_TEMP/join-token")" = true ]
+
+      - name: host-2 and host-3 join with step 4's command as written, host-3 with ufw on, letting in only what l8s join adds
+        timeout-minutes: 10
+        run: |
+          docker exec l8s-join-host-3 ufw --force enable
+          secret=$(jq -r '.token | split("::")[1]' "$RUNNER_TEMP/join-token")
+          for host in host-2 host-3; do
+            docker cp "$RUNNER_TEMP/join-token" "l8s-join-$host:/home/alice/join-token"
+            sed "s/host-2/$host/" "$RUNNER_TEMP/join.sh" > "$RUNNER_TEMP/join-$host.sh"
+            docker cp "$RUNNER_TEMP/join-$host.sh" "l8s-join-$host:/home/alice/join.sh"
+            docker exec "l8s-join-$host" chown alice: /home/alice/join-token /home/alice/join.sh
+            docker exec -u alice -w /home/alice "l8s-join-$host" l8s join --name "$host" --token-file join-token --dry-run | tee "$RUNNER_TEMP/dry-run-$host.txt"
+            if grep -qF "$secret" "$RUNNER_TEMP/dry-run-$host.txt"; then echo "::error::l8s join --dry-run printed the token"; exit 1; fi
+            docker exec -u alice -w /home/alice "l8s-join-$host" bash -euo pipefail join.sh
+          done
+          grep -q 'ufw allow from 198.18.0.0/16 ' "$RUNNER_TEMP/dry-run-host-3.txt"
+          grep -q 'ufw allow from 198.19.0.0/17 ' "$RUNNER_TEMP/dry-run-host-3.txt"
+          lan=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' l8s-join)
+          for port in '51820 proto udp' '10250 proto tcp' '5001,6443 proto tcp'; do
+            grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
+          done
+          if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
+
+      - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods and metrics, and logs and exec
+        timeout-minutes: 10
+        run: |
+          k() { docker exec l8s-join-server k3s kubectl "$@"; }
+          k wait --for=condition=Ready node/host-2 node/host-3 --timeout=3m
+          server=$(k get node host-1 -o jsonpath='{.status.nodeInfo.kubeletVersion}')
+          for host in host-2 host-3; do
+            [ "$(k get node "$host" -o jsonpath='{.status.nodeInfo.kubeletVersion}')" = "$server" ]
+          done
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          k run web --image="$busybox" --overrides='{"spec":{"nodeName":"host-3"}}' -- sh -c 'echo serving; echo from-host-3 > /tmp/index.html; exec httpd -f -p 8080 -h /tmp'
+          k wait --for=condition=Ready pod/web --timeout=3m
+          ip=$(k get pod web -o jsonpath='{.status.podIP}')
+          # WireGuard's keepalives from host-3 would let the other hosts' packets in as replies, so ufw must let in their own.
+          docker exec l8s-join-host-3 iptables -I OUTPUT -p udp --dport 51820 -m conntrack --ctstate NEW -j DROP
+          docker exec l8s-join-host-3 conntrack -D -p udp --dport 51820
+          k run client --image="$busybox" --restart=Never --overrides='{"spec":{"nodeName":"host-2"}}' -- wget -qO- -T 10 "http://$ip:8080/"
+          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/client --timeout=3m
+          [ "$(k logs client)" = from-host-3 ]
+          [ "$(k logs web)" = serving ]
+          [ "$(k exec web -- cat /tmp/index.html)" = from-host-3 ]
+          timeout 180 bash -c 'until docker exec l8s-join-server k3s kubectl top node host-3; do sleep 5; done'
+
+      - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
+        timeout-minutes: 10
+        run: |
+          docker exec -u alice -w /home/alice l8s-join-server bash -c 'install -D -m 600 ~/.config/l8s/kubeconfig ~/.kube/config && (umask 077; env -u KUBECONFIG l8s node token --ttl 1m > short-token)'
+          (umask 077 && docker exec l8s-join-server cat /home/alice/short-token > "$RUNNER_TEMP/short-token")
+          docker exec -i -u alice -w /home/alice l8s-join-host-4 l8s join --name host-4 < "$RUNNER_TEMP/short-token"
+          docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
+          id=$(jq -r '.token | split("::")[1] | split(".")[0]' "$RUNNER_TEMP/short-token")
+          timeout 300 bash -c "while docker exec l8s-join-server k3s token list | grep -q '^$id '; do sleep 5; done"
+          docker exec l8s-join-host-4 systemctl restart k3s-agent
+          docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: |
+          docker exec l8s-join-server k3s kubectl get nodes,pods -A -o wide
+          docker exec l8s-join-server journalctl -u k3s --no-pager | tail -n 100
+          for host in host-2 host-3 host-4; do
+            docker exec "l8s-join-$host" journalctl -u k3s-agent --no-pager | tail -n 100
+          done
+
   run-the-demo:
     name: The demo's steps, on kind on the CPU
     needs: [build, lint, helm3, comment-slop]
@@ -1187,7 +1314,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
