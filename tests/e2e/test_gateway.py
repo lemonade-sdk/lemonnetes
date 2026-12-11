@@ -641,8 +641,15 @@ def masked(text: str, secrets: dict[str, str]) -> list[str]:
     return found
 
 
-def gateway_metrics() -> str:
-    """The gateway's metrics, read through a port-forward to its metrics port."""
+def gateway_metrics(path: str = "/metrics") -> str:
+    """The gateway's metrics, read through a port-forward to its metrics port.
+
+    Args:
+        path: `/metrics`, the gateway's own, or `/metrics/lemonade`, Lemonade's as it relays them.
+
+    Returns:
+        The metrics, as Prometheus's text format.
+    """
     with subprocess.Popen(
         [
             "kubectl",
@@ -678,14 +685,14 @@ def gateway_metrics() -> str:
                     f"{forward.stderr.read().strip()!r}"
                 )
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{listening[1]}/metrics", timeout=30
+                f"http://127.0.0.1:{listening[1]}{path}", timeout=30
             ) as response:
                 return response.read().decode()
         finally:
             forward.terminate()
 
 
-def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
+def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     gateway, model, keys
 ):
     nonce = secrets.token_hex(16)
@@ -731,10 +738,28 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
     hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
     leaked = masked(kubectl("logs", "deploy/lemonade-gateway"), hidden)
     assert not leaked, leaked
+    # Every container of every Lemonade pod, the engines' output among them, and every event.
+    lemonade = kubectl(
+        "logs",
+        "-l",
+        "app.kubernetes.io/component=lemonade",
+        "--all-containers",
+        "--prefix",
+        "--tail=-1",
+    )
+    assert lemonade.strip(), "no Lemonade log to search"
+    leaked = masked(lemonade, hidden) + masked(
+        kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden
+    )
+    assert not leaked, leaked
     assert grants_at("finance") >= granted + 4, (
         "no grants at finance from these requests"
     )
     metrics = gateway_metrics()
+    relayed = gateway_metrics("/metrics/lemonade")
+    assert "lemonade_" in relayed, "the gateway relayed none of Lemonade's metrics"
+    leaked = masked(relayed, hidden)
+    assert not leaked, leaked
     people = kubectl(
         "get",
         "users.l8s.lemonade-server.ai",
