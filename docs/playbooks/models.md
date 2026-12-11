@@ -140,6 +140,8 @@ A catalog model's `sampling` is its card's recommended `temperature`, `top_p`, `
 - The cards' `repetition_penalty` isn't carried: llama.cpp's covers the same 64 tokens, and Hugging Face's the whole sequence.
 - Where a card gives a set for text and one for images, as Qwen3-VL's, Qwen3.5-0.8B's, and Qwen3.5-2B's do, the catalog takes the text set.
 
+A bot writes the catalog, so the chart takes from a catalog model only `thinking`, `sampling`, `thinkingSampling` of those five numbers, and `ctxSize` of a number, which it turns into `--reasoning`, `--temp`, `--top-p`, `--top-k`, `--min-p`, and `--presence-penalty`; and in its recipe's arguments, only `--diffusion-fa` and `--offload-to-cpu`. It refuses any other at render, such as `--kv-unified` or `--slot-save-path`. A model you declare in values keeps its own arguments, under the rules above.
+
 ## Size engines
 
 Each engine is a full copy of its model in GPU memory, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens. The gateway sends it that many at a time. Its prompt cache holds one conversation per slot. With more sessions taking turns than slots, a turn may process its whole conversation again.

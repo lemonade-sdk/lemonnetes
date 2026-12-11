@@ -10,7 +10,34 @@
 {{- if not (hasKey $catalog .) }}
 {{- fail (printf "models names %s, which isn't in the chart's catalog.yaml, whose names are Lemonade's own; l8s models catalog lists them, or declare it with its pins, as the playbook's Declare models section shows" .) }}
 {{- end }}
-{{- $models = append $models (get $catalog .) }}
+{{- $entry := get $catalog . }}
+{{- /* A bot writes the catalog, so a catalog model gives its engines only the arguments these allow:
+the sampling fields the chart turns into llama-server's flags, thinking, a context, and in its
+recipe's arguments, only the flags listed here. */}}
+{{- $flags := list "--diffusion-fa" "--offload-to-cpu" }}
+{{- range $option, $args := $entry.recipeOptions | default dict }}
+{{- if hasSuffix "_args" $option }}
+{{- range splitList " " (toString $args) | compact }}
+{{- if not (has . $flags) }}
+{{- fail (printf "the chart's catalog gives model %s %s in %s, which isn't among the arguments the chart takes from its catalog: %s" $entry.name . $option (join ", " $flags)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $field := list "sampling" "thinkingSampling" }}
+{{- range $name, $value := get $entry $field | default dict }}
+{{- if not (and (has $name (list "temperature" "top_p" "top_k" "min_p" "presence_penalty")) (or (kindIs "float64" $value) (kindIs "int64" $value) (kindIs "int" $value))) }}
+{{- fail (printf "the chart's catalog gives model %s %s.%s: %v, but its sampling takes only numbers for temperature, top_p, top_k, min_p, and presence_penalty" $entry.name $field $name $value) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not (has ($entry.thinking | default "optional") (list "optional" "always")) }}
+{{- fail (printf "the chart's catalog gives model %s thinking: %v, but thinking is optional or always" $entry.name $entry.thinking) }}
+{{- end }}
+{{- if and (hasKey $entry "ctxSize") (not (kindIs "float64" $entry.ctxSize)) (not (kindIs "int64" $entry.ctxSize)) (not (kindIs "int" $entry.ctxSize)) }}
+{{- fail (printf "the chart's catalog gives model %s ctxSize: %v, which isn't a number of tokens" $entry.name $entry.ctxSize) }}
+{{- end }}
+{{- $models = append $models $entry }}
 {{- else }}
 {{- $models = append $models . }}
 {{- end }}
