@@ -257,13 +257,15 @@ spec:
                       kind: Range
                       spec:
                         min: 0.95
-                    textColor: "#D93F3F"
+                    textColor: "#FFFFFF"
+                    backgroundColor: "#C42B2B"
                   - condition:
                       kind: Range
                       spec:
                         min: 0.85
                         max: 0.95
-                    textColor: "#E0A100"
+                    textColor: "#1F2328"
+                    backgroundColor: "#B8860B"
               - name: timestamp
                 hide: true
             transforms:
@@ -368,17 +370,17 @@ spec:
             format:
               unit: decimal
             thresholds:
-              defaultColor: "#3F7F2B"
+              defaultColor: "#25855F"
               steps:
                 - value: 1
-                  color: "#D93F3F"
+                  color: "#C42B2B"
             mappings:
               - kind: Value
                 spec:
                   value: "0"
                   result:
                     value: all ready
-                    color: "#3F7F2B"
+                    color: "#25855F"
         queries:
           - kind: TimeSeriesQuery
             spec:
@@ -400,17 +402,17 @@ spec:
             format:
               unit: decimal
             thresholds:
-              defaultColor: "#3F7F2B"
+              defaultColor: "#25855F"
               steps:
                 - value: 1
-                  color: "#D93F3F"
+                  color: "#C42B2B"
             mappings:
               - kind: Value
                 spec:
                   value: "0"
                   result:
                     value: all ready
-                    color: "#3F7F2B"
+                    color: "#25855F"
         queries:
           - kind: TimeSeriesQuery
             spec:
@@ -453,12 +455,12 @@ spec:
             format:
               unit: seconds
             thresholds:
-              defaultColor: "#3F7F2B"
+              defaultColor: "#25855F"
               steps:
                 - value: 150
-                  color: "#E0A100"
+                  color: "#B8860B"
                 - value: 300
-                  color: "#D93F3F"
+                  color: "#C42B2B"
         queries:
           - kind: TimeSeriesQuery
             spec:
@@ -480,12 +482,12 @@ spec:
               unit: percent-decimal
             thresholds:
               mode: absolute
-              defaultColor: "#3F7F2B"
+              defaultColor: "#25855F"
               steps:
                 - value: 0.85
-                  color: "#E0A100"
+                  color: "#B8860B"
                 - value: 0.95
-                  color: "#D93F3F"
+                  color: "#C42B2B"
             legend:
               show: false
         queries:
@@ -510,12 +512,12 @@ spec:
               unit: days
               decimalPlaces: 0
             thresholds:
-              defaultColor: "#D93F3F"
+              defaultColor: "#C42B2B"
               steps:
                 - value: 0
-                  color: "#E0A100"
+                  color: "#B8860B"
                 - value: 30
-                  color: "#3F7F2B"
+                  color: "#25855F"
         queries:
           - kind: TimeSeriesQuery
             spec:
@@ -1071,13 +1073,13 @@ spec:
                   value: "1"
                   result:
                     value: current
-                    color: "#3F7F2B"
+                    color: "#25855F"
               - kind: Value
                 spec:
                   value: "0"
                   result:
                     value: stale
-                    color: "#D93F3F"
+                    color: "#C42B2B"
         queries:
           - kind: TimeSeriesQuery
             spec:
@@ -1271,13 +1273,13 @@ spec:
                   value: "1"
                   result:
                     value: reachable
-                    color: "#3F7F2B"
+                    color: "#25855F"
               - kind: Value
                 spec:
                   value: "0"
                   result:
                     value: unreachable
-                    color: "#D93F3F"
+                    color: "#C42B2B"
         queries:
           - kind: TimeSeriesQuery
             spec:
