@@ -16,7 +16,6 @@ import struct
 import subprocess
 import threading
 import time
-import urllib.parse
 import urllib.request
 import uuid
 import wave
@@ -1415,11 +1414,8 @@ def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows
 
 
 @pytest.mark.upgrades
+@pytest.mark.load_balancer
 def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
-    if urllib.parse.urlsplit(gateway.base_url).hostname in ("localhost", "127.0.0.1"):
-        pytest.skip(
-            "a port-forward follows one gateway pod, which the rollout replaces"
-        )
     with Load(
         gateway, keys["finance"], model, threads=8, name="gateway-rollout"
     ) as load:

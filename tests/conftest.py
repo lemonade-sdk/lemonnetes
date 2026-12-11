@@ -142,9 +142,10 @@ class Answered:
 
 
 class Load:
-    """Streamed chat completions through the gateway on several threads, each starting its next
-    request as its last ends, with how each ended: `whole` only for `[DONE]` after a chunk with a
-    `finish_reason`, `truncated` for any other end of a 200, and `error` for anything else.
+    """Chat completions through the gateway on several threads, each starting its next request as
+    its last ends, with how each ended. Streamed, `whole` only for `[DONE]` after a chunk with a
+    `finish_reason`, and `truncated` for any other end of a 200; not streamed, `whole` for a 200
+    whose choice has a `finish_reason`; and `error` for anything else.
     """
 
     def __init__(
@@ -155,12 +156,14 @@ class Load:
         threads: int,
         max_tokens: int = 64,
         name: str = "load",
+        stream: bool = True,
     ) -> None:
         self.gateway = gateway
         self.key = key
         self.model = model
         self.max_tokens = max_tokens
         self.name = name
+        self.stream = stream
         self.answered: list[Answered] = []
         self.lock = threading.Lock()
         self.stopping = threading.Event()
@@ -202,10 +205,27 @@ class Load:
             "messages": [{"role": "user", "content": "Count from 1 to 100."}],
             "max_tokens": self.max_tokens,
             "enable_thinking": False,
-            "stream": True,
+            "stream": self.stream,
         }
         request = self.gateway.request("/v1/chat/completions", body, key=self.key)
         started = time.monotonic()
+        if not self.stream:
+            try:
+                status, _, answer = self.gateway.send(request, timeout=900)
+            except (OSError, http.client.HTTPException) as error:
+                return Answered(
+                    started, None, None, time.monotonic(), "error", repr(error)
+                )
+            ended = time.monotonic()
+            try:
+                finished = status == 200 and all(
+                    c.get("finish_reason") for c in json.loads(answer)["choices"]
+                )
+            except (ValueError, KeyError):
+                finished = False
+            ending = "whole" if finished else "error"
+            detail = "" if finished else answer.decode(errors="replace")[:500]
+            return Answered(started, status, ended, ended, ending, detail)
         first = None
         status = None
         finished = False
@@ -358,6 +378,11 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "load_balancer: reaches the gateway through its Service across a rollout, which a port-forward to one "
+        "pod can't follow; deselected when --gateway is a port-forward's localhost",
+    )
+    config.addinivalue_line(
+        "markers",
         "upgrades: upgrades the install and rolls it back, so it runs only with --upgrades",
     )
     config.addinivalue_line(
@@ -400,6 +425,14 @@ def pytest_collection_modifyitems(
                     reason="run with --upgrades, which upgrades the install and rolls it back"
                 )
             )
+    gateway = config.getoption("--gateway")
+    if gateway and urllib.parse.urlsplit(gateway).hostname in (
+        "localhost",
+        "127.0.0.1",
+    ):
+        forwarded = [i for i in items if i.get_closest_marker("load_balancer")]
+        config.hook.pytest_deselected(items=forwarded)
+        items[:] = [item for item in items if item not in forwarded]
     needing = [item for item in items if item.get_closest_marker("engines")]
     declared = declared_engines() if needing else None
     if declared is None:

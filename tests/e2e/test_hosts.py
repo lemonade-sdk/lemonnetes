@@ -1,5 +1,6 @@
-"""Several hosts: a label on two hosts takes the idler one and keeps each session on its own, and
-each host gets its models from the registry or another host, checked against their pins."""
+"""Several hosts: a label on two hosts takes the idler one and keeps each session on its own, each
+host gets its models from the registry or another host, checked against their pins, and an upgrade
+restarts only a host that gains a model, dropping no request."""
 
 import json
 import os
@@ -9,7 +10,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, kubectl, pinned
+from conftest import Lemonade, Load, endings, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -532,4 +533,160 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     assert (available()[added[0]]["status"], available()[added[0]]["reason"]) == (
         "True",
         "InRegistry",
+    )
+
+
+def lemonades() -> dict[str, str]:
+    """Each host's Lemonade pod UID, by its node."""
+    pods = json.loads(
+        kubectl("get", "pods", "-l", "l8s.lemonade-server.ai/host", "-o", "json")
+    )["items"]
+    return {
+        p["spec"]["nodeName"]: p["metadata"]["uid"]
+        for p in pods
+        if not p["metadata"].get("deletionTimestamp")
+    }
+
+
+def upgraded_with(added: dict) -> int:
+    """Upgrades the install with one more engine, and returns the revision before.
+
+    Args:
+        added: The engine, of a model the install declares.
+
+    Returns:
+        The revision to roll back to.
+    """
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    history = subprocess.run(
+        ["helm", "-n", "lemonade", "history", "lemonade", "-o", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    subprocess.run(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--wait",
+            "--timeout",
+            "20m",
+            "--set-json",
+            f"engines={json.dumps([*values['engines'], added])}",
+        ],
+        check=True,
+    )
+    return json.loads(history)[-1]["revision"]
+
+
+def rolled_back(revision: int) -> None:
+    """Rolls the install back to `revision`, and waits for every host's Lemonade."""
+    subprocess.run(
+        ["helm", "-n", "lemonade", "rollback", "lemonade", str(revision), "--wait"]
+        + ["--timeout", "20m"],
+        check=True,
+    )
+    for node in ("k3d-l8s-agent-0", "k3d-l8s-agent-1"):
+        kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
+
+
+@pytest.mark.timeout(2400, method="thread")
+def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
+    legal = os.environ.get("KEY_LEGAL")
+    if not legal:
+        raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
+    before = lemonades()
+    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-engine") as load:
+        time.sleep(5)
+        started = time.monotonic()
+        revision = upgraded_with(
+            {
+                "name": "legal-0",
+                "model": "Qwen3-0.6B",
+                "tags": ["legal"],
+                "ctxSize": 2048,
+                "host": "k3d-l8s-agent-0",
+            }
+        )
+        try:
+            status, answer, _ = gateway.call(
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen3-0.6B",
+                    "messages": [{"role": "user", "content": "Say yes."}],
+                    "max_tokens": 4,
+                    "enable_thinking": False,
+                },
+                key=legal,
+                timeout=300,
+            )
+            assert status == 200, answer
+            ended = time.monotonic()
+        finally:
+            after = lemonades()
+            rolled_back(revision)
+    assert after == before, "an engine of a model its host has restarted a Lemonade"
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )
+
+
+@pytest.mark.timeout(2400, method="thread")
+def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
+    gateway, keys
+):
+    before = lemonades()
+    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-model") as load:
+        time.sleep(5)
+        started = time.monotonic()
+        revision = upgraded_with(
+            {
+                "name": "embeddings-1",
+                "model": "nomic-embed-text-v1-GGUF",
+                "tags": ["finance"],
+                "ctxSize": 2048,
+                "host": "k3d-l8s-agent-1",
+            }
+        )
+        try:
+            kubectl(
+                "rollout",
+                "status",
+                "deploy/lemonade-k3d-l8s-agent-1",
+                "--timeout=10m",
+            )
+            ended = time.monotonic()
+        finally:
+            after = lemonades()
+            rolled_back(revision)
+    assert after["k3d-l8s-agent-0"] == before["k3d-l8s-agent-0"], (
+        "another host's Lemonade restarted"
+    )
+    assert after["k3d-l8s-agent-1"] != before["k3d-l8s-agent-1"], (
+        "a model new to its host left its Lemonade running, so its volumes lack the model"
+    )
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )
+    print(
+        "the longest wait to a first event was "
+        f"{max(a.first_event - a.started for a in answered):.1f} s"
     )

@@ -429,12 +429,31 @@ runs:
         # A failing command rather than exit, so the failure's annotation shows the lines above.
         (exit "$status")
 
-    - name: The download Job, which takes turns with Lemonade; a wrong pin fails the upgrade, and an added model downloads before Lemonade serves it
+    - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
       if: inputs.hosts != 'true' && contains(fromJSON('["all", "download"]'), inputs.suites)
       shell: bash
+      env:
+        LOAD_BALANCER: ${{ inputs.load-balancer }}
       run: |
         source .github/scripts/annotate-failures.sh 'download tests'
-        python -m pytest tests/e2e/test_download.py --upgrades
+        export PATH="$RUNNER_TEMP/bin:$PATH" L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+        kubectl -n lemonade get user alice >/dev/null 2>&1 || l8s user add alice --clearance finance,legal
+        KEY_FINANCE=$(l8s key create --user alice --label finance --expires 2h)
+        KEY_LEGAL=$(l8s key create --user alice --label legal --expires 2h)
+        export KEY_FINANCE KEY_LEGAL
+        if [ "$LOAD_BALANCER" = true ]; then
+          kubectl -n lemonade wait --for=jsonpath='{.status.loadBalancer.ingress}' svc/lemonade --timeout=2m
+          eval "$(l8s env --shell sh)"
+          url=${OPENAI_BASE_URL%/v1}
+        else
+          l8s forward >"$RUNNER_TEMP/port-forward-download.log" 2>&1 &
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          url=https://localhost:13308
+        fi
+        export GATEWAY_CA=$L8S_CA
+        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+          { echo "the gateway didn't become ready at $url"; exit 1; }
+        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url"
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()

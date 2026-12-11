@@ -113,7 +113,7 @@ On each pull request, K3s and Windows run all of it in four jobs each:
 
 - `read`: the suites that leave the install as it is;
 - `upgrade`: the NetworkPolicy check and the tests marked `upgrades`;
-- `download`: the download Job's tests;
+- `download`: the download Job's tests, and updates under load through the gateway;
 - `apps`: the demo, Open WebUI, and the dashboards.
 
 Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations.
@@ -311,7 +311,7 @@ export GATEWAY_CA=$L8S_CA
 curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
 kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
 .venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308 --upgrades -m "not slow"
-.venv/bin/pytest tests/e2e/test_download.py --upgrades
+.venv/bin/pytest tests/e2e/test_download.py --upgrades --gateway https://localhost:13308
 ```
 
 End the port-forward and delete the cluster with `kind delete cluster --name l8s` when you're done.
