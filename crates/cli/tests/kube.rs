@@ -511,6 +511,20 @@ async fn of_a_tagged_connect_and_an_internet_one_at_once_one_stops_and_no_tagged
  {
     let gateway = "l8s-cli-raced";
     let client = connect_gateway(gateway).await;
+    // Odd rounds race in a namespace already open to the internet, for a public key that has
+    // expired: 5m5s, less the 5 minutes kept for clock skew, lasts at most 5 s.
+    let expired: Vec<Output> = (1..16)
+        .step_by(2)
+        .map(|round| {
+            let apps = format!("{gateway}-apps-{round}");
+            let connect = ["connect", &apps, "--user", "alice", "--internet"];
+            l8s(gateway, &connect)
+                .args(["--expires", "5m5s"])
+                .output()
+                .unwrap()
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_secs(6)).await;
     let mut raced = Vec::new();
     for round in 0..16 {
         let apps = format!("{gateway}-apps-{round}");
@@ -541,30 +555,53 @@ async fn of_a_tagged_connect_and_an_internet_one_at_once_one_stops_and_no_tagged
             )))
             .await
             .unwrap();
-        let open = Api::<NetworkPolicy>::namespaced(client.clone(), &apps)
+        let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &apps)
             .get("l8s-gateway")
             .await
-            .unwrap()
+            .unwrap();
+        let opened_for = policy
+            .annotations()
+            .get("l8s.lemonade-server.ai/internet-for-key")
+            .cloned();
+        let open = policy
             .spec
             .and_then(|s| s.egress)
             .unwrap_or_default()
             .iter()
             .flat_map(|rule| rule.ports.iter().flatten())
             .any(|p| p.port == Some(IntOrString::Int(443)));
-        raced.push((apps, runs, session.spec.label, open));
+        let id = session.name_any();
+        raced.push((apps, runs, session.spec.label, open, opened_for, id));
     }
     let apps: Vec<String> = raced.iter().map(|(apps, ..)| apps.clone()).collect();
     disconnect(client, gateway, &apps).await;
 
-    for (apps, [tagged, public], label, open) in &raced {
+    for opened in &expired {
+        assert!(
+            opened.status.success(),
+            "{}",
+            String::from_utf8_lossy(&opened.stderr)
+        );
+    }
+    for (apps, [tagged, public], label, open, opened_for, id) in &raced {
+        let tagged_said = String::from_utf8_lossy(&tagged.stderr);
         let said = format!(
-            "{apps}: the tagged run said {}, and the --internet one {}",
-            String::from_utf8_lossy(&tagged.stderr),
+            "{apps}: the tagged run said {tagged_said}, and the --internet one {}",
             String::from_utf8_lossy(&public.stderr)
         );
         assert_ne!(tagged.status.success(), public.status.success(), "{said}");
         assert_eq!(public.status.success(), label.is_empty(), "{said}");
         assert_eq!(*open, label.is_empty(), "{said}");
+        assert_eq!(opened_for.is_some(), *open, "{said}");
+        assert!(opened_for.as_ref().is_none_or(|key| key == id), "{said}");
+        if tagged.status.success() {
+            let closed = tagged_said.find("Applied NetworkPolicy");
+            let issued = tagged_said.find("Issued a key");
+            assert!(
+                matches!((closed, issued), (Some(c), Some(i)) if c < i),
+                "{said}"
+            );
+        }
     }
 }
 
