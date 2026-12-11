@@ -53,7 +53,7 @@ Each blueprint with a playbook ran on Lemonnetes, on Strix Halo hosts, and runs 
 | agentic-rag | In progress | Its embeddings and `/v1/models` requests send no key, and its init containers wait for `/health`, which the gateway doesn't serve | — |
 | agentic-testing | In progress | Needs a larger `ctxSize`, and its Playwright browser reaches the internet | — |
 | agentic-translation | In progress | Chat only: its optional speech recognition, Qwen3-ASR, has no Lemonade recipe | — |
-| ai-report-generator | Should work with settings | Without a Tavily key, it writes from its bundled sources, with no internet. gpt-oss-20b | — |
+| ai-report-generator | Works with settings and a patch | Without a Tavily key, it writes from its bundled sources, with no internet. Its liveness probe restarts it during a long model call | [AI report generator](ai-report-generator.md) |
 | autogen-studio | In progress | One key for everyone who uses the studio, and code the model writes runs in its pod, outside a sandbox | — |
 | clinical-diagnostic-assistant | In progress | MedGemma isn't in the catalog, so declare it, and its NER and SapBERT pods download models from Hugging Face | — |
 | continuedev-assistant | In progress | Autocomplete needs `/v1/completions`, which the gateway doesn't serve | — |

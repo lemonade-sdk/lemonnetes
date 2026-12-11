@@ -1,0 +1,11 @@
+image:
+  tag: 0.3.0@sha256:079bbd8f953652d043e735b7a48a9024c623681642609c9f957048a12d7bf3ee
+storage:
+  ephemeral:
+    storageClassName: ""
+livenessProbe: null
+llm:
+  existingService: https://lemonade.lemonade.svc:13308
+  apiKeySecretRef:
+    name: l8s-key
+    key: key
