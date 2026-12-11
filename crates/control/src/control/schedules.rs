@@ -1,5 +1,6 @@
 //! Requests opening, starting, and ending while users are revoked, sessions expire or are
-//! replaced, and a watch goes stale, under many schedules of control's lock.
+//! replaced, a host loses its trust, and a watch goes stale, under many schedules of control's
+//! lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -21,7 +22,7 @@ use shuttle::{Config, Runner, thread};
 use tokio::runtime::Runtime;
 
 use super::{Control, STALE_AFTER, Stores};
-use crate::crd::{Model, ModelDeployment, Session, SessionSpec, User, UserSpec};
+use crate::crd::{HOST_KIND_LABEL, Model, ModelDeployment, Session, SessionSpec, User, UserSpec};
 use crate::wire::{KeyHash, Name};
 
 const SCHEDULES: usize = 10_000;
@@ -45,11 +46,13 @@ impl io::Write for Lines {
 }
 
 /// Control with every cache listed: alice, bob, and carol, each holding a public session, and
-/// one ready public engine.
+/// one ready public engine, on a Node a cluster admin labeled a host of kind cpu.
 struct World {
     control: Control,
     users: Writer<User>,
     sessions: Writer<Session>,
+    nodes: Writer<Node>,
+    node: Node,
     alice: User,
     carol: User,
     alices: Session,
@@ -75,7 +78,8 @@ fn session(key: KeyHash, uid: &str, owner: &User) -> Session {
     }
 }
 
-fn world(client: Client) -> World {
+/// With `placed_by_labels`, the engine came from the hosts' labels, so control reads them.
+fn world(client: Client, placed_by_labels: bool) -> World {
     let meta = |name: &str| ObjectMeta {
         name: Some(name.to_owned()),
         namespace: Some("lemonade".to_owned()),
@@ -118,14 +122,16 @@ fn world(client: Client) -> World {
             {"main": {"checkpoint": "a/b:Q4_0", "files": {"b.gguf": "ab".repeat(32)}}}},
     }))
     .unwrap();
-    let deployment: ModelDeployment = serde_json::from_value(serde_json::json!({
-        "metadata": meta("engine"),
-        "spec": {"node": "node", "model": "model", "trustedFor": [],
-                 "engineService": {"name": "engine"}},
-    }))
-    .unwrap();
+    let mut spec = serde_json::json!({"node": "node", "model": "model", "trustedFor": [],
+                                      "engineService": {"name": "engine"}});
+    if placed_by_labels {
+        spec["hostKind"] = "cpu".into();
+    }
+    let deployment: ModelDeployment =
+        serde_json::from_value(serde_json::json!({"metadata": meta("engine"), "spec": spec}))
+            .unwrap();
     let node: Node = serde_json::from_value(serde_json::json!({
-        "metadata": {"name": "node", "uid": "uid-node"},
+        "metadata": {"name": "node", "uid": "uid-node", "labels": {HOST_KIND_LABEL: "cpu"}},
         "status": {"conditions": [{"type": "Ready", "status": "True"}]},
     }))
     .unwrap();
@@ -146,7 +152,7 @@ fn world(client: Client) -> World {
     }
     models_writer.apply_watcher_event(&watcher::Event::Apply(model));
     deployments_writer.apply_watcher_event(&watcher::Event::Apply(deployment));
-    nodes_writer.apply_watcher_event(&watcher::Event::Apply(node));
+    nodes_writer.apply_watcher_event(&watcher::Event::Apply(node.clone()));
     slices_writer.apply_watcher_event(&watcher::Event::Apply(slice));
     control.observe::<User>(&Ok(watcher::Event::InitDone));
     control.observe::<Session>(&Ok(watcher::Event::InitDone));
@@ -159,6 +165,8 @@ fn world(client: Client) -> World {
         control,
         users: users_writer,
         sessions: sessions_writer,
+        nodes: nodes_writer,
+        node,
         alice,
         carol,
         alices,
@@ -220,12 +228,17 @@ fn run(control: &Control, revokers: Vec<Revoke>, lines: &Lines) {
     let requests = control.inner.requests.lock();
     let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
     let mut revoked = BTreeSet::new();
+    // Sessions whose engine was taken from them, which may still open requests.
+    let mut cut = BTreeSet::new();
     let mut opened_under = BTreeMap::new();
     let mut ends: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     for line in text.lines() {
         let line: Value = serde_json::from_str(line).unwrap();
         if let Some(session) = line["revoked"].as_str() {
             revoked.insert(session.to_owned());
+        }
+        if let Some(session) = line["cut"].as_str() {
+            cut.insert(session.to_owned());
         }
         let allowed = line["l8s.decision"] == "allow";
         let action = line["l8s.action"].as_str().unwrap_or_default();
@@ -245,7 +258,7 @@ fn run(control: &Control, revokers: Vec<Revoke>, lines: &Lines) {
             "granted" if allowed => {
                 assert_eq!(Some(&session.to_owned()), opened_under.get(&id), "{text}");
                 assert!(
-                    !revoked.contains(session),
+                    !revoked.contains(session) && !cut.contains(session),
                     "granted after revocation\n{text}"
                 );
             }
@@ -278,6 +291,7 @@ fn revocations(world: World) -> Vec<Revoke> {
         alices,
         mut bobs,
         carols,
+        ..
     } = world;
     let sessions = Arc::new(Mutex::new(sessions));
     let deleting_alice: Revoke = Box::new({
@@ -310,6 +324,31 @@ fn revocations(world: World) -> Vec<Revoke> {
         control.observe(&Ok(again));
     });
     vec![deleting_alice, expiring_bob, replacing_carol]
+}
+
+/// A cluster admin removes the host kind label from the engine's Node, on which every session's
+/// requests run, so each session's engine is cut at once; sessions may still open requests.
+fn untrusting(world: World) -> Vec<Revoke> {
+    let World {
+        control,
+        mut nodes,
+        node,
+        alices,
+        bobs,
+        carols,
+        ..
+    } = world;
+    vec![Box::new(move || {
+        let mut untrusted = node;
+        untrusted.metadata.labels = None;
+        let removed = watcher::Event::Apply(untrusted);
+        nodes.apply_watcher_event(&removed);
+        for session in [&alices, &bobs, &carols] {
+            tracing::event!(target: "schedules", tracing::Level::INFO, cut = session.uid());
+        }
+        thread::yield_now();
+        control.observe(&Ok(removed));
+    })]
 }
 
 /// The `User` watch fails and stays failing past `STALE_AFTER`, by the paused clock.
@@ -378,7 +417,7 @@ fn check(schedule: impl Fn(&Fixture) + Send + Sync + 'static) {
 #[test]
 fn requests_end_once_and_none_is_granted_after_a_revocation_an_expiry_or_a_replaced_session() {
     check(|fixture| {
-        let world = world(fixture.client.clone());
+        let world = world(fixture.client.clone(), false);
         let control = world.control.clone();
         run(&control, revocations(world), &fixture.lines);
     });
@@ -387,12 +426,30 @@ fn requests_end_once_and_none_is_granted_after_a_revocation_an_expiry_or_a_repla
 #[test]
 fn requests_end_once_while_a_watch_goes_stale() {
     check(|fixture| {
-        let world = world(fixture.client.clone());
+        let world = world(fixture.client.clone(), false);
         let control = world.control.clone();
         run(
             &control,
             stale_watch(world, &fixture.runtime),
             &fixture.lines,
         );
+    });
+}
+
+#[test]
+fn none_is_granted_and_every_started_request_is_cut_once_a_host_loses_its_trust() {
+    check(|fixture| {
+        let world = world(fixture.client.clone(), true);
+        let control = world.control.clone();
+        run(&control, untrusting(world), &fixture.lines);
+        let requests = control.inner.requests.lock();
+        for request in requests.open.values().filter(|r| r.started.is_some()) {
+            assert_eq!(
+                control.still_allowed(request),
+                Err(Denial::NodeNotTrusted {
+                    node: "node".to_owned()
+                })
+            );
+        }
     });
 }

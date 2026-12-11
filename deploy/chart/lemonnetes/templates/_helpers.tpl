@@ -280,7 +280,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- fail (printf "engine %s would run on host %s, which is %s, but Lemonade runs kokoro models on x86-64 only: set the engine's hostKind to a kind of x86-64 hosts" .name $host ($arch | default "of no architecture its labels name")) }}
 {{- end }}
 {{- $builds = append $builds (printf "%s/%s" $recipe (ternary "cpu" $build (eq $recipe "kokoro"))) }}
-{{- $engine := merge (dict "node" $host "service" $service) (deepCopy .) }}
+{{- $engine := merge (dict "node" $host "service" $service "hostKind" $kindName) (deepCopy .) }}
 {{- if and (not (hasKey . "ctxSize")) (eq $recipe "llamacpp") }}
 {{- $_ := set $engine "ctxSize" $ctxSize }}
 {{- end }}
@@ -515,11 +515,15 @@ otherwise every tag its engines serve. */}}
 {{- $approved | uniq | sortAlpha | toJson }}
 {{- end }}
 
-{{- /* A ModelDeployment's spec, as JSON, for an engine from l8s.lemonades, which sets its node and Service. */}}
+{{- /* A ModelDeployment's spec, as JSON, for an engine from l8s.lemonades, which sets its node and Service, and with hostKinds, the kind control checks its node is labeled with. */}}
 {{- define "l8s.deploymentSpec" -}}
 {{- $root := index . 0 }}
 {{- $engine := index . 1 }}
-{{- toJson (dict "node" $engine.node "model" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service)) }}
+{{- $spec := dict "node" $engine.node "model" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service) }}
+{{- with $engine.hostKind }}
+{{- $_ := set $spec "hostKind" . }}
+{{- end }}
+{{- toJson $spec }}
 {{- end }}
 
 {{- /* Named by its whole spec, which never changes, so any change to it makes a new one; the spec holds

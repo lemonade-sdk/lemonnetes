@@ -163,14 +163,14 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 ## Add a host, or stop trusting one
 
-Helm reads the hosts' labels at each install and upgrade, and at no other time. So after any change to them, upgrade with the values you installed with:
+Helm reads the hosts' labels at each install and upgrade, so after a change to them, upgrade with the values you installed with:
 
 ```bash
 helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade -f hosts.yaml --timeout 30m
 ```
 
 - **Add a host:** join it with step 4, and label it as in step 5. The upgrade starts its Lemonade, which pulls its models and builds.
-- **Stop trusting a host for a tag:** remove its label, such as with `kubectl label node host-3 node-restriction.kubernetes.io/l8s-tag-finance-`. The host serves that tag's engines until the upgrade replaces its Lemonade.
+- **Stop trusting a host for a tag:** remove its label, such as with `kubectl label node host-3 node-restriction.kubernetes.io/l8s-tag-finance-`. The gateway stops sending that tag's requests to the host at once, and withholds the answers it hasn't yet streamed from there, since control checks the labels at each decision; the upgrade then removes those engines.
 - **Remove a host:** remove its `l8s-host-kind` label, upgrade, then drain and delete its Node.
 
 ## Name GPUs by product

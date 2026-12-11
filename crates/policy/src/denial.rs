@@ -34,6 +34,11 @@ pub enum Denial {
     NodeNotReady {
         node: String,
     },
+    /// The deployment came from a host's labels, and `node` no longer carries its host kind or
+    /// a tag of its label.
+    NodeNotTrusted {
+        node: String,
+    },
     DeploymentNotReady {
         deployment: String,
     },
@@ -67,6 +72,7 @@ impl Denial {
             Denial::NoDeploymentForLabel { .. } => "no_deployment_for_label",
             Denial::DeploymentServesOtherModel { .. } => "deployment_serves_other_model",
             Denial::NodeNotReady { .. } => "node_not_ready",
+            Denial::NodeNotTrusted { .. } => "node_not_trusted",
             Denial::DeploymentNotReady { .. } => "deployment_not_ready",
             Denial::UnknownRequest => "unknown_request",
             Denial::RequestNotUnstarted => "request_not_unstarted",

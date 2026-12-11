@@ -75,7 +75,7 @@ tests:
           path: spec.template.spec.securityContext.supplementalGroups
         documentIndex: 1
 
-  - it: places each engine on every host trusted for all its tags, by labels under node-restriction.kubernetes.io set to true
+  - it: places each engine on every host trusted for all its tags, by labels under node-restriction.kubernetes.io set to true, naming its kind for control to check
     template: engines.yaml
     asserts:
       - equal:
@@ -86,9 +86,10 @@ tests:
             trustedFor: []
             engineService:
               name: lemonade-lemonade-host-a
+            hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-986d4218
+          value: lemonade-qwen-7c63cced
       - equal:
           path: spec
           value:
@@ -97,9 +98,10 @@ tests:
             trustedFor: [finance]
             engineService:
               name: lemonade-lemonade-host-a
+            hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-gemma-4707ac34
+          value: lemonade-gemma-166bb623
       - equal:
           path: spec
           value:
@@ -108,9 +110,10 @@ tests:
             trustedFor: []
             engineService:
               name: lemonade-lemonade-host-b
+            hostKind: cpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-a222779f
+          value: lemonade-qwen-3eaf765a
       - hasDocuments:
           count: 5
 

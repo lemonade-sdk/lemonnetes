@@ -65,6 +65,12 @@ pub struct SessionSpec {
     pub expires_at: Time,
 }
 
+/// The Node label a cluster admin sets to make a Node a host of a kind, which `NodeRestriction`
+/// refuses to the node's own credential.
+pub const HOST_KIND_LABEL: &str = "node-restriction.kubernetes.io/l8s-host-kind";
+/// The prefix of the Node labels, each set to `true`, that trust a host for a tag.
+pub const TAG_LABEL_PREFIX: &str = "node-restriction.kubernetes.io/l8s-tag-";
+
 /// An engine serving one model on one node, to sessions of exactly one label, named by
 /// `metadata.name`.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -102,6 +108,17 @@ pub struct ModelDeploymentSpec {
     /// port. Without one, control has no readiness signal and never places work on the engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_service: Option<ServiceRef>,
+    /// With several hosts, the kind of host the chart placed the engine on by `node`'s labels.
+    /// Control then serves it only while `node` is labeled
+    /// `node-restriction.kubernetes.io/l8s-host-kind` with this kind, and
+    /// `node-restriction.kubernetes.io/l8s-tag-<tag>=true` for every tag of its label, at each
+    /// decision. Unset: control reads none of `node`'s labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        length(min = 1, max = 63),
+        pattern(r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")
+    )]
+    pub host_kind: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, KubeSchema)]
