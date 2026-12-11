@@ -126,7 +126,7 @@ The catalog marks `thinking: optional` on a model whose chat template takes `ena
 {"chat_template_kwargs": {"enable_thinking": true}}
 ```
 
-A request can ask by its reasoning effort too. For an optional model, the gateway sets `enable_thinking` from it, unless the request sets `chat_template_kwargs` itself, and adds the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out:
+The gateway takes no other key in `chat_template_kwargs` ([why](../design.md#field-rules-per-route)). A request can ask by its reasoning effort too. For an optional model, the gateway sets `enable_thinking` from it, unless the request sets `chat_template_kwargs` itself, and adds the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out:
 
 | Route | Field | Thinking |
 | --- | --- | --- |

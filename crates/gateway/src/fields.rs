@@ -592,6 +592,20 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             format!("{field} is set by the operator, not in a request"),
         ));
     }
+    // Other template arguments change the prompt the engine renders, which is the operator's.
+    if raw("chat_template_kwargs").is_some_and(|kwargs| {
+        !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
+            kwargs
+                .iter()
+                .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+        })
+    }) {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "template_argument",
+            "chat_template_kwargs takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
+        ));
+    }
     if let Some(served) = route.served()
         && let Some((field, _)) = fields.iter().find(|(k, _)| !served.contains(&k.as_str()))
     {
@@ -1066,6 +1080,28 @@ mod tests {
             sent,
             json!({"model": "user.engine", "input": "hi", "store": false})
         );
+    }
+
+    #[test]
+    fn a_requests_chat_template_arguments_take_only_enable_thinking() {
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            for kwargs in [
+                r#"{"preserve_thinking": true}"#,
+                r#"{"enable_thinking": true, "preserve_thinking": true}"#,
+                r#"{"enable_thinking": "true"}"#,
+                r#""enable_thinking""#,
+            ] {
+                let body = format!(r#"{{"model": "m", "chat_template_kwargs": {kwargs}}}"#);
+                assert_eq!(refused(route, &body), "template_argument", "{kwargs}");
+            }
+            for kwargs in [
+                r#"{"enable_thinking": true}"#,
+                r#"{"enable_thinking": false}"#,
+            ] {
+                let body = format!(r#"{{"model": "m", "chat_template_kwargs": {kwargs}}}"#);
+                assert_eq!(refused(route, &body), "", "{kwargs}");
+            }
+        }
     }
 
     #[test]

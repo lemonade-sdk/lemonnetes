@@ -980,6 +980,12 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
         ("/v1/chat/completions", "n_cache_reuse", 256, "operator_field"),
         ("/v1/responses", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "llamacpp_args", "--threads 1", "operator_field"),
+        (
+            "/v1/chat/completions",
+            "chat_template_kwargs",
+            {"preserve_thinking": True},
+            "template_argument",
+        ),
         ("/v1/responses", "previous_response_id", "resp_1", "stored_state"),
         ("/v1/responses", "conversation", "conv_1", "stored_state"),
         ("/v1/responses", "input", [{"id": "msg_1"}], "stored_state"),
