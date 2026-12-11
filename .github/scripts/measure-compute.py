@@ -179,6 +179,14 @@ def flags(tokens: list[str]) -> dict[str, list[str]]:
     return given
 
 
+def speculative(model: dict) -> str | None:
+    # Lemonade adds a draft model, or --spec-type, for these (llamacpp_server.cpp), whose buffers this doesn't start.
+    if "draft" in model["checkpoints"]:
+        return "a draft model"
+    labels = set(model.get("labels", [])) & {"mtp", "dflash"}
+    return f"the {min(labels)} label" if labels else None
+
+
 def status(pid: int) -> dict[str, float]:
     fields = {}
     for line in pathlib.Path(f"/proc/{pid}/status").read_text().splitlines():
@@ -293,6 +301,10 @@ def main() -> None:
         if model["recipe"] not in ("llamacpp", "llamacpp-hrx"):
             raise SystemExit(
                 f"{name}'s recipe is {model['recipe']}; this measures llama.cpp's compute buffer only"
+            )
+        if reason := speculative(model):
+            raise SystemExit(
+                f"{name} runs with {reason}, so Lemonade starts speculative decoding, whose buffers this doesn't measure"
             )
         paths = files(model, args.cache)
         options = model.get("recipeOptions", {})

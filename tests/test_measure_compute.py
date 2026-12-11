@@ -74,3 +74,18 @@ def test_each_flag_keeps_its_last_values_as_lemonade_maps_them(
 def test_the_batch_is_llama_cpp_s_own_after_it_caps_it() -> None:
     line = "[4096] 0.11.666.656 I llama_context: n_ubatch              = 2048\n"
     assert measure_compute.UBATCH.search(line).group(1) == "2048"
+
+
+@pytest.mark.parametrize(
+    ("model", "reason"),
+    [
+        ({"checkpoints": {"main": {}, "draft": {}}}, "a draft model"),
+        ({"checkpoints": {"main": {}}, "labels": ["chat", "mtp"]}, "the mtp label"),
+        ({"checkpoints": {"main": {}}, "labels": ["dflash"]}, "the dflash label"),
+        ({"checkpoints": {"main": {}, "mmproj": {}}, "labels": ["vision"]}, None),
+    ],
+)
+def test_a_model_lemonade_decodes_speculatively_is_refused(
+    model: dict, reason: str | None
+) -> None:
+    assert measure_compute.speculative(model) == reason
