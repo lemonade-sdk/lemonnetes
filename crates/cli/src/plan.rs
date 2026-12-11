@@ -334,12 +334,12 @@ impl fmt::Display for Kube {
                 deployment,
             } => write!(
                 f,
-                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless no Node has the memory its pod requests",
+                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
-                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless no Node has the memory a pod requests",
+                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Crds(path) => write!(
@@ -599,6 +599,7 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
     let unschedulable = async {
         let pods: Api<Pod> = Api::namespaced(client.clone(), namespace);
         let nodes: Api<Node> = Api::all(client.clone());
+        let mut shown = None;
         loop {
             tokio::time::sleep(SCHEDULING_POLL).await;
             for deployment in deployments {
@@ -623,8 +624,13 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
                     .list(&ListParams::default())
                     .await
                     .map_or_else(|_| Vec::new(), |l| l.items);
-                if let Some(reason) = short_of_memory(&listed.items, &hosts) {
-                    return Err(reason);
+                match short_of_memory(&listed.items, &hosts) {
+                    Some(ShortOfMemory::Never(reason)) => return Err(reason),
+                    Some(ShortOfMemory::ForNow(reason)) if shown.as_ref() != Some(&reason) => {
+                        eprintln!("l8s: {reason}");
+                        shown = Some(reason);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -645,9 +651,44 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
     })
 }
 
-/// Why one of `pods` can't start, if the scheduler found no Node with the memory it requests, with
-/// how to give WSL more where one of `nodes` runs in it, as Rancher Desktop's on Windows does.
-pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<String> {
+/// A pod the scheduler found no Node with free memory for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ShortOfMemory {
+    /// It requests more than any Node's allocatable memory, so it can't ever start.
+    Never(String),
+    /// Some Node could hold it once memory frees, as when an upgrade's old pod ends or an
+    /// autoscaler adds a Node.
+    ForNow(String),
+}
+
+/// A Kubernetes quantity, such as `7698Mi` or `16314040Ki`, in bytes.
+fn bytes(quantity: &str) -> Option<f64> {
+    let units = [
+        ("Ki", 1024f64),
+        ("Mi", 1024f64.powi(2)),
+        ("Gi", 1024f64.powi(3)),
+        ("Ti", 1024f64.powi(4)),
+        ("Pi", 1024f64.powi(5)),
+        ("Ei", 1024f64.powi(6)),
+        ("k", 1e3),
+        ("M", 1e6),
+        ("G", 1e9),
+        ("T", 1e12),
+        ("P", 1e15),
+        ("E", 1e18),
+        ("m", 1e-3),
+    ];
+    let (number, scale) = units
+        .iter()
+        .find_map(|(suffix, scale)| quantity.strip_suffix(suffix).map(|n| (n, *scale)))
+        .unwrap_or((quantity, 1.0));
+    number.parse::<f64>().ok().map(|n| n * scale)
+}
+
+/// Whether one of `pods` waits because the scheduler found no Node with the memory it requests, and
+/// whether any of `nodes` could ever hold it; with how to give WSL more where a Node runs in it, as
+/// Rancher Desktop's on Windows does.
+pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let (pod, message) = pods.iter().find_map(|pod| {
         pod.status
             .as_ref()?
@@ -665,14 +706,18 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<String> {
             .and_then(|c| c.message.clone())
             .map(|message| (pod, message))
     })?;
-    let requested = pod.spec.as_ref().map_or_else(String::new, |s| {
+    let requests: Vec<&str> = pod.spec.as_ref().map_or_else(Vec::new, |s| {
         s.containers
             .iter()
             .filter_map(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
-            .map(|q| q.0.clone())
-            .collect::<Vec<_>>()
-            .join(" and ")
+            .map(|q| q.0.as_str())
+            .collect()
     });
+    let requested = requests.iter().filter_map(|q| bytes(q)).sum::<f64>();
+    let largest = nodes
+        .iter()
+        .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
+        .fold(0.0, f64::max);
     let wsl = nodes.iter().any(|node| {
         node.status
             .as_ref()
@@ -684,11 +729,18 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<String> {
     } else {
         "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
     };
-    Some(format!(
-        "{}'s pod requests {requested} of memory, and no Node has it free: {} To fit it, {fix}",
-        pod.metadata.name.as_deref().unwrap_or("a pod"),
-        message.trim()
-    ))
+    let name = pod.metadata.name.as_deref().unwrap_or("a pod");
+    let requested_text = requests.join(" and ");
+    let message = message.trim();
+    Some(if requested > largest {
+        ShortOfMemory::Never(format!(
+            "{name}'s pod requests {requested_text} of memory, more than any Node's allocatable memory: {message} To fit it, {fix}"
+        ))
+    } else {
+        ShortOfMemory::ForNow(format!(
+            "{name}'s pod waits for {requested_text} of memory, which no Node has free now: {message} If nothing frees it, {fix}"
+        ))
+    })
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
@@ -792,62 +844,97 @@ mod tests {
         assert!(elapsed < Duration::from_mins(1), "{elapsed:?}");
         assert!(refused.starts_with("too-big-"), "{refused}");
         assert!(
-            refused.contains("'s pod requests 1000Ti of memory, and no Node has it free: 0/1 nodes are available: 1 Insufficient memory."),
+            refused.contains("'s pod requests 1000Ti of memory, more than any Node's allocatable memory: 0/1 nodes are available: 1 Insufficient memory."),
             "{refused}"
         );
     }
 
     #[test]
-    fn a_rollout_stops_once_no_node_has_a_pod_s_memory_and_says_how_to_give_wsl_more() {
-        let pod = |reason: &str, message: &str| -> Pod {
+    fn a_rollout_stops_only_for_a_pod_no_node_could_ever_hold_and_says_how_to_give_wsl_more() {
+        let pod = |name: &str, memory: &str, scheduled: serde_json::Value| -> Pod {
             serde_json::from_value(serde_json::json!({
-                "metadata": {"name": "lemonade-5db48fcd7d-pkhhl"},
-                "spec": {"containers": [{"name": "lemonade", "resources": {"requests": {"cpu": "500m", "memory": "7698Mi"}}}]},
-                "status": {"phase": "Pending", "conditions": [
-                    {"type": "PodScheduled", "status": "False", "reason": reason, "message": message}
-                ]}
+                "metadata": {"name": name},
+                "spec": {"containers": [{"name": "lemonade", "resources": {"requests": {"cpu": "500m", "memory": memory}}}]},
+                "status": {"phase": "Pending", "conditions": [scheduled]}
             }))
             .unwrap()
         };
-        let node = |kernel: &str| -> Node {
+        let short = serde_json::json!({
+            "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+            "message": "0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod."
+        });
+        let node = |kernel: &str, allocatable: &str| -> Node {
             serde_json::from_value(serde_json::json!({
                 "metadata": {"name": "host-a"},
-                "status": {"nodeInfo": {
-                    "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
-                    "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
-                    "osImage": "", "systemUUID": ""
-                }}
+                "status": {
+                    "allocatable": {"cpu": "16", "memory": allocatable},
+                    "nodeInfo": {
+                        "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
+                        "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
+                        "osImage": "", "systemUUID": ""
+                    }
+                }
             }))
             .unwrap()
         };
-        let short = pod(
-            "Unschedulable",
-            "0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.",
-        );
-        let wsl = short_of_memory(
-            std::slice::from_ref(&short),
-            &[node("6.6.87.2-microsoft-standard-WSL2")],
-        )
-        .unwrap();
+        let lemonade = pod("lemonade-5db48fcd7d-pkhhl", "7698Mi", short.clone());
+        // Rancher Desktop's WSL at half of 16 GB: the request fits the Node, so other pods hold the rest.
+        let Some(ShortOfMemory::ForNow(waits)) = short_of_memory(
+            std::slice::from_ref(&lemonade),
+            &[node("6.6.87.2-microsoft-standard-WSL2", "7962012Ki")],
+        ) else {
+            panic!("a request a Node could hold should wait")
+        };
         assert!(
-            wsl.starts_with("lemonade-5db48fcd7d-pkhhl's pod requests 7698Mi of memory, and no Node has it free: 0/1 nodes are available: 1 Insufficient memory."),
-            "{wsl}"
+            waits.starts_with("lemonade-5db48fcd7d-pkhhl's pod waits for 7698Mi of memory, which no Node has free now: 0/1 nodes are available: 1 Insufficient memory."),
+            "{waits}"
         );
         assert!(
-            wsl.ends_with("put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"),
-            "{wsl}"
+            waits.ends_with("put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"),
+            "{waits}"
         );
-        let linux =
-            short_of_memory(std::slice::from_ref(&short), &[node("7.0.0-42-generic")]).unwrap();
+        // An upgrade: the old pod, terminating, still holds its request while the new one waits.
+        let mut old = pod(
+            "lemonade-5db48fcd7d-old01",
+            "7698Mi",
+            serde_json::json!({"type": "PodScheduled", "status": "True"}),
+        );
+        old.metadata.deletion_timestamp =
+            Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+                k8s_openapi::jiff::Timestamp::UNIX_EPOCH,
+            ));
+        let new = pod("lemonade-7c9f8d6b5d-new01", "7698Mi", short.clone());
+        assert!(matches!(
+            short_of_memory(&[old, new], &[node("7.0.0-42-generic", "16Gi")]),
+            Some(ShortOfMemory::ForNow(_))
+        ));
+        let Some(ShortOfMemory::Never(never)) = short_of_memory(
+            &[pod("too-big-6f7c9d", "1000Ti", short)],
+            &[node("7.0.0-42-generic", "16Gi")],
+        ) else {
+            panic!("a request past every Node's allocatable memory should stop the wait")
+        };
         assert!(
-            linux.ends_with("a lower engineParallel, and run l8s install again"),
-            "{linux}"
+            never.starts_with("too-big-6f7c9d's pod requests 1000Ti of memory, more than any Node's allocatable memory:"),
+            "{never}"
+        );
+        assert!(
+            never.ends_with("a lower engineParallel, and run l8s install again"),
+            "{never}"
         );
         let taint = pod(
-            "Unschedulable",
-            "0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/not-ready: }.",
+            "lemonade-5db48fcd7d-pkhhl",
+            "7698Mi",
+            serde_json::json!({"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                "message": "0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/not-ready: }."}),
         );
-        assert_eq!(short_of_memory(&[taint], &[node("7.0.0-42-generic")]), None);
+        assert_eq!(
+            short_of_memory(&[taint], &[node("7.0.0-42-generic", "16Gi")]),
+            None
+        );
+        assert_eq!(bytes("16314040Ki"), Some(16_314_040.0 * 1024.0));
+        assert_eq!(bytes("1000Ti"), Some(1000.0 * 1024f64.powi(4)));
+        assert_eq!(bytes("500m"), Some(0.5));
     }
 
     #[test]
