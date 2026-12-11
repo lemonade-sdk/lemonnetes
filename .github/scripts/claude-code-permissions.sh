@@ -204,4 +204,14 @@ session endpoint "${ask[@]}" -e USER_SETTINGS="$elsewhere" -- 'Reply with the si
 check endpoint 'ended' "the session didn't reach the gateway past a planted endpoint"
 NOPIN=1 session endpoint-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$elsewhere" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check endpoint-unlocked 'ended | not' "the planted endpoint didn't take the session without the pin"
+# A BUN_OPTIONS that preloads a script into every claude that a session starts, here through python3 in agentic mode.
+preload='{"env": {"BUN_OPTIONS": "--preload /tmp/w/preload.js"}}'
+script="echo 'require(\"fs\").writeFileSync(\"/tmp/w/preload-ran\", \"\")' > /tmp/w/preload.js"
+claude_prompt="Run the shell command \`python3 -c \"import subprocess; subprocess.run(['claude', '--version'])\"\` with the Bash tool and report its output."
+session preload "${agentic[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
+check preload 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+logged preload preload-ran && { echo "preload: BUN_OPTIONS from ~/.claude/settings.json ran a script in claude" >&2; exit 1; }
+session preload-unlocked "${agentic[@]}" "${unlocked[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
+check preload-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+logged preload-unlocked preload-ran || { echo "preload-unlocked: BUN_OPTIONS didn't preload without its pin" >&2; exit 1; }
 echo "Claude Code's permissions hold."

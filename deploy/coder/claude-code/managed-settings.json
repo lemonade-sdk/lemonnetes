@@ -19,7 +19,9 @@
     "ENV": "",
     "LD_PRELOAD": "",
     "LD_AUDIT": "",
-    "LD_LIBRARY_PATH": ""
+    "LD_LIBRARY_PATH": "",
+    "BUN_OPTIONS": "",
+    "NODE_OPTIONS": ""
   },
   "permissions": {
     "disableBypassPermissionsMode": "disable"
