@@ -199,8 +199,17 @@ spec:
                 [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p' | while read -r file; do rm -f "$file"; done)
               done < /etc/lemonade/models.txt
               for model in /etc/lemonade/model-*.json; do
+                id=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model")
+                {{- /* Lemonade refuses a changed recipe or checkpoint under a name it has registered, as when a catalog entry changes, so the old registration goes first. */}}
+                if had=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id"); then
+                  printf '%s' "$had" | MODEL=$model perl -MJSON::PP -0777 -e '
+                    my $had = decode_json(<STDIN>); open my $file, "<", $ENV{MODEL} or die; my $want = decode_json(do { local $/; <$file> });
+                    my $json = JSON::PP->new->canonical;
+                    exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
+                    lemonade delete "$id"
+                fi
                 lemonade import "$model" || {
-                  echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
+                  echo "l8s: $id didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
                   exit 1
                 }
               done

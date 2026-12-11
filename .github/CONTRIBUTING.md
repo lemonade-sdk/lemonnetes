@@ -46,7 +46,7 @@ docker build --target cli --output . crates
 docker build -t l8s-gateway:dev crates
 docker save l8s-gateway:dev -o gateway.tar
 export PATH="$PWD:$PATH"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev --image-archive gateway.tar
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --image-archive gateway.tar
 ```
 
 On Windows, in PowerShell, `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
@@ -57,7 +57,7 @@ cd lemonnetes
 nerdctl build --target cli-windows --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
 $env:Path = "$PWD;$env:Path"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev
 ```
 
 Build the docs fetcher's image the same way, and name it in `tools.docsFetch.image`:
@@ -88,6 +88,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 [The checks](workflows/check.yml) run everything in [Run the checks yourself](#run-the-checks-yourself), and:
 
 - Lemonade's [comment check](https://github.com/lemonade-sdk/lemonade/blob/main/tools/check_comment_slop.py) on changed lines;
+- the chart's model catalog, which [catalog.py](scripts/catalog.py) must write unchanged from its recorded inputs, offline; nightly, and on a pull request that changes Lemonade's image, the script, or its record, it writes them again from Lemonade and Hugging Face, so upstream changes fail no other pull request;
 - promtool tests of the chart's alerts', the dashboard's, and the recording rules' queries;
 - a check that the agents workspace's image has CI's Helm, since the chart's unit tests and the spelling check run there;
 - Terraform's format and validation of the agents template, and Claude Code's permissions in the workspace image, against Lemonade on the CPU;
@@ -246,7 +247,7 @@ The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a
 To test the README's install on a GPU, port-forward to Lemonade's pod as below, and pass the backend and the model:
 
 ```bash
-.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507
+.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU, without the tools, which need agent-sandbox. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:
@@ -357,7 +358,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 | Updated by | Pins |
 | --- | --- |
-| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
+| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
@@ -369,6 +370,10 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 A pin by hand changes with its checksum or digest. A new Rust or zig, or a new MinGW-w64 or GCC in the Dockerfile's Debian, also updates [about.hbs](../crates/about.hbs)'s versions and license texts. Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
 Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is an alpha, and that the README and the playbooks use it everywhere, such as in the chart's `--version`, the CLI's downloads, and the tag the agents demo clones.
+
+#### The catalog's push
+
+The Catalog workflow pushes a Lemonade bump's catalog and record to Dependabot's pull request with `GITHUB_TOKEN`, raised to write contents for that one job, which refuses any branch outside `dependabot/`. A separate job without write access runs `catalog.py`. GitHub holds the checks of a `GITHUB_TOKEN` push: someone with write access starts them with **Approve workflows to run** in the merge box. Once the workflow pushes, Dependabot stops rebasing that pull request; comment `@dependabot recreate` to start it over. To write the catalog yourself, run `python3 .github/scripts/catalog.py`, and commit catalog.yaml and catalog-inputs.json.
 
 ## AI tools
 
