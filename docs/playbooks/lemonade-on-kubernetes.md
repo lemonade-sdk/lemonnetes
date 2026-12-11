@@ -1,6 +1,6 @@
 # Run Lemonade on Kubernetes
 
-This playbook picks up after the README's [Try it](../../README.md#try-it). [design.md](../design.md) defines the terms the playbooks use, such as label, engine, Session, and control, at its start. Other tasks:
+This playbook picks up after the README's [Try it](../../README.md#try-it), or [Your first hour](first-hour.md). [design.md](../design.md) defines the terms the playbooks use, such as label, engine, Session, and control, at its start. Other tasks:
 
 - [Serve models](models.md): declare models, the Lemonade features that work, and engine sizes.
 - [Run it on several hosts](several-hosts.md).
@@ -11,7 +11,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it). [des
 
 ## Requirements
 
-- **Linux:** `curl`, Helm, and an AMD GPU, or `--cpu`. `l8s install` installs K3s and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
+- **Linux:** `curl`, Helm, and an AMD GPU with the kernel's amdgpu driver, which makes `/dev/kfd` and `/dev/dri`, or `--cpu`. `l8s install` installs K3s and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
 - **Windows:** an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which comes with Helm. Rancher Desktop needs Windows 11 or Windows Server 2025, with WSL installed first. WSL gives its VM half the computer's memory. The README's install needs an estimated 7 GB of it: the model's 2.5 GB, 2.25 GiB of KV cache for four requests of 4,096 tokens at once, the gateway's 1 GiB, and K3s.
   - Install WSL with `wsl --install` in a PowerShell opened as administrator, and restart. Then install Rancher Desktop, and open a new PowerShell to find its `rdctl`, `kubectl`, and `helm`.
   - Rancher Desktop runs on x64 only. On Arm, the Windows CLI, `l8s-windows-arm64.exe`, manages a cluster elsewhere: install with `--no-k3s` on the cluster its kubeconfig reaches.
@@ -96,18 +96,18 @@ An upgrade can't change the volume's size or storage class. Set them at install.
 
 ## Give each person a key
 
-The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384, or 4,096 on the CPU.
+The gateway serves HTTPS on port 13308 to any computer that reaches the host. Each key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. With no `engines` set, the chart makes one engine per chat model in `models`, for keys with no tags, at a `ctxSize` of 16,384, or 4,096 on the CPU, as for any engine that sets none.
 
 1. Declare engines in a values file. Each serves one [declared model](models.md#declare-models) to one set of tags, in place of the default engines. Save as `engines.yaml`:
 
    ```yaml
    engines:
      - name: qwen-finance
-       model: Qwen3-4B-Instruct-2507
+       model: Qwen3-4B-Instruct-2507-GGUF
        tags: [finance]
        ctxSize: 8192
      - name: qwen-public
-       model: Qwen3-4B-Instruct-2507
+       model: Qwen3-4B-Instruct-2507-GGUF
        tags: []
        ctxSize: 8192
    ```

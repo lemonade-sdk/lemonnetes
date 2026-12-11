@@ -347,7 +347,7 @@ tests:
 
   - it: refuses a kokoro engine on an arm64 host, since Lemonade runs Kokoro on x86-64 only
     set:
-      models: [Qwen3-0.6B, kokoro-v1]
+      models: [kokoro-v1]
       engines:
         - {name: speech, model: kokoro-v1, tags: []}
     kubernetesProvider: *arm64

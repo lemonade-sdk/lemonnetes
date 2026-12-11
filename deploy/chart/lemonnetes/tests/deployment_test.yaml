@@ -86,7 +86,7 @@ tests:
       path: kind
       value: Job
     set:
-      models: [Qwen3-0.6B]
+      models: [Qwen3-0.6B-GGUF]
       devices:
         amd.com/gpu-pro-w7900: 1
     asserts:
@@ -177,6 +177,32 @@ tests:
           path: data["defaults.json"]
           pattern: '"backend": "rocm"'
 
+  - it: runs whisper.cpp and stable-diffusion.cpp on the CPU with backend cpu, unless settings name another
+    template: configmap.yaml
+    set:
+      backend: cpu
+      settings:
+        whispercpp:
+          cpu_args: "-t 4"
+        sdcpp:
+          backend: vulkan
+    asserts:
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"whispercpp": \{\s*"backend": "cpu",\s*"cpu_args": "-t 4"\s*\}'
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"sdcpp": \{\s*"backend": "vulkan"\s*\}'
+
+  - it: leaves whisper.cpp and stable-diffusion.cpp to Lemonade off the CPU
+    template: configmap.yaml
+    set:
+      backend: vulkan
+    asserts:
+      - notMatchRegex:
+          path: data["defaults.json"]
+          pattern: '"whispercpp"|"sdcpp"'
+
   - it: passes other settings to Lemonade as defaults, with backend taking precedence
     template: configmap.yaml
     set:
@@ -238,7 +264,7 @@ tests:
   - it: gives the pin check before Lemonade starts Lemonade's CPU and memory, without its devices
     template: deployment.yaml
     set:
-      models: [Qwen3-0.6B]
+      models: [Qwen3-0.6B-GGUF]
       resources:
         requests:
           cpu: "2"
@@ -394,11 +420,11 @@ tests:
       node: node-a
       devices: null
       backend: cpu
-      models: [Qwen3-0.6B, Qwen3-4B-Instruct-2507, kokoro-v1]
+      models: [Qwen3-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF, kokoro-v1]
       engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-        - {name: small-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
-        - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+        - {name: small, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: small-finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 8192}
+        - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
         - {name: speech, model: kokoro-v1, tags: []}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
@@ -414,9 +440,9 @@ tests:
       node: node-a
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
-      models: [Qwen3-4B-Instruct-2507]
+      models: [Qwen3-4B-Instruct-2507-GGUF]
       engines:
-        - {name: large, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 4096}
+        - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:

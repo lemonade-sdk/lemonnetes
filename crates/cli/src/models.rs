@@ -1,92 +1,166 @@
 //! `l8s models`: the chart's catalog, the release's declared models, and Lemonade's loaded ones.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use control::crd::{Model, ModelDeployment};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{AttachParams, ListParams};
 use kube::{Api, Client};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use crate::config::{RELEASE_VERSION, Settings};
-use crate::install::{helm, helm_output, is_local};
+use crate::install::{self, helm_output, is_local};
 use crate::people::table;
-use crate::plan::{Kube, Plan, Step};
+use crate::plan::Plan;
 use crate::status::list_kind;
 
+/// The context the chart gives an engine that sets none, on the CPU and on a device, as
+/// templates/_helpers.tpl's l8s.engines does.
+const CPU_CONTEXT: u64 = 4096;
+const DEVICE_CONTEXT: u64 = 16384;
+/// The recipes whose engines take a context, as the chart's.
+const CONTEXT_RECIPES: [&str; 4] = ["llamacpp", "llamacpp-hrx", "vllm", "flm"];
+
+/// A model in the chart's catalog.yaml.
 #[derive(Deserialize)]
-struct Catalog {
-    models: Vec<Named>,
+pub struct Entry {
+    pub name: String,
+    pub recipe: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(rename = "weightsMiB", default)]
+    pub weights: u64,
+    #[serde(rename = "kvCacheKiBPerToken")]
+    pub kv_cache: Option<u64>,
+    #[serde(default)]
+    pub moe: bool,
+    pub checkpoints: BTreeMap<String, Checkpoint>,
 }
 
 #[derive(Deserialize)]
-struct Named {
-    name: String,
+pub struct Checkpoint {
+    pub checkpoint: String,
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
 }
 
-/// The names in the chart's catalog.
-fn catalog(settings: &Settings) -> Result<Vec<String>, String> {
+/// The chart's catalog, and the values that size each engine.
+pub struct Catalog {
+    pub models: Vec<Entry>,
+    /// `engineParallel`: an engine's slots.
+    pub parallel: u64,
+    /// `engineMemoryMiB`: the host memory Lemonade's pod requests for each engine beyond its
+    /// weights and KV cache.
+    pub engine_memory: u64,
+}
+
+#[derive(Deserialize)]
+struct CatalogFile {
+    models: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Values {
+    #[serde(rename = "engineParallel")]
+    parallel: u64,
+    #[serde(rename = "engineMemoryMiB")]
+    engine_memory: u64,
+}
+
+impl Entry {
+    /// The KV cache of one engine of `parallel` slots of `context` tokens, in MiB, rounded up as
+    /// templates/deployment.yaml's memory request rounds it; `None` where the catalog has no
+    /// size for it.
+    pub fn kv_cache_mib(&self, context: u64, parallel: u64) -> Option<u64> {
+        if !CONTEXT_RECIPES.contains(&self.recipe.as_str()) {
+            return Some(0);
+        }
+        self.kv_cache
+            .map(|kib| (kib * context * parallel).div_ceil(1024))
+    }
+}
+
+/// The chart's directory, or a copy of its catalog.yaml and values.yaml in l8s's cache.
+fn chart_dir(settings: &Settings) -> Result<PathBuf, String> {
     let chart = settings.chart(RELEASE_VERSION)?;
-    let path = if is_local(&chart.reference) {
-        Path::new(&chart.reference).join("catalog.yaml")
+    if is_local(&chart.reference) {
+        return Ok(PathBuf::from(&chart.reference));
+    }
+    let dir = settings.dirs.cache.join("chart");
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let archive = Path::new(&chart.reference);
+    if archive.is_file() {
+        // helm pull reads only repositories, so a packaged chart comes apart with tar.
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let file = fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+        let output = Command::new("tar")
+            .args(["-xzf", "-", "-C"])
+            .arg(&dir)
+            .args(["lemonnetes/catalog.yaml", "lemonnetes/values.yaml"])
+            .stdin(file)
+            .output()
+            .map_err(|e| format!("tar: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "reading catalog.yaml and values.yaml from {}: {}",
+                archive.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
     } else {
-        let dir = settings.dirs.cache.join("chart");
-        if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let dir_text = dir.display().to_string();
+        let mut args = vec!["pull", &chart.reference, "--untar", "--untardir", &dir_text];
+        if let Some(version) = &chart.version {
+            args.extend(["--version", version]);
         }
-        let archive = Path::new(&chart.reference);
-        if archive.is_file() {
-            // helm pull reads only repositories, so a packaged chart comes apart with tar.
-            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let file =
-                fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-            let output = Command::new("tar")
-                .args(["-xzf", "-", "-C"])
-                .arg(&dir)
-                .arg("lemonnetes/catalog.yaml")
-                .stdin(file)
-                .output()
-                .map_err(|e| format!("tar: {e}"))?;
-            if !output.status.success() {
-                return Err(format!(
-                    "reading catalog.yaml from {}: {}",
-                    archive.display(),
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ));
-            }
-        } else {
-            let dir_text = dir.display().to_string();
-            let mut args = vec!["pull", &chart.reference, "--untar", "--untardir", &dir_text];
-            if let Some(version) = &chart.version {
-                args.extend(["--version", version]);
-            }
-            helm_output(settings, &args)?;
-        }
-        dir.join("lemonnetes/catalog.yaml")
-    };
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let catalog: Catalog =
-        serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(catalog.models.into_iter().map(|m| m.name).collect())
+        helm_output(settings, &args)?;
+    }
+    Ok(dir.join("lemonnetes"))
 }
 
-/// The release's own `models`, each a catalog name or a full entry.
-fn declared(settings: &Settings) -> Result<Vec<Value>, String> {
+/// The chart's catalog.
+pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
+    let dir = chart_dir(settings)?;
+    let read = |name: &str| {
+        let path = dir.join(name);
+        fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let models: CatalogFile = serde_saphyr::from_str(&read("catalog.yaml")?)
+        .map_err(|e| format!("{}: {e}", dir.join("catalog.yaml").display()))?;
+    let values: Values = serde_saphyr::from_str(&read("values.yaml")?)
+        .map_err(|e| format!("{}: {e}", dir.join("values.yaml").display()))?;
+    Ok(Catalog {
+        models: models.models,
+        parallel: values.parallel,
+        engine_memory: values.engine_memory,
+    })
+}
+
+/// The release's own values.
+fn release_values(settings: &Settings) -> Result<Value, String> {
     let json = helm_output(
         settings,
         &["get", "values", &settings.release, "--output", "json"],
     )?;
-    let values: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-    Ok(values
-        .get("models")
+    serde_json::from_str(&json).map_err(|e| e.to_string())
+}
+
+/// `values`' array `key`, such as `models`, each a catalog name or a full entry.
+fn array(values: &Value, key: &str) -> Vec<Value> {
+    values
+        .get(key)
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 fn name_of(model: &Value) -> Option<&str> {
@@ -95,15 +169,152 @@ fn name_of(model: &Value) -> Option<&str> {
         .or_else(|| model.get("name").and_then(Value::as_str))
 }
 
-pub async fn list(settings: &Settings) -> Result<String, String> {
-    let mut names = catalog(settings)?;
-    let declared = declared(settings)?;
-    let declared: Vec<&str> = declared.iter().filter_map(name_of).collect();
-    for name in &declared {
-        if !names.iter().any(|n| n == name) {
-            names.push((*name).to_owned());
+/// `mib` in GiB, to a tenth, rounded up.
+fn gib(mib: u64) -> String {
+    let tenths = (mib * 10).div_ceil(1024);
+    format!("{}.{} GiB", tenths / 10, tenths % 10)
+}
+
+/// `n` with a comma between each three digits.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The catalog's models with `recipe`, if given, and every one of Lemonade's `labels`, with their size and
+/// the memory one engine of each takes.
+pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String]) -> String {
+    let mut rows = vec![
+        [
+            "NAME",
+            "RECIPE",
+            "FILES",
+            "ON THE CPU",
+            "ON A GPU",
+            "LEMONADE LABELS",
+        ]
+        .map(str::to_owned),
+    ];
+    for model in &catalog.models {
+        if recipe.is_some_and(|r| r != model.recipe)
+            || !labels.iter().all(|l| model.labels.contains(l))
+        {
+            continue;
+        }
+        let cpu = match model.kv_cache_mib(CPU_CONTEXT, catalog.parallel) {
+            Some(kv) => gib(model.weights + kv + catalog.engine_memory),
+            None => format!("over {}", gib(model.weights + catalog.engine_memory)),
+        };
+        let gpu = match model.kv_cache_mib(DEVICE_CONTEXT, catalog.parallel) {
+            Some(kv) if CONTEXT_RECIPES.contains(&model.recipe.as_str()) => gib(model.weights + kv),
+            _ => format!("over {}", gib(model.weights)),
+        };
+        rows.push([
+            model.name.clone(),
+            model.recipe.clone(),
+            gib(model.weights),
+            cpu,
+            gpu,
+            model.labels.join(", "),
+        ]);
+    }
+    let mut text = table(&rows);
+    let _ = writeln!(
+        text,
+        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens. On a GPU: the GPU memory an engine of {} slots of {} tokens takes. l8s models show <name> gives each part.",
+        catalog.parallel,
+        thousands(CPU_CONTEXT),
+        catalog.parallel,
+        thousands(DEVICE_CONTEXT)
+    );
+    text
+}
+
+/// A catalog model's files and pins, and the memory one engine of it takes, on the CPU and a GPU.
+pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
+    let model = catalog
+        .models
+        .iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| {
+            format!("{name} isn't in the chart's catalog; l8s models catalog lists its models")
+        })?;
+    let mut text = format!("{}\n  Recipe: {}\n", model.name, model.recipe);
+    if !model.labels.is_empty() {
+        let _ = writeln!(text, "  Lemonade labels: {}", model.labels.join(", "));
+    }
+    if model.moe {
+        let _ = writeln!(
+            text,
+            "  A mixture of experts, whose engines take a batch of 2,048"
+        );
+    }
+    let _ = writeln!(text, "  Files, each pinned by its SHA-256:");
+    let roles = model.checkpoints.iter().filter(|(role, _)| *role == "main");
+    for (role, checkpoint) in
+        roles.chain(model.checkpoints.iter().filter(|(role, _)| *role != "main"))
+    {
+        let _ = writeln!(text, "    {role}: {}", checkpoint.checkpoint);
+        for (path, sha256) in &checkpoint.files {
+            let _ = writeln!(text, "      {path}  {sha256}");
         }
     }
+    let _ = writeln!(text, "  Weights: {} MiB", thousands(model.weights));
+    let (weights, memory, parallel) = (model.weights, catalog.engine_memory, catalog.parallel);
+    if !CONTEXT_RECIPES.contains(&model.recipe.as_str()) {
+        let _ = writeln!(
+            text,
+            "  On the CPU, an engine adds {} MiB to Lemonade's memory request: {} MiB of weights and engineMemoryMiB's {} MiB\n  On a GPU, an engine takes its weights, and working memory the catalog doesn't size",
+            thousands(weights + memory),
+            thousands(weights),
+            thousands(memory),
+        );
+        return Ok(text);
+    }
+    let _ = match model.kv_cache {
+        Some(kib) => writeln!(text, "  KV cache: {kib} KiB a token"),
+        None => writeln!(
+            text,
+            "  KV cache: unknown, for the reason in the catalog's comment on the model, so the chart's memory request on the CPU counts none"
+        ),
+    };
+    let kv = |context: u64| {
+        model.kv_cache_mib(context, parallel).map_or_else(
+            || ("at least ", "KV cache of an unknown size".to_owned(), 0),
+            |kv| ("", format!("{} MiB of KV cache", thousands(kv)), kv),
+        )
+    };
+    let (least, cache, size) = kv(CPU_CONTEXT);
+    let _ = writeln!(
+        text,
+        "  On the CPU, an engine of {parallel} slots of {} tokens adds {least}{} MiB to Lemonade's memory request: {} MiB of weights, which engines of one model share, {cache}, and engineMemoryMiB's {} MiB",
+        thousands(CPU_CONTEXT),
+        thousands(weights + size + memory),
+        thousands(weights),
+        thousands(memory),
+    );
+    let (least, cache, size) = kv(DEVICE_CONTEXT);
+    let _ = writeln!(
+        text,
+        "  On a GPU, an engine of {parallel} slots of {} tokens takes {least}{} MiB of the GPU's memory: {} MiB of weights, a copy per engine, and {cache}",
+        thousands(DEVICE_CONTEXT),
+        thousands(weights + size),
+        thousands(weights),
+    );
+    Ok(text)
+}
+
+/// The release's declared models, and the Models it serves, with their engines.
+pub async fn list(settings: &Settings) -> Result<String, String> {
+    let declared = array(&release_values(settings)?, "models");
+    let declared: Vec<&str> = declared.iter().filter_map(name_of).collect();
     let client = settings.client(false).await?;
     let served: BTreeMap<String, String> = list_kind(
         &Api::<Model>::namespaced(client.clone(), &settings.namespace),
@@ -113,6 +324,12 @@ pub async fn list(settings: &Settings) -> Result<String, String> {
     .into_iter()
     .filter_map(|m| Some((m.metadata.name?, m.spec.name)))
     .collect();
+    let mut names: Vec<String> = declared.iter().map(|n| (*n).to_owned()).collect();
+    for name in served.values() {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
     let mut engines: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for engine in list_kind(
         &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
@@ -144,42 +361,191 @@ pub async fn list(settings: &Settings) -> Result<String, String> {
     Ok(table(&rows))
 }
 
-/// Adds `names` to the release's models, keeping the ones it has, and upgrades it: a Job
-/// downloads the new ones while Lemonade is stopped.
-pub fn add(settings: &Settings, current: &[Value], names: &[String]) -> Result<Plan, String> {
-    let chart = settings.chart(RELEASE_VERSION)?;
-    let mut models = current.to_vec();
+/// An engine's name for `model` and `tags`, within the chart's 40 characters.
+fn engine_name(model: &str, tags: &[String]) -> String {
+    let joined = std::iter::once(model)
+        .chain(tags.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_lowercase();
+    let mut name = String::new();
+    for c in joined.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            name.push(c);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let name = name.trim_matches('-');
+    if name.len() <= 40 {
+        return name.to_owned();
+    }
+    let hash = hex::encode(digest(&SHA256, joined.as_bytes()));
+    format!(
+        "{}-{}",
+        name.get(..33).unwrap_or(name).trim_end_matches('-'),
+        hash.get(..6).unwrap_or_default()
+    )
+}
+
+/// Adds `names` to the release's `values`, keeping the models and engines it has, and upgrades
+/// it as l8s install --values does: a Job downloads the new ones while Lemonade is stopped. With
+/// engines in `values`, or `tags`, each new model gets an engine for `tags`, as one already served
+/// gets one for new tags, which with several hosts runs on every host its tags trust; otherwise
+/// the chart's default engines serve each chat model, for no tags.
+pub fn add(
+    settings: &Settings,
+    version: Option<&str>,
+    values: &Value,
+    catalog: &Catalog,
+    names: &[String],
+    tags: &[String],
+) -> Result<(Plan, Option<String>), String> {
+    let mut engines = array(values, "engines");
+    let mut note = None;
+    if engines.is_empty() && !tags.is_empty() {
+        if values.pointer("/gateway/enabled") == Some(&Value::Bool(false)) {
+            return Err(format!(
+                "release {} runs without the gateway, so no engine serves keys of {}",
+                settings.release,
+                tags.join(", ")
+            ));
+        }
+        engines = default_engines(&array(values, "models"), catalog);
+        note = Some(format!(
+            "release {} served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values",
+            settings.release
+        ));
+    }
+    let mut models = array(values, "models");
     for name in names {
-        if !current.iter().any(|m| name_of(m) == Some(name)) {
+        if !models.iter().any(|m| name_of(m) == Some(name)) {
             models.push(Value::String(name.clone()));
         }
     }
-    let mut args = vec![
-        "upgrade".to_owned(),
-        settings.release.clone(),
-        chart.reference,
-    ];
-    if let Some(version) = &chart.version {
-        args.extend(["--version".to_owned(), version.clone()]);
-    }
-    args.extend([
-        "--reset-then-reuse-values".to_owned(),
-        "--timeout".to_owned(),
-        "30m".to_owned(),
+    let mut set = vec![
         "--set-json".to_owned(),
         format!("models={}", Value::Array(models)),
-    ]);
-    Ok(Plan(vec![
-        Step::Helm(helm(settings, args, &settings.namespace)),
-        Step::Kube(Kube::Lemonades {
-            namespace: settings.namespace.clone(),
-            selector: settings.selector("lemonade"),
-        }),
-    ]))
+    ];
+    if !engines.is_empty() || !tags.is_empty() {
+        let mut tags = tags.to_vec();
+        tags.sort();
+        tags.dedup();
+        for name in names {
+            let serves = |e: &Value| {
+                let mut has: Vec<&str> = e
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map_or_else(Vec::new, |t| t.iter().filter_map(Value::as_str).collect());
+                has.sort_unstable();
+                e.get("model").and_then(Value::as_str) == Some(name) && has == tags
+            };
+            if engines.iter().any(serves) {
+                continue;
+            }
+            let engine = engine_name(name, &tags);
+            if engines
+                .iter()
+                .any(|e| e.get("name").and_then(Value::as_str) == Some(&engine))
+            {
+                return Err(format!(
+                    "release {} already has an engine named {engine}; declare this one in a values file with a name of its own",
+                    settings.release
+                ));
+            }
+            engines.push(json!({"name": engine, "model": name, "tags": tags}));
+        }
+        set.extend([
+            "--set-json".to_owned(),
+            format!("engines={}", Value::Array(engines)),
+        ]);
+    }
+    Ok((install::upgrade_with(settings, version, set)?, note))
 }
 
-pub fn add_plan(settings: &Settings, names: &[String]) -> Result<Plan, String> {
-    add(settings, &declared(settings)?, names)
+/// The engines the chart gives `models` when values list none: one per chat model, for keys with
+/// no tags, named as templates/_helpers.tpl's l8s.engines names them.
+fn default_engines(models: &[Value], catalog: &Catalog) -> Vec<Value> {
+    let mut engines = Vec::new();
+    for model in models {
+        let (name, recipe, labels): (&str, &str, Vec<&str>) = match model.as_str() {
+            Some(name) => match catalog.models.iter().find(|m| m.name == name) {
+                Some(entry) => (
+                    name,
+                    &entry.recipe,
+                    entry.labels.iter().map(String::as_str).collect(),
+                ),
+                None => continue,
+            },
+            None => (
+                model
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                model
+                    .get("recipe")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                model
+                    .get("labels")
+                    .and_then(Value::as_array)
+                    .map_or_else(Vec::new, |l| l.iter().filter_map(Value::as_str).collect()),
+            ),
+        };
+        if !CONTEXT_RECIPES.contains(&recipe)
+            || labels
+                .iter()
+                .any(|l| ["embeddings", "embedding", "reranking"].contains(l))
+        {
+            continue;
+        }
+        let mut engine = String::new();
+        for c in name.to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                engine.push(c);
+            } else if !engine.ends_with('-') {
+                engine.push('-');
+            }
+        }
+        let mut engine = engine.trim_matches('-').to_owned();
+        let hex_tail = engine.rsplit_once('-').is_some_and(|(_, tail)| {
+            tail.len() == 6
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        if engine != name || engine.len() > 40 || hex_tail {
+            let hash = hex::encode(digest(&SHA256, name.as_bytes()));
+            engine = format!(
+                "{}-{}",
+                engine.get(..33).unwrap_or(&engine).trim_end_matches('-'),
+                hash.get(..6).unwrap_or_default()
+            );
+        }
+        engines.push(json!({"name": engine, "model": name, "tags": []}));
+    }
+    engines
+}
+
+/// `add` for the release, refusing a name that's neither in the chart's catalog nor declared.
+pub fn add_plan(
+    settings: &Settings,
+    names: &[String],
+    tags: &[String],
+) -> Result<(Plan, Option<String>), String> {
+    let values = release_values(settings)?;
+    let declared = array(&values, "models");
+    let catalog = catalog(settings)?;
+    for name in names {
+        if !declared.iter().any(|m| name_of(m) == Some(name))
+            && !catalog.models.iter().any(|m| &m.name == name)
+        {
+            return Err(format!(
+                "{name} isn't in the chart's catalog; l8s models catalog lists its models, and the playbook's Declare models section declares others"
+            ));
+        }
+    }
+    add(settings, RELEASE_VERSION, &values, &catalog, names, tags)
 }
 
 /// The Lemonade pods to run `lemonade` in, with their nodes: the one on `host`, else those on
@@ -451,11 +817,11 @@ mod tests {
     use crate::plan::golden;
     use crate::test_support::FORK;
 
-    #[test]
-    fn add_keeps_the_release_s_models_and_appends_the_new_ones() {
-        let settings = Settings::resolve(
+    fn released() -> Settings {
+        Settings::resolve(
             Flags {
-                chart: Some("deploy/chart/lemonnetes".to_owned()),
+                chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+                chart_version: Some("0.1.0-alpha".to_owned()),
                 ..Flags::default()
             },
             File::default(),
@@ -463,13 +829,284 @@ mod tests {
                 config: PathBuf::from("/home/alice/.config/l8s"),
                 cache: PathBuf::from("/home/alice/.cache/l8s"),
             },
+        )
+    }
+
+    fn repository_s() -> Catalog {
+        let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some(chart.display().to_string()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::new(),
+                cache: PathBuf::new(),
+            },
         );
-        let current = [
-            Value::String("Qwen3-4B-Instruct-2507".to_owned()),
-            serde_json::json!({"name": "Qwen3-0.6B", "recipe": "llamacpp"}),
+        catalog(&settings).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_keeps_the_release_s_models_and_appends_the_new_ones() {
+        let values = json!({"models": [
+            "Qwen3-4B-Instruct-2507-GGUF",
+            {"name": "Qwen3-0.6B-GGUF", "recipe": "llamacpp"}
+        ]});
+        let names = ["Qwen3-0.6B-GGUF", "Qwen3-30B-A3B-Instruct-2507-GGUF"].map(str::to_owned);
+        golden(
+            "models-add",
+            &add(&released(), None, &values, &repository_s(), &names, &[])
+                .unwrap()
+                .0,
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_gives_each_new_model_an_engine_for_the_tags_where_the_release_declares_engines() {
+        let values = json!({
+            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
+            "engines": [{"name": "qwen-finance", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": ["finance"], "ctxSize": 8192}]
+        });
+        let names = ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-0.6B-GGUF"].map(str::to_owned);
+        let tags = ["legal", "finance", "legal"].map(str::to_owned);
+        golden(
+            "models-add-engines",
+            &add(&released(), None, &values, &repository_s(), &names, &tags)
+                .unwrap()
+                .0,
+        );
+        let served = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names[..1],
+            &tags[1..2],
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            served.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen-finance","tags":["finance"]}]"#),
+            "{served}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_with_tags_lists_the_chart_s_default_engines_first() {
+        let values = json!({"models": [
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Qwen3-Embedding-0.6B-GGUF",
+            "kokoro-v1",
+            {"name": "qwen.q4", "recipe": "llamacpp"}
+        ]});
+        let names = ["Qwen3-0.6B-GGUF".to_owned()];
+        let (plan, note) = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names,
+            &["finance".to_owned()],
+        )
+        .unwrap();
+        golden("models-add-default-engines", &plan);
+        assert_eq!(
+            note.unwrap(),
+            "release lemonade served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values"
+        );
+        let off = json!({"models": ["Qwen3-4B-Instruct-2507-GGUF"], "gateway": {"enabled": false}});
+        assert_eq!(
+            add(
+                &released(),
+                None,
+                &off,
+                &repository_s(),
+                &names,
+                &["finance".to_owned()]
+            )
+            .unwrap_err(),
+            "release lemonade runs without the gateway, so no engine serves keys of finance"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_with_tags_and_no_chat_model_still_declares_the_engine() {
+        let values = json!({"models": ["Qwen3-Embedding-0.6B-GGUF", "kokoro-v1"]});
+        let plan = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &["Qwen3-0.6B-GGUF".to_owned()],
+            &["finance".to_owned()],
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            plan.contains(r#"engines=[{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#),
+            "{plan}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_leaves_a_new_engine_to_the_hosts_its_tags_trust_with_several_hosts() {
+        let values = json!({
+            "hostKinds": {"radeon-780m": {"backend": "vulkan"}},
+            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
+            "engines": [{"name": "qwen", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 8192}]
+        });
+        let names = ["Qwen3-0.6B-GGUF".to_owned()];
+        let plan = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names,
+            &["finance".to_owned()],
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            plan.contains(
+                r#"{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#
+            ),
+            "{plan}"
+        );
+    }
+
+    #[test]
+    fn default_engines_are_named_as_the_chart_s_tests_name_them() {
+        let models = json!([
+            {"name": "qwen.q4", "recipe": "llamacpp"},
+            {"name": "qwen-q4", "recipe": "llamacpp"},
+            {"name": "qwen-q4-8651ef", "recipe": "llamacpp"},
+            {"name": "a-very-long-model-name-that-goes-on-and-on-v1", "recipe": "llamacpp"},
+            {"name": "a-very-long-model-name-that-goes-on-and-on-v2", "recipe": "llamacpp"},
+            {"name": "speech", "recipe": "whispercpp"},
+            {"name": "vectors", "recipe": "llamacpp", "labels": ["embeddings"]}
+        ]);
+        let names: Vec<Value> = default_engines(models.as_array().unwrap(), &repository_s())
+            .into_iter()
+            .map(|e| e["name"].clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "qwen-q4-8651ef",
+                "qwen-q4",
+                "qwen-q4-8651ef-9da469",
+                "a-very-long-model-name-that-goes-95f24b",
+                "a-very-long-model-name-that-goes-a16757"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_engine_s_name_fits_the_chart_s_40_characters() {
+        assert_eq!(engine_name("Qwen3-0.6B-GGUF", &[]), "qwen3-0-6b-gguf");
+        assert_eq!(
+            engine_name(
+                "Qwen3-0.6B-GGUF",
+                &["finance".to_owned(), "legal".to_owned()]
+            ),
+            "qwen3-0-6b-gguf-finance-legal"
+        );
+        let long = engine_name(
+            "Qwen3-Coder-30B-A3B-Instruct",
+            &["finance".to_owned(), "legal".to_owned()],
+        );
+        assert_eq!(long, "qwen3-coder-30b-a3b-instruct-fina-37d4e6");
+    }
+
+    #[test]
+    fn the_cpu_s_memory_matches_the_chart_s_request() {
+        // tests/deployment_test.yaml's CPU case: engines of Qwen3-0.6B-GGUF at 4,096 and 8,192 tokens,
+        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 15,373 MiB for.
+        let catalog = repository_s();
+        let model = |name: &str| catalog.models.iter().find(|m| m.name == name).unwrap();
+        let engines = [
+            ("Qwen3-0.6B-GGUF", 4096),
+            ("Qwen3-0.6B-GGUF", 8192),
+            ("Qwen3-4B-Instruct-2507-GGUF", 4096),
+            ("kokoro-v1", 0),
         ];
-        let names = ["Qwen3-0.6B", "Qwen3-30B-A3B-Instruct-2507"].map(str::to_owned);
-        golden("models-add", &add(&settings, &current, &names).unwrap());
+        let kv: u64 = engines
+            .iter()
+            .map(|(name, context)| {
+                model(name)
+                    .kv_cache_mib(*context, catalog.parallel)
+                    .unwrap()
+            })
+            .sum();
+        let weights: u64 = [
+            "Qwen3-0.6B-GGUF",
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "kokoro-v1",
+        ]
+        .iter()
+        .map(|name| model(name).weights)
+        .sum();
+        assert_eq!(512 + 4 * catalog.engine_memory + weights + kv, 15373);
+    }
+
+    #[test]
+    fn show_gives_a_model_s_pins_and_memory_on_the_cpu_and_a_gpu() {
+        let text = show(&repository_s(), "Qwen3-4B-Instruct-2507-GGUF").unwrap();
+        for part in [
+            "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
+            "  KV cache: 144 KiB a token\n",
+            "an engine of 4 slots of 4,096 tokens adds 5,710 MiB to Lemonade's memory request: 2,382 MiB of weights, which engines of one model share, 2,304 MiB of KV cache, and engineMemoryMiB's 1,024 MiB\n",
+            "an engine of 4 slots of 16,384 tokens takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert_eq!(
+            show(&repository_s(), "Qwen3-5B").unwrap_err(),
+            "Qwen3-5B isn't in the chart's catalog; l8s models catalog lists its models"
+        );
+    }
+
+    #[test]
+    fn the_catalog_filters_by_recipe_and_labels() {
+        let catalog = repository_s();
+        let text = catalog_table(&catalog, Some("whispercpp"), &["hot".to_owned()]);
+        let rows: Vec<Vec<&str>> = text
+            .lines()
+            .take_while(|l| !l.is_empty())
+            .map(|l| {
+                l.split("  ")
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            rows[1..],
+            [[
+                "Whisper-Large-v3-Turbo",
+                "whispercpp",
+                "1.6 GiB",
+                "2.6 GiB",
+                "over 1.6 GiB",
+                "transcription, realtime-transcription, hot"
+            ]],
+            "{text}"
+        );
+        let all = catalog_table(&catalog, None, &[]);
+        assert_eq!(
+            all.lines().take_while(|l| !l.is_empty()).count(),
+            catalog.models.len() + 1
+        );
     }
 
     fn pod(name: &str, node: &str, phase: &str) -> Pod {
@@ -518,11 +1155,11 @@ mod tests {
     fn a_load_can_t_set_what_the_chart_refuses_in_llama_server_s_args() {
         let check = |options: &[&str]| {
             let options: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
-            check_load("Qwen3-0.6B", &options)
+            check_load("Qwen3-0.6B-GGUF", &options)
         };
         let slots =
-            "l8s models load Qwen3-0.6B sets llama-server's slots; set engineParallel instead";
-        let cache = "l8s models load Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)";
+            "l8s models load Qwen3-0.6B-GGUF sets llama-server's slots; set engineParallel instead";
+        let cache = "l8s models load Qwen3-0.6B-GGUF sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)";
         assert_eq!(check(&["--ctx-size", "8192"]), Ok(()));
         assert_eq!(
             check(&["--llamacpp-args", "-fa on --no-cache-idle-slots"]),
@@ -591,8 +1228,11 @@ mod tests {
             check("lemonade-finance-1d7a02f7", &["--ctx-size", "8192"]),
             Ok(())
         );
-        assert_eq!(check("Qwen3-0.6B", &["--llamacpp-args", "-fa on"]), Ok(()));
-        assert_eq!(check("Qwen3-0.6B", &["--save-options"]), Ok(()));
+        assert_eq!(
+            check("Qwen3-0.6B-GGUF", &["--llamacpp-args", "-fa on"]),
+            Ok(())
+        );
+        assert_eq!(check("Qwen3-0.6B-GGUF", &["--save-options"]), Ok(()));
         for (options, option) in [
             (&["--llamacpp-args", "-fa on"][..], "--llamacpp-args"),
             (&["--hrx-args=-fa on"], "--hrx-args"),
@@ -606,27 +1246,6 @@ mod tests {
                 ))
             );
         }
-    }
-
-    #[test]
-    fn the_repository_s_catalog_parses() {
-        let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-        let settings = Settings::resolve(
-            Flags {
-                chart: Some(chart.display().to_string()),
-                ..Flags::default()
-            },
-            File::default(),
-            Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
-        );
-        let names = catalog(&settings).unwrap();
-        assert!(
-            names.iter().any(|n| n == "Qwen3-4B-Instruct-2507"),
-            "{names:?}"
-        );
     }
 
     #[test]
@@ -658,11 +1277,16 @@ mod tests {
                 cache: dir.join("cache"),
             },
         );
-        let names = catalog(&settings).unwrap();
+        let catalog = catalog(&settings).unwrap();
         assert!(
-            names.iter().any(|n| n == "Qwen3-4B-Instruct-2507"),
-            "{names:?}"
+            catalog
+                .models
+                .iter()
+                .any(|m| m.name == "Qwen3-4B-Instruct-2507-GGUF"),
+            "{}",
+            catalog.models.len()
         );
+        assert_eq!((catalog.parallel, catalog.engine_memory), (4, 1024));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

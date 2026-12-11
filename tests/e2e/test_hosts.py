@@ -584,10 +584,15 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
             text=True,
         ).stdout
     )
-    models = [*values["models"], "Qwen3-Embedding-0.6B"]
+    models = [*values["models"], "Qwen3-Embedding-0.6B-GGUF"]
     engines = [
         *values["engines"],
-        {"name": "embed", "model": "Qwen3-Embedding-0.6B", "tags": [], "ctxSize": 2048},
+        {
+            "name": "embed",
+            "model": "Qwen3-Embedding-0.6B-GGUF",
+            "tags": [],
+            "ctxSize": 2048,
+        },
     ]
     upgrade(
         "--set-json",

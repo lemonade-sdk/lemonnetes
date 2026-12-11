@@ -118,10 +118,10 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
-   models: [Qwen3-4B-Instruct-2507]
+   models: [Qwen3-4B-Instruct-2507-GGUF]
    engines:
-     - {name: qwen, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192}
-     - {name: qwen-finance, model: Qwen3-4B-Instruct-2507, tags: [finance], ctxSize: 8192, hostKind: w7900}
+     - {name: qwen, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192}
+     - {name: qwen-finance, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192, hostKind: w7900}
    ```
 
    Then label each host with its kind, and with each tag whose data its owner may see. Here, `qwen` runs on both hosts, and `qwen-finance` on `host-3` alone:

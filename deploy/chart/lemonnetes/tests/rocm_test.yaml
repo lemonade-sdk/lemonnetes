@@ -284,9 +284,9 @@ tests:
     release:
       upgrade: true
     set:
-      models: [Qwen3-0.6B, Whisper-Tiny]
+      models: [Qwen3-0.6B-GGUF, Whisper-Tiny]
       engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: transcriptions, model: Whisper-Tiny, tags: [], hostKind: w7900}
     kubernetesProvider:
       objects:

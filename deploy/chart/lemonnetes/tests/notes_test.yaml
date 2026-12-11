@@ -45,7 +45,7 @@ tests:
 
   - it: asks for no models once one is declared
     set:
-      models: [Qwen3-0.6B]
+      models: [Qwen3-0.6B-GGUF]
     asserts:
       - notMatchRegexRaw:
           pattern: "declare some"

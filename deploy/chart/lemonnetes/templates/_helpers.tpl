@@ -8,7 +8,7 @@
 {{- range .Values.models }}
 {{- if kindIs "string" . }}
 {{- if not (hasKey $catalog .) }}
-{{- fail (printf "models names %s, which isn't in the chart's catalog.yaml; declare it with its pins, as the playbook's Declare models section shows" .) }}
+{{- fail (printf "models names %s, which isn't in the chart's catalog.yaml, whose names are Lemonade's own; l8s models catalog lists them, or declare it with its pins, as the playbook's Declare models section shows" .) }}
 {{- end }}
 {{- $models = append $models (get $catalog .) }}
 {{- else }}
@@ -19,13 +19,25 @@
 {{- end }}
 
 {{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
-chat, for the public label: on a device, at a context that holds an agent's first request, 16,384,
-whose four slots take at most 9 GiB of KV cache for a catalog model; on the CPU, where that cache
-takes host memory, 4,096. */}}
+chat, for the public label. An engine of a recipe that takes a context, and sets none, gets one that
+holds an agent's first request on a device, 16,384, whose four slots take at most 9 GiB of KV cache
+for most catalog models; on the CPU, where that cache takes host memory, 4,096. With hostKinds,
+l8s.lemonades sets it on each host from the host's kind. */}}
 {{- define "l8s.engines" -}}
-{{- $engines := .Values.engines | default list }}
-{{- if and .Values.gateway.enabled (not $engines) }}
 {{- $ctxSize := ternary 4096 16384 (or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson))) }}
+{{- $recipes := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $_ := set $recipes .name .recipe }}
+{{- end }}
+{{- $engines := list }}
+{{- range .Values.engines }}
+{{- if and (not $.Values.hostKinds) (not (hasKey . "ctxSize")) (has (get $recipes .model) (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
+{{- $engines = append $engines (merge (dict "ctxSize" $ctxSize) .) }}
+{{- else }}
+{{- $engines = append $engines . }}
+{{- end }}
+{{- end }}
+{{- if and .Values.gateway.enabled (not $engines) }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
 {{- if and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) }}
@@ -34,7 +46,11 @@ takes host memory, 4,096. */}}
 {{- if or (ne $name .name) (gt (len $name) 40) (regexMatch "-[0-9a-f]{6}$" $name) }}
 {{- $name = printf "%s-%s" ($name | trunc 33 | trimSuffix "-") (sha256sum .name | trunc 6) }}
 {{- end }}
-{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" $ctxSize) }}
+{{- $engine := dict "name" $name "model" .name "tags" list }}
+{{- if not $.Values.hostKinds }}
+{{- $_ := set $engine "ctxSize" $ctxSize }}
+{{- end }}
+{{- $engines = append $engines $engine }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -248,6 +264,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $devices := include "l8s.kindDevices" $kind | fromJson }}
 {{- $backend := $kind.backend | default $.Values.backend }}
 {{- $build := ternary (printf "rocm-%s" $kind.family) $backend (eq $backend "rocm") }}
+{{- $ctxSize := ternary 4096 16384 (or (eq $backend "cpu") (empty $devices)) }}
 {{- $on := list }}
 {{- $builds := list (printf "llamacpp/%s" $build) }}
 {{- range $engines }}
@@ -263,7 +280,11 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- fail (printf "engine %s would run on host %s, which is %s, but Lemonade runs kokoro models on x86-64 only: set the engine's hostKind to a kind of x86-64 hosts" .name $host ($arch | default "of no architecture its labels name")) }}
 {{- end }}
 {{- $builds = append $builds (printf "%s/%s" $recipe (ternary "cpu" $build (eq $recipe "kokoro"))) }}
-{{- $on = append $on (merge (dict "node" $host "service" $service) (deepCopy .)) }}
+{{- $engine := merge (dict "node" $host "service" $service) (deepCopy .) }}
+{{- if and (not (hasKey . "ctxSize")) (eq $recipe "llamacpp") }}
+{{- $_ := set $engine "ctxSize" $ctxSize }}
+{{- end }}
+{{- $on = append $on $engine }}
 {{- end }}
 {{- end }}
 {{- if eq $backend "rocm" }}
@@ -549,7 +570,9 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
-{{- $defaults := mergeOverwrite (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- /* Lemonade's auto picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds even on the CPU. */}}
+{{- $cpu := ternary (dict "whispercpp" (dict "backend" "cpu") "sdcpp" (dict "backend" "cpu")) (dict) (eq .backend "cpu") }}
+{{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
 {{- if .host }}
 {{- $defaults = mergeOverwrite $defaults (dict "whispercpp" (dict "backend" .backend) "sdcpp" (dict "backend" .backend)) }}
 {{- end }}
@@ -634,7 +657,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false) }}
 {{- /* The recipes whose engines take a context size, as Lemonade's backends say. */}}
 {{- if has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm") }}
-{{- $_ := set $options "ctx_size" (required (printf "engine %s needs ctxSize: its model's recipe, %s, takes a context size" $engine.name $model.recipe) $engine.ctxSize) }}
+{{- $_ := set $options "ctx_size" $engine.ctxSize }}
 {{- else if $engine.ctxSize }}
 {{- fail (printf "engine %s sets ctxSize, but its model's recipe, %s, takes no context size" $engine.name $model.recipe) }}
 {{- end }}

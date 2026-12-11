@@ -4,11 +4,11 @@ Thanks for your interest in Lemonnetes! It's an experimental prototype: its inte
 
 ## Issues and pull requests
 
-Ask questions and share ideas in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
+Ask questions and share ideas in an issue or in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). No question is too basic. Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
 
 ## Labels
 
-Issues are labeled as Lemonade's are. For a first contribution, filter by `good first issue` and a size.
+Issues are labeled as Lemonade's are.
 
 - **Kind,** set by the issue forms: `bug`, `enhancement`, or `documentation`.
 - **Size:** `size::small`, 4 hours or less; `size::medium`, 1 to 2 days; or `size::large`, 2 to 5 days.
@@ -18,11 +18,22 @@ Issues are labeled as Lemonade's are. For a first contribution, filter by `good 
   - `area::tools`: the code runner, the docs fetcher, and their templates;
   - `area::agents`: deploy/coder and its playbook;
   - `area::ci`: .github and the test tooling.
-- **`good first issue`** needs no GPU, and says how to check the result.
+- **`good first issue`** needs no GPU. Its mentoring note names the files to change, how to check the result, such as the test to run, and the maintainer who answers questions on it.
 - **`rfc:open-for-comment`** marks a design in [docs/proposals](../docs/proposals) open for discussion.
 - **`help wanted`** asks for outside experience or hardware.
 - **`blocked`** waits on upstream.
 - **`breaking`,** when an upgrade needs a step, and **`security`** place a pull request in the release notes.
+
+## Your first pull request
+
+Stuck at any step? Ask on the issue, or in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
+
+1. Pick an issue labeled `good first issue`, with a size that fits your time, and say on the issue that you're taking it. Its mentoring note says where to start.
+2. Fork the repository on GitHub, clone your fork, and make a branch, such as with `git switch -c fix-install-typo`.
+3. Make the change. To try a code change on a cluster, [run it from a clone](#run-it-from-a-clone).
+4. Run the checks in [Run the checks yourself](#run-the-checks-yourself) that cover what you changed: spelling, Markdown, and links for a doc, and the commands in Rust's image for a crate.
+5. Commit, crediting any AI tool as [AI tools](#ai-tools) says, push the branch to your fork, and open a pull request against `main`. Say what it changes, the issue it closes, such as `Closes #12`, and how you checked it.
+6. A maintainer approves the checks before they start, since it's your first, and reviews it. Push fixes to the same branch. Once the [tests](#tests) pass and a maintainer approves, a maintainer merges it.
 
 ## How we build Lemonnetes
 
@@ -35,6 +46,13 @@ Lemonnetes follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemon
 - **Holds up on a shared cluster:** upgrades, restarts, eviction, a full disk.
 - **Clear to the person using it:** someone installing for the first time, or connecting an app.
 
+Every error a person can hit says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/install.rs):
+
+```text
+l8s: l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches
+l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it
+```
+
 ## Run it from a clone
 
 The README and the playbooks install the released chart and CLI. To run your changes, build the `l8s` CLI and the gateway's image from a clone. Install the clone's chart with them. On Linux, with Docker:
@@ -46,7 +64,7 @@ docker build --target cli --output . crates
 docker build -t l8s-gateway:dev crates
 docker save l8s-gateway:dev -o gateway.tar
 export PATH="$PWD:$PATH"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev --image-archive gateway.tar
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --image-archive gateway.tar
 ```
 
 On Windows, in PowerShell, `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
@@ -57,7 +75,7 @@ cd lemonnetes
 nerdctl build --target cli-windows --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
 $env:Path = "$PWD;$env:Path"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev
 ```
 
 Build the docs fetcher's image the same way, and name it in `tools.docsFetch.image`:
@@ -81,13 +99,14 @@ A CLI built this way has no release, so `l8s install` needs `--chart`. A release
 
 ## Tests
 
-A pull request merges once the **Checks** job passes, which needs the checks in the next three sections. [The release's dry run](#the-releases-dry-run) must pass too, as its **Package the chart, and check the release's files** job shows. On your first pull request, a maintainer approves the checks before they start.
+A pull request merges once the **Checks** job passes, which needs the checks in the next three sections. [The release's dry run](#the-releases-dry-run) must pass too, as its **Package the chart, and check the release's files** job shows.
 
 ### What every pull request runs
 
 [The checks](workflows/check.yml) run everything in [Run the checks yourself](#run-the-checks-yourself), and:
 
 - Lemonade's [comment check](https://github.com/lemonade-sdk/lemonade/blob/main/tools/check_comment_slop.py) on changed lines;
+- the chart's model catalog, which [catalog.py](scripts/catalog.py) must write unchanged from its recorded inputs, offline; nightly, and on a pull request that changes Lemonade's image, the script, or its record, it writes them again from Lemonade and Hugging Face, so upstream changes fail no other pull request;
 - promtool tests of the chart's alerts', the dashboard's, and the recording rules' queries;
 - a check that the agents workspace's image has CI's Helm, since the chart's unit tests and the spelling check run there;
 - Terraform's format and validation of the agents template, and Claude Code's permissions in the workspace image, against Lemonade on the CPU;
@@ -244,7 +263,7 @@ The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a
 To test the README's install on a GPU, port-forward to Lemonade's pod as below, and pass the backend and the model:
 
 ```bash
-.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507
+.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU, without the tools, which need agent-sandbox. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:
@@ -318,13 +337,13 @@ End the port-forward and delete the cluster with `kind delete cluster --name l8s
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
 image=$(pin docker.io/library/rust: crates/Dockerfile)
 rust() {
-  docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
+  docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -v "$(command -v helm):/usr/local/bin/helm:ro" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
 }
 rust cargo fmt --all --check
 rust cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -355,7 +374,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 | Updated by | Pins |
 | --- | --- |
-| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
+| Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
@@ -367,6 +386,10 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 A pin by hand changes with its checksum or digest. A new Rust or zig, or a new MinGW-w64 or GCC in the Dockerfile's Debian, also updates [about.hbs](../crates/about.hbs)'s versions and license texts. Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
 Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is an alpha, and that the README and the playbooks use it everywhere, such as in the chart's `--version`, the CLI's downloads, and the tag the agents demo clones.
+
+#### The catalog's push
+
+The Catalog workflow pushes a Lemonade bump's catalog and record to Dependabot's pull request with `GITHUB_TOKEN`, raised to write contents for that one job, which refuses any branch outside `dependabot/`. A separate job without write access runs `catalog.py`. GitHub holds the checks of a `GITHUB_TOKEN` push: someone with write access starts them with **Approve workflows to run** in the merge box. Once the workflow pushes, Dependabot stops rebasing that pull request; comment `@dependabot recreate` to start it over. To write the catalog yourself, run `python3 .github/scripts/catalog.py`, and commit catalog.yaml and catalog-inputs.json.
 
 ## AI tools
 

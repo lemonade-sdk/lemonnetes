@@ -273,6 +273,49 @@ tests:
             user.Qwen3-0.6B main listed model-0-main.sha256
         documentIndex: 1
 
+  - it: gives an engine that sets no context its host kind's, 16384 on a device and 4096 on the CPU, for each of its slots
+    template: configmap.yaml
+    set:
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: []}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
+        documentIndex: 0
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+        documentIndex: 1
+
+  - it: gives the default engines each host kind's context
+    template: configmap.yaml
+    set:
+      engines: null
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
+        documentIndex: 0
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+        documentIndex: 1
+
+  - it: gives an engine on a host kind with a device 16384, under a top-level CPU backend
+    template: configmap.yaml
+    set:
+      backend: cpu
+      hostKinds:
+        gpu: {backend: vulkan}
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], hostKind: gpu}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
+        documentIndex: 0
+
   - it: mounts each of a host's repositories, and its llama.cpp build, read-only from the registry
     template: deployment.yaml
     documentIndex: 0
@@ -425,7 +468,7 @@ tests:
     template: deployment.yaml
     set: &recipes
       models:
-        - Qwen3-0.6B
+        - Qwen3-0.6B-GGUF
         - Whisper-Tiny
         - kokoro-v1
         - name: SD-Turbo-GGUF
@@ -436,7 +479,7 @@ tests:
               files:
                 sd_turbo-f16-q8_0.gguf: d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580
       engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: transcriptions, model: Whisper-Tiny, tags: [finance]}
         - {name: speech, model: kokoro-v1, tags: []}
         - {name: images, model: SD-Turbo-GGUF, tags: [finance]}
