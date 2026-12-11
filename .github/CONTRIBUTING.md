@@ -397,7 +397,9 @@ The Catalog workflow pushes a Lemonade bump's catalog and record to Dependabot's
 
 ## AI tools
 
-Lemonnetes follows [Lemonade's AI content policy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/ai-content-policy.md). Write your issues, discussions, pull request descriptions, comments, and Discord messages yourself, or at least edit them yourself. You may use AI tools for code and reviews, but you're responsible for what you submit. Understand it, review the full diff yourself, remove unrelated changes, and test it locally. Credit the tool with a `Co-Authored-By:` trailer.
+Much of Lemonnetes's code is written with AI coding agents. A maintainer reviews and merges every change, and every change passes the [tests](#tests): unit tests, Shuttle's concurrency tests, and end-to-end tests on K3s, other Kubernetes distributions, and Windows.
+
+You may use AI tools under the same rules, and under [Lemonade's AI content policy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/ai-content-policy.md), which Lemonnetes follows. Write your issues, discussions, pull request descriptions, comments, and Discord messages yourself. You're responsible for the code you submit: understand it, review the full diff yourself, remove unrelated or unnecessary changes, and test it locally where you can. Credit the tool with a `Co-Authored-By:` trailer.
 
 ## License
 
