@@ -500,7 +500,7 @@ impl KeyCommand {
                 user,
                 label,
                 expires,
-                secret: Some(secret),
+                secret: Some(target),
             } => {
                 let issuer = people::Issuer {
                     operator: client,
@@ -508,16 +508,16 @@ impl KeyCommand {
                     namespace: namespace.clone(),
                     dry_run,
                 };
-                let held = issuer.held(&secret).await?;
+                let held = issuer.held(&target).await?;
                 if let Some(session) = held.live {
                     return Err(format!(
-                        "Secret {secret} holds {}'s live key {}: l8s key rotate --secret {secret} replaces it",
+                        "Secret {target} holds {}'s live key {}: l8s key rotate --secret {target} replaces it",
                         people::holder(&session),
                         session.name_any()
                     ));
                 }
                 issuer
-                    .write(&secret, held.secret, &user, label, expires)
+                    .write(&target, held.secret, &user, label, expires)
                     .await
                     .map(drop)
             }
@@ -542,14 +542,17 @@ impl KeyCommand {
                 }
                 Ok(())
             }
-            KeyCommand::Rotate { secret, expires } => {
+            KeyCommand::Rotate {
+                secret: target,
+                expires,
+            } => {
                 let issuer = people::Issuer {
                     operator: client,
                     own: settings.client(false).await?,
                     namespace: namespace.clone(),
                     dry_run,
                 };
-                issuer.rotate(&secret, expires).await
+                issuer.rotate(&target, expires).await
             }
             KeyCommand::List => {
                 print!("{}", people::list_keys(client, namespace).await?);
