@@ -757,16 +757,19 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- $embedding := ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
 {{- $sizes := dict }}
 {{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
-{{- if hasKey $flags $flag }}
-{{- $value := first (get $flags $flag) | default "" | toString }}
-{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (ternary (atoi $value) 0 (regexMatch "^[0-9]+$" $value))) }}
+{{- $value := first (get $flags $flag | default list) | default "" | toString }}
+{{- if regexMatch "^[0-9]+$" $value }}
+{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (atoi $value)) }}
 {{- end }}
 {{- end }}
 {{- $batch := 2048 }}
 {{- $ubatch := 512 }}
 {{- if $sizes }}
 {{- $batch = get $sizes "batch" | default 2048 }}
-{{- $ubatch = get $sizes "ubatch" | default 512 }}
+{{- if hasKey $sizes "ubatch" }}
+{{- /* llama.cpp reads -ub 0 as the batch. */}}
+{{- $ubatch = get $sizes "ubatch" | default $batch }}
+{{- end }}
 {{- else if $embedding }}
 {{- $batch = int $engine.ctxSize }}
 {{- $ubatch = int $engine.ctxSize }}
