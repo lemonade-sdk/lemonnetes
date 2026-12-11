@@ -173,10 +173,11 @@ jobs:
           elif [ "$FULL" != true ] && [ "$EVENT" != workflow_dispatch ]; then
             exit 0
           fi
-          python3 -I .github/scripts/catalog.py
-          git diff --quiet .github/scripts/catalog-inputs.json ||
-            echo "::warning::The record changed upstream, though not the catalog: $(git diff --stat .github/scripts/catalog-inputs.json | tail -n 1)"
-          if ! git diff --exit-code deploy/chart/lemonnetes/catalog.yaml; then
+          # Into copies, so the next step checks the committed record, not today's.
+          python3 -I .github/scripts/catalog.py --output "$RUNNER_TEMP/catalog.yaml" --inputs "$RUNNER_TEMP/catalog-inputs.json"
+          cmp -s "$RUNNER_TEMP/catalog-inputs.json" .github/scripts/catalog-inputs.json ||
+            echo "::warning::The record changed upstream, though not the catalog: $(diff .github/scripts/catalog-inputs.json "$RUNNER_TEMP/catalog-inputs.json" | grep -c '^[<>]') lines differ"
+          if ! diff -u deploy/chart/lemonnetes/catalog.yaml "$RUNNER_TEMP/catalog.yaml"; then
             echo "::error::Lemonade or Hugging Face changed the catalog. Run python3 .github/scripts/catalog.py, and commit catalog.yaml and catalog-inputs.json."
             exit 1
           fi
