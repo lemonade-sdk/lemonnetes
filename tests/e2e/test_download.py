@@ -415,6 +415,60 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     )
 
 
+def lemonade_ready() -> bool:
+    """Whether Lemonade's pod is ready, as its Service's endpoints follow it."""
+    (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
+    return any(
+        c["type"] == "Ready" and c["status"] == "True"
+        for c in pod["status"].get("conditions", [])
+    )
+
+
+def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_matches_again(
+    declared,
+):
+    name = declared[0]["name"]
+    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+    listed = kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" '
+        f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
+    )
+    (path,) = [
+        file["path"]
+        for file in json.loads(listed)["files"]
+        if file["path"].endswith(f"/{pinned}")
+    ]
+    before = lemonade_pod()["metadata"]["uid"]
+    # Checked once already: Lemonade serves the model's engines.
+    assert lemonade_ready()
+    flip_on_the_volume(path)
+    try:
+        deadline = time.monotonic() + 120
+        while lemonade_ready():
+            assert time.monotonic() < deadline, (
+                "Lemonade stayed in rotation with a file that differs from its pin"
+            )
+            time.sleep(1)
+        log = kubectl("logs", "deploy/lemonade", "-c", "register")
+        assert f"l8s: user.{name}'s files changed since their check" in log, log
+    finally:
+        # A second flip restores the file, and its check passes again.
+        flip_on_the_volume(path)
+    deadline = time.monotonic() + 120
+    while not lemonade_ready():
+        assert time.monotonic() < deadline, "Lemonade never came back into rotation"
+        time.sleep(1)
+    pod = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"][0]
+    assert pod["metadata"]["uid"] == before, "Lemonade restarted"
+
+
 def registered(name: str) -> bool:
     """Asks Lemonade whether it has registered a declared model.
 

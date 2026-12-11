@@ -275,7 +275,7 @@ tests:
           value: register
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'if register "\$\{path##\*/\}" && check_pins "\$model"; then'
+          pattern: 'if precheck "\$model" "\$path" && register "\$\{path##\*/\}" && check_pins "\$model" "\$state/roots/\$model"; then'
       - contains:
           path: spec.template.spec.containers[1].volumeMounts
           content:

@@ -761,7 +761,8 @@ set -u
 api=http://127.0.0.1:13305
 key="Authorization: Bearer $LEMONADE_API_KEY"
 state=/tmp/l8s-register
-mkdir -p "$state/failed" "$state/checked"
+hub=/var/lib/lemonade/.cache/huggingface/hub
+mkdir -p "$state/failed" "$state/checked" "$state/roots" "$state/unverified"
 touch "$state/mine"
 trap 'exit 0' TERM INT
 {{ include "l8s.checkPins" . }}
@@ -774,10 +775,43 @@ register() {
     return 1
   }
 }
-{{- /* A model's files are checked again only once its definition, its pins, or the volume's download changes. */}}
+{{- /* Each role of a model file and its repository's directory in the Hugging Face cache; none for another source. */}}
+repositories() {
+  MODEL=$1 perl -MJSON::PP -0777 -e 'open my $f, "<", $ENV{MODEL} or die; my $m = decode_json(do { local $/; <$f> });
+    exit if ($m->{source} // "huggingface") ne "huggingface";
+    for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role models--$repo\n" }'
+}
+{{- /* A model's files are checked again whenever its definition, its pins, the volume's download, or any file of its
+repositories changes, by inode, size, and times. */}}
 tag() {
-  cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { print "/etc/lemonade/" $4 }' /etc/lemonade/models.txt) \
-    /var/lib/lemonade/l8s-download 2>/dev/null | sha256sum | cut -c1-16
+  { cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { print "/etc/lemonade/" $4 }' /etc/lemonade/models.txt) \
+      /var/lib/lemonade/l8s-download 2>/dev/null
+    repositories "/etc/lemonade/$2" | while read -r role repo; do
+      find -L "$hub/$repo" -type f -exec stat -L -c '%n %i %s %.9Y %.9Z' {} + 2>/dev/null
+    done
+  } | sha256sum | cut -c1-16
+}
+{{- /* Before Lemonade registers a model, each role's files must match their pins in a snapshot of its repository, which
+check_pins then needs Lemonade to resolve to, without hashing them again. A model of another source is checked once
+registered, still before its engines. */}}
+precheck() {
+  : > "$state/roots/$1"
+  repositories "$2" > "$state/repositories"
+  [ -s "$state/repositories" ] || return 0
+  while read -r id role scope pins; do
+    [ "$id" = "$1" ] || continue
+    repo=$(awk -v role="$role" '$1 == role { print $2 }' "$state/repositories")
+    passed=
+    for snapshot in "$hub/$repo"/snapshots/*; do
+      [ -d "$snapshot" ] && (cd "$snapshot" && sha256sum --strict --quiet -c "/etc/lemonade/$pins" > /dev/null 2>&1) &&
+        passed=$snapshot && break
+    done
+    [ -n "$passed" ] || {
+      echo "l8s: $1's $role files match their pins in no snapshot of $hub/$repo"
+      return 2
+    }
+    echo "$role $passed" >> "$state/roots/$1"
+  done < /etc/lemonade/models.txt
 }
 while :; do
   sleep 2 &
@@ -821,12 +855,28 @@ while :; do
         exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
         lemonade delete "$model" < /dev/null
     fi
-    if register "${path##*/}" && check_pins "$model"; then
+    if precheck "$model" "$path" && register "${path##*/}" && check_pins "$model" "$state/roots/$model"; then
       touch "$state/checked/$checked"
+      rm -f "$state/unverified/$model"
     else
-      echo "l8s: $model and its engines stay unregistered until its files or pins change"
       touch "$state/failed/$checked"
+      {{- /* Lemonade can't unregister an engine, so one whose model's files changed after their check takes Lemonade out of
+      rotation, by its readiness, until they match again. */}}
+      serving=$(awk -v model="$model" '$3 == model { print $1 }' /etc/lemonade/engines.txt 2>/dev/null | grep -xFf "$state/mine")
+      if [ -n "$serving" ]; then
+        touch "$state/unverified/$model"
+        for engine in $serving; do
+          curl -q -sf -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$engine\"}" "$api/api/v1/unload"
+        done
+        echo "l8s: $model's files changed since their check, so Lemonade takes no requests until they match their pins again"
+      else
+        echo "l8s: $model and its engines stay unregistered until its files or pins change"
+      fi
     fi
+  done
+  for marked in "$state/unverified"/*; do
+    [ -e "$marked" ] && ! awk -v model="${marked##*/}" '$1 == model { found = 1 } END { exit !found }' /etc/lemonade/models.txt &&
+      rm -f "$marked"
   done
   [ -e /etc/lemonade/engines.txt ] || continue
   while read -r engine engine_file model model_file; do
@@ -844,6 +894,8 @@ done
 127.0.0.1:13305 resolves them, against their pins, and returns 2 if any differ: in the download Job, and in Lemonade's
 pod before it registers a model's engines. */}}
 {{- define "l8s.checkPins" -}}
+{{- /* check_pins [id] [checked]: each model's files as Lemonade resolves them, or only id's, against their pins. A role
+whose snapshot directory checked, a file of "role root" lines, names was hashed already, so only its file list is compared. */}}
 check_pins() {
   while read -r id role scope pins; do
     [ -z "$1" ] || [ "$id" = "$1" ] || continue
@@ -859,6 +911,7 @@ check_pins() {
       echo "l8s: $id's $role files are" $found "but its pins list" $pinned
       return 2
     }
+    [ -z "${2:-}" ] || ! grep -qxF "$role $root" "$2" || continue
     (cd "$root" && sha256sum --strict --quiet -c "/etc/lemonade/$pins") || {
       echo "l8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
       return 2

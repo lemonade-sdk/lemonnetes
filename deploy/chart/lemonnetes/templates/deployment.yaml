@@ -219,9 +219,18 @@ spec:
           # Every second, so new requests leave an engine that stops answering within a few; an answer
           # slowed by a busy CPU still counts.
           readinessProbe:
+            {{- if .Values.gateway.enabled }}
+            {{- /* Not while the registrar finds a registered model's files changed since their check. */}}
+            exec:
+              command:
+                - sh
+                - -c
+                - '[ -z "$(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null)" ] && curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live'
+            {{- else }}
             httpGet:
               path: /live
               port: http
+            {{- end }}
             periodSeconds: 1
             timeoutSeconds: 3
           # lemond answers /live on a thread of its own while a model loads, so five minutes unanswered is a hung server.
@@ -268,6 +277,11 @@ spec:
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
             {{- else }}
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.gateway.enabled }}
+            - name: register
+              mountPath: /run/l8s-register
+              readOnly: true
             {{- end }}
         {{- if .Values.gateway.enabled }}
         - name: register

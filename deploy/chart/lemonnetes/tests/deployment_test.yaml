@@ -285,6 +285,8 @@ tests:
 
   - it: is ready while Lemonade answers, and restarted only once it hasn't for five minutes, longer than any model load
     template: deployment.yaml
+    set:
+      gateway.enabled: false
     asserts:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe
@@ -649,3 +651,23 @@ tests:
       - notEqual:
           path: spec.template.metadata.annotations["checksum/defaults"]
           value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+
+  - it: with the gateway, is unready while the registrar finds a registered model's files changed since their check
+    template: deployment.yaml
+    set:
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+      node: node-a
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
+          value: '[ -z "$(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null)" ] && curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live'
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: register, mountPath: /run/l8s-register, readOnly: true}
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'find -L "\$hub/\$repo" -type f -exec stat -L -c .%n %i %s %\.9Y %\.9Z. \{\} \+'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '(?s)touch "\$state/unverified/\$model".*/api/v1/unload'
