@@ -596,22 +596,30 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 "the body names no model",
             )
         })?;
-    if let Some((field, _)) = fields.iter().find(|(k, v)| {
-        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
-            && !(k == "cache_prompt" && v.get() == "true")
-    }) {
-        return Err(Refusal::new(
-            StatusCode::BAD_REQUEST,
-            "operator_field",
-            format!("{field} is set by the operator, not in a request"),
-        ));
+    // llama-server merges `extra_params`' fields into a Responses or Messages request it
+    // converts, so they meet the same rules.
+    let extra = match raw("extra_params") {
+        Some(value) if value.starts_with('{') => top_level(value.as_bytes())?,
+        _ => Vec::new(),
+    };
+    for checked in [&fields, &extra] {
+        if let Some((field, _)) = checked.iter().find(|(k, v)| {
+            (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
+                && !(k == "cache_prompt" && v.get() == "true")
+        }) {
+            return Err(Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "operator_field",
+                format!("{field} is set by the operator, not in a request"),
+            ));
+        }
+        within_bounds(route, checked)?;
     }
     if let Some(served) = route.served()
         && let Some((field, _)) = fields.iter().find(|(k, _)| !served.contains(&k.as_str()))
     {
         return Err(field_not_served(field, served));
     }
-    within_bounds(route, &fields)?;
     if route == Route::Responses {
         if let Some(field) = STATEFUL_FIELDS.iter().find(|f| raw(f).is_some()) {
             return Err(Refusal::new(
@@ -1016,6 +1024,37 @@ mod tests {
             for (value, code) in [("false", "operator_field"), ("true", "")] {
                 let body = format!(r#"{{"model": "m", "input": "hi", "cache_prompt": {value}}}"#);
                 assert_eq!(refused(route, &body), code, "cache_prompt {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn extra_params_meet_the_top_levels_rules_and_other_nested_copies_pass_inert() {
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            for (extra, code) in [
+                (r#"{"id_slot": 0}"#, "operator_field"),
+                (r#"{"cache_prompt": false}"#, "operator_field"),
+                (r#"{"n_cache_reuse": 256}"#, "operator_field"),
+                (r#"{"lora": [{"id": 0, "scale": 1}]}"#, "operator_field"),
+                (r#"{"llamacpp_args": "-np 1"}"#, "operator_field"),
+                (r#"{"n_cmpl": 2}"#, "field_out_of_range"),
+                (r#"{"n_probs": 1000}"#, "field_out_of_range"),
+                (r#"{"id_slot": 0, "id_slot": 1}"#, "duplicate_field"),
+                (r#"{"seed": 7, "min_p": 0.1, "cache_prompt": true}"#, ""),
+                ("[1]", ""),
+            ] {
+                let body = format!(r#"{{"model": "m", "input": "hi", "extra_params": {extra}}}"#);
+                assert_eq!(refused(route, &body), code, "{extra}");
+            }
+            // llama-server reads these only at the top level, or in extra_params.
+            for nested in [
+                r#""chat_template_kwargs": {"id_slot": 0, "cache_prompt": false}"#,
+                r#""messages": [{"role": "user", "content": "hi", "id_slot": 0}]"#,
+                r#""metadata": {"n_cmpl": 2}"#,
+                r#""stream_options": {"cache_prompt": false}"#,
+            ] {
+                let body = format!(r#"{{"model": "m", "input": "hi", {nested}}}"#);
+                assert_eq!(refused(route, &body), "", "{nested}");
             }
         }
     }
