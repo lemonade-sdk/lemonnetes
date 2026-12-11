@@ -51,7 +51,7 @@ sizes: findings.md, section 1. */}}
 {{- end }}
 {{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
 {{- $flags := include "l8s.llamaArgs" . | fromJson }}
-{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "0" "false")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "0" "false")) }}
+{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
 {{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
 {{- end }}
 {{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
