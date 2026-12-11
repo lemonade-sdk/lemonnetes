@@ -4178,6 +4178,42 @@ mod tests {
         first.abort();
     }
 
+    #[tokio::test]
+    async fn an_upload_past_the_largest_body_is_refused_before_its_parts_are_read() {
+        let (control, _sessions, engine) = control();
+        let (gateway, _engine) = gateway_and_engine(control, engine);
+        let upload = |length: Option<usize>, body: Bytes| {
+            let mut request = Request::post("/v1/audio/transcriptions")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(CONTENT_TYPE, "multipart/form-data; boundary=b0");
+            if let Some(length) = length {
+                request = request.header(CONTENT_LENGTH, length);
+            }
+            request.body(Full::new(body)).unwrap()
+        };
+        let mut past =
+            b"--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\n"
+                .to_vec();
+        past.resize(MAX_BODY + 1, b'a');
+        let past = Bytes::from(past);
+        // Said up front, refused unread; sent without a length, refused once it passes the bound.
+        for length in [Some(past.len()), None] {
+            let response = gateway
+                .clone()
+                .handle(upload(length, past.clone()))
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "{length:?}"
+            );
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let refusal: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(refusal["error"]["code"], "body_too_large");
+        }
+    }
+
     #[test]
     fn a_request_refused_before_it_opens_is_audited_under_its_key() {
         let logged = Captured::default();

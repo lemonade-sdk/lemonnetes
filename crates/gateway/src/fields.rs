@@ -1435,6 +1435,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_form_of_many_parts_or_many_headers_is_refused_at_the_first_part_it_cant_take() {
+        let content_type = Some("multipart/form-data; boundary=b0");
+        let many: Vec<(&str, Option<&str>, &[u8])> = std::iter::once(("model", None, &b"m"[..]))
+            .chain(std::iter::repeat_n(
+                ("file", Some("a.wav"), &b"RIFF"[..]),
+                100_000,
+            ))
+            .collect();
+        let unserved: Vec<(&str, Option<&str>, &[u8])> =
+            std::iter::repeat_n(("x", None, &b"1"[..]), 100_000).collect();
+        let mut headers = b"--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n".to_vec();
+        for n in 0..10_000 {
+            headers.extend_from_slice(format!("X-{n}: 1\r\n").as_bytes());
+        }
+        headers.extend_from_slice(b"\r\nm\r\n--b0--\r\n");
+        for (body, code) in [
+            (form("b0", &many), "duplicate_field"),
+            (form("b0", &unserved), "field_not_served"),
+            (Bytes::from(headers), "invalid_form"),
+        ] {
+            let started = std::time::Instant::now();
+            assert_eq!(form_refused(content_type, body).await, code);
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        }
+    }
+
     #[test]
     fn stored_state_is_refused_on_the_responses_api() {
         for body in [
