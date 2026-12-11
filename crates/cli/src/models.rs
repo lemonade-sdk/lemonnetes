@@ -1131,8 +1131,13 @@ mod tests {
             model("Qwen3-30B-A3B-Instruct-2507-GGUF").cpu_mib(4096, catalog.parallel),
             Some([16575, 1536, 397])
         );
+        // Its recurrent state and projector: 512 + 22,183 for the files + these, 46,048 MiB.
         assert_eq!(
             model("Qwen3.6-35B-A3B-GGUF").cpu_mib(4096, catalog.parallel),
+            Some([22183, 572, 598])
+        );
+        assert_eq!(
+            model("Qwen3-Coder-Next-GGUF").cpu_mib(4096, catalog.parallel),
             None
         );
     }

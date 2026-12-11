@@ -543,12 +543,30 @@ tests:
       node: node-a
       devices: null
       backend: cpu
-      models: [Qwen3.6-35B-A3B-GGUF]
+      models: [Qwen3-Coder-Next-GGUF]
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3.6-35B-A3B-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-6-35b-a3b-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+          errorPattern: "model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+
+  - it: on the CPU, counts a hybrid model's recurrent state per slot and a vision model's projector per engine
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models: [Qwen3.6-35B-A3B-GGUF]
+      engines:
+        - {name: qwen, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state 63 × 4,
+      # a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 46048Mi
 
   - it: on the CPU, sizes a mixture of experts' compute buffer by its batch of 2,048
     template: deployment.yaml
