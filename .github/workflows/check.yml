@@ -1194,7 +1194,13 @@ jobs:
           . "$blocks\browser\1.ps1"
           . "$blocks\connect.ps1"
           . "$blocks\chart\1.ps1"
-          . "$blocks\install.ps1"
+          # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
+          try { . "$blocks\install.ps1" } catch {
+            $pods = kubectl -n open-webui get pods -o wide 2>&1 | Out-String
+            $events = kubectl -n open-webui get events --sort-by=.lastTimestamp 2>&1 | Select-Object -Last 6 | Out-String
+            $nodes = kubectl top node 2>&1 | Out-String
+            throw "$($_.Exception.Message). Open WebUI's pods: $pods Its last events: $events The node: $nodes"
+          }
           $forward = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\browser\2.ps1" -NoNewWindow -PassThru `
             -RedirectStandardOutput "$env:RUNNER_TEMP\port-forward-first-hour.log" -RedirectStandardError "$env:RUNNER_TEMP\port-forward-first-hour.err.log"
           for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
