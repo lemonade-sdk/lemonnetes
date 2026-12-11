@@ -123,6 +123,39 @@ struct Values {
 }
 
 impl Entry {
+    /// How its engines think and sample, as l8s models show gives them: a line each.
+    fn thinking_lines(&self) -> String {
+        let mut text = String::new();
+        match self.thinking {
+            Some(Thinking::Optional) => {
+                let _ = writeln!(
+                    text,
+                    "  Thinks only for a request that asks, by chat_template_kwargs or a reasoning effort: its engines start with llama-server's --reasoning off"
+                );
+            }
+            Some(Thinking::Always) => {
+                let _ = writeln!(
+                    text,
+                    "  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off"
+                );
+            }
+            None => {}
+        }
+        if let Some(sampling) = &self.sampling {
+            let _ = writeln!(
+                text,
+                "  Sampling its engines start with, from its card, which a request's own fields override: {sampling}"
+            );
+        }
+        if let Some(sampling) = &self.thinking_sampling {
+            let _ = writeln!(
+                text,
+                "  Its card's sampling for a request that turns thinking on: {sampling}"
+            );
+        }
+        text
+    }
+
     /// The KV cache of one engine of `parallel` slots of `context` tokens, in MiB, rounded up as
     /// templates/deployment.yaml's memory request rounds it; `None` where the catalog has no
     /// size for it.
@@ -340,33 +373,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             "  A mixture of experts, whose engines take a batch of 2,048"
         );
     }
-    match model.thinking {
-        Some(Thinking::Optional) => {
-            let _ = writeln!(
-                text,
-                "  Thinks only for a request with chat_template_kwargs {{\"enable_thinking\": true}}: its engines start with llama-server's --reasoning off"
-            );
-        }
-        Some(Thinking::Always) => {
-            let _ = writeln!(
-                text,
-                "  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off"
-            );
-        }
-        None => {}
-    }
-    if let Some(sampling) = &model.sampling {
-        let _ = writeln!(
-            text,
-            "  Sampling its engines start with, from its card, which a request's own fields override: {sampling}"
-        );
-    }
-    if let Some(sampling) = &model.thinking_sampling {
-        let _ = writeln!(
-            text,
-            "  Its card's sampling for a request that turns thinking on: {sampling}"
-        );
-    }
+    text.push_str(&model.thinking_lines());
     let _ = writeln!(text, "  Files, each pinned by its SHA-256:");
     let roles = model.checkpoints.iter().filter(|(role, _)| *role == "main");
     for (role, checkpoint) in
@@ -1242,7 +1249,7 @@ mod tests {
         let thinking = show(&repository_s(), "Qwen3.6-35B-A3B-GGUF").unwrap();
         for part in [
             "  On a GPU, an engine of 4 slots of 65,536 tokens, its default, takes 27,303 MiB of the GPU's memory: 22,183 MiB of weights, a copy per engine, and 5,120 MiB of KV cache\n",
-            "  Thinks only for a request with chat_template_kwargs {\"enable_thinking\": true}: its engines start with llama-server's --reasoning off\n",
+            "  Thinks only for a request that asks, by chat_template_kwargs or a reasoning effort: its engines start with llama-server's --reasoning off\n",
             "  Sampling its engines start with, from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5\n",
             "  Its card's sampling for a request that turns thinking on: temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 1.5\n",
         ] {
