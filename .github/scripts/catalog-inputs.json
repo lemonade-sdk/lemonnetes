@@ -516,7 +516,7 @@
     "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d": {"computeKiBPerToken": 196, "file": "gpt-oss-120b-MXFP4.gguf", "kvCacheMiBPerSlot": 81},
     "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450": {"computeKiBPerToken": 153, "computeMiB": 249, "file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "kvCacheMiBPerSlot": 63},
     "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5": {"computeMiB": 2706, "file": "kokoro-v1.0.onnx"},
-    "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863": {"computeKiBPerToken": 174, "file": "gemma-3-4b-it-Q4_K_M.gguf", "kvCacheMiBPerSlot": 174},
+    "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863": {"computeKiBPerToken": 174, "computeMiB": 122, "file": "gemma-3-4b-it-Q4_K_M.gguf", "kvCacheMiBPerSlot": 174},
     "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a": {"computeKiBPerToken": 157, "file": "Phi-4-mini-instruct-Q4_K_M.gguf", "kvCacheMiBPerSlot": 0},
     "8d57f6344fd0f048aabc3f65fb91ec7e1392084073ad7a85e6ae87cc1e233898": {"computeKiBPerToken": 177, "file": "Qwen3-30B-A3B-Instruct-2507-Q4_0.gguf", "kvCacheMiBPerSlot": 0},
     "ad1a16cbec026ae2a7625ac9f6055d993591acaea64783be595323a508d38042": {"computeKiBPerToken": 41, "file": "bge-reranker-v2-m3-q8_0.gguf", "kvCacheMiBPerSlot": 0},

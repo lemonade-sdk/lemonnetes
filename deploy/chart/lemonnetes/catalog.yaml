@@ -172,6 +172,7 @@ models:
     kvCacheKiBPerToken: 20
     kvCacheMiBPerSlot: 174
     computeKiBPerToken: 174
+    computeMiB: 122
     labels: [chat, vision]
     checkpoints:
       main:
