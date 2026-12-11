@@ -64,34 +64,34 @@ On Linux, a later `l8s install` without `--values` stops at the networks check. 
 
 ## Move to the new networks
 
-These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, and kubectl and Helm pointed at the cluster. They expect K3s's default storage, which `l8s install` sets up. Lemonnetes keeps only each key's SHA-256, in a Session, so restoring the Sessions keeps every key working until it expires. A key closed after step 2 comes back, so close keys first.
+These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, and kubectl and Helm pointed at the cluster. They expect K3s's default storage, which `l8s install` sets up. Lemonnetes keeps only each key's SHA-256, in a Session, so restoring the Sessions keeps every key working until it expires. It also brings back any key closed after the Sessions were saved, so steps 1 and 5 close keys before the save and again after the restore.
 
-1. Make a folder that only you can read, since it will hold the gateway's private key:
+1. Close every key you mean to close, with `~/l8s key close`, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) says: step 3 saves the Sessions, and a key closed after that comes back. Then make a folder that only you can read, since it will hold the gateway's private key:
 
    ```bash
    mkdir -m 700 ~/l8s-upgrade && cd ~/l8s-upgrade
    ```
 
-   With Open WebUI, close its key, since step 5 issues a new one, and note where its volume is:
+   With Open WebUI, close its key, since step 6 issues a new one, and note where its volume is:
 
    ```bash
    kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}' | ~/l8s key close
    kubectl get pv "$(kubectl -n open-webui get pvc open-webui -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.hostPath.path}{.spec.local.path}{"\n"}' > open-webui-volume.txt
    ```
 
-2. Save the install's values, its Users and keys, and the gateway's certificate, then rename the models in `values.yaml` as [above](#rename-the-models), in `models` and in each engine's `model`:
+2. Save the install's values and the gateway's certificate, then rename the models in `values.yaml` as [above](#rename-the-models), in `models` and in each engine's `model`:
 
    ```bash
    helm -n lemonade get values lemonade -o yaml > values.yaml
-   kubectl -n lemonade get users,sessions -o json > people.json
    kubectl -n lemonade get secret lemonade-gateway-tls -o json > gateway-tls.json
    ```
 
    With cert-manager, the gateway's certificate comes from a CA that the reinstall replaces, so apps trust the new one after the move.
 
-3. Stop everything, move Open WebUI's volume out of K3s's folder, and remove K3s with all it runs. Without Open WebUI, leave out the `mkdir` and `mv` lines:
+3. Save the Users and their keys' Sessions just before stopping the cluster, so a key can't close in between unnoticed. Then stop everything, move Open WebUI's volume out of K3s's folder, and remove K3s with all it runs. Without Open WebUI, leave out the `mkdir` and `mv` lines:
 
    ```bash
+   kubectl -n lemonade get users,sessions -o json > people.json
    sudo k3s-killall.sh
    sudo mkdir -m 700 /var/lib/l8s-upgrade
    sudo mv "$(cat open-webui-volume.txt)" /var/lib/l8s-upgrade/open-webui
@@ -112,9 +112,11 @@ These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l
    jq --slurpfile users users.json '($users[0].items | map({key: .metadata.name, value: .metadata.uid}) | from_entries) as $uid | .items |= map(select(.kind == "Session") | {apiVersion, kind, metadata: {name: .metadata.name, ownerReferences: [.metadata.ownerReferences[0] | .uid = $uid[.name]]}, spec})' people.json | kubectl -n lemonade create --as "$USER" --as-group l8s:operators -f -
    ```
 
-   `~/l8s key list` lists the keys again, and each person's key works with the CA file they already have. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 82 seconds after `k3s-killall.sh`, and Open WebUI was back after step 5, at 2 minutes 45 seconds.
+   `~/l8s key list` lists the keys again, and each person's key works with the CA file they already have. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 82 seconds after `k3s-killall.sh`, and Open WebUI was back after step 6, at 2 minutes 45 seconds.
 
-5. With Open WebUI, install it again, as [Connect apps](connect-apps.md#open-webui) does in its steps 1 and 2. Then stop it, put back its volume, and start it:
+5. Close again any key closed after step 3 saved the Sessions, since the restore brought it back. `~/l8s key list` lists the restored keys by ID, and `~/l8s key close <ID>` closes one.
+
+6. With Open WebUI, install it again, as [Connect apps](connect-apps.md#open-webui) does in its steps 1 and 2. Then stop it, put back its volume, and start it:
 
    ```bash
    kubectl -n open-webui scale statefulset/open-webui --replicas 0
@@ -128,4 +130,4 @@ These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l
 
    Its accounts and chats are back, and it answers with its new key.
 
-6. Check, then remove the saved files: `~/l8s status`, then `rm -r ~/l8s-upgrade` and `sudo rmdir /var/lib/l8s-upgrade`.
+7. Check, then remove the saved files: `~/l8s status`, then `rm -r ~/l8s-upgrade` and `sudo rmdir /var/lib/l8s-upgrade`.
