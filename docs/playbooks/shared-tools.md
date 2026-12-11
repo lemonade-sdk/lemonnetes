@@ -96,9 +96,9 @@ kind: Tool
 metadata: {name: notes}
 spec:
   server: {service: {name: notes}, port: 8000, path: /mcp}
-  capabilities: {internet: false, credential: false, sideEffects: false}
+  capabilities: {internet: false}
   approvedFor: [finance]
   isolation: perCall
 ```
 
-Its tools appear as `notes_<tool>`. An optional `descriptions`, keyed by the server's tool names, replaces their descriptions. It can change in place. A tool with `internet: true` serves only keys with no tags, whatever its own tags. Control refuses `isolation: perLabel` unless `internet: true`.
+Its tools appear as `notes_<tool>`. An optional `descriptions`, keyed by the server's tool names, replaces their descriptions. It can change in place. A tool with `internet: true` serves only keys with no tags, whatever its own tags. Control refuses `isolation: perLabel` unless `internet: true`. Nothing checks `internet` or `isolation`: they're your claims. Your NetworkPolicy decides what the server reaches, and a server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.

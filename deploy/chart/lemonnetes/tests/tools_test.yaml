@@ -186,7 +186,7 @@ tests:
           path: spec
           value:
             server: {service: {name: lemonade-code-runner}, port: 8080}
-            capabilities: {internet: false, credential: false, sideEffects: false}
+            capabilities: {internet: false}
             approvedFor: [finance, legal]
             isolation: perCall
 

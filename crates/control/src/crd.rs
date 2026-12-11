@@ -331,10 +331,6 @@ fn mcp_path() -> String {
 pub struct Capabilities {
     /// It reaches the internet.
     pub internet: bool,
-    /// It holds a credential of its own, such as an API key.
-    pub credential: bool,
-    /// It changes something outside its answer, such as a file or a ticket.
-    pub side_effects: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]

@@ -271,8 +271,6 @@ spec:
     port: 8080
   capabilities:
     internet: false
-    credential: false
-    sideEffects: false
   approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
   isolation: perCall
 {{- end }}

@@ -259,8 +259,6 @@ spec:
     port: 8080
   capabilities:
     internet: true
-    credential: false
-    sideEffects: false
   approvedFor: []
   isolation: perLabel
   descriptions:

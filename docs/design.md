@@ -221,7 +221,7 @@ flowchart LR
 
 ### Who a tool serves
 
-A Tool lists the tags it's approved for, and all its fields but its tools' descriptions are fixed. A per-call tool keeps nothing between calls, so it serves a session whose every tag it's approved for: one approved for `[finance, legal]` serves `{}`, `{finance}`, `{legal}`, and `{finance, legal}`. A tool that reaches the internet serves public sessions only. Control refuses any other `perLabel` Tool, with the reason in its status.
+A Tool lists the tags it's approved for, and all its fields but its tools' descriptions are fixed. A per-call tool keeps nothing between calls, so it serves a session whose every tag it's approved for: one approved for `[finance, legal]` serves `{}`, `{finance}`, `{legal}`, and `{finance, legal}`. A tool that reaches the internet serves public sessions only. Control refuses any other `perLabel` Tool, with the reason in its status. `isolation` and `capabilities.internet` are the operator's claims, which nothing checks: the tool server's own NetworkPolicy decides what it reaches, and a server that keeps state, declared `perCall`, carries one label's data into another's answers.
 
 ### `/mcp` on the gateway
 

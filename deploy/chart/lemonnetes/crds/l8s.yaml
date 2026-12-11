@@ -648,23 +648,13 @@
                   "capabilities": {
                     "description": "What the tool can do beyond its answer.",
                     "properties": {
-                      "credential": {
-                        "description": "It holds a credential of its own, such as an API key.",
-                        "type": "boolean"
-                      },
                       "internet": {
                         "description": "It reaches the internet.",
-                        "type": "boolean"
-                      },
-                      "sideEffects": {
-                        "description": "It changes something outside its answer, such as a file or a ticket.",
                         "type": "boolean"
                       }
                     },
                     "required": [
-                      "credential",
-                      "internet",
-                      "sideEffects"
+                      "internet"
                     ],
                     "type": "object"
                   },

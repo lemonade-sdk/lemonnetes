@@ -1258,12 +1258,12 @@ async fn the_api_server_enforces_the_tool_rules() {
     };
     let spec = json!({
         "server": {"service": {"name": "runner"}, "port": 8080},
-        "capabilities": {"internet": false, "credential": false, "sideEffects": false},
+        "capabilities": {"internet": false},
         "approvedFor": ["finance"],
         "isolation": "perCall",
     });
     let mut unstated = spec.clone();
-    unstated["capabilities"] = json!({"internet": false});
+    unstated["capabilities"] = json!({});
     let mut shared = spec.clone();
     shared["isolation"] = json!("shared");
     let mut odd_name = spec.clone();
@@ -1274,7 +1274,7 @@ async fn the_api_server_enforces_the_tool_rules() {
     many["descriptions"] = json!({"run": "x".repeat(4096), "list": "x".repeat(4096), "stop": "x"});
     for (name, spec, refused) in [
         ("code_runner", spec.clone(), "DNS label"),
-        ("runner", unstated, "credential"),
+        ("runner", unstated, "internet"),
         ("runner", shared, "isolation"),
         ("runner", odd_name, "a tool's name is letters"),
         ("runner", long, "4096"),
@@ -1339,7 +1339,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
             "metadata": {"name": name},
             "spec": {
                 "server": {"service": {"name": name}, "port": 8080},
-                "capabilities": {"internet": false, "credential": false, "sideEffects": false},
+                "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
                 "isolation": isolation,
             },
