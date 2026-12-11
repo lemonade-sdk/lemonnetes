@@ -139,7 +139,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
 
      The dashboard's **Refused, by reason** then lists it by its code.
 
-5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code. So do the agents' lines of **Tokens per second**, **Requests in each engine**, and **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, as Open WebUI's chats do when it sends its tools. Set the View to **People's work** for Open WebUI's CPU and memory, or **Agents' work** for the workspace's ([What each graph shows](dashboards.md#what-each-graph-shows)).
+5. **The hosts' load:** on the dashboard, **GPU busy** and **GPU memory used** rise on the host serving Claude Code. So do **Prompt processing**, **Generation**, and **Requests at each engine**, the agents' amber lines of **Time to first token**, and **Serving's request mix** between agents and chat. A request that offers tools counts as an agent's, as Open WebUI's chats do when it sends its tools. Set the View to **People's work** for Open WebUI's CPU and memory, or **Agents' work** for the workspace's ([What each graph shows](dashboards.md#what-each-graph-shows)).
 6. **The change, reviewed:** take the branch out and review it, as in [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4:
 
    ```bash
