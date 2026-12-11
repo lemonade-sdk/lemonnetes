@@ -253,6 +253,34 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgra
     started_after_download()
 
 
+def test_a_plain_rollback_right_after_a_wrong_pin_starts_lemonade_with_the_previous_models(
+    tmp_path, declared
+):
+    # The wrong pin renames the model's Model object, which the failed revision never made.
+    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    wrong = copy.deepcopy(declared)
+    wrong[0]["checkpoints"]["main"]["files"] = {
+        path: "0" * 64 for path in wrong[0]["checkpoints"]["main"]["files"]
+    }
+    upgraded = upgrade_models(tmp_path, wrong)
+    assert upgraded.returncode != 0, upgraded.stdout
+    try:
+        # As the troubleshooting playbook's first rollback, with no revision named.
+        roll_back()
+        status = json.loads(helm("status", "lemonade", "-o", "json").stdout)
+        assert status["info"]["status"] == "deployed", status["info"]
+        previous = helm(
+            "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
+        )
+        assert helm("get", "values", "lemonade", "-o", "json").stdout == previous.stdout
+        started_after_download()
+        assert downloaded(declared[0]["name"])
+    finally:
+        replicas = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.spec.replicas}")
+        if replicas == "0":
+            roll_back(revision)
+
+
 def test_lemonade_can_change_nothing_on_its_volume_but_its_settings():
     # The pod after the latest download, alone, so the files below are the ones it runs.
     started_after_download()
