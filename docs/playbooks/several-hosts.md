@@ -87,7 +87,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    l8s join --name host-2 --token-file join-token
    ```
 
-   It writes step 2's files and K3s's token, lets K3s's networks and ports through ufw if it's on, and installs K3s at the server's version. On the K3s server, `kubectl get nodes` then lists the host. Once the hosts have joined, delete `join-token` from each.
+   It writes step 2's files and K3s's token, lets K3s's networks and ports through ufw if it's on, installs K3s at the server's version, and waits up to 10 minutes for its Node to register. On the K3s server, `kubectl get nodes` then lists the host. Once the hosts have joined, delete `join-token` from each.
 
 5. Write the hosts into values, such as `hosts.yaml`. Each engine names its host, and a label on two hosts takes an engine on each:
 

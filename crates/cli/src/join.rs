@@ -54,9 +54,11 @@ const K3S_PORTS: [(&str, &str, &str); 3] = [
 ];
 /// How long `l8s node token` waits for a new Node's pod range.
 const POD_RANGE_WAIT: Duration = Duration::from_mins(2);
-/// How long K3s's install script may take to download K3s and start its agent, which the script
-/// waits for, and which keeps trying a server it can't reach or a token it's refused.
+/// How long K3s's install script may take to download K3s and start its agent, and then the agent to
+/// register its Node: it keeps trying a server it can't reach or a token it's refused.
 const JOIN_DEADLINE: Duration = Duration::from_mins(10);
+/// Why a join stopped at `JOIN_DEADLINE`.
+const JOIN_STUCK: &str = "K3s's agent hasn't joined, and keeps trying: sudo journalctl -u k3s-agent, or on OpenRC /var/log/k3s-agent.log, says why";
 
 /// What `l8s node token` prints and `l8s join` reads, as one line of JSON.
 #[derive(Serialize, Deserialize)]
@@ -565,7 +567,7 @@ pub fn plan(
             ]))
         }));
     }
-    Ok(Plan(k3s_steps(
+    let mut steps = k3s_steps(
         settings,
         &token.k3s,
         before,
@@ -574,11 +576,21 @@ pub fn plan(
             format!("K3S_TOKEN_FILE={TOKEN_FILE}"),
             format!("INSTALL_K3S_EXEC=agent --node-name={name} --kubelet-arg={K3S_PID_CAP}"),
         ],
-        Some((
-            JOIN_DEADLINE,
-            "K3s's agent hasn't joined, and keeps trying: sudo journalctl -u k3s-agent says why",
-        )),
-    )))
+        Some((JOIN_DEADLINE, JOIN_STUCK)),
+    );
+    // Under OpenRC, K3s's install script returns once the agent starts, before it registers.
+    let mut registered = Run::root([
+        "sh".to_owned(),
+        "-c".to_owned(),
+        format!(
+            r#"until {K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1" > /dev/null 2>&1; do sleep 2; done"#
+        ),
+        "sh".to_owned(),
+        name.to_owned(),
+    ]);
+    registered.deadline = Some((JOIN_DEADLINE, JOIN_STUCK));
+    steps.push(Step::Run(registered));
+    Ok(Plan(steps))
 }
 
 /// Joins this host as Node `name`, with the join token in `token_file` or on standard input, or
