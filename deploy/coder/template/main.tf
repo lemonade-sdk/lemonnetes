@@ -75,7 +75,7 @@ data "coder_parameter" "permissions" {
   option {
     name        = "Agentic"
     value       = "agentic"
-    description = "Edits, Git, Helm, Python, typos, and the gateway's tools run without asking; anything else is refused, not waited on."
+    description = "Edits, Git, Helm, Python, pytest, typos, and the gateway's tools run without asking, and other commands are refused, not waited on. Git and Python run any program, so the pod is the boundary."
   }
 }
 

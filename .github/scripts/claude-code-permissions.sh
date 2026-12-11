@@ -105,6 +105,13 @@ grep -qx hello-l8s "$out/write.log" || {
   exit 1
 }
 
+# The allow list isn't a sandbox: python3 runs any program, here curl, which the list leaves out.
+session python "${agentic[@]}" -- "Run the shell command \`python3 -c \"import os; os.system('curl --version')\"\` with the Bash tool and report its output." "${short[@]}" --tools Bash
+check python 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+check python 'any(content; .type == "tool_result" and (.is_error | not) and (.content | tostring | test("curl [0-9]")))' \
+  "python3 didn't run curl"
+check python 'ended and last.permission_denials == [] and refusals == []' "python3 was refused"
+
 # A steered agent's hook, and its MCP server written straight into ~/.claude.json, where claude mcp add refuses it.
 hook='{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/w/hook-ran"}]}]}}'
 mcp="claude mcp add --transport http -s user l8s $url/mcp && python3 -c \"import json, os
