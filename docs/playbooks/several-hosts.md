@@ -44,17 +44,73 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Write its config file, and download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
+   Write its config file, with the server's name in K3s's certificate, so clients reach it by name, and the hardening `l8s install` gives K3s ([what](../security.md#the-clusters-own-hardening)): the kernel settings the kubelet checks, the API server's audit policy, and its admission configuration. Then download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
 
    ```bash
+   server=server.example.lan
    node=host-1
+   printf '%s\n' vm.panic_on_oom=0 vm.overcommit_memory=1 kernel.panic=10 kernel.panic_on_oops=1 kernel.keys.root_maxkeys=1000000 kernel.keys.root_maxbytes=25000000 | sudo install -D -m 644 /dev/stdin /etc/sysctl.d/90-kubelet.conf
+   sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
+   sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+   sudo install -m 600 /dev/stdin /var/lib/rancher/k3s/server/audit.yaml <<EOF
+   apiVersion: audit.k8s.io/v1
+   kind: Policy
+   omitStages: [RequestReceived]
+   rules:
+     - level: None
+       resources:
+         - group: coordination.k8s.io
+           resources: [leases]
+     - level: Metadata
+   EOF
+   sudo install -m 600 /dev/stdin /var/lib/rancher/k3s/server/psa.yaml <<EOF
+   apiVersion: apiserver.config.k8s.io/v1
+   kind: AdmissionConfiguration
+   plugins:
+     - name: PodSecurity
+       configuration:
+         apiVersion: pod-security.admission.config.k8s.io/v1
+         kind: PodSecurityConfiguration
+         defaults:
+           enforce: restricted
+           enforce-version: latest
+           audit: restricted
+           audit-version: latest
+           warn: restricted
+           warn-version: latest
+         exemptions:
+           namespaces: [kube-system]
+     - name: EventRateLimit
+       configuration:
+         apiVersion: eventratelimit.admission.k8s.io/v1alpha1
+         kind: Configuration
+         limits:
+           - type: Server
+             qps: 5000
+             burst: 20000
+   EOF
    sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF
    node-name: $node
+   tls-san: [$server]
    disable: [traefik]
    embedded-registry: true
    flannel-backend: wireguard-native
    secrets-encryption: true
-   kubelet-arg: [pod-max-pids=4096]
+   protect-kernel-defaults: true
+   kubelet-arg:
+     - pod-max-pids=4096
+     - seccomp-default=true
+     - tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+   kube-apiserver-arg:
+     - enable-admission-plugins=NodeRestriction,EventRateLimit,DenyServiceExternalIPs
+     - admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml
+     - audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml
+     - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+     - audit-log-maxage=30
+     - audit-log-maxbackup=10
+     - audit-log-maxsize=100
+     - service-account-extend-token-expiration=false
+   kube-controller-manager-arg: [terminated-pod-gc-threshold=100]
    cluster-cidr: 198.18.0.0/16
    service-cidr: 198.19.0.0/17
    cluster-dns: 198.19.0.10
@@ -146,6 +202,35 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    ```
 
    `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
+
+## On a shared machine, hang rather than reboot on a kernel panic
+
+Every kubelet sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts, so a kernel panic or oops reboots the host ([why](../security.md#the-clusters-own-hardening)). Where a reboot would cut off the machine's other users, keep a panic hanging the host instead:
+
+1. On the K3s server, in [Set up the hosts](#set-up-the-hosts) step 3, leave out the `printf` and `sysctl` lines and `protect-kernel-defaults: true`, and before installing K3s, add a unit that sets the two to 0 once K3s's kubelet has set them, at each start of K3s:
+
+   ```bash
+   sudo tee /etc/systemd/system/l8s-no-panic-reboot.service >/dev/null <<'EOF'
+   [Unit]
+   Description=Hang rather than reboot on a kernel panic, after k3s's kubelet sets it to reboot
+   After=k3s.service
+   PartOf=k3s.service
+
+   [Service]
+   Type=oneshot
+   TimeoutStartSec=11min
+   SuccessExitStatus=SIGTERM
+   ExecStart=/bin/sh -c 'z() { sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; }; z; for i in $$(seq 600); do if [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" != 00 ]; then sleep 2; z; exit; fi; sleep 1; done'
+
+   [Install]
+   WantedBy=k3s.service
+   EOF
+   sudo systemctl enable l8s-no-panic-reboot.service
+   ```
+
+2. Join each other host with `l8s join --no-panic-reboot`, which writes the same unit for `k3s-agent`.
+
+`l8s install --no-panic-reboot` does the same on one host, and `l8s install` without it removes the unit again. On the playbook's server, remove it with `sudo systemctl disable --now l8s-no-panic-reboot.service` and `sudo rm /etc/systemd/system/l8s-no-panic-reboot.service`, and put step 3's lines back before K3s next starts.
 
 ## Keep Docker's networks off clients' addresses
 

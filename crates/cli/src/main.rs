@@ -34,7 +34,7 @@ use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
-use crate::install::{Options, Os};
+use crate::install::{Options, Os, Panic};
 use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
@@ -123,6 +123,10 @@ enum Command {
         /// release, l8s only upgrades it with these files, keeping its other settings.
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
+        /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
+        /// sets the kernel to reboot as it starts, and a unit sets it back.
+        #[arg(long)]
+        no_panic_reboot: bool,
     },
     /// On the K3s server, make join tokens for new hosts.
     #[command(subcommand)]
@@ -207,6 +211,10 @@ struct Join {
     /// A time server for this host's timesyncd, such as one on the K3s server.
     #[arg(long, value_name = "HOST")]
     time_server: Option<String>,
+    /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
+    /// sets the kernel to reboot as it starts, and a unit sets it back.
+    #[arg(long)]
+    no_panic_reboot: bool,
 }
 
 #[derive(Subcommand)]
@@ -395,6 +403,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             image_archive,
             device_groups,
             values,
+            no_panic_reboot,
             ..
         } => {
             Options {
@@ -405,6 +414,11 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 image_archive,
                 device_groups,
                 values,
+                panic: if no_panic_reboot {
+                    Panic::Hang
+                } else {
+                    Panic::Reboot
+                },
             }
             .run(&settings, dry_run)
             .await?;
@@ -489,7 +503,20 @@ impl NodeCommand {
 impl Join {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let time_server = self.time_server.as_deref();
-        join::join(settings, &self.name, self.token_file, time_server, dry_run).await
+        let panic = if self.no_panic_reboot {
+            Panic::Hang
+        } else {
+            Panic::Reboot
+        };
+        join::join(
+            settings,
+            &self.name,
+            self.token_file,
+            time_server,
+            panic,
+            dry_run,
+        )
+        .await
     }
 }
 
