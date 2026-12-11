@@ -1,11 +1,11 @@
 # Watch the hosts on a dashboard
 
-The dashboard shows:
+The dashboard opens with a row of tiles: whether nodes, engines, control, and Lemonade are up, how many requests wait and for how long, how full the fullest GPU is, and when the gateway's certificate expires. Below them, it shows:
 
-- each host's GPU, CPU, memory, temperatures, and power;
-- which nodes, engines, and pods are ready, and why not;
-- what the gateway sends its engines: tokens per second, requests running and waiting, requests by tags and outcome, and time to first token, for agents and for chat;
-- what Lemonade reports of its engines: the models loaded, each engine's speed and first token, its prompt cache hits, and its busy slots.
+- what the gateway sends its engines: requests running and waiting, time to first token for chat and for agents, and requests by tags and outcome;
+- what Lemonade reports of its engines: prompt processing and generation, each engine's speed and first token, its prompt cache hits, and its busy slots;
+- each host's GPUs, CPU, memory, temperatures, and power;
+- which nodes, engines, and pods aren't ready, and why.
 
 [Prometheus](https://prometheus.io) collects the numbers, and [Perses](https://perses.dev) draws them. Each has its own chart, with values in [deploy/monitoring](../../deploy/monitoring). The dashboard needs the gateway, which the chart runs by default.
 
@@ -125,22 +125,33 @@ The View at the top switches the CPU, memory, and share graphs between five scop
 - **Unattributed,** in People's work and Agents' work, counts sandboxes with an unknown caller's kind, their pod's `l8s.lemonade-server.ai/caller-kind` label. Without Lemonnetes's tools, the sandboxes' series are 0.
 - **Each pod counts once.** A pod of Lemonnetes's chart that no recording rule names counts as Lemonnetes system. The recording rules, in `additionalPrometheusRulesMap` in [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml), sort every pod in the cluster, whatever Lemonnetes releases it holds.
 - **GPU memory isn't split by pod.** The GPU graphs, and `l8s status`, show it per host.
-- **Lines and tables:** each host's line is named for its node, and each engine's for its ModelDeployment. A table lists only what's wrong, with one row reading None when all is well.
-- **Percentiles:** p50 and p95 over 5 minutes, and p95 over 24 hours. Through a quiet stretch, the 5-minute lines of a percentile or share leave a gap. The 24-hour line keeps the day's value.
-- **Each panel's description,** beside its title, says what it shows and what empty means. The table below covers the graphs whose titles need more.
+- **Lines and tables:** each host's line is named for its node, and each engine's for its ModelDeployment. Chat is blue and agents amber. A table of the Cluster section lists only what's wrong, with one row reading None when all is well.
+- **Percentiles:** p50 over 5 minutes is solid, p95 dashed, and p95 over 24 hours dotted. Through a quiet stretch, the 5-minute lines of a percentile or share leave a gap. The 24-hour line keeps the day's value.
+- **Each panel's description,** beside its title, says what it shows and what empty means. The second table below covers the graphs whose titles need more.
+
+Green, yellow, and red mark only the tiles with a limit:
+
+| Tile | Yellow | Red |
+| --- | --- | --- |
+| Nodes not ready, Engines not ready | | 1 or more |
+| Control, Lemonade reachable | | stale, unreachable |
+| Longest wait | 150 s | 300 s, the default `gateway.slotWaitSeconds`, after which the gateway refuses the request |
+| GPU memory | 85% | 95%, where the next model may not fit |
+| Certificate expires in | under 30 days, when `L8sCertificateExpiring` fires | expired |
 
 | Graph | What it shows |
 | --- | --- |
 | CPU, Memory | Cores and memory in use on each host, in the View's scope. A pod's memory is its working set. |
 | Serving's request mix | The last hour's streamed requests through the gateway, agents' against chat's. |
-| GPU busy, GPU memory used | Each AMD GPU's busy percentage, VRAM, and GTT. GTT is the system memory the GPU maps, which holds the models on an APU such as a Strix Halo. |
+| GPU memory | The fullest AMD GPU's share in use of the pool holding most of its memory: GTT on an APU such as a Strix Halo, VRAM on a discrete GPU or an APU with a large carve-out. GTT is the system memory the GPU maps. |
+| GPUs, GPU busy, GPU memory used | Each AMD GPU's busy percentage, and its GTT and VRAM in use, with each pool's size. |
 | CPU and GPU temperature, Power | Each host's hottest CPU and AMD GPU sensor, in °C. Power is the watts its sensors report: an AMD GPU's, which is the whole chip's on an APU. Empty where the kernel reports none, as in a virtual machine. The CPU's RAPL counters aren't shown, since only root can read them and node-exporter isn't root. |
 | Model download | The download Job's state (succeeded, failed, running, or retrying), host, start, and duration, and how many Models are declared. The Job fetches every declared Model at each install and upgrade, while Lemonade is stopped. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model. |
 | Models declared | Each Model by its served name, with its recipe. On several hosts, also its `Available` condition: `InRegistry` or `NotInRegistry`. |
 | Nodes not ready | Nodes not Ready, `false` or `unknown`, and cordoned nodes. `kubectl describe node` gives the reason. |
 | Engines not ready | Engines control doesn't find ready, with their node and reason, such as `NodeNotReady` or `EndpointNotReady`. `kubectl -n lemonade describe modeldeployments` explains it. |
 | Pods not ready | Running or pending pods in `lemonade` and `monitoring` that aren't Ready, with their phase and a waiting container's reason, such as `CrashLoopBackOff`. An init container's reason comes first. |
-| Tokens per second | Tokens each llama.cpp engine generated, and prompt tokens it read outside its cache, on every route. |
+| Prompt processing, Generation | Prompt tokens each llama.cpp engine read outside its cache, and tokens it generated, per second, on every route. |
 | Time to first token | From a request's arrival at the gateway to its streamed answer's first output, text or a tool call. Agents' requests offer tools, as Claude Code's do. Chat's don't. |
 | Requests by tags and outcome | Requests per second by their key's tags and outcome. An outcome is `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway). An unknown key has no tags. |
 | Wait for an engine | Requests' wait for a slot, and each engine's longest in 5 minutes, as `l8s status` shows. A request that waits 300 s (`gateway.slotWaitSeconds`) is refused as `engine_busy`, and counts in both. |

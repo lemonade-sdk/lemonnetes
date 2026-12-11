@@ -2,14 +2,14 @@
 
 Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and engine builds as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). A cluster admin makes a Node a host with labels: its kind of host, and each tag it may serve.
 
-- **Requirements:** K3s v1.37.2, which CI tests. The K3s server needs `curl` and Helm. Between the hosts, open TCP ports 6443 (the API server), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included).
-- **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`. Point the others' timesyncd at it. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
+- **Requirements:** K3s v1.37.2, which CI tests, on IPv4. Every host needs `curl`, the CLI, as in the README's [Try it](../../README.md#try-it), and WireGuard in its kernel, as in Linux 5.6 and later, and the K3s server also Helm. Between the hosts, open TCP ports 6443 (the API server, and on every host the embedded registry), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17, as [K3s's requirements](https://docs.k3s.io/installation/requirements) say. `l8s join` lets in those networks, and the ports but 30500 from the LAN it shares with the K3s server, on each host it joins.
+- **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`, which `l8s join --time-server` points the others' timesyncd at. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
 - **Models and backends:** hosts serve models from Hugging Face on the K3s server's CPU architecture: `llamacpp` ones, for chat, embeddings, and reranking, and `whispercpp`, `kokoro`, and `sd-cpp` ones, for transcription, speech, and images. Each host runs them on its kind's backend, `vulkan`, `cpu`, or `rocm`, so a model can't set its own in `recipeOptions`; Kokoro runs on the CPU, of x86-64 hosts only. The download Job installs Vulkan and CPU builds on the K3s server. A `<backend>_bin` in `settings.llamacpp`, `settings.whispercpp`, `settings.sdcpp`, or `settings.kokoro` names its build's image: a release, such as llama.cpp's `b6500`, or `builtin`, not `latest` or a path. CI serves every recipe but `sd-cpp` across hosts, on the CPU.
 - **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family, so each `rocm` kind names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs every build its engines need for this Lemonade version, about once per upgrade, a Job builds them from Lemonade's stable ROCm channel (`rocm_channel`) on the family's first host by Node name, stopping its Lemonade and taking about 26 GB of its disk for llama.cpp's build and runtime. If values name the wrong family, the Job stops and names the right one. As one image, `gfx1100`'s 13.1 GB llama.cpp build and runtime took 129 s to first reach each ROCm host over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)); whisper.cpp's and stable-diffusion.cpp's ROCm builds aren't tested on hosts.
 - **zot's disk:** zot keeps, per model repository and build, the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three of each GPU family's llama.cpp build and runtime and three revisions of each model; give it more for other recipes' ROCm builds. A rollback past those downloads and builds again.
 - **One GPU family per ROCm host:** AMD's device plugin offers every GPU as `amd.com/gpu`. On a host with two families, Lemonade's pod may get the wrong one, and stops before Lemonade starts, naming the family. Turn the other GPU off in firmware, or [name GPUs by product](#name-gpus-by-product).
 - **Keys stay on the K3s server:** the chart runs pods that hold people's keys there, in namespaces `l8s connect` labels and those labeled `l8s.lemonade-server.ai/on-server`, as the agents demo labels Coder's and its workspaces'. Label any other namespace whose pods hold keys, such as with `kubectl label namespace my-app l8s.lemonade-server.ai/on-server=true`, before its pods start.
-- **Windows:** a Windows host can't join with a GPU, since WSL2 gives pods none.
+- **Windows:** `l8s join` joins only Linux hosts; Windows nodes are [issue 82](https://github.com/lemonade-sdk/lemonnetes/issues/82).
 
 ## Set up the hosts
 
@@ -24,7 +24,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -days 825 -extfile tls.ext -out tls.crt
    ```
 
-2. On every host, the K3s server first, before installing K3s, copy `ca.crt` and name the registry. The `mirrors` entries let each host pull from the others before zot:
+2. On the K3s server, before installing K3s, copy `ca.crt` and name the registry; `l8s join` writes the same on each other host. The `mirrors` entries let each host pull from the others before zot:
 
    ```bash
    server=server.example.lan
@@ -42,7 +42,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Write its config file, and download and check the installer and the chart:
+   Write its config file, and download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
 
    ```bash
    node=host-1
@@ -53,6 +53,9 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    flannel-backend: wireguard-native
    secrets-encryption: true
    kubelet-arg: [pod-max-pids=4096]
+   cluster-cidr: 198.18.0.0/16
+   service-cidr: 198.19.0.0/17
+   cluster-dns: 198.19.0.10
    EOF
    curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
    curl -fsSLO https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-0.22.0/amd-gpu-0.22.0.tgz
@@ -60,43 +63,32 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    echo "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695  amd-gpu-0.22.0.tgz" | sha256sum -c
    ```
 
-   If both checks print `OK`, install K3s and the device plugin, and make a join token. The label keeps K3s's load balancer from publishing the gateway's address on every host:
+   If both checks print `OK`, install K3s and the device plugin. The label keeps K3s's load balancer from publishing the gateway's address on every host:
 
    ```bash
    INSTALL_K3S_VERSION=v1.37.2+k3s1 sh k3s-install.sh
    mkdir -p -m 700 ~/.config/l8s
    sudo cat /etc/rancher/k3s/k3s.yaml | install -m 600 /dev/stdin ~/.config/l8s/kubeconfig
    export KUBECONFIG=~/.config/l8s/kubeconfig
+   kubectl wait --for=create node/"$node" --timeout=2m
    kubectl label node "$node" svccontroller.k3s.cattle.io/enablelb=true
    tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5
    helm upgrade --install amd-gpu amd-gpu-0.22.0.tgz --namespace kube-system --set dp.image.tag=$tag
-   sudo k3s token create --ttl 30m
    ```
 
-4. On each other host, save the token where only root reads it. Write the config file with its own node name, and check the installer:
+4. On the K3s server, make a join token. It holds K3s's token, which joins any host for 30 minutes, so only you may read it:
 
    ```bash
-   server=server.example.lan
-   node=host-2
-   sudo install -m 600 /dev/null /etc/rancher/k3s/join-token
-   sudo tee /etc/rancher/k3s/join-token >/dev/null  # paste the token, then press Ctrl-D
-   sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF
-   server: https://$server:6443
-   token-file: /etc/rancher/k3s/join-token
-   node-name: $node
-   kubelet-arg: [pod-max-pids=4096]
-   EOF
-   curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
-   echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  k3s-install.sh" | sha256sum -c
+   (umask 077; l8s node token > join-token)
    ```
 
-   If the check prints `OK`, join:
+   Copy `join-token` to each other host, such as with `scp`, and join it with its node name. `--dry-run` prints each step first:
 
    ```bash
-   INSTALL_K3S_VERSION=v1.37.2+k3s1 sh k3s-install.sh agent
+   l8s join --name host-2 --token-file join-token
    ```
 
-   Leave the token file. K3s reads it at every start, and waits until it exists. After the join, the expired token is harmless. On the K3s server, `kubectl get nodes` then lists the host.
+   It writes step 2's files and K3s's token, lets K3s's networks and ports through ufw if it's on, installs K3s at the server's version, and waits up to 10 minutes for its Node to register. On the K3s server, `kubectl get nodes` then lists the host. Once the hosts have joined, delete `join-token` from each.
 
 5. Write the kinds of host into values, such as `hosts.yaml`. A kind names a backend, a `rocm` kind its GPU family, and the devices and groups of its hosts' Lemonade, so its hosts share a render group. Each engine runs on every host trusted for all its tags, and with `hostKind`, only on that kind's hosts:
 
@@ -173,6 +165,19 @@ helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1
 - **Add a host:** join it with step 4, and label it as in step 5. The upgrade starts its Lemonade, which pulls its models and builds.
 - **Stop trusting a host for a tag:** remove its label, such as with `kubectl label node host-3 node-restriction.kubernetes.io/l8s-tag-finance-`. The gateway stops sending that tag's requests to the host at once, and withholds the answers it hasn't yet streamed from there, since control checks the labels at each decision; the upgrade then removes those engines.
 - **Remove a host:** remove its `l8s-host-kind` label, upgrade, then drain and delete its Node.
+
+## Keep Docker's networks off clients' addresses
+
+Docker gives a network made without a subnet, such as a test's, a /16 of 172.17.0.0/12 or a /20 of 192.168.0.0/16. A VPN or Wi-Fi can hand a laptop an address there, and the host then sends that laptop's replies, SSH's included, into the Docker network. On a host with Docker, move its networks to 198.19.128.0/17 in `/etc/docker/daemon.json`:
+
+```json
+{
+  "bip": "198.19.255.1/24",
+  "default-address-pools": [{"base": "198.19.128.0/17", "size": 24}]
+}
+```
+
+`sudo systemctl restart docker` applies it, stopping running containers. Networks made before keep their subnets until removed.
 
 ## Name GPUs by product
 

@@ -4,7 +4,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Several hosts
 
-- **`l8s join` and `l8s leave`, and labels that take effect with no `helm upgrade`:** when hosts join and leave without an operator ([proposal](docs/proposals/several-hosts.md)).
+- **`l8s leave`, and a label added that takes effect with no `helm upgrade`:** when hosts join and leave without an operator ([proposal](docs/proposals/several-hosts.md)).
 - **One host to several by an upgrade:** when a one-host team grows ([#80](https://github.com/lemonade-sdk/lemonnetes/issues/80)).
 - **`llamacpp-hrx` across hosts:** when a team needs it ([#75](https://github.com/lemonade-sdk/lemonnetes/issues/75)).
 - **`vllm` across hosts:** when a team needs it ([#76](https://github.com/lemonade-sdk/lemonnetes/issues/76)).

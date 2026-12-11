@@ -81,6 +81,8 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
@@ -248,6 +250,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           source: modelscope
           checkpoints:
             main:

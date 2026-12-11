@@ -1,5 +1,5 @@
-//! `l8s`: install Lemonnetes, and manage its models, people, and keys, over K3s's installer,
-//! Helm, and the Kubernetes API.
+//! `l8s`: install Lemonnetes, join hosts, and manage its models, people, and keys, over K3s's
+//! installer, Helm, and the Kubernetes API.
 
 #![cfg_attr(
     not(test),
@@ -17,6 +17,7 @@
 mod config;
 mod connect;
 mod install;
+mod join;
 mod live;
 mod models;
 mod people;
@@ -33,7 +34,7 @@ use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
-use crate::install::{Host, Options, Os};
+use crate::install::{Options, Os};
 use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
@@ -41,7 +42,7 @@ use crate::status::{Part, Shell};
 #[command(
     name = "l8s",
     version = config::RELEASE_VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
-    about = "Install Lemonnetes, and manage its models, people, and keys",
+    about = "Install Lemonnetes, join hosts, and manage its models, people, and keys",
     after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
 )]
 struct Cli {
@@ -123,6 +124,12 @@ enum Command {
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
     },
+    /// On the K3s server, make join tokens for new hosts.
+    #[command(subcommand)]
+    Node(NodeCommand),
+    /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
+    /// node token.
+    Join(Join),
     /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
     /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
     /// exits 1 unless all are ready.
@@ -183,6 +190,30 @@ enum Command {
         /// With several hosts, the Node whose pod's log to print.
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct Join {
+    /// The host's Node name, such as host-2, which can't change once it joins.
+    #[arg(long)]
+    name: String,
+    /// A file holding the join token [default: standard input].
+    #[arg(long, value_name = "FILE")]
+    token_file: Option<PathBuf>,
+    /// A time server for this host's timesyncd, such as one on the K3s server.
+    #[arg(long, value_name = "HOST")]
+    time_server: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum NodeCommand {
+    /// Print a join token for l8s join: K3s's own, bundled with this K3s server's registry, the
+    /// registry's CA, and the K3s version the server runs.
+    Token {
+        /// How long the token works.
+        #[arg(long, default_value = "30m", value_parser = join::ttl)]
+        ttl: SignedDuration,
     },
 }
 
@@ -363,7 +394,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             values,
             ..
         } => {
-            let options = Options {
+            Options {
                 models,
                 cpu,
                 no_k3s,
@@ -371,35 +402,12 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 image_archive,
                 device_groups,
                 values,
-            };
-            let upgrade = install::upgrades(&options, &settings)?;
-            let (plan, installed) = if upgrade {
-                (
-                    install::upgrade(&options, &settings, config::RELEASE_VERSION)?,
-                    settings.clone(),
-                )
-            } else {
-                install::plan(
-                    &Host::this(&options)?,
-                    &options,
-                    &settings,
-                    config::RELEASE_VERSION,
-                )?
-            };
-            if dry_run {
-                print!("{plan}");
-            } else {
-                install::check_helm(&installed.helm)?;
-                plan.run(&installed).await?;
-                if upgrade {
-                    eprintln!("l8s: upgraded {} with the values given.", installed.release);
-                } else {
-                    eprintln!(
-                        "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
-                    );
-                }
             }
+            .run(&settings, dry_run)
+            .await?;
         }
+        Command::Node(command) => command.run(&settings, dry_run).await?,
+        Command::Join(args) => args.run(&settings, dry_run).await?,
         Command::Status => {
             let (text, ready) = status::status(settings.client(false).await?, &settings).await?;
             print!("{text}");
@@ -464,6 +472,21 @@ impl Command {
             _ => {}
         }
         flags
+    }
+}
+
+impl NodeCommand {
+    async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        match self {
+            NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
+        }
+    }
+}
+
+impl Join {
+    async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        let time_server = self.time_server.as_deref();
+        join::join(settings, &self.name, self.token_file, time_server, dry_run).await
     }
 }
 
@@ -547,7 +570,7 @@ impl KeyCommand {
                 user,
                 label,
                 expires,
-                secret: Some(secret),
+                secret: Some(target),
             } => {
                 let issuer = people::Issuer {
                     operator: client,
@@ -555,16 +578,16 @@ impl KeyCommand {
                     namespace: namespace.clone(),
                     dry_run,
                 };
-                let held = issuer.held(&secret).await?;
+                let held = issuer.held(&target).await?;
                 if let Some(session) = held.live {
                     return Err(format!(
-                        "Secret {secret} holds {}'s live key {}: l8s key rotate --secret {secret} replaces it",
+                        "Secret {target} holds {}'s live key {}: l8s key rotate --secret {target} replaces it",
                         people::holder(&session),
                         session.name_any()
                     ));
                 }
                 issuer
-                    .write(&secret, held.secret, &user, label, expires)
+                    .write(&target, held.secret, &user, label, expires)
                     .await
                     .map(drop)
             }
@@ -589,14 +612,17 @@ impl KeyCommand {
                 }
                 Ok(())
             }
-            KeyCommand::Rotate { secret, expires } => {
+            KeyCommand::Rotate {
+                secret: target,
+                expires,
+            } => {
                 let issuer = people::Issuer {
                     operator: client,
                     own: settings.client(false).await?,
                     namespace: namespace.clone(),
                     dry_run,
                 };
-                issuer.rotate(&secret, expires).await
+                issuer.rotate(&target, expires).await
             }
             KeyCommand::List => {
                 print!("{}", people::list_keys(client, namespace).await?);

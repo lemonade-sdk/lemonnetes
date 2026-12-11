@@ -20,6 +20,10 @@ hostKinds:
 models:
   - name: Qwen3-0.6B
     recipe: llamacpp
+    weightsMiB: 365
+    kvCacheKiBPerToken: 112
+    computeKiBPerToken: 57
+    kvCacheMiBPerSlot: 0
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -27,6 +31,11 @@ models:
           Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
   - name: Gemma-3-4b
     recipe: llamacpp
+    weightsMiB: 3187
+    kvCacheKiBPerToken: 20
+    computeKiBPerToken: 174
+    kvCacheMiBPerSlot: 174
+    computeMiB: 122
     checkpoints:
       main:
         checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M

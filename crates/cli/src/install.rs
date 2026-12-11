@@ -3,14 +3,19 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::networking::v1::ServiceCIDR;
+use kube::Api;
+use kube::api::ListParams;
 use serde_json::{Value, json};
 
-use crate::config::{Chart, File, OPERATORS, Settings};
-use crate::plan::{Kube, Plan, Run, Step};
+use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::plan::{Input, Kube, Plan, Run, Step};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -18,6 +23,12 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
+/// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
+pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
+/// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
+/// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
+pub const K3S_NETWORKS: &str =
+    "--cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10";
 /// The Kubernetes Rancher Desktop runs, as CI tests it.
 pub const RANCHER_DESKTOP_KUBERNETES: &str = "1.37.1";
 pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
@@ -74,6 +85,32 @@ pub struct Options {
     pub values: Vec<PathBuf>,
 }
 
+impl Options {
+    /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
+    pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        let upgrading = upgrades(self, settings)?;
+        let (plan, installed) = if upgrading {
+            (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+        } else {
+            plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
+        };
+        if dry_run {
+            print!("{plan}");
+        } else {
+            check_helm(&installed.helm)?;
+            plan.run(&installed).await?;
+            if upgrading {
+                eprintln!("l8s: upgraded {} with the values given.", installed.release);
+            } else {
+                eprintln!(
+                    "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Host {
     /// This host, checked for what the install needs.
     pub fn this(options: &Options) -> Result<Self, String> {
@@ -88,11 +125,7 @@ impl Host {
         let local_gpu =
             os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
         if os == Os::Linux && !options.no_k3s {
-            let scope =
-                fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
-            if scope.trim() == "0" {
-                return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
-            }
+            check_ptrace_scope()?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         Ok(Self {
@@ -187,7 +220,92 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
-fn render_gid() -> Result<u32, String> {
+/// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
+pub fn check_ptrace_scope() -> Result<(), String> {
+    let scope = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
+    if scope.trim() == "0" {
+        return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
+    }
+    Ok(())
+}
+
+/// The network `K3S_NETWORKS` gives `flag`, such as `--cluster-cidr`.
+pub fn k3s_network(flag: &str) -> &'static str {
+    K3S_NETWORKS
+        .split(' ')
+        .find_map(|given| given.strip_prefix(flag)?.strip_prefix('='))
+        .unwrap_or_default()
+}
+
+/// Whether `text`, an IPv4 address or `address/prefix`, lies in the IPv4 `range`, such as
+/// `198.18.0.0/16`.
+pub fn within(text: &str, range: &str) -> bool {
+    let parse = |text: &str| -> Option<(u32, u32)> {
+        let (address, prefix) = text.split_once('/').unwrap_or((text, "32"));
+        let prefix = prefix.parse::<u32>().ok().filter(|p| *p <= 32)?;
+        Some((u32::from(address.parse::<Ipv4Addr>().ok()?), prefix))
+    };
+    let (Some((address, prefix)), Some((network, length))) = (parse(text), parse(range)) else {
+        return false;
+    };
+    let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
+    prefix >= length && address & mask == network
+}
+
+/// Whether every pod network of `nodes` and every network of `services`, the cluster's `ServiceCIDR`,
+/// lies in `K3S_NETWORKS`'s.
+pub fn on_k3s_networks(nodes: &[Node], services: &ServiceCIDR) -> bool {
+    let services: Vec<&String> = services
+        .spec
+        .iter()
+        .flat_map(|spec| spec.cidrs.iter().flatten())
+        .collect();
+    !services.is_empty()
+        && services
+            .iter()
+            .all(|range| within(range, k3s_network("--service-cidr")))
+        && nodes
+            .iter()
+            .flat_map(|node| {
+                node.spec
+                    .iter()
+                    .flat_map(|spec| spec.pod_cidrs.iter().flatten())
+            })
+            .all(|range| within(range, k3s_network("--cluster-cidr")))
+}
+
+/// Refuses to install K3s where a cluster already answers at `installed`'s kubeconfig with pods or
+/// Services outside `K3S_NETWORKS`'s networks, since K3s's installer would restart it on networks
+/// it can't move to.
+pub async fn check_k3s_networks(installed: &Settings) -> Result<(), String> {
+    let Some(path) = installed.kubeconfig.as_ref().filter(|path| path.exists()) else {
+        return Ok(());
+    };
+    let client = installed.client(false).await?;
+    let nodes = match Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+    {
+        Ok(nodes) => nodes.items,
+        Err(e @ kube::Error::Api(_)) => return Err(format!("listing Nodes: {e}")),
+        Err(_) => return Ok(()),
+    };
+    let services = Api::<ServiceCIDR>::all(client)
+        .get("kubernetes")
+        .await
+        .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
+    if on_k3s_networks(&nodes, &services) {
+        return Ok(());
+    }
+    Err(format!(
+        "the cluster at {} puts pods or Services outside {} and {}, the networks l8s install gives K3s, which can't move a cluster's: to install on it as it is, run l8s install --no-k3s; to move it, remove K3s and all it runs with sudo k3s-uninstall.sh, and run l8s install again",
+        path.display(),
+        k3s_network("--cluster-cidr"),
+        k3s_network("--service-cidr")
+    ))
+}
+
+pub fn render_gid() -> Result<u32, String> {
     let output = Command::new("getent")
         .args(["group", "render"])
         .output()
@@ -251,14 +369,27 @@ pub fn plan(
         ..settings.file.clone()
     };
     if k3s {
+        let import = options.image_archive.as_ref().map(|archive| {
+            let mut import = Run::root([
+                "install",
+                "-D",
+                "-m",
+                "0600",
+                "/dev/stdin",
+                &format!("{K3S_IMAGES}/l8s-gateway.tar"),
+            ]);
+            import.stdin = Some(Input::File(archive.clone()));
+            Step::Run(import)
+        });
+        steps.push(Step::K3sNetworks);
         steps.extend(k3s_steps(
             settings,
-            options.image_archive.as_deref(),
-            // Secrets encrypted in the datastore, and a PID cap per pod, so a fork bomb in an agent
-            // or a sandbox can't take the host's PIDs.
-            &[
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --kubelet-arg=pod-max-pids=4096",
-            ],
+            K3S_VERSION,
+            import,
+            &[format!(
+                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
+            )],
+            None,
         ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -567,9 +698,16 @@ fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
     [Step::RancherDesktop, Step::Run(start)]
 }
 
-/// K3s's install script, downloaded, then checked and passed to root with `variables`, such as
-/// `INSTALL_K3S_EXEC`; with `archive`, an image for K3s to import as it starts.
-pub fn k3s_steps(settings: &Settings, archive: Option<&Path>, variables: &[&str]) -> Vec<Step> {
+/// K3s's install script at `K3S_VERSION`, downloaded, then the steps `before` it, such as an image
+/// for K3s to import as it starts, then the script checked and passed to root with `variables`,
+/// such as `INSTALL_K3S_EXEC`, installing K3s `version`; with `deadline`, stopped after it.
+pub fn k3s_steps(
+    settings: &Settings,
+    version: &str,
+    before: impl IntoIterator<Item = Step>,
+    variables: &[String],
+    deadline: Option<(Duration, &'static str)>,
+) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
     let mut steps = vec![Step::Run(Run::new([
         "curl".to_owned(),
@@ -579,29 +717,16 @@ pub fn k3s_steps(settings: &Settings, archive: Option<&Path>, variables: &[&str]
         script.display().to_string(),
         format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
     ]))];
-    if let Some(archive) = archive {
-        let mut import = Run::root([
-            "install",
-            "-D",
-            "-m",
-            "0600",
-            "/dev/stdin",
-            &format!("{K3S_IMAGES}/l8s-gateway.tar"),
-        ]);
-        import.stdin = Some(archive.to_owned());
-        steps.push(Step::Run(import));
-    }
+    steps.extend(before);
     let mut run = Run::root(
-        [
-            "env".to_owned(),
-            format!("INSTALL_K3S_VERSION={K3S_VERSION}"),
-        ]
-        .into_iter()
-        .chain(variables.iter().map(|v| (*v).to_owned()))
-        .chain(["sh", "-s", "-"].map(str::to_owned)),
+        ["env".to_owned(), format!("INSTALL_K3S_VERSION={version}")]
+            .into_iter()
+            .chain(variables.iter().cloned())
+            .chain(["sh", "-s", "-"].map(str::to_owned)),
     );
-    run.stdin = Some(script);
+    run.stdin = Some(Input::File(script));
     run.stdin_sha256 = Some(K3S_INSTALL_SH_SHA256);
+    run.deadline = deadline;
     steps.push(Step::Run(run));
     steps
 }
@@ -683,6 +808,75 @@ mod tests {
                 .unwrap()
                 .0,
         );
+    }
+
+    #[test]
+    fn a_cluster_is_on_k3s_s_networks_only_with_every_pod_and_service_network_there() {
+        let nodes = |ranges: &[&[&str]]| -> Vec<Node> {
+            ranges
+                .iter()
+                .map(|cidrs| serde_json::from_value(json!({"spec": {"podCIDRs": cidrs}})).unwrap())
+                .collect()
+        };
+        let services = |cidrs: &[&str]| -> ServiceCIDR {
+            serde_json::from_value(
+                json!({"metadata": {"name": "kubernetes"}, "spec": {"cidrs": cidrs}}),
+            )
+            .unwrap()
+        };
+        let ours = services(&["198.19.0.0/17"]);
+        assert!(on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"], &["198.18.1.0/24"]]),
+            &ours
+        ));
+        assert!(on_k3s_networks(&nodes(&[&[]]), &ours));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["10.42.0.0/24"]]),
+            &services(&["10.43.0.0/16"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"], &["10.42.1.0/24"]]),
+            &ours
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&["10.43.0.0/16"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&["198.19.0.0/16"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24", "fd00:42::/64"]]),
+            &ours
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&["198.19.0.0/17", "fd00:43::/112"])
+        ));
+        assert!(!on_k3s_networks(
+            &nodes(&[&["198.18.0.0/24"]]),
+            &services(&[])
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn k3s_installs_where_no_cluster_answers_at_the_kubeconfig() {
+        let dir = std::env::temp_dir().join(format!("l8s-k3s-networks-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        let installed = Settings {
+            kubeconfig: Some(kubeconfig.clone()),
+            ..linux_settings(local_chart())
+        };
+        check_k3s_networks(&installed).await.unwrap();
+        fs::write(
+            &kubeconfig,
+            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
+        )
+        .unwrap();
+        check_k3s_networks(&installed).await.unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn released() -> Flags {
@@ -795,68 +989,6 @@ mod tests {
         );
         assert!(plan.contains(r#"cluster.yaml","namespace""#), "{plan}");
         assert!(!plan.contains(r#""kubeconfig":"cluster.yaml""#), "{plan}");
-    }
-
-    /// A scratch directory under the system's temp directory, for a test that runs a real script
-    /// as `helm`; removed on drop, so a failed assertion still cleans it up.
-    #[cfg(unix)]
-    struct FakeHelm(PathBuf);
-
-    #[cfg(unix)]
-    impl FakeHelm {
-        /// A `helm` that ignores its arguments and gives `output` on `stderr`, with `code`.
-        fn new(name: &str, code: i32, output: &str) -> Self {
-            use std::os::unix::fs::PermissionsExt;
-            let dir =
-                std::env::temp_dir().join(format!("l8s-install-{name}-{}", std::process::id()));
-            if dir.exists() {
-                fs::remove_dir_all(&dir).unwrap();
-            }
-            fs::create_dir_all(&dir).unwrap();
-            let script = dir.join("helm");
-            {
-                // ETXTBSY: see `test_support`. The script is only open for writing inside this guard.
-                let _fork = FORK.lock().unwrap();
-                fs::write(
-                    &script,
-                    format!("#!/bin/sh\necho '{output}' >&2\nexit {code}\n"),
-                )
-                .unwrap();
-                fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-            }
-            Self(script)
-        }
-
-        fn settings(&self) -> Settings {
-            settings(
-                Flags {
-                    helm: Some(self.0.clone()),
-                    ..Flags::default()
-                },
-                "/home/alice/.config/l8s",
-                "/home/alice/.cache/l8s",
-            )
-        }
-    }
-
-    #[cfg(unix)]
-    impl Drop for FakeHelm {
-        fn drop(&mut self) {
-            if let Some(dir) = self.0.parent() {
-                let _ = fs::remove_dir_all(dir);
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_release_helm_reports_not_found_is_absent() {
-        let helm = FakeHelm::new("absent", 1, "Error: release: not found");
-        let result = {
-            let _fork = FORK.lock().unwrap();
-            installed(&helm.settings())
-        };
-        assert_eq!(result, Ok(false));
     }
 
     /// A kubeconfig pointing at a closed local port, so Helm's real client genuinely cannot reach
@@ -1073,7 +1205,7 @@ mod tests {
         .0
         .to_string();
         assert!(!gpu.contains("devices"), "{gpu}");
-        assert!(!gpu.contains("backend"), "{gpu}");
+        assert!(!gpu.contains("'backend="), "{gpu}");
         let cpu = Options {
             cpu: true,
             ..Options::default()
