@@ -670,8 +670,9 @@ jobs:
           allocatable=$(bash -euo pipefail "$dir/allocatable/1.sh")
           echo "$allocatable"
           grep -q '"cpu":' <<< "$allocatable"
-          # nslookup's status depends on its AAAA lookup, so the answer is what counts.
-          dns=$(bash -euo pipefail "$dir/dns/1.sh" 2>&1 || true)
+          # The check's busybox is the one CI pins, which Dependabot bumps.
+          grep -qF "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" "$dir/dns/1.sh"
+          dns=$(bash -euo pipefail "$dir/dns/1.sh" 2>&1)
           echo "$dns"
           grep -qE '^Name:[[:space:]]+huggingface\.co$' <<< "$dns"
           bash -euo pipefail "$dir/failed/1.sh"
