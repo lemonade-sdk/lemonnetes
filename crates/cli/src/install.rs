@@ -654,7 +654,7 @@ pub fn upgrade_with(
             .map(str::to_owned),
     );
     args.extend(values);
-    steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
+    steps.push(Step::HelmUpgrade(helm(settings, args, &settings.namespace)));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
 }
@@ -697,15 +697,8 @@ impl Removals {
     /// and manifest, and from Helm's server-side dry run of the same upgrade.
     pub fn of(plan: &Plan, settings: &Settings) -> Result<Self, String> {
         let upgrade = plan
-            .0
-            .iter()
-            .find_map(|step| match step {
-                Step::Helm(run) if run.argv.get(1).map(String::as_str) == Some("upgrade") => {
-                    Some(run)
-                }
-                _ => None,
-            })
-            .ok_or("the plan has no helm upgrade")?;
+            .upgrade()
+            .ok_or("the plan has no one helm upgrade of the release")?;
         let (program, args) = upgrade.argv.split_first().ok_or("no helm")?;
         let output = Command::new(program)
             .args(args)
@@ -1146,6 +1139,31 @@ mod tests {
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_values_upgrade_has_exactly_one_upgrade_and_the_removal_check_reads_it() {
+        let options = Options {
+            values: vec![PathBuf::from("upgrade.yaml")],
+            ..Options::default()
+        };
+        let upgraded = upgrade(&options, &linux_settings(released()), None).unwrap();
+        let read = upgraded.upgrade().unwrap();
+        assert_eq!(read.argv[1..3], ["upgrade", "lemonade"]);
+        assert!(read.argv.contains(&"upgrade.yaml".to_owned()), "{read}");
+        // A second one, which no plan has, leaves the check nothing to pick.
+        let mut twice = upgraded.clone();
+        twice.0.push(Step::HelmUpgrade(read.clone()));
+        assert!(twice.upgrade().is_none());
+        // An install's helm upgrade --install upgrades no existing release.
+        let installing = Options {
+            models: vec!["Qwen3-0.6B-GGUF".to_owned()],
+            ..Options::default()
+        };
+        let (installed, _) =
+            plan(&linux(), &installing, &linux_settings(released()), None).unwrap();
+        assert!(installed.upgrade().is_none());
     }
 
     #[test]

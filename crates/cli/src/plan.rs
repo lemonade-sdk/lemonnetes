@@ -360,6 +360,9 @@ fn spoken(duration: Duration) -> String {
 pub enum Step {
     Run(Run),
     Helm(Run),
+    /// The `helm upgrade` of an existing release with values files, which the removal check reruns
+    /// as a dry run.
+    HelmUpgrade(Run),
     /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
     Check {
         path: PathBuf,
@@ -385,7 +388,7 @@ impl Step {
         match self {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
-            Step::Helm(_) => "helm",
+            Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
             Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks | Step::Removes(_) => {
                 "check"
             }
@@ -398,7 +401,7 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Step::Run(run) | Step::Helm(run) => match run.deadline {
+            Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => match run.deadline {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
@@ -447,7 +450,7 @@ impl fmt::Display for Plan {
         }
         writeln!(f, "\nPlan:")?;
         for step in &self.0 {
-            if let Step::Run(run) | Step::Helm(run) = step
+            if let Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) = step
                 && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
                 writeln!(
@@ -463,13 +466,23 @@ impl fmt::Display for Plan {
 }
 
 impl Plan {
+    /// The plan's upgrade of an existing release with values files, if it has exactly one.
+    pub fn upgrade(&self) -> Option<&Run> {
+        let mut upgrades = self.0.iter().filter_map(|step| match step {
+            Step::HelmUpgrade(run) => Some(run),
+            _ => None,
+        });
+        let upgrade = upgrades.next()?;
+        upgrades.next().is_none().then_some(upgrade)
+    }
+
     /// Runs each step in turn, saying which on standard error, and stops at the first that fails.
     pub async fn run(&self, settings: &Settings) -> Result<(), String> {
         let mut client: Option<Client> = None;
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
-                Step::Run(run) | Step::Helm(run) => run.run()?,
+                Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => run.run()?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::RancherDesktop => {
