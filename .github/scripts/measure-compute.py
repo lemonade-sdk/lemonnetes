@@ -275,7 +275,7 @@ def main() -> None:
     parser.add_argument(
         "--no-repack",
         action="store_true",
-        help="keep the weights mapped, for a model whose repacked copy doesn't fit in memory; the compute buffer and KV cache are the same",
+        help="keep the weights mapped, for a model whose repacked copy doesn't fit in memory",
     )
     parser.add_argument(
         "--contexts",
