@@ -4,11 +4,11 @@ Thanks for your interest in Lemonnetes! It's an experimental prototype: its inte
 
 ## Issues and pull requests
 
-Ask questions and share ideas in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
+Ask questions and share ideas in an issue or in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). No question is too basic. Small fixes can go straight to a pull request. Anything bigger, such as a new component or dependency, starts with an issue to agree on the approach.
 
 ## Labels
 
-Issues are labeled as Lemonade's are. For a first contribution, filter by `good first issue` and a size.
+Issues are labeled as Lemonade's are.
 
 - **Kind,** set by the issue forms: `bug`, `enhancement`, or `documentation`.
 - **Size:** `size::small`, 4 hours or less; `size::medium`, 1 to 2 days; or `size::large`, 2 to 5 days.
@@ -18,11 +18,22 @@ Issues are labeled as Lemonade's are. For a first contribution, filter by `good 
   - `area::tools`: the code runner, the docs fetcher, and their templates;
   - `area::agents`: deploy/coder and its playbook;
   - `area::ci`: .github and the test tooling.
-- **`good first issue`** needs no GPU, and says how to check the result.
+- **`good first issue`** needs no GPU. Its mentoring note names the files to change, how to check the result, such as the test to run, and the maintainer who answers questions on it.
 - **`rfc:open-for-comment`** marks a design in [docs/proposals](../docs/proposals) open for discussion.
 - **`help wanted`** asks for outside experience or hardware.
 - **`blocked`** waits on upstream.
 - **`breaking`,** when an upgrade needs a step, and **`security`** place a pull request in the release notes.
+
+## Your first pull request
+
+Stuck at any step? Ask on the issue, or in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
+
+1. Pick an issue labeled `good first issue`, with a size that fits your time, and say on the issue that you're taking it. Its mentoring note says where to start.
+2. Fork the repository on GitHub, clone your fork, and make a branch, such as with `git switch -c fix-install-typo`.
+3. Make the change. To try a code change on a cluster, [run it from a clone](#run-it-from-a-clone).
+4. Run the checks in [Run the checks yourself](#run-the-checks-yourself) that cover what you changed: spelling, Markdown, and links for a doc, and the commands in Rust's image for a crate.
+5. Commit, crediting any AI tool as [AI tools](#ai-tools) says, push the branch to your fork, and open a pull request against `main`. Say what it changes, the issue it closes, such as `Closes #12`, and how you checked it.
+6. A maintainer approves the checks before they start, since it's your first, and reviews it. Push fixes to the same branch. Once the [tests](#tests) pass and a maintainer approves, a maintainer merges it.
 
 ## How we build Lemonnetes
 
@@ -34,6 +45,13 @@ Lemonnetes follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemon
 - **Safe by default:** does it widen what anyone can reach, or weaken a default?
 - **Holds up on a shared cluster:** upgrades, restarts, eviction, a full disk.
 - **Clear to the person using it:** someone installing for the first time, or connecting an app.
+
+Every error a person can hit says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/install.rs):
+
+```text
+l8s: l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches
+l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it
+```
 
 ## Run it from a clone
 
@@ -81,7 +99,7 @@ A CLI built this way has no release, so `l8s install` needs `--chart`. A release
 
 ## Tests
 
-A pull request merges once the **Checks** job passes, which needs the checks in the next three sections. [The release's dry run](#the-releases-dry-run) must pass too, as its **Package the chart, and check the release's files** job shows. On your first pull request, a maintainer approves the checks before they start.
+A pull request merges once the **Checks** job passes, which needs the checks in the next three sections. [The release's dry run](#the-releases-dry-run) must pass too, as its **Package the chart, and check the release's files** job shows.
 
 ### What every pull request runs
 
@@ -319,13 +337,13 @@ End the port-forward and delete the cluster with `kind delete cluster --name l8s
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
 image=$(pin docker.io/library/rust: crates/Dockerfile)
 rust() {
-  docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
+  docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp/l8s-cargo:/cache -v "$PWD:/repo" -v "$(command -v helm):/usr/local/bin/helm:ro" -w /repo/crates -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/cache/rustup -e CARGO_TARGET_DIR=/cache/target -e L8S_KUBECONFIG=/cache/kubeconfig "$image" "$@"
 }
 rust cargo fmt --all --check
 rust cargo clippy --workspace --all-targets --locked -- -D warnings
