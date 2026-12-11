@@ -13,13 +13,7 @@ This page states what Lemonnetes protects, from whom, what it trusts, and what r
 - **A tool serves only labels it's approved for, and the code runner runs each call in its own sandbox,** a container with no network, deleted after the call, that shares the host's kernel. The docs fetcher serves public sessions only, and the network lets it reach only the hosts an operator lists.
 - **Revocation stops new requests at once, not streamed answers already under way.**
 
-**The stated risks that matter most,** each in [the table](#the-risks-at-a-glance) with what closes it:
-
-- anyone at a label can test a guessed prompt against its shared prompt cache;
-- a revoked key's streaming answer runs to its end, and one request can hold an engine's slot for minutes, up to its `ctxSize`;
-- agents and the code runner's sandboxes share the host's kernel, and an agent's key sits in its container;
-- engines in the Lemonade pod trust each other against a compromise, and each holds both of Lemonade's keys;
-- ROCm engines leave their GPU local memory for the next process to read.
+Every stated risk is listed [at a glance](#the-risks-at-a-glance).
 
 ## How to read this page
 
@@ -32,7 +26,7 @@ This page states what Lemonnetes protects, from whom, what it trusts, and what r
 | Asset | Where it lives | Who can read it |
 | --- | --- | --- |
 | **Conversations:** prompts, answers, and tool results | In memory in flight, and kept only by apps, such as Open WebUI and an agent's workspace ([where they go](#where-your-data-goes-and-how-long-it-stays)); on the host's disk otherwise only as an engine's core dump, where `core_pattern` pipes cores to a handler that ignores the pod's core limit of 0 (systemd-coredump honors it) | The sender, the label's engine, the gateway, the host's root, and Open WebUI's admins |
-| **State derived from them:** prompt caches, KV caches, GPU memory, and engine logs | The label's engine and the GPU; no log holds a prompt or an answer, as CI checks | The label's engine; others at the label can test a guessed prompt against its cache (a stated risk) |
+| **State derived from them:** prompt caches, KV caches, GPU memory, and engine logs | The label's engine and the GPU | The label's engine; others at the label can test a guessed prompt against its cache (a stated risk) |
 | **Credentials:** people's keys, Lemonade's two keys, the gateway's CA and TLS key, and service account tokens | People's keys only as SHA-256 hashes, Sessions' names in etcd; Lemonade's keys in a Secret and in its pod's environment, which every engine inherits, the `api-key` also in the gateway and, with Lemonade's PodMonitor, Prometheus; a workspace's key in its Secret and container | A key in plaintext only on its client, in its workspace, and once on the issuing operator's terminal; anyone who can create a pod or Deployment in the workspace namespace reads every workspace's key |
 | **Policy:** Users, Sessions, Models, ModelDeployments, Tools, and the audit trail | Objects in etcd; audit lines on stdout, and in the API server's audit log, which [K3s keeps](#the-clusters-own-hardening) where `l8s install` or the several-hosts playbook installs it | Admins and operators, through RBAC; control; audit lines, anyone reading the gateway's pod logs, and the API server's, root on the K3s server |
 | **Availability:** the front door, people's response times, and a workstation owner's own use | The gateway, one replica; the engines' slots and the GPU's memory; the host's CPU | Everyone with a key, and the owner |
@@ -42,29 +36,12 @@ This page states what Lemonnetes protects, from whom, what it trusts, and what r
 
 ## Where your data goes, and how long it stays
 
-A prompt and its answer pass through the gateway and the label's engine, and nothing in Lemonnetes writes either down; apps may. Keys are in [the table above](#what-it-protects). Chat, the Responses and Messages APIs, embeddings, and audio take the same path; image generation does too, but no trace below covers it.
+The gateway and the label's engine hold a prompt and its answer only in memory, until the request ends; no log, audit line, event, or metric holds either, as [CI checks](../tests/e2e). Two things keep them longer:
 
-```mermaid
-flowchart LR
-  apps["API clients, Open WebUI, and agents"] -->|"TLS"| gateway["Gateway: in memory, in flight"]
-  gateway --> engine["The label's engine: in memory, and its prompt cache"]
-  gateway -->|"/mcp"| tools["agentgateway and the tools: in flight; a sandbox per call"]
-  gateway -.->|"no content"| logs["Logs, audit lines, events, and metrics"]
-```
+- **The engine's prompt cache** keeps a prompt as cached tokens after its request ends: a repeat at the same label reused 35 of 36 tokens on the CPU.
+- **Claude Code** keeps each session's transcript, prompts and answers included, under `~/.claude/projects` on the workspace's home volume. `coder stop` keeps the volume, and deleting the workspace deletes it.
 
-| Place | What it keeps | How long |
-| --- | --- | --- |
-| TLS | The gateway ends TLS itself; no proxy sits in front | Nothing kept |
-| The gateway | The request, and the answer as it passes | Until the request ends |
-| Lemonade and the label's engine | The same, in memory | Until the request ends |
-| The engine's prompt cache | The prompt and answer as cached tokens, which a repeat of the prompt reuses ([a stated risk](#threats)) | Until a later request takes the slot, or the engine unloads or restarts |
-| Logs of the gateway, Lemonade, its engines, and the tools; Kubernetes events; `/metrics` | No prompt, answer, or key, as [CI checks](../tests/e2e) | The kubelet's log rotation, 5 files of 10 MiB by default |
-| [Audit lines](design.md#audit) | People and keys by UID, and requests by number, with the label, model, engine, node, and a tool call's tool; no content | The same, or the cluster's log collector's retention |
-| The code runner | A program and its output, in memory | Until the call ends; its sandbox is deleted then |
-| The docs fetcher | A page's URL and text, in flight | Until the call ends; the URL also lands in the site's logs |
-| Open WebUI's volume | Every chat it keeps, in plaintext | As long as Open WebUI keeps it |
-| A workspace's home volume | Claude Code's transcripts, prompts and answers included, under `~/.claude/projects` | Until deleted; stopping a workspace keeps its volume, and on K3s's local-path storage a deleted volume's files stay on disk, not overwritten |
-| Coder's database | No prompt or answer sent through `coder ssh` | Nothing kept |
+A code runner call's program and output end with the call and its sandbox, and Coder's database keeps nothing sent through `coder ssh`. Open WebUI's and image generation's data aren't traced yet.
 
 ## Who it defends against
 
@@ -189,7 +166,7 @@ Two boundaries have nothing holding them: the host's root and the pods on it, an
 | **Shifting the host's clock** | None in Lemonnetes; chrony, as distributions configure it, steps the clock only in its first updates after start and otherwise slews it, so an hour's shift takes at least 12 hours | **Stated risk:** a step forward expires every Session, and a step back revives expired ones not yet swept; restarting chronyd or the host reopens its window for steps. `l8s key create` computes a key's expiry from the operator's own clock | None designed |
 | **Unauthenticated clients reaching the host's other listeners** | Each listener's own authentication, such as the API server's and the kubelet's | Lemonnetes adds no host firewall. The gateway's LoadBalancer Service also opens a NodePort on every node: the chart doesn't set `allocateLoadBalancerNodePorts: false` | — |
 
-**Agents and the Rule of Two.** Meta's [Agents Rule of Two](https://ai.meta.com/blog/practical-ai-agent-security/) says an agent should have at most two of: untrustworthy input, sensitive systems or data, and the power to change state or communicate outside. A workspace has the first two, in its repository, fetched pages, and tool results, and in its label's data and key, and its closed network removes most of the third. What remains of it is the way out the rows above state: the key, which works from anywhere on the LAN once read, files left for later runs, and what the person carries out of the workspace. The code runner's sandboxes hold no data and reach nothing, and the docs fetcher, which reaches outside, serves only public sessions. Lemonnetes doesn't enforce the rule itself: nothing gates a Tool by whether it changes state outside, and only one that declares it reaches the internet is held to public sessions.
+**Agents and the Rule of Two.** Meta's [Agents Rule of Two](https://ai.meta.com/blog/practical-ai-agent-security/) says an agent should have at most two of: untrustworthy input, sensitive systems or data, and the power to change state or communicate outside. A workspace has the first two, and its closed network removes most of the third; the rows above state what remains. Lemonnetes doesn't enforce the rule itself: nothing gates a Tool by whether it changes state outside, and only one that declares it reaches the internet is held to public sessions.
 
 ## The cluster's own hardening
 
@@ -227,8 +204,7 @@ Run again on a host whose K3s it installed with pods and Services in 198.18.0.0/
 | No output cap below `ctxSize`: one request can hold an engine's slot for minutes | [A per-engine output cap](../ROADMAP.md#the-gateway) |
 | The key sits in the agent's container | [A key-holding sidecar](../ROADMAP.md#tools-and-agents); [Firecracker agents](proposals/firecracker-agents.md) |
 | An agent's commits and files leave through the person who fetches and pushes them | None yet |
-| Agents share the host's kernel | [Firecracker agents](proposals/firecracker-agents.md) |
-| The code runner's sandboxes share the host's kernel | [Firecracker agents](proposals/firecracker-agents.md) |
+| Agents and the code runner's sandboxes share the host's kernel | [Firecracker agents](proposals/firecracker-agents.md) |
 | The code runner's process sees every label's programs and output in flight | [Tools beyond the code runner](proposals/tools.md) |
 | An agent's workspace persists across runs, bound to no label | [Wiping a workspace](../ROADMAP.md#tools-and-agents) |
 | Tool calls inside a workspace are neither checked nor logged | None yet |
@@ -255,44 +231,30 @@ Run again on a host whose K3s it installed with pods and Services in 198.18.0.0/
 
 ## When something goes wrong
 
-Cut first, then look. [Audit lines](design.md#audit) name people and keys by UID, and closing a key deletes its Session, so note its UID before you close it. Run these as a member of `l8s:operators`, as `l8s key` does.
+Audit lines name keys by their Session's UID, which closing a key deletes, so note it first.
 
-**A key leaks.** `l8s key list` gives its ID, the key's SHA-256. Note its Session's UID, then close it:
-
-```bash
-kubectl -n lemonade get session <ID> -o jsonpath='{.metadata.uid}{"\n"}'
-l8s key close <ID>
-```
-
-The gateway refuses its next request with `invalid_api_key`; a streamed answer already under way runs to its end. A key in a Secret takes `l8s key rotate --secret <namespace>/<name>`, then a restart of the pods that read it. `l8s user remove alice` closes every key alice holds. `kubectl -n lemonade logs deploy/lemonade-gateway | grep <UID>` then lists what the key did: each request, with its model, engine, and node, and each tool call's tool. Nothing says who used the key, since audit lines carry no client address, or what they sent or read, since nothing keeps content, and lines older than the log's rotation are gone without a log collector.
-
-**A workspace or its agent seems steered or compromised.** Close its key and delete its Secret, as [Give a person an agent](playbooks/agents-with-coder.md#give-a-person-an-agent) shows, then `coder stop <workspace>`, which removes its pod and keeps its home volume to look through. Check its audit lines as above, and, before it runs again, the files a steered agent leaves for the next run, such as `.claude/settings.local.json` and `CLAUDE.md`. Nothing records the commands it ran or the tools it called inside the workspace, or what its DNS lookups carried out. If it may have escaped its container, which shares the host's kernel, treat the host as compromised.
-
-**A host seems compromised.** `kubectl cordon <node>` stops new requests to its engines at once, with `not_ready`; streamed answers already under way finish. Then take the host off the network. Its Lemonade pod held both of Lemonade's keys, so replace them as [Issue new keys](playbooks/lemonade-on-kubernetes.md#issue-new-keys) says. Audit lines with its `k8s.node.name` list the Sessions whose requests it served, whose conversations it could read. What it did with them, and whether it served changed images to other hosts, can't be known. If it's the K3s server, every Secret and conversation was exposed ([assumption 1](#what-it-trusts)).
+- **A key leaks.** `l8s key list` gives its ID. Run `kubectl -n lemonade get session <ID> -o jsonpath='{.metadata.uid}'`, then `l8s key close <ID>`: its next request gets `invalid_api_key`. `kubectl -n lemonade logs deploy/lemonade-gateway | grep <UID>` lists its requests and tool calls, with each model, engine, node, and whether the answer was delivered, but not who sent them or what.
+- **A workspace or its agent seems steered.** Close its key as [Give a person an agent](playbooks/agents-with-coder.md#give-a-person-an-agent) shows, then `coder stop <workspace>`, which keeps its volume to look through. Nothing records what it ran inside the workspace. If it may have escaped its container, treat its host as compromised.
+- **A host seems compromised.** `kubectl cordon <node>` turns away new requests to its engines at once. Take the host off the network, and replace Lemonade's keys, which every host's Lemonade shares, as [Issue new keys](playbooks/lemonade-on-kubernetes.md#issue-new-keys) says. Audit lines with its `k8s.node.name` name the Sessions it served. If it's the K3s server, every Secret and conversation was exposed ([assumption 1](#what-it-trusts)).
 
 ## How the controls map to OWASP and NIST
 
-For reviewers who check a platform against the [OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/top-10-for-llm-applications-2026/), the [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/), and [NIST's AI RMF 1.0](https://airc.nist.gov/airmf-resources/airmf/5-sec-core/) with its [Generative AI Profile](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf) (NIST AI 600-1). Lemonnetes is a platform, not a model or an app, so it covers the risks of serving and hosting, and leaves model behavior and clients' handling of answers to others ([out of scope](#what-it-trusts)). IDs carry their edition, since the 2025 and 2026 LLM lists number risks differently. Each row names the profile's risks and the RMF categories it bears on, and links to the [threat](#threats) rows and tests that show it.
+Risks from OWASP's Top 10 for [LLM](https://genai.owasp.org/top-10-for-llm-applications-2026/) and [Agentic](https://genai.owasp.org/top-10-for-agentic-applications-2026/) Applications 2026, against the rows above.
 
-| OWASP | NIST | What Lemonnetes does | What it doesn't cover |
-| --- | --- | --- | --- |
-| **LLM01:2026** Prompt injection; **ASI01:2026** Agent goal hijack | Information Security, Human-AI Configuration; MEASURE 2, MANAGE 2 | Limits what a steered model can reach rather than detecting injection: it acts only with its key's label, tools serve only the labels they're approved for, and the docs fetcher serves public sessions only ([threats](#threats): instructions in a fetched page; [test](../tests/e2e/test_tools.py): `test_a_key_with_tags_neither_lists_nor_calls_the_docs_fetcher`) | Stated risk: fetched pages reach the model unmarked, and only Claude Code in its default mode asks the person before an agent's next call. No content filtering |
-| **LLM02:2026** Sensitive information disclosure | Data Privacy, Information Security; MAP 4, MEASURE 2 | An engine per label, exact-label routing, and no prompt cache shared across labels; content-free logs, events, and metrics ([where data goes](#where-your-data-goes-and-how-long-it-stays); [tests](../tests/e2e/test_gateway.py): `test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it`, `test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret`, `test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person`) | Stated risks: within a label, anyone can test a guessed prompt against the shared prompt cache; Open WebUI keeps chats in plaintext; ROCm engines leave GPU local memory |
-| **LLM03:2026** Excessive agency; **ASI02:2026** Tool misuse and exploitation; **ASI03:2026** Identity and privilege abuse | Information Security, Human-AI Configuration; GOVERN 1, MANAGE 2 | A key per person, which an agent uses as its person; clearance checked at issue and at every decision; tools allowed per label by control and again by agentgateway; an MCP session bound to its key; 2 running tool calls per key; workspaces reach only the gateway, Coder, and DNS ([tests](../tests/e2e/test_tools.py): `test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it`, `test_a_label_header_the_client_sends_changes_nothing`) | Stated risks: the key sits in the agent's container; tool calls inside a workspace are neither checked nor logged; a streamed answer under way when its key closes runs to its end ([live cuts](proposals/live-cuts.md), planned) |
-| **LLM04:2026** Supply chain; **ASI04:2026** Agentic supply chain vulnerabilities | Value Chain and Component Integration; GOVERN 6, MANAGE 3 | Images by digest, model files pinned by SHA-256, Lemonade offline, Claude Code checked by its SHA-256, releases attested with SBOMs, Trivy, zizmor, and `cargo deny`; only Tools an admin approves for a label reach its sessions ([threats](#threats): tampered models, engine builds, or images) | Stated risks: `vllm` and `flm` models approved by name, not pinned; llama.cpp builds and Lemonade's image carry no signature or pin; Lemonade's image carries a compiler |
-| **LLM05:2026** Data and model poisoning | Information Integrity, Value Chain and Component Integration; MAP 4 | No training or fine-tuning; a pin stops a model file being swapped | A pin keeps whatever the file held when pinned, a poisoned chat template included ([threats](#threats)) |
-| **LLM06:2026** Unbounded consumption; **ASI08:2026** Cascading failures | Information Security; MANAGE 2, MANAGE 4 | [Bounds](design.md#bounds-before-and-after-the-key) before and after the key; per engine, 4 running and 32 waiting requests; resource requests and limits; authorization refused within 80 s of a stalled watch ([threats](#threats): floods at the front door; authorization going stale) | Stated risks: no queue by priority and no output cap ([the queue by band](proposals/queue-by-band.md), planned); an OOM kill in the Lemonade pod ends every engine. The gateway runs one replica |
-| **LLM07:2026** Misinformation; **ASI09:2026** Human-agent trust exploitation | Confabulation, Human-AI Configuration; MEASURE 2 | Every answer's `L8s-Label` header names its label and says `integrity` `untrusted` | Model behavior is out of scope, and no client reads the header |
-| **LLM08:2026** Hidden context exposure | Data Privacy; MEASURE 2 | The gateway adds nothing to a model's context: it changes only `model`, and `store` on the Responses API. A key's tool list shows only the tools its label may call ([test](../tests/e2e/test_tools.py): `test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it`) | A client's system prompt gets the same protection as the rest of its conversation (LLM02:2026) |
-| **LLM09:2026** Vector and embedding weaknesses | Data Privacy, Information Integrity; MEASURE 2 | Embedding and reranking engines are per label, like chat engines; Lemonnetes keeps no vector store | An app's own vector store, such as Open WebUI's, is outside it |
-| **LLM10:2026** Improper output handling; **ASI05:2026** Unexpected code execution | Information Security; MEASURE 2, MANAGE 2 | Code a model writes runs in the code runner's sandbox, a new one per call, with no network, deleted after ([tests](../tests/e2e/test_tools.py): `test_each_call_runs_in_a_new_sandbox_deleted_after_it`, `test_a_sandbox_reaches_nothing_on_the_network`); an agent runs in a restricted container in its own user namespace | Stated risk: sandboxes and agents share the host's kernel. Accepted: what clients fetch from an answer's URLs |
-| **ASI06:2026** Memory and context poisoning | Information Integrity; MANAGE 2 | Lemonnetes keeps no memory across conversations | Stated risk: an agent's workspace files persist across runs, bound to no label ([wiping a workspace](../ROADMAP.md#tools-and-agents), planned) |
-| **ASI07:2026** Insecure inter-agent communication | Information Security; MEASURE 2 | No channel between agents: a workspace reaches only the gateway, Coder's control plane, and cluster DNS, and the gateway binds MCP sessions to keys | Agents at one label share its prompt cache (LLM02:2026) |
-| **ASI10:2026** Rogue agents | Human-AI Configuration; GOVERN 1, MANAGE 4 | Closing a key refuses its agent's next request at once; a content-free [audit](design.md#audit) line per decision | Stated risks: a revoked person's workspace runs until stopped in Coder; tool calls inside it aren't logged |
+| OWASP | Lemonnetes | Not covered |
+| --- | --- | --- |
+| LLM01:2026 Prompt injection; ASI01:2026 Agent goal hijack | A steered model acts only with its key's label and tools | Fetched pages reach the model unmarked; no content filter |
+| LLM02:2026 Sensitive information disclosure | An engine and prompt cache per label; [no content written down](#where-your-data-goes-and-how-long-it-stays) | The prompt cache within a label; ROCm's GPU local memory |
+| LLM03:2026 Excessive agency; ASI02:2026 Tool misuse and exploitation; ASI03:2026 Identity and privilege abuse | A key per person, checked at every request; tools per label; workspaces reach only the gateway and Coder | The key in the agent's container; unchecked tool calls inside a workspace |
+| LLM04:2026 Supply chain; ASI04:2026 Agentic supply chain vulnerabilities | Pinned models and images; Lemonade offline; attested releases | `vllm` and `flm` models and llama.cpp builds aren't pinned; Lemonade's image isn't signed |
+| LLM05:2026 Data and model poisoning | No training; pins stop a swapped file | A file poisoned before it was pinned |
+| LLM06:2026 Unbounded consumption; ASI08:2026 Cascading failures | Bounds before and after the key; slots per engine; refusal when control goes stale | No queue by priority or output cap |
+| LLM07:2026 Misinformation; ASI09:2026 Human-agent trust exploitation | The `L8s-Label` header marks every answer untrusted | Model behavior; no client reads the header |
+| LLM08:2026 Hidden context exposure | The gateway adds nothing to a model's context, and lists a key only its label's tools | A client's system prompt, as LLM02:2026 |
+| LLM09:2026 Vector and embedding weaknesses | Embedding engines per label; no vector store | An app's own vector store |
+| LLM10:2026 Improper output handling; ASI05:2026 Unexpected code execution | Model-written code runs in a new sandbox per call, with no network | Sandboxes and agents share the host's kernel; what clients fetch from answers |
+| ASI06:2026 Memory and context poisoning | Claude Code's hooks and permissions come only from the image | Workspace files persist across runs |
+| ASI07:2026 Insecure inter-agent communication | No channel between workspaces; MCP sessions bound to keys | As LLM02:2026 |
+| ASI10:2026 Rogue agents | Closing a key refuses its next request at once; audit lines of its requests | A revoked person's workspace runs until stopped |
 
-The four RMF functions, beyond these rows:
-
-- **GOVERN:** Users and their clearances as Kubernetes objects under RBAC; only `l8s:operators` create Sessions, which hold keys' hashes; the audit trail ([boundary 8](#trust-boundaries)). Not covered: the API server's audit log, off by default on K3s.
-- **MAP:** this page's assets, attackers, and trust assumptions.
-- **MEASURE:** [findings.md](findings.md), each measurement with its conditions, and the end-to-end tests CI runs on every pull request.
-- **MANAGE:** [the risks at a glance](#the-risks-at-a-glance) with their roadmap entries; [what to do when something goes wrong](#when-something-goes-wrong); reports through [SECURITY.md](../.github/SECURITY.md). Not covered: a restore runbook ([planned](../ROADMAP.md#operations)).
+Against [NIST's AI RMF](https://airc.nist.gov/airmf-resources/airmf/5-sec-core/) and its [Generative AI Profile](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf), mainly its Information Security, Data Privacy, and Value Chain risks: GOVERN is Users, clearances, `l8s:operators`, and the audit trails ([boundary 8](#trust-boundaries)); MAP is this page; MEASURE is [findings.md](findings.md) and CI's tests; MANAGE is [the risks at a glance](#the-risks-at-a-glance) and [what to do when something goes wrong](#when-something-goes-wrong).
