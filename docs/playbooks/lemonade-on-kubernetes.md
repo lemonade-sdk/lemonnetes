@@ -189,7 +189,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 [design.md](../design.md#the-gateway) says what the gateway does with each request. It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes. Its prompt cache is shared within the same tags, never across them ([a stated risk](../security.md#threats)). design.md also covers the [fields](../design.md#field-rules-per-route) it refuses, its [bounds](../design.md#bounds-before-and-after-the-key), and [revocation](../design.md#revocation). [Size engines](models.md#size-engines) says how many conversations the cache holds, and [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal. Four bounds are settings:
 
 - `gateway.connectionsPerSource`, 64 by default, caps one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it. Where your distribution supports it, `service: {externalTrafficPolicy: Local}` keeps them apart.
-- `gateway.idleTimeoutSeconds`, 60 by default, ends a silent stream as cut off.
+- `gateway.idleTimeoutSeconds`, 60 by default, ends a silent stream as cut off, and closes the connection of a client that reads none of its answer for as long.
 - `gateway.slotWaitSeconds`, 300 by default, is how long a request waits for a slot behind others before 429 `engine_busy`. An agent's side request waits behind its own turn, for example.
 - `gateway.headersTimeoutSeconds`, 600 by default, is how long an answer that isn't streamed gets to load, prefill, and generate. It's also how long `/v1/messages` may be silent. Raise it on the CPU, where a long answer takes longer.
 

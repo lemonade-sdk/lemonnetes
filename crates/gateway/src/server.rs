@@ -54,6 +54,10 @@ pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 /// long enough for a model's load and a long answer ahead of it, such as an agent's side request
 /// behind its own main turn.
 pub const SLOT_WAIT: Duration = Duration::from_secs(300);
+/// The most of an answer the gateway holds for a client reading slower than its engine writes, so
+/// the engine's slot frees once the engine is done though its client isn't, on top of hyper's
+/// buffer and the socket's.
+const TAIL: usize = 256 << 10;
 /// How often a Messages API stream gets a ping while its engine is silent between events.
 const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
@@ -1210,7 +1214,9 @@ impl Gateway {
                     (self.idle_timeout, false)
                 };
                 let end: End = Box::new(move |ended| _ = end(ended));
-                Response::new(Tracked::new(incoming, end, silence, pings, requested).boxed())
+                Response::new(pumped(Tracked::new(
+                    incoming, end, silence, pings, requested,
+                )))
             } else {
                 let settle: Settle = Box::new(move |whole| {
                     end(Ended {
@@ -1220,7 +1226,12 @@ impl Gateway {
                     })
                     .map_err(BoxError::from)
                 });
-                Response::new(Passed::new(incoming, self.idle_timeout, None, Some(settle)).boxed())
+                Response::new(pumped(Passed::new(
+                    incoming,
+                    self.idle_timeout,
+                    None,
+                    Some(settle),
+                )))
             }
         } else {
             let answer = Limited::new(
@@ -1263,6 +1274,50 @@ impl Gateway {
         );
         Ok(out)
     }
+}
+
+/// `answer`, read in a task of its own up to `TAIL` bytes ahead of its client, so it ends, and
+/// gives back its engine's slot, when its engine is done rather than when its client is. Its
+/// client leaving ends it at once.
+fn pumped<B>(mut answer: B) -> Body
+where
+    B: http_body::Body<Data = Bytes, Error = BoxError> + Send + Unpin + 'static,
+{
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let room = Arc::new(Semaphore::new(TAIL));
+    tokio::spawn(async move {
+        loop {
+            let frame = tokio::select! {
+                frame = answer.frame() => frame,
+                () = sender.closed() => return,
+            };
+            let Some(frame) = frame else {
+                return;
+            };
+            let size = frame
+                .as_ref()
+                .ok()
+                .and_then(Frame::data_ref)
+                .map_or(0, Bytes::len)
+                .min(TAIL);
+            let taken = tokio::select! {
+                taken = Arc::clone(&room).acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX)) => taken,
+                () = sender.closed() => return,
+            };
+            let (Ok(taken), failed) = (taken, frame.is_err()) else {
+                return;
+            };
+            if sender.send((frame, taken)).is_err() || failed {
+                return;
+            }
+        }
+    });
+    http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| {
+        receiver
+            .poll_recv(cx)
+            .map(|taken| taken.map(|(frame, _room)| frame))
+    }))
+    .boxed()
 }
 
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
@@ -4263,6 +4318,153 @@ data: {"type":"message_start","message":{"content":[]}}
         assert!(ends.lock().unwrap().is_empty());
         drop(body);
         assert_eq!(*ends.lock().unwrap(), [false]);
+    }
+
+    /// Waits until `ends` holds an end, for at most 5 s.
+    async fn ended(ends: &Arc<StdMutex<Vec<bool>>>) -> Vec<bool> {
+        for _ in 0..500 {
+            if !ends.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        ends.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn a_pumped_answer_ends_with_its_engine_though_its_client_has_read_none_of_it() {
+        let (body, ends) = tracked(Full::new(Bytes::from_static(
+            b"data: 1\n\ndata: [DONE]\n\n",
+        )));
+        let unread = pumped(body);
+        assert_eq!(ended(&ends).await, [true], "ended, with nothing read");
+        let read = unread.collect().await.unwrap().to_bytes();
+        assert_eq!(read, Bytes::from_static(b"data: 1\n\ndata: [DONE]\n\n"));
+    }
+
+    #[tokio::test]
+    async fn a_pumped_answer_longer_than_the_tail_ends_only_as_its_client_reads_it() {
+        let line = |fill: u8| {
+            let mut event = b"data: ".to_vec();
+            event.resize(TAIL, fill);
+            event.extend_from_slice(b"\n\n");
+            Ok::<_, Infallible>(Frame::data(Bytes::from(event)))
+        };
+        let done = Ok(Frame::data(Bytes::from_static(b"data: [DONE]\n\n")));
+        let (body, ends) = tracked(StreamBody::new(stream::iter([
+            line(b'a'),
+            line(b'b'),
+            done,
+        ])));
+        let mut unread = pumped(body);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            ends.lock().unwrap().is_empty(),
+            "the second line waits for room"
+        );
+        assert!(unread.frame().await.is_some());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            ends.lock().unwrap().is_empty(),
+            "the last event waits for room"
+        );
+        assert!(unread.frame().await.is_some());
+        assert_eq!(ended(&ends).await, [true]);
+        let rest = unread.collect().await.unwrap().to_bytes();
+        assert!(rest.ends_with(b"data: [DONE]\n\n"));
+    }
+
+    #[tokio::test]
+    async fn a_pumped_answer_whose_client_leaves_ends_at_once_as_not_whole() {
+        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: 1\n\n")));
+        let frames = stream::iter([first]).chain(stream::pending());
+        let (body, ends) = tracked(StreamBody::new(frames));
+        let mut unread = pumped(body);
+        assert!(unread.frame().await.is_some());
+        drop(unread);
+        assert_eq!(ended(&ends).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engines_slot() {
+        let (control, _sessions, engine) = control();
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = front.local_addr().unwrap();
+        let stall = Duration::from_secs(1);
+        let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+        let watcher = graceful.watcher();
+        let serving = gateway.clone();
+        tokio::spawn(async move {
+            let (stream, _) = front.accept().await.unwrap();
+            crate::serve(
+                crate::progress::WriteProgress::new(stream, stall),
+                serving,
+                watcher,
+            )
+            .await;
+        });
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut client = socket.connect(address).await.unwrap();
+        let body = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        client
+            .write_all(
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nhost: gateway\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        // The engine streams without end, far past every buffer; the client reads none of it.
+        let (mut streaming, _) = engine.accept().await.unwrap();
+        received(&mut streaming).await;
+        let engine_wrote = tokio::spawn(async move {
+            let event = format!(
+                "data: {{\"choices\": [{{\"delta\": {{\"content\": \"{}\"}}}}]}}\n\n",
+                "x".repeat(200)
+            );
+            let mut written = streaming
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+                .await
+                .map(|()| 0usize);
+            while let Ok(bytes) = written {
+                written = streaming
+                    .write_all(event.as_bytes())
+                    .await
+                    .map(|()| bytes + event.len());
+            }
+            written.unwrap_err()
+        });
+        let started = Instant::now();
+        let next = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(10), engine.accept())
+            .await
+            .expect("the engine's one slot never freed")
+            .unwrap();
+        let waited = started.elapsed();
+        assert!(waited >= stall && waited < stall * 5, "{waited:?}");
+        received(&mut socket).await;
+        answer(next, socket).await;
+        let mut rest = Vec::new();
+        let read =
+            tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut rest)).await;
+        assert!(read.is_ok(), "the gateway closed the connection");
+        engine_wrote.await.unwrap();
+        drop(graceful);
     }
 
     #[tokio::test]
