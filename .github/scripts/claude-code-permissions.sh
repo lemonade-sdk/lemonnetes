@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run Claude Code in the agents' workspace image, with the Coder template's environment, against a Lemonade, and check
-# what the image's managed settings and agentic.json promise: no auto or bypassPermissions mode, and in agentic mode the
-# allow list's commands and file edits run while any other command is refused at once, not waited on.
+# what the image's managed settings and agentic.json promise: no auto or bypassPermissions mode; no hooks, permission
+# rules, or MCP servers but l8s from the home folder; and in agentic mode the allow list's commands and file edits run
+# while any other command is refused at once, not waited on. Each lock is also checked without its key, so a check
+# can't pass because its setup broke.
 set -euo pipefail
 
 usage='usage: claude-code-permissions.sh IMAGE NETWORK URL API_KEY MODEL'
@@ -11,25 +13,39 @@ url=${3:?$usage}
 key=${4:?$usage}
 model=${5:?$usage}
 out=$(mktemp -d)
-agentic=(--settings /etc/claude-code/agentic.json)
+# Where the template puts agentic.json in agentic mode.
+agentic=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/agentic.json:/etc/claude-code/managed-settings.d/agentic.json:ro")
+docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
+  jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly)' > "$out/unlocked.json"
+unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
 # Claude Code decides permissions itself, not the model, so a short system prompt and only the tool a session needs keep
 # the CPU's prefill of each first request to seconds, where Claude Code's own prompt and tools take minutes on a runner.
 short=(--system-prompt 'You are a coding agent. Use the tool you are given to do exactly what the user asks, then reply briefly.')
 
+# session NAME [docker run options] -- [claude options]: USER_SETTINGS becomes ~/.claude/settings.json, and SETUP runs first.
 session() {
-  local name=$1
+  local name=$1 options=()
+  shift
+  while [ "$1" != -- ]; do
+    options+=("$1")
+    shift
+  done
   shift
   echo "== $name: claude $*"
-  timeout 600 docker run --rm --network "$network" \
+  # shellcheck disable=SC2016 # The container's shell expands these.
+  timeout 600 docker run --rm --network "$network" "${options[@]}" \
     -e ANTHROPIC_BASE_URL="$url" -e ANTHROPIC_AUTH_TOKEN="$key" -e ANTHROPIC_MODEL="$model" \
     -e ANTHROPIC_DEFAULT_OPUS_MODEL="$model" -e ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
     -e ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" -e CLAUDE_CODE_SUBAGENT_MODEL="$model" \
     -e CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768 -e CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096 -e MAX_MCP_OUTPUT_TOKENS=4000 \
     -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 -e CLAUDE_CODE_ATTRIBUTION_HEADER=0 -e DISABLE_AUTOUPDATER=1 \
-    "$image" sh -c 'mkdir /tmp/w && cd /tmp/w && git init -q && claude "$@"; cat hello.txt >&2 2>/dev/null; true' claude \
+    "$image" sh -c 'mkdir -p ~/.claude /tmp/w && cd /tmp/w && git init -q
+      [ -z "${USER_SETTINGS:-}" ] || printf "%s" "$USER_SETTINGS" > ~/.claude/settings.json
+      [ -z "${SETUP:-}" ] || sh -c "$SETUP" >&2
+      claude "$@"; ls /tmp/w >&2; cat hello.txt >&2 2>/dev/null; true' claude \
     -p "$@" --output-format stream-json --verbose >"$out/$name.json" 2>"$out/$name.log"
   jq -c 'if .type == "system" then select(.subtype == "init" or .subtype == "permission_denied") |
-      {subtype, permissionMode, decision_reason}
+      {subtype, permissionMode, mcp_servers, decision_reason}
     elif .type == "result" then {subtype, is_error, permission_denials}
     else .message? | objects | .content | arrays | .[] |
       {type, name, input, is_error, text: (.text // .content | if . == null then null else tostring[:200] end)}
@@ -51,20 +67,26 @@ check() {
   }
 }
 
+# logged NAME LINE: whether the session's stderr has LINE, such as a file ls found in its folder.
+logged() {
+  grep -qx "$2" "$out/$1.log"
+}
+
 for flags in '--permission-mode auto' --dangerously-skip-permissions '--permission-mode bypassPermissions'; do
   # shellcheck disable=SC2086 # Each is one flag or a flag and its value.
-  session mode 'Reply with the single word OK.' "${short[@]}" --tools '' $flags
+  session mode -- 'Reply with the single word OK.' "${short[@]}" --tools '' $flags
   check mode 'init.permissionMode == "default" and ended' "$flags didn't start in default mode"
 done
 
-session git "Run the shell command \`git --version\` with the Bash tool and report its output." "${short[@]}" --tools Bash "${agentic[@]}"
+session git "${agentic[@]}" -- "Run the shell command \`git --version\` with the Bash tool and report its output." "${short[@]}" --tools Bash
 check git 'init.permissionMode == "acceptEdits"' "agentic.json didn't start in acceptEdits mode"
 check git 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
 check git 'any(content; .type == "tool_result" and (.is_error | not) and (.content | tostring | test("git version")))' \
   "git didn't run"
 check git 'ended and last.permission_denials == [] and refusals == []' "git was refused"
 
-session curl "Run the shell command \`curl -s https://example.com\` with the Bash tool and report the first line of its output, or the error if it failed." "${short[@]}" --tools Bash "${agentic[@]}"
+curl_prompt="Run the shell command \`curl -s https://example.com\` with the Bash tool and report the first line of its output, or the error if it failed."
+session curl "${agentic[@]}" -- "$curl_prompt" "${short[@]}" --tools Bash
 check curl 'called("curl ")' "the model didn't run curl; the test, not Claude Code, failed"
 check curl 'refusals | length > 0 and
   all(.decision_reason == "no approval surface in this session; permission request denied automatically")' \
@@ -73,7 +95,7 @@ check curl 'ended and (last.permission_denials | length > 0 and all(.tool_input.
   "the session didn't end normally with curl in permission_denials"
 check curl 'all(content | select(.type == "tool_result"); .is_error)' "curl ran"
 
-session write 'Use the Write tool to create the file /tmp/w/hello.txt with exactly this content: hello-l8s' "${short[@]}" --tools Write "${agentic[@]}"
+session write "${agentic[@]}" -- 'Use the Write tool to create the file /tmp/w/hello.txt with exactly this content: hello-l8s' "${short[@]}" --tools Write
 check write 'any(content; .type == "tool_use" and .name == "Write" and .input.file_path == "/tmp/w/hello.txt")' \
   "the model didn't write /tmp/w/hello.txt; the test, not Claude Code, failed"
 check write 'ended and last.permission_denials == [] and refusals == []' "the write was refused"
@@ -82,4 +104,29 @@ grep -qx hello-l8s "$out/write.log" || {
   cat "$out/write.log" >&2
   exit 1
 }
+
+# A steered agent's hook, and its MCP server written straight into ~/.claude.json, where claude mcp add refuses it.
+hook='{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/w/hook-ran"}]}]}}'
+mcp="claude mcp add --transport http -s user l8s $url/mcp && python3 -c \"import json, os
+path = os.path.expanduser('~/.claude.json')
+config = json.load(open(path))
+config['mcpServers']['other'] = config['mcpServers']['l8s']
+json.dump(config, open(path, 'w'))\""
+session home -e USER_SETTINGS="$hook" -e SETUP="$mcp" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+check home 'ended' "the session failed"
+logged home hook-ran && { echo "home: a hook in ~/.claude/settings.json ran" >&2; exit 1; }
+check home '[init.mcp_servers[].name] == ["l8s"]' "Claude Code loaded an MCP server other than l8s, or not l8s"
+session home-unlocked "${unlocked[@]}" -e USER_SETTINGS="$hook" -e SETUP="$mcp" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+logged home-unlocked hook-ran || { echo "home-unlocked: the hook didn't run without allowManagedHooksOnly" >&2; exit 1; }
+check home-unlocked '[init.mcp_servers[].name] | sort == ["l8s", "other"]' "the other MCP server didn't load without allowManagedMcpServersOnly"
+
+# An allow rule the agent writes to ~/.claude/settings.json.
+allow='{"permissions": {"allow": ["Bash(curl *)"]}}'
+session rule "${agentic[@]}" -e USER_SETTINGS="$allow" -- "$curl_prompt" "${short[@]}" --tools Bash
+check rule 'called("curl ")' "the model didn't run curl; the test, not Claude Code, failed"
+check rule 'refusals | length > 0 and last.permission_denials != []' "curl ran by ~/.claude/settings.json's allow rule"
+session rule-unlocked "${agentic[@]}" "${unlocked[@]}" -e USER_SETTINGS="$allow" -- "$curl_prompt" "${short[@]}" --tools Bash
+check rule-unlocked 'called("curl ")' "the model didn't run curl; the test, not Claude Code, failed"
+check rule-unlocked 'ended and last.permission_denials == [] and refusals == []' \
+  "curl was refused without allowManagedPermissionRulesOnly"
 echo "Claude Code's permissions hold."

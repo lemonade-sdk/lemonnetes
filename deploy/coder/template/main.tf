@@ -80,7 +80,8 @@ data "coder_parameter" "permissions" {
 }
 
 locals {
-  name = "coder-${data.coder_workspace.me.id}"
+  name    = "coder-${data.coder_workspace.me.id}"
+  agentic = data.coder_parameter.permissions.value == "agentic" ? [true] : []
   labels = {
     "app.kubernetes.io/name"     = "coder-workspace"
     "app.kubernetes.io/instance" = local.name
@@ -126,7 +127,7 @@ resource "coder_app" "claude" {
   slug         = "claude"
   display_name = "Claude Code"
   icon         = "/icon/claude.svg"
-  command      = data.coder_parameter.permissions.value == "agentic" ? "claude --settings /etc/claude-code/agentic.json" : "claude"
+  command      = "claude"
 }
 
 resource "kubernetes_persistent_volume_claim_v1" "home" {
@@ -178,6 +179,27 @@ resource "kubernetes_deployment_v1" "main" {
           fs_group        = 1000
           seccomp_profile {
             type = "RuntimeDefault"
+          }
+        }
+        # Managed settings can't come from the home folder, which the agent writes, so agentic mode's rules are
+        # copied from the image into a volume the agent's container sees read-only.
+        dynamic "init_container" {
+          for_each = local.agentic
+          content {
+            name    = "agentic"
+            image   = var.image
+            command = ["cp", "/etc/claude-code/agentic.json", "/managed-settings.d/"]
+            security_context {
+              run_as_non_root            = true
+              allow_privilege_escalation = false
+              capabilities {
+                drop = ["ALL"]
+              }
+            }
+            volume_mount {
+              name       = "managed-settings"
+              mount_path = "/managed-settings.d"
+            }
           }
         }
         container {
@@ -241,6 +263,14 @@ resource "kubernetes_deployment_v1" "main" {
             mount_path = "/etc/l8s"
             read_only  = true
           }
+          dynamic "volume_mount" {
+            for_each = local.agentic
+            content {
+              name       = "managed-settings"
+              mount_path = "/etc/claude-code/managed-settings.d"
+              read_only  = true
+            }
+          }
         }
         volume {
           name = "home"
@@ -252,6 +282,13 @@ resource "kubernetes_deployment_v1" "main" {
           name = "l8s-ca"
           config_map {
             name = "l8s-ca"
+          }
+        }
+        dynamic "volume" {
+          for_each = local.agentic
+          content {
+            name = "managed-settings"
+            empty_dir {}
           }
         }
       }

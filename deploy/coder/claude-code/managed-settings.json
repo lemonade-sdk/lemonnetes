@@ -2,6 +2,10 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "disableAutoMode": "disable",
   "tui": "default",
+  "allowManagedHooksOnly": true,
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [{ "serverName": "l8s" }],
+  "allowManagedPermissionRulesOnly": true,
   "permissions": {
     "disableBypassPermissionsMode": "disable"
   }
