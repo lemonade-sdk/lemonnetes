@@ -518,10 +518,11 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
 {{- if $argsOption }}
 {{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
-{{- if regexMatch "(^|\\s)[\"']?(--parallel|-np)[\"']?(\\s|=|$)" $args }}
+{{- $flags := include "l8s.llamaArgs" $model | fromJson }}
+{{- if or (hasKey $flags "--parallel") (hasKey $flags "-np") }}
 {{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
 {{- end }}
-{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram|--cache-idle-slots)[\"']?(\\s|=|$)" $args }}
+{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") (hasKey $flags "--cache-idle-slots") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
@@ -530,17 +531,16 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $cache := "--cache-ram 0" }}
 {{- /* Flash attention cut decode 19-30% and prefill 40-46% when off, on a Strix Halo's GPU (findings.md). */}}
 {{- $flashAttention := "" }}
-{{- if not (regexMatch "(^|\\s)[\"']?(-fa|--flash-attn)[\"']?(\\s|=|$)" $args) }}
+{{- if not (or (hasKey $flags "-fa") (hasKey $flags "--flash-attn")) }}
 {{- $flashAttention = "-fa on" }}
 {{- end }}
 {{- /* An embedding or reranking input can't be split across batches, so the batch holds a whole slot's context, past llama-server's 512 tokens. A mixture-of-experts model's prefill is otherwise bound by its default batch (findings.md: 25% faster, and TTFT 1.47 to 1.17 s, on Qwen3-30B-A3B). */}}
 {{- $batch := "" }}
 {{- $labels := $model.labels | default list }}
-{{- $noBatchSet := not (regexMatch "(^|\\s)[\"']?(-b|--batch-size|-ub|--ubatch-size)[\"']?(\\s|=|$)" $args) }}
-{{- if and (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $noBatchSet }}
-{{- $batch = printf "-b %d -ub %d" (int $engine.ctxSize) (int $engine.ctxSize) }}
-{{- else if and $model.moe $noBatchSet }}
-{{- $batch = "-b 2048 -ub 2048" }}
+{{- $noBatchSet := not (or (hasKey $flags "-b") (hasKey $flags "--batch-size") (hasKey $flags "-ub") (hasKey $flags "--ubatch-size")) }}
+{{- if and $noBatchSet (or (ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) $model.moe) }}
+{{- $ubatch := include "l8s.ubatch" (list $model $engine $root.Values.engineParallel) }}
+{{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
 {{- $_ := set $options $argsOption (join " " (compact (list $args $batch $flashAttention $cache $slots))) }}
@@ -596,6 +596,20 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
+{{- /* Lemonade adds these sections' arguments to every model's, so they'd change each engine's batch, slots,
+or caches past what the chart sets and sizes Lemonade's memory by. */}}
+{{- range $section := list "llamacpp" "hrx" }}
+{{- range $key, $value := get ($root.Values.settings | default dict) $section | default dict }}
+{{- if or (eq $key "args") (hasSuffix "_args" $key) }}
+{{- $flags := include "l8s.llamaArgs" (toString $value) | fromJson }}
+{{- range $flag := list "-b" "--batch-size" "-ub" "--ubatch-size" "-np" "--parallel" "--cache-ram" "-cram" "--cache-idle-slots" }}
+{{- if hasKey $flags $flag }}
+{{- fail (printf "settings.%s.%s sets %s, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead" $section $key $flag) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* Lemonade's auto picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds even on the CPU. */}}
 {{- $cpu := ternary (dict "whispercpp" (dict "backend" "cpu") "sdcpp" (dict "backend" "cpu")) (dict) (eq .backend "cpu") }}
 {{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
@@ -642,7 +656,8 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
 {{- if $argsOption }}
 {{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
-{{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram)[\"']?(\\s|=|$)" $args }}
+{{- $flags := include "l8s.llamaArgs" $model | fromJson }}
+{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
@@ -722,30 +737,135 @@ else that picks a build; and changed, unless the last download Job succeeded wit
 {{- toJson (dict "list" $builds "key" $key "changed" (not (and $succeeded (eq $last $key)))) }}
 {{- end }}
 
-{{- /* With the gateway and no memory request or limit set, the memory a Lemonade's pod requests, in MiB: 512
-for Lemonade, engineMemoryMiB per engine, and on the CPU, each model's weights once, however many engines map
-them, and each engine's KV cache. Otherwise empty. */}}
+{{- /* llama-server's n_ubatch for engine (index . 1) of model (index . 0) with (index . 2) slots, as
+llama.cpp b12973 sets it: the model's own -ub, else 512, and -b, else 2048, or with neither, the batch
+l8s.files gives an embedding or reranking engine, its ctxSize, or a mixture of experts, 2048. llama-server
+lowers an embedding model's -b to its -ub, and a causal model's to its whole context, and the ubatch is at
+most the batch. Where both spellings of a flag are set, the larger counts. */}}
+{{- define "l8s.ubatch" -}}
+{{- $model := index . 0 }}
+{{- $engine := index . 1 }}
+{{- $flags := include "l8s.llamaArgs" $model | fromJson }}
+{{- $labels := $model.labels | default list }}
+{{- $embedding := ne (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
+{{- $sizes := dict }}
+{{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
+{{- if hasKey $flags $flag }}
+{{- $value := first (get $flags $flag) | default "" | toString }}
+{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (ternary (atoi $value) 0 (regexMatch "^[0-9]+$" $value))) }}
+{{- end }}
+{{- end }}
+{{- $batch := 2048 }}
+{{- $ubatch := 512 }}
+{{- if $sizes }}
+{{- $batch = get $sizes "batch" | default 2048 }}
+{{- $ubatch = get $sizes "ubatch" | default 512 }}
+{{- else if $embedding }}
+{{- $batch = int $engine.ctxSize }}
+{{- $ubatch = int $engine.ctxSize }}
+{{- else if $model.moe }}
+{{- $ubatch = 2048 }}
+{{- end }}
+{{- if $embedding }}
+{{- $batch = min $batch $ubatch }}
+{{- else }}
+{{- $batch = min $batch (mul ($engine.ctxSize | default 0) (index . 2)) }}
+{{- end }}
+{{- min $batch $ubatch }}
+{{- end }}
+
+{{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
+build_custom_args_map read them, as JSON: each flag, without an =value, to its last occurrence's values.
+Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
+{{- define "l8s.llamaArgs" -}}
+{{- $args := . }}
+{{- if not (kindIs "string" .) }}
+{{- $args = get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe | default "") | default "" }}
+{{- end }}
+{{- $tokens := list }}
+{{- $current := "" }}
+{{- $quote := "" }}
+{{- range $char := splitList "" $args }}
+{{- if and (not $quote) (has $char (list "\"" "'")) }}
+{{- $quote = $char }}
+{{- else if and $quote (eq $char $quote) }}
+{{- $quote = "" }}
+{{- else if and (not $quote) (eq $char " ") }}
+{{- if $current }}
+{{- $tokens = append $tokens $current }}
+{{- end }}
+{{- $current = "" }}
+{{- else }}
+{{- $current = print $current $char }}
+{{- end }}
+{{- end }}
+{{- if $current }}
+{{- $tokens = append $tokens $current }}
+{{- end }}
+{{- $flags := dict }}
+{{- $flag := "" }}
+{{- range $tokens }}
+{{- if and (hasPrefix "-" .) (not (regexMatch "^-([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?$" .)) }}
+{{- $parts := splitn "=" 2 . }}
+{{- $flag = $parts._0 }}
+{{- $_ := set $flags $flag (ternary (list $parts._1) (list) (contains "=" .)) }}
+{{- else if $flag }}
+{{- $_ := set $flags $flag (append (get $flags $flag) .) }}
+{{- end }}
+{{- end }}
+{{- toJson $flags }}
+{{- end }}
+
+{{- /* With the gateway and no memory request or limit set, the memory a Lemonade's pod requests, in MiB: 512 for
+Lemonade, and on a device, engineMemoryMiB per engine; on the CPU, each model's files once, in the page cache, and
+each engine its own copy of its weights, which llama.cpp repacks, its KV cache, and its compute buffer, all from the
+model's sizes: findings.md, section 1. Otherwise empty. */}}
 {{- define "l8s.memoryMiB" -}}
 {{- $root := index . 0 }}
 {{- $lemonade := index . 1 }}
 {{- $requests := ($root.Values.resources).requests | default dict }}
 {{- $limits := ($root.Values.resources).limits | default dict }}
 {{- if and $root.Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
-{{- $memory := add 512 (mul (len $lemonade.engines) $root.Values.engineMemoryMiB) }}
+{{- $memory := 512 }}
 {{- if or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
 {{- $models := dict }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- $_ := set $models .name . }}
 {{- end }}
-{{- $weights := dict }}
-{{- range $lemonade.engines }}
-{{- $model := get $models .model }}
-{{- $_ := set $weights .model ($model.weightsMiB | default 0) }}
-{{- $memory = add $memory (div (add (mul ($model.kvCacheKiBPerToken | default 0) .ctxSize $root.Values.engineParallel) 1023) 1024) }}
+{{- $files := dict }}
+{{- range $engine := $lemonade.engines }}
+{{- with get $models $engine.model }}
+{{- $weights := required (printf "model %s needs weightsMiB, its files' size: on the CPU, Lemonade's memory request holds engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB }}
+{{- $_ := set $files .name $weights }}
+{{- $memory = add $memory $weights }}
+{{- if $engine.ctxSize }}
+{{- $memory = add $memory (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $root.Values.engineParallel) 1023) 1024) }}
 {{- end }}
-{{- range $weights }}
+{{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
+{{- $flags := include "l8s.llamaArgs" . | fromJson }}
+{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "0" "false")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "0" "false")) }}
+{{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
+{{- end }}
+{{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
+{{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $root.Values.engineParallel) }}
+{{- $ubatch := include "l8s.ubatch" (list . $engine $root.Values.engineParallel) | atoi }}
+{{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
+{{- $memory = add $memory (div (add (mul $ubatch (add (mul (required (printf "model %s needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's compute buffer. %s" .name $engine.name $measure) .computeKiBPerToken) 1024) (mul ($engine.ctxSize | default 0) 2))) 1048575) 1048576) }}
+{{- /* The most llama-server held beyond its weights, KV cache, recurrent state, and output and compute buffers: findings.md, section 1. */}}
+{{- $memory = add $memory 27 }}
+{{- if hasKey .checkpoints "mmproj" }}
+{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds engine %s's vision projector's compute buffer. %s" .name $engine.name $measure) .computeMiB) }}
+{{- end }}
+{{- else }}
+{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $files }}
 {{- $memory = add $memory . }}
 {{- end }}
+{{- else }}
+{{- $memory = add $memory (mul (len $lemonade.engines) $root.Values.engineMemoryMiB) }}
 {{- end }}
 {{- $memory }}
 {{- end }}

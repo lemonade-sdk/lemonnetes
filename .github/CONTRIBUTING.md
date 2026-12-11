@@ -158,6 +158,8 @@ Three more jobs run install steps as written, with the pull request's chart, on 
 - the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
 - the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace.
 
+Another runs the [several-hosts playbook](../docs/playbooks/several-hosts.md)'s steps 1 to 4 as written, on hosts in containers, one behind ufw, and restarts a host's agent after its join token expires.
+
 A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
 
 ### The build, and its cache
@@ -266,7 +268,7 @@ To test the README's install on a GPU, port-forward to Lemonade's pod as below, 
 .venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU, without the tools, which need agent-sandbox. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:
+With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU, without the tools, which need agent-sandbox. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. kind, minikube, and k3d run on a Docker network in 198.19.128.0/17 that [docker-network.sh](scripts/docker-network.sh) makes ([why](../docs/design.md#distributions-networkpolicy-and-windows)). Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:
 
 ```bash
 eval "$(bash .github/scripts/cluster.sh kind | tail -n 2)"
@@ -333,7 +335,7 @@ kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
 .venv/bin/pytest tests/e2e/test_download.py --upgrades --gateway https://localhost:13308
 ```
 
-End the port-forward and delete the cluster with `kind delete cluster --name l8s` when you're done.
+End the port-forward and delete the cluster with `kind delete cluster --name l8s`, and its network with `docker network rm l8s-kind`, when you're done.
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
@@ -351,9 +353,12 @@ rust cargo clippy -p control -p gateway --all-targets --features shuttle --locke
 rust cargo test --workspace --locked
 rust cargo test -p control --features shuttle --lib --locked
 rust cargo test -p gateway --features shuttle --bins --locked
-kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
+bash .github/scripts/docker-network.sh l8s-kind
+KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored
+rust cargo test -p cli --bins --locked -- --ignored
 kind delete cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig
+docker network rm l8s-kind
 ```
 
 The tests fail if the chart's [custom resource definitions](../deploy/chart/lemonnetes/crds) differ from control's. After changing control's types, write them:

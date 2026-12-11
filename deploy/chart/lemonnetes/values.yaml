@@ -15,8 +15,9 @@ engines: []
 # Requests each engine works on at once, and a llama.cpp engine's slots, each of the engine's ctxSize.
 engineParallel: 4
 
-# Host memory each engine's process takes beyond its weights and KV cache, in MiB, which Lemonade's pod
-# requests; on the CPU, it also requests those, from each model's sizes: docs/playbooks/models.md, Size engines.
+# On a device, the host memory each engine's process takes, in MiB, which Lemonade's pod requests per
+# engine; not measured. On the CPU, the pod requests each engine's memory from its model's sizes instead:
+# docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
 
 # Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.

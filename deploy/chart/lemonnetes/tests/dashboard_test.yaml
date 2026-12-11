@@ -54,7 +54,7 @@ tests:
       # YAML 1.1, as Helm reads it, takes an unquoted y for true.
       - matchRegex:
           path: data["dashboard.json"]
-          pattern: '"items":\[\{"content":\{"\$ref":"#/spec/panels/cpu"\},"height":8,"width":12,"x":0,"y":0\}'
+          pattern: '"items":\[\{"content":\{"\$ref":"#/spec/panels/nodes-down"\},"height":5,"width":3,"x":0,"y":0\}'
       - notMatchRegex:
           path: data["dashboard.json"]
           pattern: '"true":'

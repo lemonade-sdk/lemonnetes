@@ -72,7 +72,7 @@ Issues labeled `good first issue` need no GPU, and each has a note on where to s
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
 
-**On Linux,** you need `sudo`, `curl`, and Helm. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+**On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
 curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
@@ -90,7 +90,7 @@ echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "co
 curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello.json
 ```
 
-**On Windows,** you need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+**On Windows,** you need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 7,826 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` stops and says so. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"

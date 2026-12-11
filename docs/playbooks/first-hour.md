@@ -2,7 +2,7 @@
 
 This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**, the window where you type commands: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
 
-You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 9,403 MiB of memory. On Windows, WSL gives its VM half the computer's memory, so with 16 GB, skip step 3 and the `engines.yaml` part of step 5. If a step doesn't match what you see, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
+You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 10,284 MiB of memory. On Windows, with WSL at the README's 10 GB, skip step 3 and the `engines.yaml` part of step 5. If a step doesn't match what you see, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
 ## 1. Install
 
@@ -89,9 +89,9 @@ l8s models catalog
 Among its lines:
 
 ```text
-NAME                                        RECIPE      FILES     ON THE CPU  ON A GPU       LEMONADE LABELS
-Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   3.2 GiB     7.4 GiB        chat, reasoning
-Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   5.6 GiB     11.4 GiB       chat, tool-calling
+NAME                                        RECIPE      FILES     ON THE CPU    ON A GPU       LEMONADE LABELS
+Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   2.6 GiB       7.4 GiB        chat, reasoning
+Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   7.1 GiB       11.4 GiB       chat, tool-calling
 ```
 
 Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downloads. Once the command returns, a request for the new model waits at the gateway until Lemonade has registered it:

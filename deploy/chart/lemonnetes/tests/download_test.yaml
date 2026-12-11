@@ -15,6 +15,10 @@ set:
   models:
     - name: Qwen3-0.6B
       recipe: llamacpp
+      weightsMiB: 365
+      kvCacheKiBPerToken: 112
+      computeKiBPerToken: 57
+      kvCacheMiBPerSlot: 0
       checkpoints:
         main:
           checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -86,9 +90,15 @@ tests:
     template: download.yaml
     documentIndex: 2
     set:
+      # No engines, so the models need no sizes for a CPU memory request.
+      gateway.enabled: false
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -96,11 +106,17 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: Qwen3-0.6B-vLLM
           recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
         - name: Qwen3-0.6B-Q8
           recipe: llamacpp
+          weightsMiB: 610
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q8_0
@@ -160,6 +176,8 @@ tests:
     template: download.yaml
     documentIndex: 2
     set:
+      # No engines, so the model needs no sizes for a CPU memory request.
+      gateway.enabled: false
       models:
         - name: Gemma3-1B-FLM
           recipe: flm
@@ -178,10 +196,16 @@ tests:
     template: download.yaml
     documentIndex: 2
     set:
+      # No engines, so the models need no sizes for a CPU memory request.
+      gateway.enabled: false
       backend: vulkan
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -189,6 +213,10 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: Qwen3-0.6B-CPU
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions:
             llamacpp_backend: cpu
           checkpoints:
@@ -198,6 +226,10 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: Qwen3-0.6B-Q8-CPU
           recipe: llamacpp
+          weightsMiB: 610
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions:
             llamacpp_backend: cpu
           checkpoints:
@@ -207,6 +239,10 @@ tests:
                 Qwen3-0.6B-Q8_0.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
         - name: Qwen3-0.6B-Auto
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           recipeOptions:
             llamacpp_backend: auto
           checkpoints:
@@ -216,6 +252,8 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: Qwen3-0.6B-vLLM
           recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           recipeOptions:
             vllm_backend: rocm
           checkpoints:

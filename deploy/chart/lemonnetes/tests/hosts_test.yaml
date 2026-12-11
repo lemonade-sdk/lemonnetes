@@ -59,7 +59,7 @@ tests:
         documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
-          value: "1536"
+          value: "3094"
         documentSelector: {path: metadata.name, value: lemonade-host-b-defaults}
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory

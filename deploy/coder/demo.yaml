@@ -3,6 +3,10 @@
 models:
   - name: Qwen3-0.6B
     recipe: llamacpp
+    weightsMiB: 365
+    kvCacheKiBPerToken: 112
+    kvCacheMiBPerSlot: 1
+    computeKiBPerToken: 57
     checkpoints:
       main:
         checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0

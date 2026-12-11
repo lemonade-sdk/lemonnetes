@@ -80,6 +80,8 @@ On K3s's and kind's default storage, a volume binds when a pod first uses it: th
 
 **`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time. For K3s, rerun its install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
 
+**`l8s join` stops with "K3s's agent hasn't joined, and keeps trying".** The message names the log that says why, such as a join token that expired, or port 6443 closed between the hosts. The agent keeps trying, so once the port opens, the host joins. For an expired token, remove K3s as `l8s join` says when run again, make a new token on the K3s server, and join again.
+
 **The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check:
 
 ```bash
@@ -95,6 +97,8 @@ echo "resolv-conf: /etc/rancher/k3s/resolv.conf" | sudo tee -a /etc/rancher/k3s/
 sudo systemctl restart k3s
 kubectl -n kube-system rollout restart deploy/coredns
 ```
+
+**A computer on a VPN or Wi-Fi gets no replies from a host, SSH included.** Its address falls in a pod, Service, or Docker network on the host, which routes the replies there; `ip route` shows the host's routes. Move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says. A cluster `l8s install --no-k3s` installed on keeps its own networks; `kubectl get servicecidr kubernetes` and `kubectl get nodes -o custom-columns=NODE:.metadata.name,PODS:.spec.podCIDRs` show them.
 
 **The port-forward fails.** Another program holds port 13308. Forward another local port, and use it in the URL:
 

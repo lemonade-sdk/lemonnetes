@@ -8,6 +8,8 @@ release:
   namespace: lemonade
 set:
   devices: null
+  # Lemonade's own memory, so these tests' models need no sizes; deployment_test.yaml sizes engines.
+  resources.requests.memory: 4Gi
   gateway.image: l8s-gateway:test
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]
