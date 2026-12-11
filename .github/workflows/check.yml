@@ -1505,6 +1505,10 @@ jobs:
           source .github/scripts/annotate-failures.sh
           bash .github/scripts/claude-code-permissions.sh l8s-claude-code l8s-claude-code http://lemonade:13305 l8s-ci "$MODEL"
 
+      - name: Lemonade's log
+        if: failure()
+        run: docker logs --tail 200 lemonade 2>&1 | cut -c 1-500
+
   checks:
     name: Checks
     if: always()
