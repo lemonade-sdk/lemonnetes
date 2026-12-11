@@ -22,8 +22,8 @@ use crate::plan::FIELD_MANAGER;
 const CLOCK_SKEW_MARGIN: SignedDuration = SignedDuration::from_mins(5);
 /// The field of a key Secret that holds the key, and its annotations: the install that issued
 /// the key, and when it expires.
-const SECRET_KEY: &str = "key";
-const ISSUER: &str = "l8s.lemonade-server.ai/namespace";
+pub const SECRET_KEY: &str = "key";
+pub const ISSUER: &str = "l8s.lemonade-server.ai/namespace";
 const EXPIRES: &str = "l8s.lemonade-server.ai/expires-at";
 /// The gateway's setting for the longest a key works, which the chart sets from
 /// `sessions.maxLifetimeDays`.
@@ -316,7 +316,12 @@ impl Issuer {
             secrets.create(&params, &written).await
         };
         if let Err(e) = wrote {
-            let failed = format!("writing Secret {secret}: {e}");
+            let failed = match e {
+                kube::Error::Api(status) if status.code == 409 => format!(
+                    "Secret {secret} changed since l8s read it, as when another run writes it at the same time; run again to see what it holds"
+                ),
+                e => format!("writing Secret {secret}: {e}"),
+            };
             let id = String::from(KeyHash::of(&issued.key));
             return Err(match sessions.delete(&id, &close).await {
                 Ok(_) => format!("{failed}; closed the new key"),

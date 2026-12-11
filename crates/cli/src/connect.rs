@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use clap::Args;
+use control::KeyHash;
 use k8s_openapi::api::admissionregistration::v1::MutatingAdmissionPolicy;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Service};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
@@ -16,7 +17,7 @@ use rustls_pki_types::pem::PemObject;
 use serde_json::{Value, json};
 
 use crate::config::Settings;
-use crate::people::{self, Issuer, KeySecret, create_key, holder, tags};
+use crate::people::{self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags};
 use crate::plan::FIELD_MANAGER;
 use crate::status::{certified_address, gateway_certificates, gateway_url, service_port};
 
@@ -92,6 +93,8 @@ impl Request {
             namespace: namespace.clone(),
             name: self.secret.clone(),
         };
+        let held = issuer.held(&secret).await?;
+        self.check(settings, &secret, &held)?;
         let mut apply = PatchParams::apply(FIELD_MANAGER);
         apply.dry_run = dry_run;
         let namespaces = Api::<Namespace>::all(own);
@@ -129,7 +132,8 @@ impl Request {
             if dry_run { "Would apply" } else { "Applied" }
         );
         if existed || !dry_run {
-            self.fill(&issuer, settings, &ca, &secret, apply).await?;
+            self.fill(&issuer, settings, &ca, &secret, held, apply)
+                .await?;
         } else {
             create_key(
                 issuer.operator,
@@ -155,19 +159,10 @@ impl Request {
         ))
     }
 
-    /// Applies the namespace's CA bundle and network policy, and puts a live key in `secret`: the
-    /// one there if it's the User's at the label asked for, or else a new one. Another live key
-    /// there stops it before it applies anything, so `--internet` never opens a tagged key's pods.
-    async fn fill(
-        &self,
-        issuer: &Issuer,
-        settings: &Settings,
-        ca: &[u8],
-        secret: &KeySecret,
-        apply: PatchParams,
-    ) -> Result<(), String> {
-        let namespace = &self.namespace;
-        let held = issuer.held(secret).await?;
+    /// Refuses what `secret` holds unless it's no key, or a key this install can check: a live key
+    /// of the User's at the label asked for, or one this install issued that has since closed or
+    /// expired.
+    fn check(&self, settings: &Settings, secret: &KeySecret, held: &Held) -> Result<(), String> {
         if let Some(session) = &held.live {
             let mut kept = session.spec.label.clone();
             kept.sort();
@@ -181,7 +176,64 @@ impl Request {
                     session.name_any()
                 ));
             }
+        } else if let Some(found) = &held.secret
+            && let Some(key) = found.data.as_ref().and_then(|d| d.get(SECRET_KEY))
+        {
+            match found.annotations().get(ISSUER) {
+                Some(from) if *from == settings.namespace => {}
+                Some(from) => {
+                    let id = String::from(KeyHash::of(String::from_utf8_lossy(&key.0).trim()));
+                    return Err(format!(
+                        "Secret {secret} holds a key from the install in {from}, which this one can't check: close it with l8s -n {from} key close {id}, then delete the Secret, or pass --secret with another name"
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "Secret {secret} holds a key no install is recorded as issuing, which l8s can't check: delete the Secret, or pass --secret with another name"
+                    ));
+                }
+            }
         }
+        Ok(())
+    }
+
+    /// Puts a live key in `secret`, keeping the one `held` there, which `run` checked, or writing a
+    /// new one that fails if the Secret changed since, so of two runs at once, one stops before it
+    /// applies its policy. Then it applies the namespace's CA bundle and network policy. With
+    /// `--internet`, it checks that the Secret still holds that key after the policy opens, and
+    /// closes it again if not, since a tagged run that wrote since applies its own policy only
+    /// after it wrote.
+    async fn fill(
+        &self,
+        issuer: &Issuer,
+        settings: &Settings,
+        ca: &[u8],
+        secret: &KeySecret,
+        held: Held,
+        apply: PatchParams,
+    ) -> Result<(), String> {
+        let namespace = &self.namespace;
+        let key = match held.live {
+            Some(session) => {
+                eprintln!(
+                    "Secret {secret} keeps its live key, expiring at {}; l8s key rotate --secret {secret} replaces it.",
+                    session.spec.expires_at.0
+                );
+                session.name_any()
+            }
+            None => String::from(KeyHash::of(
+                &issuer
+                    .write(
+                        secret,
+                        held.secret,
+                        &self.user,
+                        self.label.clone(),
+                        self.expires,
+                    )
+                    .await?
+                    .key,
+            )),
+        };
         let verb = if issuer.dry_run {
             "Would apply"
         } else {
@@ -212,14 +264,37 @@ impl Request {
             "{verb} ConfigMap {namespace}/{BUNDLE}: the gateway's CA, and the {} public ones of Mozilla's list this l8s carries.",
             webpki_root_certs::TLS_SERVER_ROOT_CERTS.len()
         );
-        Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace)
+        let policies = Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace);
+        policies
             .patch(
                 NETWORK_POLICY,
                 &force,
-                &Patch::Apply(&self.network_policy(settings)),
+                &Patch::Apply(&network_policy(settings, self.internet)),
             )
             .await
             .map_err(|e| format!("applying NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"))?;
+        if self.internet && !issuer.dry_run {
+            let now = issuer.held(secret).await?;
+            if now.live.map(|s| s.name_any()) != Some(key) {
+                return Err(
+                    match policies
+                        .patch(
+                            NETWORK_POLICY,
+                            &force,
+                            &Patch::Apply(&network_policy(settings, false)),
+                        )
+                        .await
+                    {
+                        Ok(_) => format!(
+                            "Secret {secret} changed while l8s connect ran, so NetworkPolicy {namespace}/{NETWORK_POLICY} lets pods reach only cluster DNS, the gateway, and each other again; check the Secret, then run l8s connect again"
+                        ),
+                        Err(e) => format!(
+                            "Secret {secret} changed while l8s connect ran, and closing NetworkPolicy {namespace}/{NETWORK_POLICY} to the internet again failed, so delete it now: {e}"
+                        ),
+                    },
+                );
+            }
+        }
         eprintln!(
             "{verb} NetworkPolicy {namespace}/{NETWORK_POLICY}: pods there reach only cluster DNS, the gateway, and each other{}.",
             if self.internet {
@@ -228,65 +303,49 @@ impl Request {
                 ""
             }
         );
-        let Some(session) = held.live else {
-            return issuer
-                .write(
-                    secret,
-                    held.secret,
-                    &self.user,
-                    self.label.clone(),
-                    self.expires,
-                )
-                .await
-                .map(drop);
-        };
-        eprintln!(
-            "Secret {secret} keeps its live key, expiring at {}; l8s key rotate --secret {secret} replaces it.",
-            session.spec.expires_at.0
-        );
         Ok(())
     }
+}
 
-    /// Egress from every pod in the namespace to cluster DNS, the gateway, the namespace's own pods,
-    /// and with `--internet`, HTTPS outside private addresses.
-    fn network_policy(&self, settings: &Settings) -> Value {
-        let mut egress = vec![
-            json!({
-                "to": [{
-                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                }],
-                "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}],
-            }),
-            json!({
-                "to": [{
-                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": settings.namespace}},
-                    "podSelector": {"matchLabels": {
-                        "app.kubernetes.io/name": "l8s",
-                        "app.kubernetes.io/instance": settings.release,
-                        "app.kubernetes.io/component": "gateway",
-                    }},
-                }],
-                "ports": [{"port": "https", "protocol": "TCP"}],
-            }),
-            json!({"to": [{"podSelector": {}}]}),
-        ];
-        if self.internet {
-            egress.push(json!({
-                "to": [
-                    {"ipBlock": {"cidr": "0.0.0.0/0", "except": NOT_INTERNET_V4}},
-                    {"ipBlock": {"cidr": "::/0", "except": NOT_INTERNET_V6}},
-                ],
-                "ports": [{"port": 443, "protocol": "TCP"}],
-            }));
-        }
+/// Egress from every pod in the namespace to cluster DNS, the gateway, the namespace's own pods,
+/// and with `internet`, HTTPS outside private addresses.
+fn network_policy(settings: &Settings, internet: bool) -> Value {
+    let mut egress = vec![
         json!({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
-            "metadata": {"name": NETWORK_POLICY},
-            "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": egress},
-        })
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
+            "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}],
+        }),
+        json!({
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": settings.namespace}},
+                "podSelector": {"matchLabels": {
+                    "app.kubernetes.io/name": "l8s",
+                    "app.kubernetes.io/instance": settings.release,
+                    "app.kubernetes.io/component": "gateway",
+                }},
+            }],
+            "ports": [{"port": "https", "protocol": "TCP"}],
+        }),
+        json!({"to": [{"podSelector": {}}]}),
+    ];
+    if internet {
+        egress.push(json!({
+            "to": [
+                {"ipBlock": {"cidr": "0.0.0.0/0", "except": NOT_INTERNET_V4}},
+                {"ipBlock": {"cidr": "::/0", "except": NOT_INTERNET_V6}},
+            ],
+            "ports": [{"port": 443, "protocol": "TCP"}],
+        }));
     }
+    json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": NETWORK_POLICY},
+        "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": egress},
+    })
 }
 
 /// The gateway's URL in the cluster, at the Service name its certificate names, and its `ca.crt`,
@@ -370,15 +429,7 @@ mod tests {
                 cache: "cache".into(),
             },
         );
-        let mut request = Request {
-            namespace: "demo-app".to_owned(),
-            user: "bob".to_owned(),
-            label: vec![],
-            expires: SignedDuration::from_hours(24),
-            secret: "l8s-key".to_owned(),
-            internet: false,
-        };
-        let closed = request.network_policy(&settings);
+        let closed = network_policy(&settings, false);
         assert_eq!(closed["spec"]["policyTypes"], json!(["Egress"]));
         let egress = closed["spec"]["egress"].as_array().unwrap();
         assert_eq!(egress.len(), 3);
@@ -390,8 +441,7 @@ mod tests {
             egress[1]["ports"],
             json!([{"port": "https", "protocol": "TCP"}])
         );
-        request.internet = true;
-        let open = request.network_policy(&settings);
+        let open = network_policy(&settings, true);
         let https = &open["spec"]["egress"][3];
         assert_eq!(https["ports"], json!([{"port": 443, "protocol": "TCP"}]));
         assert_eq!(https["to"][0]["ipBlock"]["except"][1], "10.0.0.0/8");
@@ -421,5 +471,88 @@ mod tests {
             refused.starts_with("--internet would let data at finance,legal leave"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn a_key_is_kept_or_replaced_only_when_this_install_can_check_it() {
+        let settings = Settings::resolve(
+            Flags::default(),
+            File::default(),
+            Dirs {
+                config: "config".into(),
+                cache: "cache".into(),
+            },
+        );
+        let request = Request {
+            namespace: "demo-app".to_owned(),
+            user: "alice".to_owned(),
+            label: vec![],
+            expires: SignedDuration::from_hours(24),
+            secret: "l8s-key".to_owned(),
+            internet: true,
+        };
+        let secret = KeySecret {
+            namespace: "demo-app".to_owned(),
+            name: "l8s-key".to_owned(),
+        };
+        let stored = |issuer: Option<&str>| -> Option<k8s_openapi::api::core::v1::Secret> {
+            let annotations = issuer.map(|i| json!({ISSUER: i})).unwrap_or(json!({}));
+            Some(
+                serde_json::from_value(json!({
+                    "metadata": {"name": "l8s-key", "annotations": annotations},
+                    "data": {SECRET_KEY: "bDhzLWtleQ=="},
+                }))
+                .unwrap(),
+            )
+        };
+        let session = |user: &str, label: &[&str]| -> Option<control::crd::Session> {
+            Some(
+                serde_json::from_value(json!({
+                    "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                    "kind": "Session",
+                    "metadata": {"name": "0".repeat(64), "ownerReferences": [{
+                        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                        "kind": "User", "name": user, "uid": "u",
+                    }]},
+                    "spec": {"label": label, "expiresAt": "2100-01-01T00:00:00Z"},
+                }))
+                .unwrap(),
+            )
+        };
+        let held = |secret, live| Held { secret, live };
+        let check = |h: &Held| request.check(&settings, &secret, h);
+        assert_eq!(check(&held(None, None)), Ok(()));
+        assert_eq!(check(&held(stored(Some("lemonade")), None)), Ok(()));
+        assert_eq!(
+            check(&held(stored(Some("lemonade")), session("alice", &[]))),
+            Ok(())
+        );
+        let foreign = check(&held(stored(Some("other")), None)).unwrap_err();
+        assert!(
+            foreign.starts_with("Secret demo-app/l8s-key holds a key from the install in other,"),
+            "{foreign}"
+        );
+        assert!(
+            foreign.contains(&format!(
+                "l8s -n other key close {}",
+                String::from(KeyHash::of("l8s-key"))
+            )),
+            "{foreign}"
+        );
+        let unknown = check(&held(stored(None), None)).unwrap_err();
+        assert!(
+            unknown.starts_with("Secret demo-app/l8s-key holds a key no install is recorded"),
+            "{unknown}"
+        );
+        let tagged = check(&held(
+            stored(Some("lemonade")),
+            session("alice", &["finance"]),
+        ))
+        .unwrap_err();
+        assert!(
+            tagged.starts_with("Secret demo-app/l8s-key holds alice's live key at finance:"),
+            "{tagged}"
+        );
+        assert!(check(&held(stored(Some("lemonade")), session("bob", &[]))).is_err());
     }
 }
