@@ -1422,6 +1422,56 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
+  fuzz:
+    name: Fuzz the gateway's ${{ matrix.target }} parsing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fields, form, headers]
+    env:
+      # cargo-fuzz needs a nightly Rust for its sanitizers.
+      FUZZ_TOOLCHAIN: nightly-2026-12-01
+      FUZZ_SECONDS: ${{ inputs.full && 1800 || 60 }}
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        working-directory: crates/gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The pinned nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/cargo-fuzz.tar.gz" \
+            https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
+          echo "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  $RUNNER_TEMP/cargo-fuzz.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$RUNNER_TEMP/bin" cargo-fuzz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          cargo "+$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+
+      - name: The targets' format
+        run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+
+      - name: Fuzz from the seeds the tests' requests gave, for a minute on a pull request and half an hour each night
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus"
+          # cargo-fuzz's own build targets musl, which its sanitizers don't take.
+          cargo "+$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "$RUNNER_TEMP/corpus" "fuzz/seeds/$TARGET" \
+            -- -max_total_time="$FUZZ_SECONDS"
+
+      - name: The input that failed, to reproduce with cargo fuzz run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-${{ github.run_attempt }}
+          path: crates/gateway/fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+
   claude-code:
     name: Claude Code's permissions in the agents' workspace image
     runs-on: ubuntu-24.04
@@ -1455,7 +1505,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, claude-code]
+    needs: [lint, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, run-the-demo, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

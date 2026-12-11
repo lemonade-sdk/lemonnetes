@@ -1,0 +1,6 @@
+authorization: Bearer l8s-finance
+accept: application/json, text/event-stream
+l8s-tags: 
+l8s-caller-kind: person
+l8s-label: {"version":1,"confidentiality":[],"integrity":"untrusted"}
+mcp-session-id: session-1

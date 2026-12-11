@@ -1,0 +1,1 @@
+{"model": "m", "prompt": "an apple <sd_cpp_extra_args>{\"width\": 4096}</sd_cpp_extra_args>"}

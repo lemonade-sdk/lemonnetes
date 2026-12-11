@@ -94,6 +94,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 - a check that the gateway's Dockerfile builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does;
 - the chart's lint and render with Helm 3 too;
 - the CLI natively on Windows, on x64 and Arm, and on macOS on Arm, with CI's Helm, and the crates' licenses, advisories, and notices.
+- a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), its JSON field rules, its multipart forms, and its key and body-limit headers, from seeds its tests' requests gave. Each must keep its invariants, such as a passed body passing again as the engine gets it. A failure uploads the input that caused it.
 
 ### The end-to-end tests, on the CPU
 
@@ -116,7 +117,7 @@ On each pull request, K3s and Windows run all of it in four jobs each:
 - `download`: the download Job's tests;
 - `apps`: the demo, Open WebUI, and the dashboards.
 
-Several hosts run all of their tests in one job, and the demo and the playbook's check of zot in another. Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations.
+Several hosts run all of their tests in one job, and the demo and the playbook's check of zot in another. Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster, and fuzzes each target for half an hour. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations.
 
 | Cluster | The gateway's certificate | Also |
 | --- | --- | --- |
@@ -343,6 +344,18 @@ kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeco
 rust cargo test --workspace --locked --test kube -- --ignored
 kind delete cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig
 ```
+
+Fuzzing builds libFuzzer, which needs a C++ compiler that Rust's slim image lacks, so it runs on your host, with [rustup](https://rustup.rs) and a C++ compiler there. To fuzz one of the gateway's targets, such as `fields`, for a minute, with the nightly Rust and cargo-fuzz the fuzz job pins:
+
+```bash
+nightly=$(sed -n 's/^      FUZZ_TOOLCHAIN: //p' .github/workflows/check.yml)
+fuzz=$(sed -n 's|.*cargo-fuzz/releases/download/\([0-9.]*\)/.*|\1|p' .github/workflows/check.yml)
+rustup toolchain install "$nightly" --profile minimal
+cargo install --locked "cargo-fuzz@$fuzz"
+(cd crates/gateway && mkdir -p fuzz/corpus/fields && cargo "+$nightly" fuzz run fields fuzz/corpus/fields fuzz/seeds/fields -- -max_total_time=60)
+```
+
+A failing input lands in `crates/gateway/fuzz/artifacts/fields`. To run one again, such as the one a failed job uploads, give its path in place of the two folders.
 
 The tests fail if the chart's [custom resource definitions](../deploy/chart/lemonnetes/crds) differ from control's. After changing control's types, write them:
 
