@@ -1029,7 +1029,7 @@ models:
   - name: Whisper-Tiny
     recipe: whispercpp
     weightsMiB: 75
-    computeMiB: 80
+    computeMiB: 333
     labels: [transcription, realtime-transcription]
     checkpoints:
       main:
@@ -1075,7 +1075,7 @@ models:
   - name: Whisper-Large-v3-Turbo
     recipe: whispercpp
     weightsMiB: 1550
-    computeMiB: 188
+    computeMiB: 454
     labels: [transcription, realtime-transcription, hot]
     checkpoints:
       main:
@@ -1215,7 +1215,7 @@ models:
   - name: kokoro-v1
     recipe: kokoro
     weightsMiB: 338
-    computeMiB: 2706
+    computeMiB: 2850
     labels: [tts]
     checkpoints:
       main:

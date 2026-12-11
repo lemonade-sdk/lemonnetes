@@ -191,7 +191,7 @@ tests:
         - name: Whisper-Tiny
           recipe: whispercpp
           weightsMiB: 75
-          computeMiB: 80
+          computeMiB: 333
           checkpoints:
             main:
               checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
@@ -200,7 +200,7 @@ tests:
         - name: kokoro-v1
           recipe: kokoro
           weightsMiB: 338
-          computeMiB: 2706
+          computeMiB: 2850
           checkpoints:
             main:
               checkpoint: mikkoph/kokoro-onnx
@@ -209,7 +209,7 @@ tests:
         - name: SD-Turbo-GGUF
           recipe: sd-cpp
           weightsMiB: 1930
-          computeMiB: 1808
+          computeMiB: 7509
           recipeOptions:
             sd-cpp_backend: cpu
           checkpoints:
@@ -412,7 +412,7 @@ tests:
         - name: kokoro-v1
           recipe: kokoro
           weightsMiB: 338
-          computeMiB: 2706
+          computeMiB: 2850
           checkpoints:
             main:
               checkpoint: mikkoph/kokoro-onnx
@@ -566,7 +566,7 @@ tests:
         - name: kokoro-v1
           recipe: kokoro
           weightsMiB: 338
-          computeMiB: 2706
+          computeMiB: 2850
           checkpoints:
             main:
               checkpoint: mikkoph/kokoro-onnx

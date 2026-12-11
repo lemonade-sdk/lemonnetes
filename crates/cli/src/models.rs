@@ -1162,7 +1162,7 @@ mod tests {
     #[test]
     fn the_cpu_s_memory_matches_the_chart_s_request() {
         // tests/deployment_test.yaml's CPU case: engines of Qwen3-0.6B-GGUF at 4,096 and 8,192 tokens,
-        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 17,683 MiB for.
+        // Qwen3-4B-Instruct-2507-GGUF at 4,096, and kokoro-v1, which the chart requests 17,827 MiB for.
         let catalog = repository_s();
         let model = |name: &str| catalog.models.iter().find(|m| m.name == name).unwrap();
         let engines: u64 = [
@@ -1182,7 +1182,7 @@ mod tests {
         .iter()
         .map(|name| model(name).weights)
         .sum();
-        assert_eq!(512 + files + engines, 17683);
+        assert_eq!(512 + files + engines, 17827);
         // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,599 MiB.
         assert_eq!(
             model("Qwen3-30B-A3B-Instruct-2507-GGUF").cpu_mib(4096, catalog.parallel),
@@ -1236,7 +1236,7 @@ mod tests {
                 "Whisper-Large-v3-Turbo",
                 "whispercpp",
                 "1.6 GiB",
-                "3.3 GiB",
+                "3.5 GiB",
                 "over 1.6 GiB",
                 "transcription, realtime-transcription, hot"
             ]],

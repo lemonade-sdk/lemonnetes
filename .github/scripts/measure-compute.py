@@ -201,7 +201,9 @@ def status(pid: int) -> dict[str, float]:
     return fields
 
 
-def measure(binary: pathlib.Path, command: list[str]) -> dict[str, float]:
+def measure(
+    binary: pathlib.Path, command: list[str], log: pathlib.Path
+) -> dict[str, float]:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -222,25 +224,27 @@ def measure(binary: pathlib.Path, command: list[str]) -> dict[str, float]:
         "projector": 0.0,
     }
     try:
-        for line in process.stdout:
-            if match := REPACK.search(line):
-                found["repack"] += float(match.group(1))
-            if match := MAPPED.search(line):
-                found["mapped"] += float(match.group(1))
-            if match := COMPUTE.search(line):
-                found["compute"] = float(match.group(1))
-            if match := KV.search(line):
-                found["kv"] += float(match.group(1))
-            if match := RECURRENT.search(line):
-                found["recurrent"] += float(match.group(1))
-            if match := OUTPUT.search(line):
-                found["output"] += float(match.group(1))
-            if match := PROJECTOR.search(line):
-                found["projector"] += float(match.group(1))
-            if LOADED.search(line):
-                time.sleep(1)
-                found.update(status(process.pid))
-                break
+        with log.open("w", encoding="utf-8") as kept:
+            for line in process.stdout:
+                kept.write(line)
+                if match := REPACK.search(line):
+                    found["repack"] += float(match.group(1))
+                if match := MAPPED.search(line):
+                    found["mapped"] += float(match.group(1))
+                if match := COMPUTE.search(line):
+                    found["compute"] = float(match.group(1))
+                if match := KV.search(line):
+                    found["kv"] += float(match.group(1))
+                if match := RECURRENT.search(line):
+                    found["recurrent"] += float(match.group(1))
+                if match := OUTPUT.search(line):
+                    found["output"] += float(match.group(1))
+                if match := PROJECTOR.search(line):
+                    found["projector"] += float(match.group(1))
+                if LOADED.search(line):
+                    time.sleep(1)
+                    found.update(status(process.pid))
+                    break
     finally:
         process.kill()
         process.wait()
@@ -270,6 +274,12 @@ def main() -> None:
         "--cache", type=pathlib.Path, required=True, help="where downloads are kept"
     )
     parser.add_argument(
+        "--logs",
+        type=pathlib.Path,
+        required=True,
+        help="where each llama-server run's output is kept, as the record of what it measured",
+    )
+    parser.add_argument(
         "--parallel", type=int, default=4, help="slots, as values.yaml's engineParallel"
     )
     parser.add_argument(
@@ -285,6 +295,7 @@ def main() -> None:
         help="two ctxSize values to measure at",
     )
     args = parser.parse_args()
+    args.logs.mkdir(parents=True, exist_ok=True)
 
     models = declared([CHART / "catalog.yaml", *args.values])
     binary, build = llama_server(args.cache)
@@ -345,7 +356,13 @@ def main() -> None:
             command += extra
             if args.no_repack:
                 command.append("--no-repack")
-            runs.append((context, ubatch, measure(binary, command)))
+            runs.append(
+                (
+                    context,
+                    ubatch,
+                    measure(binary, command, args.logs / f"{name}-{context}.log"),
+                )
+            )
         (low, _, first), (high, _, second) = runs
         # The KV cache grows with the context only in the layers that attend to all of it.
         measured_kv = (

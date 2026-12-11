@@ -439,10 +439,10 @@ tests:
     asserts:
       # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots and 1 MiB per slot,
       # a compute buffer of 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 4 + 33 + 27,
-      # 365 + 3,584 + 4 + 37 + 27, and 2,382 + 2,304 + 4 + 87 + 27; kokoro's 338 + 2,706.
+      # 365 + 3,584 + 4 + 37 + 27, and 2,382 + 2,304 + 4 + 87 + 27; kokoro's 338 + 2,850.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 17683Mi
+          value: 17827Mi
 
   - it: on the CPU, refuses an engine whose model has no weightsMiB, rather than request too little memory
     template: deployment.yaml

@@ -170,9 +170,9 @@ It means the chart can't tell Kubernetes how much memory that engine needs. You 
 To measure a llama.cpp model, declare it in your values file with its pins, as [Declare models](#declare-models) shows. Then, on Linux on x86-64 with Python 3 and Docker, from the repository's root, run:
 
 ```bash
-python3 .github/scripts/measure-compute.py --cache ~/l8s-measure --values models.yaml --model my-model
+python3 .github/scripts/measure-compute.py --cache ~/l8s-measure --logs ~/l8s-measure/logs --values models.yaml --model my-model
 ```
 
-It downloads the model's pinned files into `~/l8s-measure`, starts llama.cpp as Lemonade's engines would, at two contexts, and prints the lines to add to the model's entry: `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and for a model with an `mmproj`, `computeMiB`. The machine needs memory for the model's files, plus its KV cache for 4 slots of 8,192 tokens. With too little memory for llama.cpp's own copy of the weights, add `--no-repack`, which keeps them mapped. Add the lines, and install with the file again.
+It downloads the model's pinned files into `~/l8s-measure`, starts llama.cpp as Lemonade's engines would, at two contexts, keeps each run's log in `~/l8s-measure/logs`, and prints the lines to add to the model's entry: `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and for a model with an `mmproj`, `computeMiB`. The machine needs memory for the model's files, plus its KV cache for 4 slots of 8,192 tokens. With too little memory for llama.cpp's own copy of the weights, add `--no-repack`, which keeps them mapped. Add the lines, and install with the file again.
 
-For a whisper.cpp, Kokoro, or stable-diffusion.cpp model, the script doesn't apply. Serve the model on the CPU with `resources.requests.memory` set, send it the largest request you expect, and read its engine process's peak memory, `VmHWM` in `/proc/<pid>/status` in Lemonade's pod. Set `computeMiB` to that, minus `weightsMiB`.
+For a whisper.cpp, Kokoro, or stable-diffusion.cpp model, the script doesn't apply. Serve the model on the CPU with `resources.requests.memory` set, and restart Lemonade's pod. Read the container's `/sys/fs/cgroup/memory.current`, send the model the largest request the gateway takes, and read `/sys/fs/cgroup/memory.peak`. Set `computeMiB` to the rise, minus `weightsMiB`, rounded up.

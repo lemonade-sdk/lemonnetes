@@ -757,7 +757,7 @@ tests:
         - name: Whisper-Tiny
           recipe: whispercpp
           weightsMiB: 75
-          computeMiB: 80
+          computeMiB: 333
           checkpoints:
             main:
               checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
@@ -894,7 +894,7 @@ tests:
         - name: Whisper-Tiny
           recipe: whispercpp
           weightsMiB: 75
-          computeMiB: 80
+          computeMiB: 333
           checkpoints:
             main:
               checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin

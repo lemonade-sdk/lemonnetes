@@ -107,7 +107,7 @@
       "name": "Whisper-Tiny",
       "recipe": "whispercpp",
       "weightsMiB": 75,
-      "computeMiB": 80,
+      "computeMiB": 333,
       "recipeOptions": {
         "whispercpp_backend": "cpu"
       },
@@ -124,7 +124,7 @@
       "name": "kokoro-v1",
       "recipe": "kokoro",
       "weightsMiB": 338,
-      "computeMiB": 2706,
+      "computeMiB": 2850,
       "checkpoints": {
         "main": {
           "checkpoint": "mikkoph/kokoro-onnx",
