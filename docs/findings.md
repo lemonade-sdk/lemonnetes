@@ -490,7 +490,7 @@ Lemonnetes's additions over Lemonade (a key per person bound to one label, routi
 - **Device:** a Strix Halo's CPU.
 - **Evidence:** in the prototype, Envoy 1.40.2 and agentgateway 1.7.0 each ran a 740-line Rust plugin with Lemonnetes's label routing, field checks, two-band scheduler, and revocation. Envoy added 3.1 ms to the first token at the median and 4.4 ms at the 95th percentile, 1.2 ms of it the plugin's two hooks over TLS; agentgateway added 3.5 ms. Envoy failed open: when the plugin refused a 5 MiB message and closed its stream, Envoy forwarded the request by the client's own routing header. agentgateway ended cut streams without an error event.
 - **Conditions:** 2026-11-20; two llama.cpp server containers (build 12464, `--parallel 2 --kv-unified --cache-ram 0`, 4 threads each) serving Qwen2.5-0.5B-Instruct Q4_K_M; 60 fresh connections per path, interleaved.
-- **Limits:** proxies with a plugin, not Lemonnetes's gateway; CPU only, a 0.5B model.
+- **Limits:** proxies with a plugin, not Lemonnetes's gateway; CPU only, a 0.5B model. Lemonnetes's own gateway also ends a silent or failed stream by aborting it, adding no error event and no final event such as `[DONE]`.
 - **Grade:** prototype.
 
 ## 9. What does serving from several hosts take?

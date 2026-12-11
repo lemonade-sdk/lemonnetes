@@ -112,12 +112,12 @@ Ask the new one, with alice's key loaded:
 
 ```bash
 echo '{"model": "Qwen3-0.6B-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
-curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello-small.json
+printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello-small.json
 ```
 
 ```powershell
 Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello-small.json"
+"Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "@-" -H "Content-Type: application/json" --data-binary "@hello-small.json"
 ```
 
 Its answer also has `reasoning_content`: Qwen3-0.6B-GGUF thinks aloud before it replies.
@@ -160,14 +160,14 @@ A **tag** names a kind of data, such as `legal`, and a key's **label** is its se
 l8s user add bob --clearance legal
 export L8S_KEY=$(l8s key create --user bob --label legal)
 eval "$(l8s env)"
-curl --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models"
+printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
 ```
 
 ```powershell
 l8s user add bob --clearance legal
 $env:L8S_KEY = l8s key create --user bob --label legal
 l8s env | Invoke-Expression
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+"Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "@-" "$env:OPENAI_BASE_URL/models"
 ```
 
 The list is empty, since no engine serves `legal` yet:

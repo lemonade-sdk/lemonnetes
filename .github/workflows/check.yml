@@ -114,12 +114,14 @@ jobs:
           docker run --rm -v "$PWD/deploy/monitoring/tests:/tests:ro" -v "$RUNNER_TEMP/rules:/rules:ro" -w /tests --entrypoint /bin/promtool \
             "$prometheus" test rules scopes.promtool.yaml
 
-      - name: The agents workspace's Helm is the version CI runs
+      - name: The agents workspace's Helm, and the README's, are the version CI runs, with the same SHA-256
         run: |
-          dockerfile=deploy/coder/claude-code/Dockerfile
-          helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$dockerfile")
-          echo "Helm: $helm in $dockerfile, $HELM_VERSION in CI"
-          [ -n "$helm" ] && [ "$helm" = "$HELM_VERSION" ]
+          for file in deploy/coder/claude-code/Dockerfile README.md; do
+            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$file")
+            echo "Helm: $helm in $file, $HELM_VERSION in CI"
+            [ -n "$helm" ] && [ "$helm" = "$HELM_VERSION" ]
+            grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
+          done
 
       - name: The gateway's image builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does
         run: |
