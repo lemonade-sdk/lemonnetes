@@ -58,7 +58,7 @@ kubectl -n kube-system get pods
 kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 ```
 
-**An install, upgrade, or rollback fails on a hook, and Lemonade stays stopped.** `l8s logs download` says why. [Declare models](models.md#declare-models) covers each failure. A model also fails to import if its recipe needs a device the Job lacks, such as `flm` without an NPU. The Job retries failures twice, within Helm's `--timeout`, except a pin's. Fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. `helm history` lists the revisions; with `3` before a failed `4`:
+**An install, upgrade, or rollback fails on a hook, and Lemonade stays stopped.** `l8s logs download` says why. When `l8s install --values` or `l8s models add` upgrades, l8s prints the download Job's failing lines, such as a file that differs from its pin, then rolls back to the last revision that deployed, so Lemonade serves its models again; if that rollback fails too, it says so and prints the rollback to run. [Declare models](models.md#declare-models) covers each failure. A model also fails to import if its recipe needs a device the Job lacks, such as `flm` without an NPU. The Job retries failures twice, within Helm's `--timeout`, except a pin's. Fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. `helm history` lists the revisions; with `3` before a failed `4`:
 
 ```bash
 helm -n lemonade history lemonade

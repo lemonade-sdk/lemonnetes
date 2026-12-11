@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::networking::v1::ServiceCIDR;
+use k8s_openapi::jiff::Timestamp;
 use kube::Api;
 use kube::api::ListParams;
 use serde::Deserialize;
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
 use crate::plan::{Input, Kube, Plan, Run, Step};
+use crate::status;
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -795,6 +797,62 @@ impl Removals {
         steps.extend(plan.0);
         Ok(Plan(steps))
     }
+}
+
+/// After the release's upgrade failed with `failed`: why its download Job failed, if it did after
+/// `since`, then a rollback to the last revision Helm deployed, which downloads that revision's
+/// models and starts Lemonade on them. Without --wait, since a revision an older chart installed
+/// leaves Lemonade's count to a Job that runs only after Helm's wait.
+pub async fn recover(settings: &Settings, failed: String, since: Timestamp) -> String {
+    let mut message = failed;
+    if let Ok(client) = settings.client(false).await
+        && let Some(lines) = status::download_failure(client, settings, since).await
+    {
+        message.push_str("\nThe download Job failed:\n");
+        message.push_str(&lines);
+    }
+    let release = &settings.release;
+    let deployed = helm_output(settings, &["history", release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str::<Value>(&history).ok())
+        .and_then(|history| {
+            history
+                .as_array()?
+                .iter()
+                .rev()
+                .find(|r| r["status"] == "deployed")?["revision"]
+                .as_i64()
+        });
+    let Some(revision) = deployed else {
+        message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
+        return message;
+    };
+    eprintln!("l8s: rolling {release} back to revision {revision}, the last that deployed");
+    let rolled = match helm_output(
+        settings,
+        &[
+            "rollback",
+            release,
+            &revision.to_string(),
+            "--timeout",
+            "30m",
+        ],
+    ) {
+        Ok(_) => format!(
+            "l8s rolled {release} back to revision {revision}, and Lemonade serves its models again once l8s status says so. Fix the values, and run l8s install again."
+        ),
+        Err(e) => format!(
+            "Rolling back to revision {revision} failed too, so Lemonade may stay stopped: {e}\nRoll back by hand once that's fixed: {}",
+            helm(
+                settings,
+                ["rollback".to_owned(), release.clone(), revision.to_string()],
+                &settings.namespace
+            )
+        ),
+    };
+    message.push('\n');
+    message.push_str(&rolled);
+    message
 }
 
 /// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls

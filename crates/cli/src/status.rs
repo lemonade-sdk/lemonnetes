@@ -799,6 +799,48 @@ pub async fn logs(
     Ok(())
 }
 
+/// Why the download Job failed, if it failed after `since`: its files that differ from their pins,
+/// and l8s's own lines, from its log.
+pub async fn download_failure(
+    client: Client,
+    settings: &Settings,
+    since: Timestamp,
+) -> Option<String> {
+    let job = Api::<Job>::namespaced(client.clone(), &settings.namespace)
+        .get_opt(&format!("{}-download", settings.release))
+        .await
+        .ok()??;
+    let failed = job
+        .status
+        .as_ref()?
+        .conditions
+        .iter()
+        .flatten()
+        .any(|c| c.type_ == "Failed" && c.status == "True");
+    if !failed || job.metadata.creation_timestamp.as_ref()?.0 < since {
+        return None;
+    }
+    let (selector, container) = Part::Download.pods(settings);
+    let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let listed = pods
+        .list(&ListParams::default().labels(&selector))
+        .await
+        .ok()?
+        .items;
+    let pod = pick(&listed, Part::Download, None, &settings.namespace).ok()?;
+    let params = LogParams {
+        container: Some(container.to_owned()),
+        ..LogParams::default()
+    };
+    let log = pods.logs(&pod, &params).await.ok()?;
+    // Lemonade's download progress rewrites its line with carriage returns.
+    let lines: Vec<&str> = log
+        .split(['\n', '\r'])
+        .filter(|l| l.ends_with(": FAILED") || l.starts_with("l8s: "))
+        .collect();
+    (!lines.is_empty()).then(|| format!("  {}\n", lines.join("\n  ")))
+}
+
 /// Serves the gateway on localhost's `port`, through the API server, until interrupted.
 pub async fn forward(
     client: Client,

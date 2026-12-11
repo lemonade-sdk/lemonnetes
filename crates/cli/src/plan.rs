@@ -13,13 +13,14 @@ use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_k3s_networks,
+    self, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_k3s_networks,
     check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 
@@ -361,7 +362,8 @@ pub enum Step {
     Run(Run),
     Helm(Run),
     /// The `helm upgrade` of an existing release with values files, which the removal check reruns
-    /// as a dry run.
+    /// as a dry run. If it fails, l8s says why the download Job failed, then rolls back to the last
+    /// revision Helm deployed, so Lemonade serves that revision's models again.
     HelmUpgrade(Run),
     /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
     Check {
@@ -401,10 +403,14 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => match run.deadline {
+            Step::Run(run) | Step::Helm(run) => match run.deadline {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
+            Step::HelmUpgrade(run) => write!(
+                f,
+                "{run}, and if it fails, the download Job's reasons, then helm rollback to the last revision it deployed"
+            ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Write { path, file } => write!(
                 f,
@@ -482,7 +488,15 @@ impl Plan {
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
-                Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => run.run()?,
+                Step::Run(run) | Step::Helm(run) => run.run()?,
+                Step::HelmUpgrade(run) => {
+                    // Whole seconds, as the download Job's creationTimestamp has them.
+                    let since = Timestamp::from_second(Timestamp::now().as_second())
+                        .map_err(|e| e.to_string())?;
+                    if let Err(failed) = run.run() {
+                        return Err(install::recover(settings, failed, since).await);
+                    }
+                }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::RancherDesktop => {
