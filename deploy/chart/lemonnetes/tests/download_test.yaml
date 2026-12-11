@@ -429,6 +429,14 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
 
+  - it: stops nothing when Lemonade's Deployment isn't there yet, as when a tool runs Helm's hooks before its resources
+    template: scale.yaml
+    documentIndex: 4
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\ncode=\$\(call -o /dev/null -w ''%\{http_code\}'' "\$api" 2>/dev/null\) \|\| \[ "\$code" = 404 \] \|\|\n *\{ echo "l8s: the API server answered \$code for lemonade"; exit 1; \}\n\[ "\$code" != 404 \] \|\| \{ echo "l8s: lemonade isn''t there yet, so nothing stops"; exit 0; \}\ncall -X PATCH '
+
   - it: starts Lemonade after an install or rollback, once its download is done; an upgrade's Deployment starts it
     template: scale.yaml
     documentIndex: 5

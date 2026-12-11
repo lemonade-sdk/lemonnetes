@@ -82,6 +82,12 @@ spec:
                 {{- end }}
               done
               {{- else }}
+              {{- if eq $replicas 0 }}
+              {{- /* A tool that runs Helm's hooks itself, such as Argo CD at its first sync, may run this before the Deployment exists. */}}
+              code=$(call -o /dev/null -w '%{http_code}' "$api" 2>/dev/null) || [ "$code" = 404 ] ||
+                { echo "l8s: the API server answered $code for {{ .Release.Name }}"; exit 1; }
+              [ "$code" != 404 ] || { echo "l8s: {{ .Release.Name }} isn't there yet, so nothing stops"; exit 0; }
+              {{- end }}
               call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
               {{- end }}
               {{- if and (eq $replicas 0) (not .Values.hosts) }}
