@@ -23,7 +23,7 @@ use x509_cert::der::Decode;
 
 use crate::config::Settings;
 use crate::install::{
-    K3S_KUBELET, Os, check_ptrace_scope, k3s_network, k3s_steps, kernel_steps, on_k3s_networks,
+    Os, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks,
     render_gid, root_file,
 };
 use crate::plan::{Plan, Run, Step};
@@ -498,12 +498,13 @@ impl NewHost {
 
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
 /// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
-/// networks, and its ports from `lan`, the hosts' LAN.
+/// networks, and its ports from `lan`, the hosts' LAN; a kernel panic then does as `panic` says.
 pub fn plan(
     token: &JoinToken,
     name: &str,
     time_server: Option<&str>,
     lan: Option<&str>,
+    panic: Panic,
     settings: &Settings,
 ) -> Result<Plan, String> {
     let server = registry_host(&token.registry)?;
@@ -579,7 +580,7 @@ pub fn plan(
             ]))
         }));
     }
-    before.extend(kernel_steps());
+    before.extend(panic.steps("k3s-agent"));
     let mut steps = k3s_steps(
         settings,
         &token.k3s,
@@ -587,7 +588,10 @@ pub fn plan(
         &[
             format!("K3S_URL=https://{server}:6443"),
             format!("K3S_TOKEN_FILE={TOKEN_FILE}"),
-            format!("INSTALL_K3S_EXEC=agent --node-name={name} {K3S_KUBELET}"),
+            format!(
+                "INSTALL_K3S_EXEC=agent --node-name={name} {}",
+                panic.kubelet_flags()
+            ),
         ],
         Some((JOIN_DEADLINE, JOIN_STUCK)),
     );
@@ -613,10 +617,12 @@ pub async fn join(
     name: &str,
     token_file: Option<PathBuf>,
     time_server: Option<&str>,
+    panic: Panic,
     dry_run: bool,
 ) -> Result<(), String> {
     let host = NewHost::this()?;
     host.check(name, time_server)?;
+    check_panic(panic)?;
     let text = if let Some(path) = token_file {
         fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
     } else {
@@ -631,7 +637,7 @@ pub async fn join(
     } else {
         None
     };
-    let plan = plan(&token, name, time_server, lan.as_deref(), settings)?;
+    let plan = plan(&token, name, time_server, lan.as_deref(), panic, settings)?;
     if dry_run {
         print!("{plan}");
         return Ok(());
@@ -691,7 +697,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_host_joins_as_an_agent_at_the_server_s_version_with_the_registry_s_files_first() {
-        let plan = plan(&token(), "host-2", None, None, &settings(Flags::default())).unwrap();
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Reboot,
+            &settings(Flags::default()),
+        )
+        .unwrap();
         golden("join-linux", &plan);
         assert!(!plan.to_string().contains("abcdef"), "{plan}");
     }
@@ -704,10 +718,26 @@ mod tests {
             "host-3",
             Some("server.example.lan"),
             Some("192.168.1.0/24"),
+            Panic::Reboot,
             &settings(Flags::default()),
         )
         .unwrap();
         golden("join-linux-ufw-time", &plan);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_machine_joins_hanging_on_a_panic() {
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Hang,
+            &settings(Flags::default()),
+        )
+        .unwrap();
+        golden("join-linux-no-panic-reboot", &plan);
     }
 
     #[test]
@@ -721,6 +751,7 @@ mod tests {
             "host-3",
             None,
             Some("192.168.1.0/24"),
+            Panic::Reboot,
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -728,7 +759,17 @@ mod tests {
             refused.contains("198.18.0.0/16 and 198.19.0.0/17"),
             "{refused}"
         );
-        assert!(plan(&other, "host-3", None, None, &settings(Flags::default())).is_ok());
+        assert!(
+            plan(
+                &other,
+                "host-3",
+                None,
+                None,
+                Panic::Reboot,
+                &settings(Flags::default())
+            )
+            .is_ok()
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -742,7 +783,15 @@ mod tests {
 
     #[test]
     fn the_registry_s_configuration_is_the_playbook_s_for_the_server_s_registry() {
-        let plan = plan(&token(), "host-2", None, None, &settings(Flags::default())).unwrap();
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Reboot,
+            &settings(Flags::default()),
+        )
+        .unwrap();
         let written = plan
             .0
             .iter()

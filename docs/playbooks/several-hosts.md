@@ -200,6 +200,32 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
    `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
 
+## On a shared machine, hang rather than reboot on a kernel panic
+
+Every kubelet sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts, so a kernel panic or oops reboots the host ([why](../security.md#the-clusters-own-hardening)). Where a reboot would cut off the machine's other users, keep a panic hanging the host instead:
+
+1. On the K3s server, in [Set up the hosts](#set-up-the-hosts) step 3, leave out the `printf` and `sysctl` lines and `protect-kernel-defaults: true`, and before installing K3s, add a unit that sets the two back to 0 while K3s runs:
+
+   ```bash
+   sudo tee /etc/systemd/system/l8s-no-panic-reboot.service >/dev/null <<'EOF'
+   [Unit]
+   Description=Hang rather than reboot on a kernel panic, after k3s's kubelet sets it to reboot
+   After=k3s.service
+   PartOf=k3s.service
+
+   [Service]
+   ExecStart=/bin/sh -c 'while :; do [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" = 00 ] || sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; sleep 5; done'
+
+   [Install]
+   WantedBy=k3s.service
+   EOF
+   sudo systemctl enable l8s-no-panic-reboot.service
+   ```
+
+2. Join each other host with `l8s join --no-panic-reboot`, which writes the same unit for `k3s-agent`.
+
+`l8s install --no-panic-reboot` does the same on one host.
+
 ## Keep Docker's networks off clients' addresses
 
 Docker gives a network made without a subnet, such as a test's, a /16 of 172.17.0.0/12 or a /20 of 192.168.0.0/16. A VPN or Wi-Fi can hand a laptop an address there, and the host then sends that laptop's replies, SSH's included, into the Docker network. On a host with Docker, move its networks to 198.19.128.0/17 in `/etc/docker/daemon.json`:
