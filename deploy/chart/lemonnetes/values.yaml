@@ -20,6 +20,14 @@ engineParallel: 4
 # docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
 
+# The GPU memory the engines on Lemonade's host may take together, in MiB: GTT on an APU, such as a Strix
+# Halo, else VRAM. l8s install sets it; with hosts, set each host's in place of this. 0: no check.
+gpuMemoryMiB: 0
+
+# The GPU memory each engine takes beyond its weights and KV cache, in MiB, which the check against
+# gpuMemoryMiB counts; not measured.
+engineOverheadMiB: 1536
+
 # With the gateway, the PriorityClass value of its pod and Lemonade's, which never preempts. 0: none.
 priority: 100000
 

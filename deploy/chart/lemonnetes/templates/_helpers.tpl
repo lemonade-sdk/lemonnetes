@@ -144,7 +144,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
+{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
 {{- if not .Values.gateway.enabled }}
 {{- fail "hosts needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
@@ -154,6 +154,9 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- end }}
 {{- if not .Values.registry.address }}
 {{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
+{{- end }}
+{{- if .Values.gpuMemoryMiB }}
+{{- fail "gpuMemoryMiB is one host's GPU memory; with hosts, set each host's gpuMemoryMiB instead" }}
 {{- end }}
 {{- if not .Values.zot.enabled }}
 {{- fail "with hosts, set zot.enabled=true: the download and ROCm build Jobs push each host's models and build there" }}
@@ -262,7 +265,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $on = append $on . }}
 {{- end }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "engines" $on) }}
+{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "gpuMemoryMiB" (.gpuMemoryMiB | default 0) "engines" $on) }}
 {{- end }}
 {{- end }}
 {{- toJson $lemonades }}

@@ -181,7 +181,7 @@ Two boundaries have nothing holding them: the host's root and the pods on it, an
 | DNS lookups are a way out for a compromised workspace, gateway, or engine | [The DNS allowlist](proposals/dns-allowlist.md) |
 | Engines in the Lemonade pod trust each other against a compromise, each holds both of Lemonade's keys, and the pod isn't user-namespaced | [Engines as their own pods](proposals/engine-pods.md); [Lemonade's keys kept from its engines](../ROADMAP.md#engines-and-hardware) |
 | ROCm engines leave all their GPU local memory for the next process, ROCm or Vulkan, to read | None yet; a test of the kernel's isolation mode |
-| An engine past the GPU's memory spills silently, and an OOM kill in the Lemonade pod ends every engine | [GPU memory that Kubernetes counts](proposals/gpu-memory-ledger.md) |
+| An engine past the GPU's memory that the chart's check misses, such as one `l8s models load` adds, spills silently, and an OOM kill in the Lemonade pod ends every engine | [GPU memory that Kubernetes counts](proposals/gpu-memory-ledger.md) |
 | A workstation owner's desktop has no CPU priority over pods | [Several hosts](proposals/several-hosts.md), whose join writes it |
 | A pasted image reaches the engine's image decoding; a text-only model answers it with HTTP 500 | None yet |
 | An uploaded audio file reaches whisper.cpp's decoding in Lemonade's pod | [Engines as their own pods](proposals/engine-pods.md) |

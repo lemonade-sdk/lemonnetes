@@ -14,6 +14,7 @@ hosts:
   - node: host-a
     devices: {amd.com/gpu: 1}
     deviceGroups: [992]
+    gpuMemoryMiB: 64042
   - node: host-b
     backend: cpu
     devices: null

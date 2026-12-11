@@ -113,11 +113,13 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        backend: vulkan  # by default, the top-level backend
        devices: {amd.com/gpu: 1}
        deviceGroups: [992]  # the host's render group: getent group render | cut -d: -f3
+       gpuMemoryMiB: 64042  # GTT on an APU, else VRAM: models.md, Size engines
      - node: host-3
        backend: rocm
        family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
+       gpuMemoryMiB: 49136
    models: [Qwen3-4B-Instruct-2507-GGUF]
    engines:
      - {name: qwen-1, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192, host: host-2}

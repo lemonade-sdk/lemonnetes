@@ -59,6 +59,8 @@ pub struct Host {
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
+    /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
+    pub gpu_memory_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -99,6 +101,9 @@ impl Host {
             os,
             login,
             render_gid,
+            gpu_memory_mib: local_gpu
+                .then(|| crate::live::gpu_memory_mib(Path::new("/sys")))
+                .flatten(),
         })
     }
 }
@@ -294,6 +299,7 @@ pub fn plan(
                 options.device_groups.clone()
             }
         }),
+        host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
     Ok((Plan(steps), installed))
 }
@@ -301,11 +307,13 @@ pub fn plan(
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
+/// `gpu_memory_mib` is the GPU memory the chart checks the engines against.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
     device_groups: Option<Vec<u32>>,
+    gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     steps.push(Step::Kube(Kube::WaitNode));
@@ -373,6 +381,9 @@ fn chart_steps(
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
+        }
+        if let Some(mib) = gpu_memory_mib {
+            set("gpuMemoryMiB", json!(mib));
         }
     } else {
         set("devices", json!({"amd.com/gpu": 0}));
@@ -653,6 +664,7 @@ mod tests {
             os: Os::Linux,
             login: "alice".to_owned(),
             render_gid: Some(992),
+            gpu_memory_mib: Some(64_042),
         }
     }
 
@@ -933,6 +945,7 @@ mod tests {
         };
         let host = Host {
             render_gid: None,
+            gpu_memory_mib: None,
             ..linux()
         };
         let released = Flags {
@@ -974,6 +987,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            gpu_memory_mib: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1137,6 +1151,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            gpu_memory_mib: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],

@@ -65,6 +65,8 @@ pub struct Catalog {
     pub models: Vec<Entry>,
     /// `engineParallel`: an engine's slots.
     pub parallel: u64,
+    /// `engineOverheadMiB`: what an engine takes of the GPU's memory beyond its weights and KV cache.
+    pub overhead: u64,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +78,8 @@ struct CatalogFile {
 struct Values {
     #[serde(rename = "engineParallel")]
     parallel: u64,
+    #[serde(rename = "engineOverheadMiB")]
+    overhead: u64,
 }
 
 impl Entry {
@@ -88,6 +92,14 @@ impl Entry {
         }
         self.kv_cache
             .map(|kib| (kib * context * parallel).div_ceil(1024))
+    }
+
+    /// What one engine of `parallel` slots of `context` tokens takes of the GPU's memory, as
+    /// templates/deployment.yaml counts it against `gpuMemoryMiB`: its weights, its KV cache, and
+    /// `overhead`, in MiB; `None` where the catalog has no size for its KV cache.
+    pub fn gpu_mib(&self, context: u64, parallel: u64, overhead: u64) -> Option<[u64; 3]> {
+        let kv = self.kv_cache_mib(context, parallel)? + self.kv_cache_slot.unwrap_or(0) * parallel;
+        Some([self.weights, kv, overhead])
     }
 
     /// What one engine of `parallel` slots of `context` tokens adds on the CPU to Lemonade's memory
@@ -174,6 +186,7 @@ pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
     Ok(Catalog {
         models: models.models,
         parallel: values.parallel,
+        overhead: values.overhead,
     })
 }
 
@@ -244,10 +257,12 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
             || "not measured".to_owned(),
             |parts| gib(model.weights + parts.iter().sum::<u64>()),
         );
-        let gpu = match model.kv_cache_mib(DEVICE_CONTEXT, catalog.parallel) {
-            Some(kv) if CONTEXT_RECIPES.contains(&model.recipe.as_str()) => gib(model.weights + kv),
-            _ => format!("over {}", gib(model.weights)),
-        };
+        let gpu = model
+            .gpu_mib(DEVICE_CONTEXT, catalog.parallel, catalog.overhead)
+            .map_or_else(
+                || format!("over {}", gib(model.weights + catalog.overhead)),
+                |parts| gib(parts.iter().sum()),
+            );
         rows.push([
             model.name.clone(),
             model.recipe.clone(),
@@ -260,7 +275,7 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
     let mut text = table(&rows);
     let _ = writeln!(
         text,
-        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens, and its model's files; not measured: the chart serves it only on a GPU. On a GPU: the GPU memory an engine of {} slots of {} tokens takes. l8s models show <name> gives each part.",
+        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens, and its model's files; not measured: the chart serves it only on a GPU. On a GPU: the GPU memory an engine of {} slots of {} tokens takes, as the chart counts it against gpuMemoryMiB. l8s models show <name> gives each part.",
         catalog.parallel,
         thousands(CPU_CONTEXT),
         catalog.parallel,
@@ -337,26 +352,26 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             "  On the CPU, not measured, so the chart serves it only on a GPU, or once you measure it, as docs/playbooks/models.md shows"
         ),
     };
-    if !context {
-        let _ = writeln!(
-            text,
-            "  On a GPU, an engine takes its weights, and working memory the catalog doesn't size"
-        );
-        return Ok(text);
-    }
-    let kv = |context: u64| {
-        model.kv_cache_mib(context, parallel).map_or_else(
-            || ("at least ", "KV cache of an unknown size".to_owned(), 0),
-            |kv| ("", format!("{} MiB of KV cache", thousands(kv)), kv),
-        )
+    let overhead = catalog.overhead;
+    let (least, cache, size) = match model.gpu_mib(DEVICE_CONTEXT, parallel, overhead) {
+        Some([_, kv, _]) => ("", format!("{} MiB of KV cache, ", thousands(kv)), kv),
+        None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
     };
-    let (least, cache, size) = kv(DEVICE_CONTEXT);
     let _ = writeln!(
         text,
-        "  On a GPU, an engine of {parallel} slots of {} tokens takes {least}{} MiB of the GPU's memory: {} MiB of weights, a copy per engine, and {cache}",
-        thousands(DEVICE_CONTEXT),
-        thousands(weights + size),
+        "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB, not measured",
+        if context {
+            format!(
+                "an engine of {parallel} slots of {} tokens",
+                thousands(DEVICE_CONTEXT)
+            )
+        } else {
+            "an engine".to_owned()
+        },
+        thousands(weights + size + overhead),
         thousands(weights),
+        if context { cache } else { String::new() },
+        thousands(overhead),
     );
     Ok(text)
 }
@@ -1138,10 +1153,21 @@ mod tests {
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
             "an engine of 4 slots of 4,096 tokens adds 7,182 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,304 MiB of KV cache, and 114 MiB of compute buffer and working memory\n",
-            "an engine of 4 slots of 16,384 tokens takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
+            "  On a GPU, an engine of 4 slots of 16,384 tokens takes 13,134 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,216 MiB of KV cache, and 1,536 MiB beyond them, engineOverheadMiB, not measured\n",
         ] {
             assert!(text.contains(part), "{text}");
         }
+        // engine_fit_test.yaml's sizes, with gpt-oss-20b's KV cache per slot.
+        let catalog = repository_s();
+        let gpu = |name: &str| {
+            let model = catalog.models.iter().find(|m| m.name == name).unwrap();
+            model
+                .gpu_mib(16384, catalog.parallel, catalog.overhead)
+                .map(|parts| parts.iter().sum::<u64>())
+        };
+        assert_eq!(gpu("Qwen3.6-35B-A3B-GGUF"), Some(24999));
+        assert_eq!(gpu("gpt-oss-20b-mxfp4-GGUF"), Some(14837));
+        assert_eq!(gpu("Whisper-Large-v3-Turbo"), Some(3086));
         assert_eq!(
             show(&repository_s(), "Qwen3-5B").unwrap_err(),
             "Qwen3-5B isn't in the chart's catalog; l8s models catalog lists its models"
@@ -1169,7 +1195,7 @@ mod tests {
                 "whispercpp",
                 "1.6 GiB",
                 "3.3 GiB",
-                "over 1.6 GiB",
+                "3.1 GiB",
                 "transcription, realtime-transcription, hot"
             ]],
             "{text}"

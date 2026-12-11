@@ -135,6 +135,8 @@ devices:
 l8s install --values gpu.yaml
 ```
 
+**An install or upgrade fails with "the engines on host … take … MiB of GPU memory, more than its gpuMemoryMiB".** That host's engines together take more than its GPU's memory, and the gateway would load them all at once. The message gives each engine's size. Serve fewer engines on that host, give them a smaller `ctxSize`, or lower `engineParallel`, and run the install or upgrade again; the failed one changed nothing in the release. [Size engines](models.md#size-engines) shows how each size is counted. After raising the GTT cap, run `l8s install` again, so it reads the new size.
+
 **After a reboot, a Lemonade pod shows `UnexpectedAdmissionError`.** The kubelet admitted it before AMD's device plugin offered the GPU again. A replacement pod runs. Remove the failed one:
 
 ```bash

@@ -141,7 +141,29 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory. On a device, i
 
 For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, an engine takes 2,382 MiB of weights, 2,304 MiB of KV cache, and an 87 MiB compute buffer. A recipe that takes no `ctxSize` needs no KV fields. An encoder, such as the catalog's reranker, keeps no KV cache in llama.cpp, so its `kvCacheKiBPerToken` is 0.
 
-A lower `engineParallel` fits more engines, with more requests waiting at the gateway. An engine past the GPU's memory still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
+A lower `engineParallel` fits more engines, with more requests waiting at the gateway.
+
+The gateway loads every engine at once, so on a device, the chart checks that each host's engines fit its GPU's memory, `gpuMemoryMiB`. Each engine counts:
+
+- its model's `weightsMiB`;
+- `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel` where the model has it;
+- `engineOverheadMiB`, 1,536 by default, for its compute buffer and working memory. No GPU measurement in [findings](../findings.md) ran with the chart's `-fa on` and batch sizes, so every model gets it.
+
+`l8s models show` gives that size for a catalog model at a `ctxSize` of 16,384. If a host's engines take more than `gpuMemoryMiB`, Helm stops the install or upgrade before it changes the release, with a message such as:
+
+```text
+the engines on host host-1 take 114668 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 24999 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64291 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25378 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines
+```
+
+Serve fewer engines on that host, give them a smaller `ctxSize`, or lower `engineParallel`. For example, gpt-oss-120b-mxfp-GGUF alone takes 64,291 MiB at the defaults, more than a Strix Halo's 64,042. It fits at an `engineParallel` of 3, taking 63,715 MiB at the default `ctxSize`, or with 4 slots at a `ctxSize` of 14,336, taking 64,003.
+
+`l8s install` sets `gpuMemoryMiB` from amdgpu's files in `/sys/class/drm`, once, at install: on an APU, such as a Strix Halo, its GTT, 64,042 MiB at the kernel's default cap; on a discrete GPU, its VRAM, such as 32,624 MiB on a Radeon AI PRO R9700 ([why](../design.md#engines-sized-under-the-gpus-memory)). With several GPUs, it sets the smallest, since Lemonade's pod may get any of them. After you change the GTT cap (`ttm.pages_limit`) or the BIOS carve-out, run `l8s install` again. With [several hosts](several-hosts.md), set each host's `gpuMemoryMiB` in its `hosts` entry. On each host, this prints each GPU's VRAM and GTT in bytes; divide by 1,048,576 for MiB:
+
+```bash
+grep . /sys/class/drm/card*/device/mem_info_vram_total /sys/class/drm/card*/device/mem_info_gtt_total
+```
+
+Without `gpuMemoryMiB`, the chart checks nothing: on the CPU, on Windows, after `l8s install --no-k3s`, or with Helm alone. It also doesn't count a model that `l8s models load` adds beside the engines. An engine past the GPU's memory then still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
 
 An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new Model and new engines under new names. Old engines keep their label until the upgrade deletes them. New ones take work once the old Model is gone. The upgrade restarts Lemonade, ending the old engines' processes and caches, so no engine holds data of two labels. The old registration stays on the volume until you delete it:
 

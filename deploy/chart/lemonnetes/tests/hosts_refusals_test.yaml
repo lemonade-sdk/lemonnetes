@@ -317,3 +317,26 @@ tests:
           metadata: {name: host-b, labels: {kubernetes.io/arch: arm64}}
     asserts:
       - notFailedTemplate: {}
+
+  - it: refuses engines past one host's GPU memory, naming that host, and checks each host apart
+    set:
+      hosts:
+        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
+        - {node: host-b, backend: cpu, devices: null, gpuMemoryMiB: 1}
+        - {node: host-c, devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: gemma-a, model: Gemma-3-4b, tags: [finance], ctxSize: 4096, host: host-a}
+        - {name: qwen-b, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-b}
+        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+        - {name: gemma-c, model: Gemma-3-4b, tags: [finance], ctxSize: 4096, host: host-c}
+    asserts:
+      - failedTemplate:
+          errorMessage: "the engines on host host-c take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431: qwen-c 3693 MiB, gemma-c 5739 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
+
+  - it: refuses the one host's gpuMemoryMiB with hosts
+    set:
+      gpuMemoryMiB: 64042
+    asserts:
+      - failedTemplate:
+          errorMessage: "gpuMemoryMiB is one host's GPU memory; with hosts, set each host's gpuMemoryMiB instead"
