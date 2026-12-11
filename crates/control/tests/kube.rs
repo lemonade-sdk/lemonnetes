@@ -600,8 +600,23 @@ async fn the_api_server_enforces_the_crd_rules() {
                 .await,
         );
         assert_eq!(code, 422);
-        assert!(message.contains("a session never changes"), "{message}");
+        assert!(
+            message
+                .contains("a session's label never changes, and its expiresAt only moves earlier"),
+            "{message}"
+        );
     }
+    let sooner = Time(Timestamp::from_second(Timestamp::now().as_second() + 60).unwrap());
+    let shortened = cluster
+        .api::<Session>()
+        .patch(
+            &session.name_any(),
+            &PatchParams::default(),
+            &Patch::Merge(json!({"spec": {"expiresAt": sooner}})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shortened.spec.expires_at, sooner);
 
     cluster
         .create(&deployment(DEPLOYMENT, &cluster.node, &["finance"]))

@@ -988,7 +988,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: grants l8s:operators what l8s key needs
+  - it: grants l8s:operators what l8s key needs, patch to end an old key after rotating it
     template: operator.yaml
     documentIndex: 0
     asserts:
@@ -997,7 +997,7 @@ tests:
           value:
             - apiGroups: [l8s.lemonade-server.ai]
               resources: [sessions]
-              verbs: [create, delete, get, list]
+              verbs: [create, delete, get, list, patch]
             - apiGroups: [l8s.lemonade-server.ai]
               resources: [users]
               verbs: [get]

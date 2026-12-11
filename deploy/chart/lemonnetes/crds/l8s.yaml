@@ -118,7 +118,7 @@
                 "description": "One conversation's key, named by the key's SHA-256 in lowercase hex and owned by its `User`.",
                 "properties": {
                   "expiresAt": {
-                    "description": "When the key stops working, by control's clock, so leave a margin for clock skew. It\nstops at the API server's `creationTimestamp` plus the install's maximum lifetime if\nthat's earlier, and control deletes the session after.",
+                    "description": "When the key stops working, by control's clock, so leave a margin for clock skew. It\nstops at the API server's `creationTimestamp` plus the install's maximum lifetime if\nthat's earlier, and control deletes the session after. It may move earlier, as when a\nrotation leaves the old key a short overlap, but never later.",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -142,8 +142,8 @@
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "a session never changes",
-                    "rule": "self == oldSelf"
+                    "message": "a session's label never changes, and its expiresAt only moves earlier",
+                    "rule": "self.label == oldSelf.label && self.expiresAt <= oldSelf.expiresAt"
                   }
                 ]
               }

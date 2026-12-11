@@ -307,10 +307,11 @@ enum KeyCommand {
     },
     /// List the keys issued, by ID.
     List,
-    /// Replace a Secret's live key with a new one for the same User and label, then close the old
-    /// key.
+    /// Replace a Secret's live key with a new one for the same User and label, and end the old
+    /// key after an overlap.
     ///
-    /// Pods that read the old key as they started need a restart.
+    /// Clients that reread the Secret's file pick up the new key; pods that read the old key into
+    /// a variable as they started need a restart within the overlap.
     Rotate {
         /// The Secret holding the key.
         #[arg(long, value_name = "NAMESPACE/NAME")]
@@ -318,6 +319,9 @@ enum KeyCommand {
         /// How long the new key works, such as 8h or 30d, up to the install's maximum.
         #[arg(long, default_value = "30d", value_parser = people::lifetime)]
         expires: SignedDuration,
+        /// How long the old key keeps working, such as 1h, or 0s to close it at once.
+        #[arg(long, default_value = "1h", value_parser = people::overlap)]
+        overlap: SignedDuration,
     },
     /// Close a key: give its ID from l8s key list, or the key on standard input, never as an
     /// argument.
@@ -589,14 +593,18 @@ impl KeyCommand {
                 }
                 Ok(())
             }
-            KeyCommand::Rotate { secret, expires } => {
+            KeyCommand::Rotate {
+                secret,
+                expires,
+                overlap,
+            } => {
                 let issuer = people::Issuer {
                     operator: client,
                     own: settings.client(false).await?,
                     namespace: namespace.clone(),
                     dry_run,
                 };
-                issuer.rotate(&secret, expires).await
+                issuer.rotate(&secret, expires, overlap).await
             }
             KeyCommand::List => {
                 print!("{}", people::list_keys(client, namespace).await?);

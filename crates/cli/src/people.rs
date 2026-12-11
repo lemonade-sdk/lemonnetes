@@ -43,6 +43,18 @@ pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
     Ok(duration)
 }
 
+/// How long an old key keeps working after a rotation, such as `1h`, or `0s` to close it at once.
+pub fn overlap(text: &str) -> Result<SignedDuration, String> {
+    let duration = text
+        .parse::<Span>()
+        .and_then(|span| span.to_duration(SpanRelativeTo::days_are_24_hours()))
+        .map_err(|e| format!("{text}: {e}"))?;
+    if duration.is_negative() {
+        return Err(format!("{text}: an overlap can't be negative"));
+    }
+    Ok(duration)
+}
+
 fn is_key_id(given: &str) -> bool {
     given.len() == 64
         && given
@@ -339,9 +351,15 @@ impl Issuer {
         Ok(issued)
     }
 
-    /// Replaces the live key in `secret` with a new one for the same User and label, then closes
-    /// the old key at once: a Session never changes, so the old key can't be given a grace period.
-    pub async fn rotate(&self, secret: &KeySecret, expires: SignedDuration) -> Result<(), String> {
+    /// Replaces the live key in `secret` with a new one for the same User and label. The old key
+    /// keeps working for `overlap`, its Session's `expiresAt` moved up to then, so a client that
+    /// rereads the Secret's file picks up the new key first; with no overlap, it closes at once.
+    pub async fn rotate(
+        &self,
+        secret: &KeySecret,
+        expires: SignedDuration,
+        overlap: SignedDuration,
+    ) -> Result<(), String> {
         let held = self.held(secret).await?;
         let (Some(found), Some(old)) = (held.secret, held.live) else {
             return Err(format!(
@@ -358,29 +376,71 @@ impl Issuer {
         )
         .await?;
         let id = old.name_any();
-        let close = DeleteParams {
-            dry_run: self.dry_run,
-            ..DeleteParams::default()
-        };
-        match Api::<Session>::namespaced(self.operator.clone(), &self.namespace)
-            .delete(&id, &close)
-            .await
-        {
-            Ok(_) => {}
-            Err(kube::Error::Api(status)) if status.is_not_found() => {}
-            Err(e) => {
-                return Err(refusal(
-                    &e,
-                    &format!("closing the old key {id}, which works until it closes"),
-                ));
+        let sessions = Api::<Session>::namespaced(self.operator.clone(), &self.namespace);
+        let ends = Timestamp::now()
+            .checked_add(overlap)
+            .and_then(|t| Timestamp::from_second(t.as_second()))
+            .map_err(|e| e.to_string())?;
+        let restart = format!(
+            "Pods that read the key into a variable as they started need a restart before then, such as kubectl -n {} rollout restart deployment.",
+            secret.namespace
+        );
+        if overlap.is_zero() {
+            let close = DeleteParams {
+                dry_run: self.dry_run,
+                ..DeleteParams::default()
+            };
+            match sessions.delete(&id, &close).await {
+                Ok(_) => {}
+                Err(kube::Error::Api(status)) if status.is_not_found() => {}
+                Err(e) => {
+                    return Err(refusal(
+                        &e,
+                        &format!("closing the old key {id}, which works until it closes"),
+                    ));
+                }
             }
-        }
-        if self.dry_run {
-            eprintln!("Would close the old key {id}.");
-        } else {
             eprintln!(
-                "Closed the old key {id}. Pods that read it as they started need a restart, such as kubectl -n {} rollout restart deployment.",
-                secret.namespace
+                "{} the old key {id}. {restart}",
+                if self.dry_run {
+                    "Would close"
+                } else {
+                    "Closed"
+                }
+            );
+        } else if old.spec.expires_at.0 <= ends {
+            eprintln!(
+                "The old key {id} works until it expires, at {}. {restart}",
+                old.spec.expires_at.0
+            );
+        } else {
+            let params = PatchParams {
+                dry_run: self.dry_run,
+                ..PatchParams::default()
+            };
+            match sessions
+                .patch(
+                    &id,
+                    &params,
+                    &Patch::Merge(serde_json::json!({"spec": {"expiresAt": Time(ends)}})),
+                )
+                .await
+            {
+                Ok(_) => {}
+                Err(kube::Error::Api(status)) if status.is_not_found() => {}
+                Err(e) => {
+                    return Err(refusal(
+                        &e,
+                        &format!(
+                            "ending the old key {id} at {ends}, which works until it expires at {}, or l8s key close {id} closes it",
+                            old.spec.expires_at.0
+                        ),
+                    ));
+                }
+            }
+            eprintln!(
+                "{} the old key {id} at {ends}. {restart}",
+                if self.dry_run { "Would end" } else { "Ends" }
             );
         }
         Ok(())
@@ -537,6 +597,16 @@ mod tests {
         assert_eq!(lifetime("1d 12h").unwrap(), SignedDuration::from_hours(36));
         for bad in ["", "d", "0d", "-1d", "30", "5m", "1 month"] {
             assert!(lifetime(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_overlap_is_zero_or_more() {
+        assert_eq!(overlap("1h").unwrap(), SignedDuration::from_hours(1));
+        assert_eq!(overlap("90s").unwrap(), SignedDuration::from_secs(90));
+        assert!(overlap("0s").unwrap().is_zero());
+        for bad in ["", "h", "-1h", "1", "1 month"] {
+            assert!(overlap(bad).is_err(), "{bad}");
         }
     }
 

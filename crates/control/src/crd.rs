@@ -53,7 +53,8 @@ pub struct UserSpec {
     printcolumn = r#"{"name":"Expires","type":"string","jsonPath":".spec.expiresAt"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-#[x_kube(validation = Rule::new("self == oldSelf").message("a session never changes"))]
+#[x_kube(validation = Rule::new("self.label == oldSelf.label && self.expiresAt <= oldSelf.expiresAt")
+    .message("a session's label never changes, and its expiresAt only moves earlier"))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSpec {
     /// The conversation's tags (empty: public).
@@ -61,7 +62,8 @@ pub struct SessionSpec {
     pub label: Vec<String>,
     /// When the key stops working, by control's clock, so leave a margin for clock skew. It
     /// stops at the API server's `creationTimestamp` plus the install's maximum lifetime if
-    /// that's earlier, and control deletes the session after.
+    /// that's earlier, and control deletes the session after. It may move earlier, as when a
+    /// rotation leaves the old key a short overlap, but never later.
     pub expires_at: Time,
 }
 

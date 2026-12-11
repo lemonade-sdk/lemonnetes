@@ -1,5 +1,5 @@
 {{- if .Values.gateway.enabled }}
-# What `l8s key` needs: members of the l8s:operators group issue, list, and close
+# What `l8s key` needs: members of the l8s:operators group issue, list, rotate, and close
 # keys, within the maximum lifetime the gateway's Deployment sets. Bind your operators to the
 # group in your cluster's authentication.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -11,7 +11,7 @@ metadata:
 rules:
   - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["sessions"]
-    verbs: ["create", "delete", "get", "list"]
+    verbs: ["create", "delete", "get", "list", "patch"]
   - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["users"]
     verbs: ["get"]
