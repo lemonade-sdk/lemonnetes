@@ -2785,12 +2785,13 @@ mod tests {
     async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
         for (control, engines) in [(unlisted(), false), (control().0, true)] {
             let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+            // As main.rs does: the gateway doesn't start without its certificate.
             let response = gateway
                 .metrics(
                     &Request::get("/metrics")
                         .body(Empty::<Bytes>::new())
                         .unwrap(),
-                    None,
+                    Some(4_949_673_406),
                 )
                 .await;
             let body = response.into_body().collect().await.unwrap().to_bytes();

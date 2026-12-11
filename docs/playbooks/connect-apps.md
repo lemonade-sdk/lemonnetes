@@ -19,8 +19,8 @@ Each run sets:
 
 - **Pod Security:** restricted. If someone else set another level, it stops and says so.
 - **The certificate:** the `l8s-ca-bundle` ConfigMap holds `ca-certificates.crt`, the gateway's CA and Mozilla's public CAs, and `ca.crt`, the gateway's CA alone. The chart's admission policy mounts it at `/etc/l8s-ca-bundle` in every container of each new pod, and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, and `NODE_EXTRA_CA_CERTS` at `ca-certificates.crt` unless the container sets them. Python, requests, curl, and Node then verify the gateway and public sites. Restart pods that started before.
-- **The network:** the `l8s-gateway` NetworkPolicy lets the namespace's pods reach only cluster DNS, the gateway, and each other. `--internet` adds HTTPS outside private addresses. Policies add up, so add your own for anything else.
-- **The key:** alice's, at `finance`, in the `l8s-key` Secret's `key`, never printed. A run keeps a live key there, and replaces one that closed or expired.
+- **The network:** the `l8s-gateway` NetworkPolicy lets the namespace's pods reach only cluster DNS, the gateway, and each other. `--internet` adds HTTPS outside private addresses, for a public key only: it refuses `--label`, and a Secret holding a tagged key, before it changes anything, and names its key's ID in the policy's `l8s.lemonade-server.ai/internet-for-key` annotation. A run without `--internet` closes the policy before it writes a key. Connect tagged apps and apps that need the internet in separate namespaces. Policies add up, so add your own for anything else, but none that lets a tagged key's namespace reach the internet.
+- **The key:** alice's, at `finance`, in the `l8s-key` Secret's `key`, never printed. A run keeps alice's live key at `finance` there, and replaces one this install issued that closed or expired; any other key stops it.
 
 It prints the `env` for the app's containers: `OPENAI_BASE_URL`, at the gateway's name in the cluster, `L8S_MCP_URL`, and `OPENAI_API_KEY` from the Secret.
 
