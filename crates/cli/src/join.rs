@@ -24,7 +24,7 @@ use x509_cert::der::Decode;
 use crate::config::Settings;
 use crate::install::{
     Os, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks,
-    render_gid, root_file,
+    panic_unit_here, render_gid, root_file,
 };
 use crate::plan::{Plan, Run, Step};
 
@@ -443,6 +443,8 @@ pub struct NewHost {
     pub k3s: bool,
     /// ufw is on.
     pub ufw: bool,
+    /// The unit from an earlier `--no-panic-reboot` is here.
+    pub panic_unit: bool,
 }
 
 impl NewHost {
@@ -456,6 +458,7 @@ impl NewHost {
             k3s: Path::new(K3S_DATA).exists() || Path::new(K3S_BINARY).exists(),
             ufw: fs::read_to_string(UFW)
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
+            panic_unit: os == Os::Linux && panic_unit_here(),
         })
     }
 
@@ -498,13 +501,15 @@ impl NewHost {
 
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
 /// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
-/// networks, and its ports from `lan`, the hosts' LAN; a kernel panic then does as `panic` says.
+/// networks, and its ports from `lan`, the hosts' LAN; a kernel panic then does as `panic` says on
+/// `host`.
 pub fn plan(
     token: &JoinToken,
     name: &str,
     time_server: Option<&str>,
     lan: Option<&str>,
     panic: Panic,
+    host: &NewHost,
     settings: &Settings,
 ) -> Result<Plan, String> {
     let server = registry_host(&token.registry)?;
@@ -580,7 +585,7 @@ pub fn plan(
             ]))
         }));
     }
-    before.extend(panic.steps("k3s-agent"));
+    before.extend(panic.steps("k3s-agent", host.panic_unit));
     let mut steps = k3s_steps(
         settings,
         &token.k3s,
@@ -637,7 +642,15 @@ pub async fn join(
     } else {
         None
     };
-    let plan = plan(&token, name, time_server, lan.as_deref(), panic, settings)?;
+    let plan = plan(
+        &token,
+        name,
+        time_server,
+        lan.as_deref(),
+        panic,
+        &host,
+        settings,
+    )?;
     if dry_run {
         print!("{plan}");
         return Ok(());
@@ -691,6 +704,7 @@ mod tests {
             os: Os::Linux,
             k3s: false,
             ufw: false,
+            panic_unit: false,
         }
     }
 
@@ -703,6 +717,7 @@ mod tests {
             None,
             None,
             Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -719,6 +734,7 @@ mod tests {
             Some("server.example.lan"),
             Some("192.168.1.0/24"),
             Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -734,10 +750,32 @@ mod tests {
             None,
             None,
             Panic::Hang,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
         golden("join-linux-no-panic-reboot", &plan);
+    }
+
+    #[test]
+    fn a_host_left_hanging_on_a_panic_by_an_earlier_join_reboots_once_joined_without_it() {
+        let earlier = NewHost {
+            panic_unit: true,
+            ..linux()
+        };
+        let joined = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Reboot,
+            &earlier,
+            &settings(Flags::default()),
+        )
+        .unwrap()
+        .to_string();
+        assert!(joined.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"));
+        assert!(joined.contains("--protect-kernel-defaults"));
     }
 
     #[test]
@@ -752,6 +790,7 @@ mod tests {
             None,
             Some("192.168.1.0/24"),
             Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -766,6 +805,7 @@ mod tests {
                 None,
                 None,
                 Panic::Reboot,
+                &linux(),
                 &settings(Flags::default())
             )
             .is_ok()
@@ -789,6 +829,7 @@ mod tests {
             None,
             None,
             Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();

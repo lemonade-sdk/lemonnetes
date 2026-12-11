@@ -204,7 +204,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 Every kubelet sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts, so a kernel panic or oops reboots the host ([why](../security.md#the-clusters-own-hardening)). Where a reboot would cut off the machine's other users, keep a panic hanging the host instead:
 
-1. On the K3s server, in [Set up the hosts](#set-up-the-hosts) step 3, leave out the `printf` and `sysctl` lines and `protect-kernel-defaults: true`, and before installing K3s, add a unit that sets the two back to 0 while K3s runs:
+1. On the K3s server, in [Set up the hosts](#set-up-the-hosts) step 3, leave out the `printf` and `sysctl` lines and `protect-kernel-defaults: true`, and before installing K3s, add a unit that sets the two to 0 once K3s's kubelet has set them, at each start of K3s:
 
    ```bash
    sudo tee /etc/systemd/system/l8s-no-panic-reboot.service >/dev/null <<'EOF'
@@ -214,7 +214,10 @@ Every kubelet sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts, 
    PartOf=k3s.service
 
    [Service]
-   ExecStart=/bin/sh -c 'while :; do [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" = 00 ] || sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; sleep 5; done'
+   Type=oneshot
+   TimeoutStartSec=11min
+   SuccessExitStatus=SIGTERM
+   ExecStart=/bin/sh -c 'z() { sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; }; z; for i in $$(seq 600); do if [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" != 00 ]; then sleep 2; z; exit; fi; sleep 1; done'
 
    [Install]
    WantedBy=k3s.service
@@ -224,7 +227,7 @@ Every kubelet sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts, 
 
 2. Join each other host with `l8s join --no-panic-reboot`, which writes the same unit for `k3s-agent`.
 
-`l8s install --no-panic-reboot` does the same on one host.
+`l8s install --no-panic-reboot` does the same on one host, and `l8s install` without it removes the unit again. On the playbook's server, remove it with `sudo systemctl disable --now l8s-no-panic-reboot.service` and `sudo rm /etc/systemd/system/l8s-no-panic-reboot.service`, and put step 3's lines back before K3s next starts.
 
 ## Keep Docker's networks off clients' addresses
 

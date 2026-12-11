@@ -124,7 +124,8 @@ pub enum Panic {
     /// them, as K3s's CIS hardening guide has it.
     #[default]
     Reboot,
-    /// Hangs it, with a unit that sets them back to 0 while K3s runs, as on a shared machine.
+    /// Hangs it, with a unit that sets them back to 0 after each start of K3s, as on a shared
+    /// machine.
     Hang,
 }
 
@@ -138,11 +139,22 @@ impl Panic {
     }
 
     /// The steps before K3s starts as `service`, such as `k3s-agent`: to reboot, the kernel
-    /// settings the kubelet checks, kept for every boot, then set; to hang, the unit that sets
-    /// them back, run whenever `service` starts, in place of those settings.
-    pub fn steps(self, service: &str) -> Vec<Step> {
+    /// settings the kubelet checks, kept for every boot, then set, after removing the unit, if
+    /// `unit_here`, from an earlier hang; to hang, that unit, in place of those settings.
+    pub fn steps(self, service: &str, unit_here: bool) -> Vec<Step> {
         match self {
-            Panic::Reboot => vec![
+            Panic::Reboot => [
+                Step::Run(Run::root([
+                    "systemctl",
+                    "disable",
+                    "--now",
+                    NO_PANIC_REBOOT,
+                ])),
+                Step::Run(Run::root(["rm", "-f", NO_PANIC_REBOOT_UNIT])),
+            ]
+            .into_iter()
+            .filter(|_| unit_here)
+            .chain([
                 root_file(
                     KUBELET_SYSCTLS_FILE,
                     "0644",
@@ -153,14 +165,15 @@ impl Panic {
                     ),
                 ),
                 Step::Run(Run::root(["sysctl", "-p", KUBELET_SYSCTLS_FILE])),
-            ],
+            ])
+            .collect(),
             Panic::Hang => vec![
                 root_file(
                     NO_PANIC_REBOOT_UNIT,
                     "0644",
                     no_panic_reboot_unit(service),
                     format!(
-                        "a unit that sets kernel.panic and kernel.panic_on_oops back to 0 every 5 s while {service} runs"
+                        "a unit that, at each start of {service}, sets kernel.panic and kernel.panic_on_oops to 0 once its kubelet has set them"
                     ),
                 ),
                 Step::Run(Run::root(["rm", "-f", KUBELET_SYSCTLS_FILE])),
@@ -170,12 +183,13 @@ impl Panic {
     }
 }
 
-/// The unit that keeps a kernel panic from rebooting a host running K3s as `service`: the kubelet
-/// sets `kernel.panic` and `kernel.panic_on_oops` once, as it starts, so the unit starts and stops
-/// with `service` and sets them back within 5 s.
+/// The unit that keeps a kernel panic from rebooting a host running K3s as `service`. The kubelet
+/// sets `kernel.panic` and `kernel.panic_on_oops` once per start, so at each start of `service`,
+/// the unit sets them to 0, and once they change, 2 s on, sets them to 0 again and exits; one that
+/// changed before it started stays 0. It gives up after 10 minutes.
 pub fn no_panic_reboot_unit(service: &str) -> String {
     format!(
-        "[Unit]\nDescription=Hang rather than reboot on a kernel panic, after {service}'s kubelet sets it to reboot\nAfter={service}.service\nPartOf={service}.service\n\n[Service]\nExecStart=/bin/sh -c 'while :; do [ \"$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)\" = 00 ] || sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; sleep 5; done'\n\n[Install]\nWantedBy={service}.service\n"
+        "[Unit]\nDescription=Hang rather than reboot on a kernel panic, after {service}'s kubelet sets it to reboot\nAfter={service}.service\nPartOf={service}.service\n\n[Service]\nType=oneshot\nTimeoutStartSec=11min\nSuccessExitStatus=SIGTERM\nExecStart=/bin/sh -c 'z() {{ sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; }}; z; for i in $$(seq 600); do if [ \"$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)\" != 00 ]; then sleep 2; z; exit; fi; sleep 1; done'\n\n[Install]\nWantedBy={service}.service\n"
     )
 }
 
@@ -187,6 +201,8 @@ pub struct Host {
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
+    /// The unit from an earlier `--no-panic-reboot` is here.
+    pub panic_unit: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -251,6 +267,7 @@ impl Host {
             os,
             login,
             render_gid,
+            panic_unit: os == Os::Linux && panic_unit_here(),
         })
     }
 }
@@ -339,19 +356,19 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
-/// Refuses `panic` where it can't hold: a hang without systemd, which runs its unit, and a reboot
-/// where that unit, from an earlier `--no-panic-reboot`, would set the kernel settings back, and the
-/// kubelet would then refuse to start.
+/// Refuses a hang on a host without systemd, which runs its unit.
 pub fn check_panic(panic: Panic) -> Result<(), String> {
-    match panic {
-        Panic::Hang if !Path::new("/run/systemd/system").exists() => Err(
+    if panic == Panic::Hang && !Path::new("/run/systemd/system").exists() {
+        return Err(
             "--no-panic-reboot runs a systemd unit, and this host doesn't run systemd".to_owned(),
-        ),
-        Panic::Reboot if Path::new(NO_PANIC_REBOOT_UNIT).exists() => Err(format!(
-            "this host hangs on a kernel panic, with {NO_PANIC_REBOOT_UNIT} from l8s's --no-panic-reboot: pass --no-panic-reboot again, or to reboot on a panic, remove it first with sudo systemctl disable --now {NO_PANIC_REBOOT} and sudo rm {NO_PANIC_REBOOT_UNIT}"
-        )),
-        _ => Ok(()),
+        );
     }
+    Ok(())
+}
+
+/// Whether the unit from an earlier `--no-panic-reboot` is on this host.
+pub fn panic_unit_here() -> bool {
+    Path::new(NO_PANIC_REBOOT_UNIT).exists()
 }
 
 /// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
@@ -516,7 +533,12 @@ pub fn plan(
             Step::Run(import)
         });
         steps.push(Step::K3sNetworks);
-        steps.extend(k3s_server_steps(settings, import, options.panic));
+        steps.extend(k3s_server_steps(
+            settings,
+            import,
+            options.panic,
+            host.panic_unit,
+        ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(kubeconfig.clone());
@@ -859,7 +881,13 @@ pub fn k3s_steps(
 
 /// K3s's install script, as root, for the K3s server, with `before` it, such as an image for K3s
 /// to import, and the files its kubelet and API server read.
-fn k3s_server_steps(settings: &Settings, before: Option<Step>, panic: Panic) -> Vec<Step> {
+fn k3s_server_steps(
+    settings: &Settings,
+    before: Option<Step>,
+    panic: Panic,
+    unit_here: bool,
+) -> Vec<Step> {
+    let kubelet = panic.kubelet_flags();
     let server_files = [
         Step::Run(Run::root([
             "install",
@@ -887,11 +915,10 @@ fn k3s_server_steps(settings: &Settings, before: Option<Step>, panic: Panic) -> 
         K3S_VERSION,
         before
             .into_iter()
-            .chain(panic.steps("k3s"))
+            .chain(panic.steps("k3s", unit_here))
             .chain(server_files),
         &[format!(
-            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry {} --kube-apiserver-arg=enable-admission-plugins=NodeRestriction,EventRateLimit,DenyServiceExternalIPs --kube-apiserver-arg=admission-control-config-file={K3S_ADMISSION} --kube-apiserver-arg=audit-policy-file={K3S_AUDIT_POLICY} --kube-apiserver-arg=audit-log-path={K3S_AUDIT_LOG} --kube-apiserver-arg=audit-log-maxage=30 --kube-apiserver-arg=audit-log-maxbackup=10 --kube-apiserver-arg=audit-log-maxsize=100 --kube-apiserver-arg=service-account-extend-token-expiration=false --kube-controller-manager-arg=terminated-pod-gc-threshold=100 {K3S_NETWORKS}",
-            panic.kubelet_flags()
+            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry {kubelet} --kube-apiserver-arg=enable-admission-plugins=NodeRestriction,EventRateLimit,DenyServiceExternalIPs --kube-apiserver-arg=admission-control-config-file={K3S_ADMISSION} --kube-apiserver-arg=audit-policy-file={K3S_AUDIT_POLICY} --kube-apiserver-arg=audit-log-path={K3S_AUDIT_LOG} --kube-apiserver-arg=audit-log-maxage=30 --kube-apiserver-arg=audit-log-maxbackup=10 --kube-apiserver-arg=audit-log-maxsize=100 --kube-apiserver-arg=service-account-extend-token-expiration=false --kube-controller-manager-arg=terminated-pod-gc-threshold=100 {K3S_NETWORKS}"
         )],
         None,
     )
@@ -959,6 +986,7 @@ mod tests {
             os: Os::Linux,
             login: "alice".to_owned(),
             render_gid: Some(992),
+            panic_unit: false,
         }
     }
 
@@ -1023,10 +1051,52 @@ mod tests {
             "After=k3s-agent.service",
             "PartOf=k3s-agent.service",
             "WantedBy=k3s-agent.service",
-            r#"[ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" = 00 ]"#,
+            "Type=oneshot",
+            r#"if [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" != 00 ]; then sleep 2; z; exit; fi"#,
         ] {
             assert!(unit.contains(line), "{line}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reinstall_without_no_panic_reboot_removes_its_unit_and_reboots_on_a_panic() {
+        let host = Host {
+            panic_unit: true,
+            ..linux()
+        };
+        let options = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        let undone = plan(&host, &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-undo-no-panic-reboot", &undone);
+        let undone = undone.to_string();
+        let removed = undone
+            .find("sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service")
+            .unwrap();
+        assert!(
+            undone
+                .find("sudo systemctl disable --now l8s-no-panic-reboot.service")
+                .unwrap()
+                < removed
+        );
+        assert!(removed < undone.find("sudo sysctl -p").unwrap());
+        let kept = plan(
+            &host,
+            &Options {
+                panic: Panic::Hang,
+                ..options
+            },
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(!kept.contains("disable --now"), "{kept}");
     }
 
     #[test]
@@ -1433,6 +1503,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            panic_unit: false,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1596,6 +1667,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            panic_unit: false,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
