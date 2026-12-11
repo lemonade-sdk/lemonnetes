@@ -3,9 +3,10 @@
 catalog.py pins each file by the SHA-256 Hugging Face's tree listing gives at a commit it records.
 This asks Hugging Face again through another path, the file's download URL at that commit, whose
 answer names the commit, the file's size, and, for a file in LFS, its SHA-256; a file outside LFS,
-of 1 MiB at most, it downloads and hashes. With --base, it checks only the pins added or changed since that commit,
-prints each changed pin's commit for the reviewer, and refuses a new SHA-256 for a file that
-already had one, the swap of a file under its old name, unless catalog-reuploads.txt allows it.
+of 1 MiB at most, it downloads and hashes. With --base, it checks only the pins added or changed
+since that commit, a changed recorded commit alone included, prints each changed pin's commit for
+the reviewer, and refuses a new SHA-256 for a file that already had one, the swap of a file under
+its old name, unless catalog-reuploads.txt allows it.
 """
 
 import argparse
@@ -100,6 +101,27 @@ def pins(record: dict) -> dict[tuple[str, str], Pin]:
         if pinned is not None
         for size, sha256 in [pinned]
     }
+
+
+def changes(
+    base: dict[tuple[str, str], Pin], head: dict[tuple[str, str], Pin]
+) -> list[tuple[Pin | None, Pin]]:
+    """The pins `head` adds, or changes from `base` in size, SHA-256, or recorded commit.
+
+    Args:
+        base: The pins before.
+        head: The pins after.
+
+    Returns:
+        Each such pin, after the one it replaces, or `None` for a new file.
+    """
+    return [
+        (base.get(key), pin)
+        for key, pin in head.items()
+        if key not in base
+        or (base[key].size, base[key].sha256, base[key].revision)
+        != (pin.size, pin.sha256, pin.revision)
+    ]
 
 
 def reuploads(
@@ -235,12 +257,7 @@ def main() -> None:
             text=True,
         )
         base = pins(json.loads(shown.stdout)) if shown.returncode == 0 else {}
-        changed = [
-            (base.get(key), pin)
-            for key, pin in head.items()
-            if key not in base
-            or (base[key].size, base[key].sha256) != (pin.size, pin.sha256)
-        ]
+        changed = changes(base, head)
     else:
         changed = [(None, pin) for pin in head.values()]
     print(f"Checking {len(changed)} of the record's {len(head)} pins.")

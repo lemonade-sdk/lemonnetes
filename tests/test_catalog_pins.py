@@ -101,6 +101,15 @@ def test_a_file_outside_lfs_past_the_read_limit_is_refused(tmp_path):
     assert "over" in INDEX.refusal(INDEX_HEADERS, lambda: body)
 
 
+def test_a_change_of_a_pins_recorded_commit_alone_is_checked():
+    moved = edited(GGUF, revision="0" * 40)
+    base = {(GGUF.repo, GGUF.path): GGUF, (INDEX.repo, INDEX.path): INDEX}
+    head = {(GGUF.repo, GGUF.path): moved, (INDEX.repo, INDEX.path): INDEX}
+    assert catalog_pins.changes(base, head) == [(GGUF, moved)]
+    assert catalog_pins.changes(base, base) == []
+    assert catalog_pins.changes({}, {(GGUF.repo, GGUF.path): GGUF}) == [(None, GGUF)]
+
+
 def test_pins_read_each_used_file_with_the_commit_of_its_repository():
     record = {
         "repositories": {
