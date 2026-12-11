@@ -39,10 +39,9 @@ models: [Qwen3-4B-Instruct-2507-GGUF]
 | `Qwen3-Embedding-0.6B` | `Qwen3-Embedding-0.6B-GGUF` |
 | `bge-reranker-v2-m3` | `bge-reranker-v2-m3-GGUF` |
 
-A model you declared with its own pins keeps its name. Apps name models by these names too, so change them in each app's settings. Lemonade keeps each renamed model's file, so it doesn't download again, with two exceptions:
+A model you declared with its own pins keeps its name. Apps name models by these names too, so change them in each app's settings. Lemonade keeps each renamed model's file, so it doesn't download again, except `Qwen3-30B-A3B-Instruct-2507-GGUF`: it's Lemonade's Q4_0 file, 16,575 MiB, where v0.1.0 had Q4_K_M.
 
-- **`Qwen3-30B-A3B-Instruct-2507-GGUF`** is Lemonade's Q4_0 file, 16,575 MiB, where v0.1.0 had Q4_K_M, so it downloads.
-- **On the CPU,** the chart now requests each engine's measured memory, and refuses a model the catalog hasn't measured there, such as `Qwen3-Coder-30B-A3B-Instruct-GGUF`, `Qwen3.6-35B-A3B-GGUF`, and `gpt-oss-120b-mxfp-GGUF`. A model you declared needs its sizes, as [Size engines](models.md#size-engines) says.
+On the CPU, the chart now requests each engine's measured memory, and refuses a model the catalog hasn't measured there. The catalog measures every model in the table. A model you declared needs its sizes, as [Size engines](models.md#size-engines) says.
 
 ## Upgrade in place
 
