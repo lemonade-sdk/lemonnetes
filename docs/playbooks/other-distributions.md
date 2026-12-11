@@ -58,3 +58,5 @@ GitOps tools such as Argo CD render the chart without reading the cluster, so se
 - On the CPU, `devices: {}`. A null, as `--set devices=null` gives, doesn't survive in values a custom resource holds, such as Argo CD's `valuesObject`: the API server drops it, and the chart then asks for a GPU.
 - With tools, `tools.agentgateway.existingSecret`, and `clusterDNS.serviceIP`, from `kubectl -n kube-system get service -l k8s-app=kube-dns`.
 - With several hosts, the registry's push password, as [Upgrade, or move from one host](several-hosts.md#upgrade-or-move-from-one-host) says.
+
+Argo CD, checked with 3.6.6 on kind on the CPU, can't make the first install: it runs the download hook before it makes the models' volume the hook needs, so the sync waits for good. Install with `l8s install` or Helm first, with the same values, and Argo CD then takes the release over. After that, each sync stops Lemonade twice and downloads twice, even with no change, since Argo CD runs a hook that Helm runs after an install and before an upgrade at both ends of a sync: Lemonade was unavailable for 67 s of an 89 s sync. Automated sync with self-heal started no sync while nothing changed.
