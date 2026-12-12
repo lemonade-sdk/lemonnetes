@@ -240,19 +240,11 @@ async fn serve_tls(
     let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
         return;
     };
-    serve(tls, gateway, watcher).await;
-}
-
-/// Serves the gateway's HTTP on one connection until it ends, or until `watcher` says to stop.
-async fn serve<I>(io: I, gateway: Arc<Gateway>, watcher: Watcher)
-where
-    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
     let service = service_fn(move |request| gateway.clone().handle(request));
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(io), service);
+        .serve_connection(TokioIo::new(tls), service);
     if let Err(error) = watcher.watch(connection).await {
         tracing::debug!(%error, "a connection ended with an error");
     }
