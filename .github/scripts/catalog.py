@@ -81,14 +81,13 @@ GGUF_SCALARS = {
     12: "d",
 }
 # Contexts a slot of a chat model's engine on a device may get beyond the chart's 16,384, longest first. A slot's
-# KV cache stays within what 16,384 gives Qwen3-4B's, at 144 KiB a token, and the engine within the smallest of an
-# R9700's VRAM and a Strix Halo's GTT cap it fits at 16,384, with room for what llama.cpp took beyond weights and
-# KV cache on an R9700, 1,036 MiB at most, twice over.
+# KV cache stays within what 16,384 gives Qwen3-4B's, at 144 KiB a token, and the engine, as the chart's fit check
+# counts it, within the smallest of an R9700's VRAM and a Strix Halo's GTT, as l8s install reads them, it fits at
+# 16,384.
 CONTEXTS = (65536, 32768)
 DEVICE_CONTEXT = 16384
 SLOT_KV_KIB = 144 * DEVICE_CONTEXT
-DEVICES_MIB = (32624, 64000)
-HEADROOM_MIB = 2048
+DEVICES_MIB = (32624, 64042)
 # The sampling a card recommends that llama-server takes as a default, which a request's own fields override.
 SAMPLING = ("temperature", "top_p", "top_k", "min_p", "presence_penalty")
 PLAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:+-]*$")
@@ -484,8 +483,11 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
     return total
 
 
-def entry(name: str, model: dict, inputs: Inputs, slots: int) -> tuple[dict, str]:
-    """A catalog entry for Lemonade's `model`, with engines of `slots` slots, and a note on any value left out."""
+def entry(
+    name: str, model: dict, inputs: Inputs, slots: int, overhead: int
+) -> tuple[dict, str]:
+    """A catalog entry for Lemonade's `model`, with engines of `slots` slots, each taking `overhead` MiB of a GPU's
+    memory beyond its weights and KV cache, and a note on any value left out."""
     recipe = model["recipe"]
     checkpoints = dict(model.get("checkpoints") or {"main": model["checkpoint"]})
     if "mmproj" in model:
@@ -549,8 +551,9 @@ def entry(name: str, model: dict, inputs: Inputs, slots: int) -> tuple[dict, str
             per_token = written["kvCacheKiBPerToken"] = -(-kv // 1024)
             engine = {
                 c: written["weightsMiB"]
-                + HEADROOM_MIB
                 + -(-per_token * c * slots // 1024)
+                + written.get("kvCacheMiBPerSlot", 0) * slots
+                + overhead
                 for c in (DEVICE_CONTEXT, *CONTEXTS)
             }
             device = next((d for d in DEVICES_MIB if engine[DEVICE_CONTEXT] <= d), 0)
@@ -673,6 +676,9 @@ def main() -> None:
     ).group(1)
     tag = args.tag or pinned
     slots = int(re.search(r"^engineParallel: (\d+)$", values, re.MULTILINE).group(1))
+    overhead = int(
+        re.search(r"^engineOverheadMiB: (\d+)$", values, re.MULTILINE).group(1)
+    )
     record = json.loads(args.inputs.read_text()) if args.inputs.exists() else {}
     inputs = Inputs(
         record if args.offline else None,
@@ -703,7 +709,7 @@ def main() -> None:
             chosen[lemonade_name] = model
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         futures = {
-            name: pool.submit(entry, name, model, inputs, slots)
+            name: pool.submit(entry, name, model, inputs, slots, overhead)
             for name, model in chosen.items()
         }
     models: list[tuple[dict, str]] = []

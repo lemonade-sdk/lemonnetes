@@ -13,7 +13,7 @@ SPEC.loader.exec_module(catalog)
 def gemma(record: dict) -> dict:
     inputs = catalog.Inputs(record, record["measured"], record["cards"])
     written, _ = catalog.entry(
-        "Gemma-3-4b-it-GGUF", record["models"]["Gemma-3-4b-it-GGUF"], inputs, 4
+        "Gemma-3-4b-it-GGUF", record["models"]["Gemma-3-4b-it-GGUF"], inputs, 4, 1536
     )
     return written
 

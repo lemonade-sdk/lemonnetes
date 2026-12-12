@@ -537,7 +537,7 @@ models:
     recipe: llamacpp
     weightsMiB: 23895
     kvCacheKiBPerToken: 28
-    ctxSize: 32768
+    ctxSize: 65536
     moe: true
     labels: [chat, coding, reasoning, tool-calling]
     sampling: {temperature: 1.0, top_p: 0.95, top_k: 20}
