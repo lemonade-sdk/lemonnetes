@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::models;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::status;
 
@@ -715,11 +716,7 @@ impl Removals {
         }
         let new: Value = serde_json::from_slice(&output.stdout)
             .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
-        let values: Value = serde_json::from_str(&helm_output(
-            settings,
-            &["get", "values", &settings.release, "--output", "json"],
-        )?)
-        .map_err(|e| format!("helm get values's output: {e}"))?;
+        let values = models::release_values(settings)?;
         let manifest = helm_output(settings, &["get", "manifest", &settings.release])?;
         Self::between(&settings.release, &values, &manifest, &new)
     }
