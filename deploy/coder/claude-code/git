@@ -1,0 +1,19 @@
+#!/bin/sh
+# A repository's config can name filter and textconv programs that git status, diff, log -p, and show run, under any
+# driver name, so this blanks each one the configuration defines before running git.
+count=${GIT_CONFIG_COUNT:-0}
+keys=$(/usr/bin/git config --name-only --get-regexp '^(filter\..+\.(clean|smudge|process)|diff\..+\.textconv)$' 2>/dev/null)
+newline='
+'
+IFS=$newline
+for key in $keys; do
+  case $key in
+    *.textconv) value='cat' ;;
+    *) value= ;;
+  esac
+  export "GIT_CONFIG_KEY_$count=$key" "GIT_CONFIG_VALUE_$count=$value"
+  count=$((count + 1))
+done
+unset IFS
+[ "$count" = 0 ] || export GIT_CONFIG_COUNT="$count"
+exec /usr/bin/git "$@"

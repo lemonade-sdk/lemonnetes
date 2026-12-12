@@ -180,12 +180,13 @@ resource "kubernetes_deployment_v1" "main" {
             type = "RuntimeDefault"
           }
         }
-        # Managed settings can't come from the home folder, which the agent writes, so the mode's rules, and the gateway
-        # as the one endpoint Claude Code may use, go from here into a volume the agent's container sees read-only.
+        # Managed settings can't come from the home folder, which the agent writes, so the mode's rules, the gateway as the
+        # one endpoint Claude Code may use, and its tools as the one MCP server, go from here into a volume the agent's
+        # container sees read-only.
         init_container {
           name    = "mode"
           image   = var.image
-          command = ["sh", "-c", "cp \"/etc/claude-code/$MODE.json\" /managed-settings.d/ && printf '%s\\n' \"$PIN\" > /managed-settings.d/gateway.json"]
+          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json"]
           env {
             name  = "MODE"
             value = data.coder_parameter.permissions.value
@@ -193,6 +194,10 @@ resource "kubernetes_deployment_v1" "main" {
           env {
             name  = "PIN"
             value = jsonencode({ env = { ANTHROPIC_BASE_URL = var.gateway } })
+          }
+          env {
+            name  = "MCP"
+            value = jsonencode({ mcpServers = { l8s = { type = "http", url = "${var.gateway}/mcp", headers = { Authorization = "Bearer $${L8S_KEY}" } } } })
           }
           security_context {
             run_as_non_root            = true
@@ -203,7 +208,7 @@ resource "kubernetes_deployment_v1" "main" {
           }
           volume_mount {
             name       = "managed-settings"
-            mount_path = "/managed-settings.d"
+            mount_path = "/managed"
           }
         }
         container {
@@ -270,6 +275,13 @@ resource "kubernetes_deployment_v1" "main" {
           volume_mount {
             name       = "managed-settings"
             mount_path = "/etc/claude-code/managed-settings.d"
+            sub_path   = "settings.d"
+            read_only  = true
+          }
+          volume_mount {
+            name       = "managed-settings"
+            mount_path = "/etc/claude-code/managed-mcp.json"
+            sub_path   = "mcp.json"
             read_only  = true
           }
         }
