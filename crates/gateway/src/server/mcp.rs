@@ -961,7 +961,7 @@ mod tests {
         tokio::task::yield_now().await;
         let response = gateway.clone().handle(stalled(OTHER_KEY)).await.unwrap();
         assert_eq!(
-            response.extensions().get::<Refused>().map(|r| r.0),
+            response.extensions().get::<Refusal>().map(|r| r.code),
             Some("user_bodies_busy"),
             "alice's other key reads past her 16"
         );
