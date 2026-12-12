@@ -3,12 +3,12 @@
 This release changes two things a v0.1.0 install must act on:
 
 - **Model names:** the catalog takes Lemonade's own names, and the chart refuses the old ones, so every upgrade renames them first.
-- **Networks:** `l8s install` gives a new K3s cluster pods in 198.18.0.0/16 and Services in 198.19.0.0/17, where no VPN or Wi-Fi hands a client an address ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps K3s's defaults, 10.42.0.0/16 and 10.43.0.0/16, since K3s can't move a cluster's networks. `l8s install` without `--values` refuses it, and offers `--no-k3s` or `k3s-uninstall.sh`.
+- **Networks:** a new K3s cluster gets pods in 198.18.0.0/16 and Services in 198.19.0.0/17 ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps 10.42.0.0/16 and 10.43.0.0/16, which K3s can't move, so `l8s install` without `--values` refuses it.
 
 Then choose one:
 
 - **[Upgrade in place](#upgrade-in-place),** on Linux or Windows. Everything stays: Users, keys, the certificate apps trust, Open WebUI, Coder, and the models. The cluster keeps its networks.
-- **[Move to the new networks](#move-to-the-new-networks),** on one Linux host, when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host. It reinstalls K3s, which deletes everything the cluster holds. The steps keep Users, keys, the certificate apps trust, and Open WebUI's accounts and chats. Models download again. Coder's workspaces aren't kept: Coder's own backup is a dump of its PostgreSQL database ([Coder's guide](https://coder.com/docs/admin/infrastructure/validated-architectures)), which holds no workspace's home folder, so upgrade in place where Coder runs. Rancher Desktop on Windows keeps its own networks, inside its WSL2 distribution, so it never needs this.
+- **[Move to the new networks](#move-to-the-new-networks),** on one Linux host, when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host. It reinstalls K3s. The steps keep Users, keys, the certificate apps trust, and Open WebUI's accounts and chats; models download again. Coder's workspaces are lost, so upgrade in place where Coder runs. Rancher Desktop on Windows never needs this.
 
 ## Rename the models
 
@@ -57,13 +57,13 @@ curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/do
 .\l8s.exe install --values upgrade.yaml --allow-removal
 ```
 
-`--allow-removal` lets the upgrade remove the old names, and the engines named after them, which the renamed models replace; its first step lists them. Without it, `l8s install` refuses, naming them. It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models, as at any upgrade: on the CPU with Qwen3-0.6B-GGUF, the upgrade took 31 seconds, and the model answered again 34 seconds after it began.
+`--allow-removal` lets the upgrade remove the old names, and the engines named after them, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models: on the CPU with Qwen3-0.6B-GGUF, the model answered again 34 seconds after the upgrade began.
 
 On Linux, a later `l8s install` without `--values` stops at the networks check. Add `--no-k3s` to it, or move to the new networks. `l8s join` on a host with ufw on refuses too, since it lets through ufw only the new networks; with ufw off, it changes no rules.
 
 ## Move to the new networks
 
-These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, and kubectl and Helm pointed at the cluster. They expect K3s's default storage, which `l8s install` sets up. Lemonnetes keeps only each key's SHA-256, in a Session, so restoring the Sessions keeps every key working until it expires. It also brings back any key closed after the Sessions were saved, so steps 1 and 5 close keys before the save and again after the restore.
+Run these on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, kubectl and Helm pointed at the cluster, and K3s's default storage. Restoring the Sessions keeps every key working, and also brings back any key closed after they were saved, so steps 1 and 5 close keys before the save and after the restore.
 
 1. Close every key you mean to close, with `~/l8s key close`, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) says: step 3 saves the Sessions, and a key closed after that comes back. Then make a folder that only you can read, since it will hold the gateway's private key:
 
@@ -99,7 +99,7 @@ These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l
 
 4. Download this release's `l8s`, install with the saved values, and put back the certificate, Users, and keys. Add `--cpu` if you installed with it. On a GPU, the install now refuses engines that don't fit the GPU's memory, and names each one's size: lower `engineParallel` or an engine's `ctxSize` in `values.yaml`, as [Size engines](models.md#size-engines) says.
 
-   The gateway's certificate goes back with its key and the annotations that keep it across upgrades. The Users go back with their names and clearances. Each Session goes back with its name, the key's SHA-256, its tags and expiry, and its owner reference pointed at its User's new UID, since the cluster gives each restored User a new one. Restoring Sessions takes `l8s:operators`, as issuing a key does:
+   Each Session goes back pointed at its User's new UID. Restoring Sessions takes `l8s:operators`, as issuing a key does:
 
    ```bash
    curl -fsSL -o ~/l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x ~/l8s
@@ -111,7 +111,7 @@ These steps run on the host, as the user who ran `l8s install`, with v0.1.0's `l
    jq --slurpfile users users.json '($users[0].items | map({key: .metadata.name, value: .metadata.uid}) | from_entries) as $uid | .items |= map(select(.kind == "Session") | {apiVersion, kind, metadata: {name: .metadata.name, ownerReferences: [.metadata.ownerReferences[0] | .uid = $uid[.name]]}, spec})' people.json | kubectl -n lemonade create --as "$USER" --as-group l8s:operators -f -
    ```
 
-   `~/l8s key list` lists the keys again, and each person's key works with the CA file they already have. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 82 seconds after `k3s-killall.sh`, and Open WebUI was back after step 6, at 2 minutes 45 seconds.
+   `~/l8s key list` lists the keys again, and each key works with the CA file its person already has. On the CPU with Qwen3-0.6B-GGUF, the gateway answered the old keys 82 seconds after `k3s-killall.sh`.
 
 5. Close again any key closed after step 3 saved the Sessions, since the restore brought it back. `~/l8s key list` lists the restored keys by ID, and `~/l8s key close <ID>` closes one.
 
