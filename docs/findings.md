@@ -37,7 +37,7 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 
 ### On a Strix Halo, the GPU's memory is system memory, capped at 62.5 GiB, and Lemonade's default context fills it
 
-- **Evidence:** beyond a 512 MiB carve-out, the GPU works in GTT, capped by default at 62.5 GiB (64,000 MiB) of the 125 GiB Linux sees. Lemonade's default, `ctx_size: -1`, sizes each engine's context to the free GTT: Qwen3-4B got 262,144 tokens and 40,155 MiB, and a second engine, in a second pod, the remaining 136,154 tokens and 22,197 MiB, bringing GTT in use to 62,390 MiB, 1,610 MiB under the cap.
+- **Evidence:** beyond a 512 MiB carve-out, the GPU works in GTT, capped by default at 62.5 GiB (64,042 MiB) of the 125 GiB Linux sees. Lemonade's default, `ctx_size: -1`, sizes each engine's context to the free GTT: Qwen3-4B got 262,144 tokens and 40,155 MiB, and a second engine, in a second pod, the remaining 136,154 tokens and 22,197 MiB, bringing GTT in use to 62,390 MiB, 1,610 MiB under the cap.
 - **Conditions:** two Lemonade v2026.47.1 pods (llama.cpp b12109), one load each, one model. Lemonade refuses `--ctx-size` among an engine's arguments; only `ctx_size` changes the context.
 - **Grade:** one session.
 
