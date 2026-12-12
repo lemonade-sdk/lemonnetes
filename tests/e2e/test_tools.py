@@ -489,22 +489,35 @@ def listed(gateway: Lemonade, key: str) -> list[str]:
     return sorted(t["name"] for t in messages[0]["result"]["tools"])
 
 
-def project_now(runner_listed: bool) -> None:
+def project_now(tool: str, served: bool) -> None:
     """Waits for control to write agentgateway's ConfigMap, then has kubelet project it at once.
 
     kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the
     pod's annotations syncs it; otherwise it waits for its sync period, 1 minute by default.
 
     Args:
-        runner_listed: Whether the ConfigMap is to list the code runner.
+        tool: A Tool's name.
+        served: Whether the ConfigMap is to hold the Tool's server.
     """
     deadline = time.monotonic() + 60
-    while (
-        "lemonade-code-runner."
-        in kubectl(
-            "get", "configmap", "lemonade-agentgateway", "-o", "jsonpath={.data}"
+    while True:
+        config = kubectl(
+            "get",
+            "configmap",
+            "lemonade-agentgateway",
+            "-o",
+            "jsonpath={.data.config\\.yaml}",
         )
-    ) != runner_listed:
+        targets = [
+            target["name"]
+            for bind in json.loads(config)["binds"]
+            for listener in bind["listeners"]
+            for route in listener["routes"]
+            for backend in route["backends"]
+            for target in backend["mcp"]["targets"]
+        ]
+        if (tool in targets) == served:
+            break
         assert time.monotonic() < deadline, (
             "control never rewrote agentgateway's config"
         )
@@ -529,7 +542,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
     try:
         refused = mcp.run("python", "print(1)")
         assert refused["error"]["message"].startswith("unknown_tool"), refused
-        project_now(runner_listed=False)
+        project_now("code-runner", served=False)
         # Three times kubelet's sync period, for a slow VM, in case the annotation didn't sync the pod.
         deadline = time.monotonic() + 180
         while RUN in listed(gateway, keys["finance"]):
@@ -552,11 +565,72 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
             capture_output=True,
             text=True,
         )
-    project_now(runner_listed=True)
+    project_now("code-runner", served=True)
     deadline = time.monotonic() + 180
     while RUN not in listed(gateway, keys["finance"]):
         assert time.monotonic() < deadline, "agentgateway never brought the tool back"
         time.sleep(1)
+
+
+@pytest.mark.alone
+def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor_called(
+    gateway, keys
+):
+    # The code runner's server offers run; this Tool names only a tool it doesn't have.
+    server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"][
+        "server"
+    ]
+    tool = {
+        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+        "kind": "Tool",
+        "metadata": {"name": "other"},
+        "spec": {
+            "server": server,
+            "capabilities": {"internet": False},
+            "approvedFor": [],
+            "isolation": "perCall",
+            "tools": ["absent"],
+            "descriptions": {"absent": "A tool the server doesn't have."},
+            "inputSchemas": {"absent": {"type": "object"}},
+        },
+    }
+    subprocess.run(
+        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
+        input=json.dumps(tool),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        project_now("other", served=True)
+        # Until agentgateway reloads, it has no such server, and answers a call as a failure to
+        # reach it, or ends the session as it reloads; then its rule refuses the call.
+        deadline = time.monotonic() + 180
+        while True:
+            mcp = Mcp(gateway, keys["public"]).start()
+            call = {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "other_run",
+                    "arguments": {"language": "python", "code": "print(1)"},
+                },
+            }
+            status, _, messages = mcp.post(call)
+            if status == 400:
+                break
+            assert time.monotonic() < deadline and status in (404, 500), (
+                status,
+                messages,
+            )
+            time.sleep(1)
+        assert messages[0]["error"]["message"] == "unknown resource", messages
+        assert "other_run" not in mcp.tools()
+        assert RUN in listed(gateway, keys["finance"])
+    finally:
+        kubectl("delete", "tool", "other")
+        project_now("other", served=False)
 
 
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
