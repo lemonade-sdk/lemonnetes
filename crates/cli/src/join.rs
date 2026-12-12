@@ -624,17 +624,29 @@ pub async fn join(
         return Ok(());
     }
     plan.run(settings).await?;
-    let groups = render_gid().map_or_else(
-        |_| String::new(),
-        |gid| format!(", with deviceGroups: [{gid}], its render group"),
-    );
-    let memory = crate::live::gpu_memory_mib(Path::new("/sys")).map_or_else(String::new, |mib| {
-        format!(", and gpuMemoryMiB: {mib}, its GPU memory")
-    });
     eprintln!(
-        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts{groups}{memory}."
+        "{}",
+        joined(
+            name,
+            render_gid().ok(),
+            crate::live::gpu_memory_mib(Path::new("/sys"))
+        )
     );
     Ok(())
+}
+
+/// What `l8s join` says once host `name` joined: where to name it, with its render group and GPU
+/// memory, if it has them, for its entry in the chart's hosts.
+fn joined(name: &str, render_gid: Option<u32>, gpu_memory_mib: Option<u64>) -> String {
+    let groups = render_gid.map_or_else(String::new, |gid| {
+        format!(", with deviceGroups: [{gid}], its render group")
+    });
+    let memory = gpu_memory_mib.map_or_else(String::new, |mib| {
+        format!(", and gpuMemoryMiB: {mib}, its GPU memory")
+    });
+    format!(
+        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts{groups}{memory}."
+    )
 }
 
 #[cfg(test)]
@@ -642,6 +654,21 @@ mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
     use crate::plan::golden;
+
+    #[test]
+    fn a_joined_host_hears_its_render_group_and_gpu_memory_for_its_hosts_entry() {
+        let strix_halo = crate::live::gpu_memory_mib(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo"),
+        );
+        assert_eq!(
+            joined("host-2", Some(992), strix_halo),
+            "l8s: joined as host-2. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts, with deviceGroups: [992], its render group, and gpuMemoryMiB: 64042, its GPU memory."
+        );
+        assert_eq!(
+            joined("host-3", None, None),
+            "l8s: joined as host-3. On the K3s server, kubectl get nodes lists it; name it in the chart's hosts."
+        );
+    }
 
     const CA: &str = include_str!("../tests/fixtures/gateway.pem");
 
