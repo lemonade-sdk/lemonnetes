@@ -528,6 +528,17 @@ jobs:
           echo "A second sign-up gets $signup, and the admin's export of every chat $exported."
           [ "$signup" = 403 ]
           [ "$exported" = 401 ]
+          # No Python tools or functions, no running an answer's code, and no sharing to Open WebUI's community site; tool servers stay on.
+          features=$(curl -sf -H "Authorization: Bearer $token" http://localhost:8080/api/config |
+            jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
+          echo "Open WebUI's features: $features"
+          [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          for kind in tools functions; do
+            refused=$(curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "http://localhost:8080/api/v1/$kind/create" \
+              -d '{"id": "ci", "name": "ci", "content": "class Tools:\n    pass\n", "meta": {"description": "ci"}}')
+            echo "Creating a Python one of $kind: $refused"
+            grep -qF 'are disabled by ENABLE_PLUGINS' <<< "$refused"
+          done
           lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
           reach() {
             kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true

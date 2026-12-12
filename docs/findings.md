@@ -245,6 +245,14 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - **Limits:** which Strix Halo and which versions weren't recorded (Lemonade v2026.47.1, pinning b12109, was the chart's only pin that day); one model; no engine log confirming eviction. Engines run with `--cache-ram 0` ([design.md](design.md#llamacpps-host-memory-cache-off)), so more conversations than slots means re-reading prompts.
 - **Grade:** one session.
 
+### llama-server took steering fields only at a request's top level, or in the Responses API's `extra_params`
+
+- **Device:** the CPU, in Docker with no GPU passed in.
+- **Evidence:** through Lemonade's chat completions, at the top level, `cache_prompt: false` left 0 of a repeated prompt's 230 tokens cached, `id_slot: 0` moved it off the slot holding it (3 of 227 cached), `n_probs: 5` added log-probabilities, and `n_cmpl: 2` a second choice. Nested in `chat_template_kwargs`, the first message, `metadata`, or `stream_options`, none did. In `extra_params`, the Responses API took `cache_prompt`, `id_slot`, and `n_cmpl`, and chat completions none. llama-server's source reads these fields only at the top level, and merges `extra_params` into the Responses and Anthropic requests it converts.
+- **Conditions:** 2026-12-11; the chart's pinned Lemonade, v2026.50.10, llama-server b12973; Qwen3-0.6B Q4_0, two slots; each case on a fresh prompt.
+- **Limits:** `lora` and `n_cache_reuse` showed no difference at either level.
+- **Grade:** one session.
+
 ## 4. What does Kubernetes see, and miss, of a host's GPU and NPU?
 
 ### On a Strix Halo, Kubernetes doesn't see the GPU's memory
