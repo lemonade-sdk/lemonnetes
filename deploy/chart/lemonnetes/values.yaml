@@ -25,7 +25,7 @@ engineMemoryMiB: 1024
 gpuMemoryMiB: 0
 
 # The GPU memory each engine takes beyond its weights and KV cache, in MiB, which the check against
-# gpuMemoryMiB counts; not measured.
+# gpuMemoryMiB counts: docs/playbooks/models.md, On a GPU.
 engineOverheadMiB: 1536
 
 # With the gateway, the PriorityClass value of its pod and Lemonade's, which never preempts. 0: none.

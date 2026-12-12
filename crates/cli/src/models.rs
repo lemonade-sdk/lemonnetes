@@ -416,7 +416,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
     };
     let _ = writeln!(
         text,
-        "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB, not measured",
+        "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB",
         if context {
             format!(
                 "an engine of {parallel} slots of {} tokens, its default,",
@@ -1314,7 +1314,7 @@ mod tests {
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
             "an engine of 4 slots of 4,096 tokens adds 7,186 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,308 MiB of KV cache and per-slot buffers, and 114 MiB of compute buffer and working memory\n",
-            "  On a GPU, an engine of 4 slots of 16,384 tokens, its default, takes 13,138 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,220 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB, not measured\n",
+            "  On a GPU, an engine of 4 slots of 16,384 tokens, its default, takes 13,138 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,220 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB\n",
         ] {
             assert!(text.contains(part), "{text}");
         }
@@ -1331,7 +1331,7 @@ mod tests {
         assert_eq!(gpu("Whisper-Large-v3-Turbo"), Some(3086));
         let thinking = show(&repository_s(), "Qwen3.6-35B-A3B-GGUF").unwrap();
         for part in [
-            "  On a GPU, an engine of 4 slots of 65,536 tokens, its default, takes 29,095 MiB of the GPU's memory, as the chart counts it: 22,183 MiB of weights, a copy per engine, 5,376 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB, not measured\n",
+            "  On a GPU, an engine of 4 slots of 65,536 tokens, its default, takes 29,095 MiB of the GPU's memory, as the chart counts it: 22,183 MiB of weights, a copy per engine, 5,376 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB\n",
             "  Thinks only for a request that asks, by chat_template_kwargs or a reasoning effort: its engines start with llama-server's --reasoning off\n",
             "  Sampling its engines start with, from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5\n",
             "  Its card's sampling for a request that turns thinking on: temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 1.5\n",
