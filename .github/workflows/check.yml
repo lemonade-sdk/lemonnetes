@@ -451,6 +451,30 @@ jobs:
           slow: "true"
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
 
+      - name: A node can't run a pod in Lemonnetes's namespaces, which the no-node-pods policy refuses, and can elsewhere
+        run: |
+          source .github/scripts/annotate-failures.sh 'no-node-pods'
+          node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+          uid=$(kubectl get node "$node" -o jsonpath='{.metadata.uid}')
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          # A static pod's mirror, as NodeRestriction lets a node create one: annotated, bound to it, and owned by it.
+          mirror() {
+            printf '%s\n' 'apiVersion: v1' 'kind: Pod' 'metadata:' "  name: static-probe" "  namespace: $1" \
+              '  annotations: {kubernetes.io/config.mirror: probe}' \
+              "  ownerReferences: [{apiVersion: v1, kind: Node, name: $node, uid: $uid, controller: true}]" \
+              'spec:' "  nodeName: $node" '  securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}' \
+              '  containers:' '    - name: probe' "      image: $busybox" \
+              '      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}'
+          }
+          as_node=(--as="system:node:$node" --as-group=system:nodes --as-group=system:authenticated)
+          refused=$(mirror lemonade | kubectl "${as_node[@]}" create --dry-run=server -f - 2>&1 || true)
+          grep -qF "a node's static pods may not run in Lemonnetes's namespaces" <<< "$refused" ||
+            { echo "::error::a node's pod in lemonade wasn't refused by no-node-pods: $refused"; exit 1; }
+          kubectl create namespace node-pods-elsewhere
+          kubectl label namespace node-pods-elsewhere pod-security.kubernetes.io/enforce=restricted
+          mirror node-pods-elsewhere | kubectl "${as_node[@]}" create --dry-run=server -f -
+          kubectl delete namespace node-pods-elsewhere --wait=false
+
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
         if: matrix.shard == 'apps'
         timeout-minutes: 20
