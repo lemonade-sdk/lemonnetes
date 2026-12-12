@@ -393,6 +393,37 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-no-node-pods
       - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-0
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-1
+      - equal:
+          path: spec.policyName
+          value: l8s-lemonade-lemonade-no-node-pods
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-1
+      - equal:
           path: spec.matchResources.namespaceSelector.matchExpressions
           value:
             - {key: kubernetes.io/metadata.name, operator: In, values: [lemonade, lemonade-sandboxes]}
