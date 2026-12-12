@@ -203,18 +203,24 @@ impl Control {
             for (name, merge) in stated {
                 transform = format!("t.name == {} ? t.merge({merge}) : {transform}", json!(name));
             }
-            if transform != "t" {
-                policies.insert(
-                    "mcpGuardrails".to_owned(),
-                    json!({"processors": [{
+            // A server's instructions reach the model as its own, so none passes.
+            policies.insert(
+                "mcpGuardrails".to_owned(),
+                json!({"processors": [
+                    {
+                        "kind": "expression",
+                        "methods": {"initialize": "response"},
+                        "transform": r#"mcp.result.filterKeys(k, k != "instructions")"#,
+                    },
+                    {
                         "kind": "expression",
                         "methods": {"tools/list": "response"},
                         "transform": format!(
                             "mcp.result.merge({{\"tools\": mcp.result.tools.map(t, {transform})}})"
                         ),
-                    }]}),
-                );
-            }
+                    },
+                ]}),
+            );
             vec![json!({
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
@@ -432,6 +438,10 @@ mod tests {
             policies["mcpGuardrails"],
             json!({"processors": [{
                 "kind": "expression",
+                "methods": {"initialize": "response"},
+                "transform": r#"mcp.result.filterKeys(k, k != "instructions")"#,
+            }, {
+                "kind": "expression",
                 "methods": {"tools/list": "response"},
                 "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "runner_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "docs-fetch_fetch" ? t.merge({"description":"Fetches \"kubernetes.io\" only.","inputSchema":{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"}}) : t)})"#,
             }]})
@@ -521,6 +531,10 @@ mod tests {
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
                 "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpGuardrails": {"processors": [{
+                    "kind": "expression",
+                    "methods": {"initialize": "response"},
+                    "transform": r#"mcp.result.filterKeys(k, k != "instructions")"#,
+                }, {
                     "kind": "expression",
                     "methods": {"tools/list": "response"},
                     "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "search_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "runner_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "notes_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t)})"#,
