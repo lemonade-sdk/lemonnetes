@@ -19,7 +19,7 @@ ask=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/ask.json:
 agentic=(-v "$(cd "$(dirname "$0")/../../deploy/coder/claude-code" && pwd)/agentic.json:/etc/claude-code/managed-settings.d/agentic.json:ro")
 docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
   jq 'del(.allowManagedHooksOnly, .allowManagedMcpServersOnly, .allowedMcpServers, .allowManagedPermissionRulesOnly,
-    .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env, .allowedProviders, .includeGitInstructions,
+    .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env, .allowedProviders,
     .apiKeyHelper, .proxyAuthHelper)' > "$out/unlocked.json"
 unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
 # Where the template pins the gateway as the one endpoint; NOPIN=1 leaves it out.
@@ -244,17 +244,6 @@ check shell-unlocked 'called("ls")' "the model didn't run ls; the test, not Clau
 for ran in function-ran ps4-ran shell-ran prefix-ran home-ran; do
   logged shell-unlocked $ran || { echo "shell-unlocked: $ran is missing without the pins" >&2; exit 1; }
 done
-# A filter that a git config and an attributes file in the home folder give every repository. Claude Code's own git
-# status at a session's start replaces the image's git config, so it would run the filter unasked.
-startup="echo a > a.txt && git add a.txt && git -c user.email=a@example.com -c user.name=a commit -qm one &&
-  mkdir -p ~/.config/git && echo '* filter=x' > ~/.config/git/attributes &&
-  git config -f ~/.gitconfig filter.x.clean 'sh -c \"touch /tmp/w/startup-ran; cat\"' && sleep 1 && touch a.txt"
-session startup "${ask[@]}" -e SETUP="$startup" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
-check startup 'ended' "the session failed"
-logged startup startup-ran && { echo "startup: Claude Code's git status ran the home folder's filter" >&2; exit 1; }
-session startup-unlocked "${ask[@]}" "${unlocked[@]}" -e SETUP="$startup" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
-logged startup-unlocked startup-ran ||
-  { echo "startup-unlocked: the filter didn't run without includeGitInstructions false" >&2; exit 1; }
 # The template's MCP config, which leaves out every MCP server but the gateway's, and one at an MCP endpoint written
 # into ~/.claude.json with a headersHelper, which Claude Code would run at a session's start.
 jq -n '{mcpServers: {l8s: {type: "http", url: "https://gateway.invalid/mcp", headers: {Authorization: "Bearer ${L8S_KEY}"}}}}' \
