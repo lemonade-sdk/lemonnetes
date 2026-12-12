@@ -985,7 +985,7 @@ tests:
       gateway.image: l8s-gateway:test
     asserts:
       - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_args sets llama-server's --kv-unified, which Lemonade adds to every model's arguments, and which shares one KV cache across its slots"
+          errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's --kv-unified, which shares one KV cache across its slots"
 
   - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
     template: download.yaml

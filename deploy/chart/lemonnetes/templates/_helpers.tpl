@@ -574,11 +574,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- fail (printf "settings.%s.%s sets %s, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead" $section $key $flag) }}
 {{- end }}
 {{- end }}
-{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
-{{- if hasKey $flags $flag }}
-{{- fail (printf "settings.%s.%s sets llama-server's %s, which Lemonade adds to every model's arguments, and which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $section $key $flag) }}
-{{- end }}
-{{- end }}
+{{- include "l8s.refuseSharedCache" (list $flags (printf "settings.%s.%s, which Lemonade adds to every model's arguments," $section $key)) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -634,11 +630,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
-{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
-{{- if hasKey $flags $flag }}
-{{- fail (printf "model %s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $model.name $flag) }}
-{{- end }}
-{{- end }}
+{{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model false)) $args "--cache-ram 0"))) }}
 {{- end }}
@@ -687,11 +679,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") (hasKey $flags "--cache-idle-slots") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
-{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
-{{- if hasKey $flags $flag }}
-{{- fail (printf "model %s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" $model.name $flag) }}
-{{- end }}
-{{- end }}
+{{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
 {{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
@@ -788,6 +776,16 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- $batch = min $batch (mul ($engine.ctxSize | default 0) (index . 2)) }}
 {{- end }}
 {{- min $batch $ubatch }}
+{{- end }}
+
+{{- /* Refuses, in llama-server flags (index . 0) that (index . 1) sets, those that share one KV cache
+across an engine's slots or save the slots to disk. */}}
+{{- define "l8s.refuseSharedCache" -}}
+{{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
+{{- if hasKey (index $ 0) $flag }}
+{{- fail (printf "%s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" (index $ 1) $flag) }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
