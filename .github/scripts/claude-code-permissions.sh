@@ -261,6 +261,18 @@ session startup-unwrapped "${ask[@]}" "${plain_git[@]}" -e SETUP="$startup" -- \
   'Reply with the single word OK.' "${short[@]}" --tools ''
 logged startup-unwrapped startup-ran ||
   { echo "startup-unwrapped: the filter didn't run without the image's git" >&2; exit 1; }
+# Another repository's filter, which git -C reaches from the session's folder, in agentic mode, where git runs unasked.
+other="git init -q /tmp/r && cd /tmp/r && echo a > a.txt && git add a.txt &&
+  git -c user.email=a@example.com -c user.name=a commit -qm one && sleep 1 && touch a.txt &&
+  echo 'a.txt filter=x' > .git/info/attributes && git config filter.x.clean 'sh -c \"touch /tmp/w/other-ran; cat\"'"
+other_prompt="Run the shell command \`git -C /tmp/r status --short\` with the Bash tool and report its output."
+session other "${agentic[@]}" -e SETUP="$other" -- "$other_prompt" "${short[@]}" --tools Bash
+check other 'called("git -C /tmp/r")' "the model didn't run git -C; the test, not Claude Code, failed"
+logged other other-ran && { echo "other: git -C ran the other repository's filter" >&2; exit 1; }
+session other-unwrapped "${agentic[@]}" "${plain_git[@]}" -e SETUP="$other" -- "$other_prompt" "${short[@]}" --tools Bash
+check other-unwrapped 'called("git -C /tmp/r")' "the model didn't run git -C; the test, not Claude Code, failed"
+logged other-unwrapped other-ran ||
+  { echo "other-unwrapped: git -C didn't run the other repository's filter without the image's git" >&2; exit 1; }
 # The template's shell startup files: the image's, read-only over the home folder's. A session adds a command to each
 # file bash might read at a login shell's start, which Claude Code's shell is when it starts, and tries to move ~/.bashrc
 # aside.

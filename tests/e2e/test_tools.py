@@ -587,6 +587,8 @@ def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
 def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
     mcp = Mcp(gateway, keys["public"]).start()
     listed = mcp.call("tools/list")["result"]["tools"]
+    fields = {"name", "description", "inputSchema"}
+    assert all(set(t) == fields for t in listed), listed
     [described] = [t["description"] for t in listed if t["name"] == FETCH]
     assert described.startswith(
         "Fetches a web page over HTTPS from these sites only: "
