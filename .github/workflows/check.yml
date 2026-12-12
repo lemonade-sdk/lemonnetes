@@ -1152,10 +1152,12 @@ jobs:
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh
-          networks=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_NETWORKS: &str = *"[^"]*"' | cut -d'"' -f2)
-          sudo env INSTALL_K3S_VERSION="$(sed -n 's/^pub const K3S_VERSION: &str = "\(.*\)";/\1/p' crates/cli/src/install.rs)" \
-            "INSTALL_K3S_EXEC=--disable=traefik $networks" \
-            sh "$RUNNER_TEMP/k3s-install.sh"
+          new=$(tr -d '\r\n' < crates/cli/src/install.rs)
+          pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$new" | cut -d'"' -f2; }
+          curl -fsSL -o "$RUNNER_TEMP/k3s-install-new.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
+          echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install-new.sh" | sha256sum -c -
+          sudo env INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
+            sh "$RUNNER_TEMP/k3s-install-new.sh"
           k() { sudo k3s kubectl "$@"; }
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
           timeout 120 bash -c 'until sudo k3s kubectl -n kube-system get serviceaccount default; do sleep 2; done'
