@@ -64,15 +64,7 @@ impl Refusal {
             "send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>",
         )
     }
-}
 
-impl From<ErrorReply> for Refusal {
-    fn from(reply: ErrorReply) -> Self {
-        Self::decided(&reply).audited()
-    }
-}
-
-impl Refusal {
     /// The refusal for control's `reply`.
     fn decided(reply: &ErrorReply) -> Self {
         let reason = reply.denial.as_ref().map(Denial::reason);
@@ -90,7 +82,7 @@ impl Refusal {
             return Self::invalid_key();
         }
         if matches!(reply.denial, Some(Denial::WatchFailing)) {
-            return Self::from(ErrorReply::from(ErrorCode::Unavailable));
+            return Self::decided(&ErrorReply::from(ErrorCode::Unavailable));
         }
         match reply.code {
             ErrorCode::Denied => Self::new(
@@ -139,6 +131,12 @@ impl Refusal {
                 "the gateway lost track of this request: send it again, and if it recurs, report it with l8s logs gateway",
             ),
         }
+    }
+}
+
+impl From<ErrorReply> for Refusal {
+    fn from(reply: ErrorReply) -> Self {
+        Self::decided(&reply).audited()
     }
 }
 

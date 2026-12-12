@@ -171,11 +171,6 @@ fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
     Ok(Message { id, tool, empty })
 }
 
-/// The code of a refusal the gateway answered itself, for the requests counter, and whether the
-/// audit trail holds its line already.
-#[derive(Clone, Copy)]
-pub(super) struct Refused(pub(super) &'static str, pub(super) bool);
-
 /// A refusal as a JSON-RPC error, with `id` if the message had one.
 fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<super::Body> {
     let code = match refusal.code {
@@ -197,9 +192,8 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<super:
             .headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from(seconds));
     }
-    response
-        .extensions_mut()
-        .insert(Refused(refusal.code, refusal.audited));
+    // The requests counter and the audit read the refusal from here.
+    response.extensions_mut().insert(refusal.clone());
     response
 }
 
@@ -487,8 +481,11 @@ impl Gateway {
             });
             let body = json!({"jsonrpc": "2.0", "id": message.id, "result": result});
             let mut busy = full(StatusCode::OK, "application/json", body.to_string());
-            busy.extensions_mut()
-                .insert(Refused("too_many_tool_calls", false));
+            busy.extensions_mut().insert(Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_tool_calls",
+                why,
+            ));
             return Err(Box::new(busy));
         };
         Ok((received.body, message.id, Some(held)))
@@ -938,7 +935,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                busy.extensions().get::<Refused>().map(|r| r.0),
+                busy.extensions().get::<Refusal>().map(|r| r.code),
                 Some("too_many_tool_calls")
             );
             super::super::tests::forbade_once(&logged, &mut at, "too_many_tool_calls");
@@ -1178,7 +1175,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            response.extensions().get::<Refused>().map(|r| r.0),
+            response.extensions().get::<Refusal>().map(|r| r.code),
             Some("too_many_tool_calls")
         );
         let (status, answer) = answer(response).await;

@@ -634,7 +634,7 @@ impl Gateway {
 
     /// One of `running`'s slots, for a request to `deployment`: at once if one is free, or else
     /// within the slot wait if the requests waiting at `tags` have room for its `bytes`.
-    /// Otherwise, why not, for an `engine_busy` refusal naming `requested`.
+    /// Otherwise, an `engine_busy` refusal naming `requested`.
     async fn slot(
         &self,
         deployment: &str,
@@ -642,13 +642,15 @@ impl Gateway {
         bytes: usize,
         running: Arc<Semaphore>,
         requested: &str,
-    ) -> Result<OwnedSemaphorePermit, String> {
+    ) -> Result<OwnedSemaphorePermit, Refusal> {
+        let busy =
+            |message: String| Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message);
         let _waiting = Waiting::begin(self, deployment);
         if let Ok(slot) = Arc::clone(&running).try_acquire_owned() {
             return Ok(slot);
         }
         let Some(_room) = self.waiting_room(tags, bytes) else {
-            return Err("the requests waiting for engines at this key's label hold all the memory they may; try again shortly".to_owned());
+            return Err(busy("the requests waiting for engines at this key's label hold all the memory they may; try again shortly".to_owned()));
         };
         if let Ok(Ok(slot)) = tokio::time::timeout(self.slot_wait, running.acquire_owned()).await {
             return Ok(slot);
@@ -658,11 +660,11 @@ impl Gateway {
             seconds = self.slot_wait.as_secs(),
             "a request waited the slot wait for an engine that stayed full"
         );
-        Err(format!(
+        Err(busy(format!(
             "the engine serving {requested} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
             self.slot_wait.as_secs(),
             self.engine_parallel
-        ))
+        )))
     }
 
     /// Room for `bytes` in the share of the byte budget that requests at `tags` waiting for a
@@ -882,12 +884,12 @@ impl Gateway {
             }
             Served::Tools => {
                 let response = self.call_tools(key, &user, &label, request).await;
-                let outcome = match response.extensions().get::<mcp::Refused>() {
-                    Some(mcp::Refused(code, audited)) => {
-                        if !audited {
-                            self.control.refused_before_open(&key, code);
+                let outcome = match response.extensions().get::<Refusal>() {
+                    Some(refusal) => {
+                        if !refusal.audited {
+                            self.control.refused_before_open(&key, refusal.code);
                         }
-                        code
+                        refusal.code
                     }
                     None if response.status().is_success() => "ok",
                     None => "tools_error",
@@ -1116,13 +1118,7 @@ impl Gateway {
             .await
         {
             Ok(running) => running,
-            Err(message) => {
-                return Err(guard.refuse(Refusal::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "engine_busy",
-                    message,
-                )));
-            }
+            Err(refusal) => return Err(guard.refuse(refusal)),
         };
         let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
             return Err(guard.refuse(not_ready()));
