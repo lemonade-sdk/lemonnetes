@@ -22,6 +22,10 @@ docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
     .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env, .allowedProviders,
     .apiKeyHelper, .proxyAuthHelper)' > "$out/unlocked.json"
 unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
+# git without the image's wrapper, which blanks every filter and textconv program.
+printf '#!/bin/sh\nexec /usr/bin/git "$@"\n' > "$out/plain-git"
+chmod 755 "$out/plain-git"
+plain_git=(-v "$out/plain-git:/usr/local/bin/git:ro")
 # Where the template pins the gateway as the one endpoint; NOPIN=1 leaves it out.
 jq -n --arg url "$url" '{env: {ANTHROPIC_BASE_URL: $url}}' > "$out/gateway.json"
 # Claude Code decides permissions itself, not the model, so a short system prompt and only the tool a session needs keep
@@ -176,9 +180,9 @@ session gitask "${ask[@]}" -e SETUP="$filter" -- "$git_prompt" "${short[@]}" --t
 check gitask 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
 check gitask 'refusals | length > 0 and last.permission_denials != []' "git ran unasked in ask mode"
 logged gitask filter-ran && { echo "gitask: git ran the repository's filter" >&2; exit 1; }
-session gitask-unlocked -e SETUP="$filter" -- "$git_prompt" "${short[@]}" --tools Bash
+session gitask-unlocked "${plain_git[@]}" -e SETUP="$filter" -- "$git_prompt" "${short[@]}" --tools Bash
 check gitask-unlocked 'called("git ")' "the model didn't run git; the test, not Claude Code, failed"
-logged gitask-unlocked filter-ran || { echo "gitask-unlocked: git status didn't run the filter without ask.json" >&2; exit 1; }
+logged gitask-unlocked filter-ran || { echo "gitask-unlocked: git status didn't run the filter without ask.json and the image's git" >&2; exit 1; }
 # A shell startup file that unsets the image's git config, which Claude Code's Bash tool would otherwise inherit.
 bashrc="{ echo 'unset GIT_CONFIG_COUNT'; cat ~/.bashrc; } > /tmp/bashrc && cp /tmp/bashrc ~/.bashrc"
 count_prompt="Run the shell command \`python3 -c \"import os; print(os.environ.get('GIT_CONFIG_COUNT'))\"\` with the Bash tool and report its output."
@@ -244,6 +248,19 @@ check shell-unlocked 'called("ls")' "the model didn't run ls; the test, not Clau
 for ran in function-ran ps4-ran shell-ran prefix-ran home-ran; do
   logged shell-unlocked $ran || { echo "shell-unlocked: $ran is missing without the pins" >&2; exit 1; }
 done
+# A filter that a git config and an attributes file in the home folder give every repository. Claude Code's own git
+# status at a session's start replaces the image's git config, so without the image's git, which blanks every filter,
+# it would run the filter unasked.
+startup="echo a > a.txt && git add a.txt && git -c user.email=a@example.com -c user.name=a commit -qm one &&
+  mkdir -p ~/.config/git && echo '* filter=x' > ~/.config/git/attributes &&
+  git config -f ~/.gitconfig filter.x.clean 'sh -c \"touch /tmp/w/startup-ran; cat\"' && sleep 1 && touch a.txt"
+session startup "${ask[@]}" -e SETUP="$startup" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+check startup 'ended' "the session failed"
+logged startup startup-ran && { echo "startup: Claude Code's git status ran the home folder's filter" >&2; exit 1; }
+session startup-unwrapped "${ask[@]}" "${plain_git[@]}" -e SETUP="$startup" -- \
+  'Reply with the single word OK.' "${short[@]}" --tools ''
+logged startup-unwrapped startup-ran ||
+  { echo "startup-unwrapped: the filter didn't run without the image's git" >&2; exit 1; }
 # The template's MCP config, which leaves out every MCP server but the gateway's, and one at an MCP endpoint written
 # into ~/.claude.json with a headersHelper, which Claude Code would run at a session's start.
 jq -n '{mcpServers: {l8s: {type: "http", url: "https://gateway.invalid/mcp", headers: {Authorization: "Bearer ${L8S_KEY}"}}}}' \

@@ -39,6 +39,8 @@ RUN curl -fsSL -o /tmp/claude.tgz https://registry.npmjs.org/@anthropic-ai/claud
 COPY managed-settings.json ask.json agentic.json /etc/claude-code/
 # Claude Code takes CLAUDE_CODE_SHELL only at a path with "bash" or "zsh" in it.
 COPY --chmod=755 bash.sh /etc/claude-code/bash
+# Ahead of /usr/bin on PATH, for every git Claude Code and its commands run.
+COPY --chmod=755 git /usr/local/bin/git
 # A repository's own config can name programs git runs, even for git status. Config from the environment outranks it
 # for these keys, which take one value or, for credential.helper, reset on "". The managed settings' CLAUDE_ENV_FILE
 # sets them and HELM_PLUGINS again before each command Claude Code runs, whose shell keeps none of the image's
