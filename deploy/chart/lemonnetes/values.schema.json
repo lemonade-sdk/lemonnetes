@@ -1,5 +1,28 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "sampling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "temperature": {
+          "type": "number"
+        },
+        "top_p": {
+          "type": "number"
+        },
+        "top_k": {
+          "type": "integer"
+        },
+        "min_p": {
+          "type": "number"
+        },
+        "presence_penalty": {
+          "type": "number"
+        }
+      }
+    }
+  },
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -78,46 +101,10 @@
                 "enum": ["optional", "always"]
               },
               "sampling": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "temperature": {
-                    "type": "number"
-                  },
-                  "top_p": {
-                    "type": "number"
-                  },
-                  "top_k": {
-                    "type": "integer"
-                  },
-                  "min_p": {
-                    "type": "number"
-                  },
-                  "presence_penalty": {
-                    "type": "number"
-                  }
-                }
+                "$ref": "#/definitions/sampling"
               },
               "thinkingSampling": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "temperature": {
-                    "type": "number"
-                  },
-                  "top_p": {
-                    "type": "number"
-                  },
-                  "top_k": {
-                    "type": "integer"
-                  },
-                  "min_p": {
-                    "type": "number"
-                  },
-                  "presence_penalty": {
-                    "type": "number"
-                  }
-                }
+                "$ref": "#/definitions/sampling"
               },
               "approvedFor": {
                 "type": "array",
