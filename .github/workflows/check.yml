@@ -123,6 +123,24 @@ jobs:
             fi
             grep -F "the chart's catalog gives model" "$changed/error"
           done
+          # The engines' values past their schema are refused before anything renders, each naming the value.
+          model='{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}'
+          while IFS='|' read -r at bad; do
+            if helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set-json "$bad" > /dev/null 2> "$RUNNER_TEMP/schema"; then
+              echo "values $bad rendered"
+              exit 1
+            fi
+            grep -F "at '$at'" "$RUNNER_TEMP/schema"
+          done <<EOF
+          /gpuMemoryMiB|gpuMemoryMiB=-1
+          /gpuMemoryMiB|gpuMemoryMiB=64042.5
+          /hosts/0/gpuMemoryMiB|hosts=[{"node": "host-a", "gpuMemoryMiB": -1}]
+          /engineOverheadMiB|engineOverheadMiB=-1
+          /engines/0/thinking|engines=[{"name": "q", "model": "m", "tags": [], "thinking": "on"}]
+          /models/0/ctxSize|models=[$model, "ctxSize": 256}]
+          /models/0/sampling|models=[$model, "sampling": {"repeat_penalty": 1.1}}]
+          /models/0/thinkingSampling|models=[$model, "thinkingSampling": {"repeat_penalty": 1.1}}]
+          EOF
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
           # the stack's recording rules; the dashboard's tests must use its queries word for word.
           prometheus=$(grep -om1 'quay.io/prometheus/prometheus:[^ ]*' .github/pins/Dockerfile)
