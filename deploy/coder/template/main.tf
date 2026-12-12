@@ -81,6 +81,8 @@ data "coder_parameter" "permissions" {
 
 locals {
   name = "coder-${data.coder_workspace.me.id}"
+  # bash reads ~/.bash_login only without ~/.bash_profile, which is always here.
+  startup_files = [".bash_profile", ".profile", ".bashrc", ".bash_logout"]
   labels = {
     "app.kubernetes.io/name"     = "coder-workspace"
     "app.kubernetes.io/instance" = local.name
@@ -182,11 +184,11 @@ resource "kubernetes_deployment_v1" "main" {
         }
         # Managed settings can't come from the home folder, which the agent writes, so the mode's rules, the gateway as the
         # one endpoint Claude Code may use, and its tools as the one MCP server, go from here into a volume the agent's
-        # container sees read-only.
+        # container sees read-only, as do the image's shell startup files, over the home folder's.
         init_container {
           name    = "mode"
           image   = var.image
-          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json"]
+          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json && mkdir -p /managed/home && cd /etc/skel && cp ${join(" ", local.startup_files)} /managed/home/"]
           env {
             name  = "MODE"
             value = data.coder_parameter.permissions.value
@@ -283,6 +285,15 @@ resource "kubernetes_deployment_v1" "main" {
             mount_path = "/etc/claude-code/managed-mcp.json"
             sub_path   = "mcp.json"
             read_only  = true
+          }
+          dynamic "volume_mount" {
+            for_each = local.startup_files
+            content {
+              name       = "managed-settings"
+              mount_path = "/home/coder/${volume_mount.value}"
+              sub_path   = "home/${volume_mount.value}"
+              read_only  = true
+            }
           }
         }
         volume {

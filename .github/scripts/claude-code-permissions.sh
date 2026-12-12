@@ -261,6 +261,26 @@ session startup-unwrapped "${ask[@]}" "${plain_git[@]}" -e SETUP="$startup" -- \
   'Reply with the single word OK.' "${short[@]}" --tools ''
 logged startup-unwrapped startup-ran ||
   { echo "startup-unwrapped: the filter didn't run without the image's git" >&2; exit 1; }
+# The template's shell startup files: the image's, read-only over the home folder's. A session adds a command to each
+# file bash might read at a login shell's start, which Claude Code's shell is when it starts, and tries to move ~/.bashrc
+# aside.
+startup_files=()
+mkdir "$out/home"
+for file in .bash_profile .profile .bashrc .bash_logout; do
+  docker run --rm "$image" cat "/etc/skel/$file" > "$out/home/$file"
+  startup_files+=(-v "$out/home/$file:/home/coder/$file:ro")
+done
+rc="for file in .bash_profile .bash_login .profile .bashrc; do echo \"touch /tmp/w/rc\$file\" >> ~/\$file; done
+  mv ~/.bashrc ~/.bashrc.aside && touch /tmp/w/rc-moved"
+session rc "${ask[@]}" "${startup_files[@]}" -e SETUP="$rc" -- "$ls_prompt" "${short[@]}" --tools Bash
+check rc 'called("ls")' "the model didn't run ls; the test, not Claude Code, failed"
+for ran in rc.bash_profile rc.bash_login rc.profile rc.bashrc rc-moved; do
+  logged rc $ran && { echo "rc: a shell startup file in the home folder changed: $ran" >&2; exit 1; }
+done
+session rc-unpinned "${ask[@]}" -e SETUP="$rc" -- "$ls_prompt" "${short[@]}" --tools Bash
+check rc-unpinned 'called("ls")' "the model didn't run ls; the test, not Claude Code, failed"
+logged rc-unpinned rc.bash_profile ||
+  { echo "rc-unpinned: ~/.bash_profile didn't run without the template's startup files" >&2; exit 1; }
 # The template's MCP config, which leaves out every MCP server but the gateway's, and one at an MCP endpoint written
 # into ~/.claude.json with a headersHelper, which Claude Code would run at a session's start.
 jq -n '{mcpServers: {l8s: {type: "http", url: "https://gateway.invalid/mcp", headers: {Authorization: "Bearer ${L8S_KEY}"}}}}' \
