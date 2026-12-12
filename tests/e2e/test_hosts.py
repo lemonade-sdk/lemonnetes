@@ -318,21 +318,46 @@ def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
         )
         assert status == 401, body
     # A pod in another namespace doesn't reach zot at all.
+    name = f"reach-{os.urandom(3).hex()}"
     reach = subprocess.run(
         [
             "kubectl",
             "-n",
             "default",
             "run",
-            f"reach-{os.urandom(3).hex()}",
+            name,
             "--rm",
             "-i",
             "--restart=Never",
             f"--image={pinned('docker.io/library/busybox')}",
-            "--",
-            "sh",
-            "-c",
-            "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
+            # The restricted Pod Security K3s enforces in default.
+            "--overrides="
+            + json.dumps(
+                {
+                    "spec": {
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 65534,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [
+                            {
+                                "name": name,
+                                "image": pinned("docker.io/library/busybox"),
+                                "args": [
+                                    "sh",
+                                    "-c",
+                                    "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
+                                ],
+                                "securityContext": {
+                                    "allowPrivilegeEscalation": False,
+                                    "capabilities": {"drop": ["ALL"]},
+                                },
+                            }
+                        ],
+                    }
+                }
+            ),
         ],
         capture_output=True,
         text=True,

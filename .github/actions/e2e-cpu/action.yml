@@ -223,6 +223,8 @@ runs:
         source .github/scripts/annotate-failures.sh 'network policy'
         ips=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].status.podIP}')
         kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+        # As the dashboards playbook labels it, where the cluster enforces restricted Pod Security by default.
+        kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged --overwrite
         for pod in prometheus other; do
           kubectl -n monitoring run "$pod" --restart=Never --labels="app.kubernetes.io/name=$pod" \
             --image="$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" -- sleep 600

@@ -268,7 +268,7 @@ To test the README's install on a GPU, port-forward to Lemonade's pod as below, 
 .venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU, without the tools, which need agent-sandbox. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. kind, minikube, and k3d run on a Docker network in 198.19.128.0/17 that [docker-network.sh](scripts/docker-network.sh) makes ([why](../docs/design.md#distributions-networkpolicy-and-windows)). Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:
+With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) does, in kind on the CPU, without the tools, which need agent-sandbox. [cluster.sh](scripts/cluster.sh) starts kind, k0s, minikube, or k3d as CI does. It refuses K3s, RKE2, and kubeadm, which change the host. kind, minikube, and k3d run on a Docker network in 198.19.128.0/17 that [docker-network.sh](scripts/docker-network.sh) makes ([why](../docs/design.md#distributions-networkpolicy-and-windows)). K3s and k3d take `l8s install`'s flags and files from [crates/cli/src/k3s](../crates/cli/src/k3s), so they enforce its [hardening](../docs/security.md#the-clusters-own-hardening), and k3d's kubelets need the host's kernel settings in its `90-kubelet.conf`, as `sudo sysctl -p` sets them. Outside CI, it keeps its files in a new temporary directory, and prints the `KUBECONFIG` and `PATH` to use last:
 
 ```bash
 eval "$(bash .github/scripts/cluster.sh kind | tail -n 2)"
