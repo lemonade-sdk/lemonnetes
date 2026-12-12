@@ -94,11 +94,7 @@ impl Options {
         let (plan, installed) = if upgrading {
             (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
         } else {
-            let mut host = Host::this(self)?;
-            if host.gpu_memory_mib.is_some() && has_hosts(&self.values_given(settings)?) {
-                host.gpu_memory_mib = None;
-            }
-            plan(&host, self, settings, RELEASE_VERSION)?
+            plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
         };
         if dry_run {
             print!("{plan}");
@@ -115,45 +111,6 @@ impl Options {
         }
         Ok(())
     }
-}
-
-impl Options {
-    /// The values the chart would install with, in Helm's order: the release's own, which
-    /// `--reset-then-reuse-values` keeps, where l8s installed one before, then each values file.
-    fn values_given(&self, settings: &Settings) -> Result<Vec<Value>, String> {
-        let mut values = Vec::new();
-        if settings.dirs.file().exists() {
-            match helm_output(
-                settings,
-                &["get", "values", &settings.release, "--output", "json"],
-            ) {
-                Ok(json) => values.push(serde_json::from_str(&json).map_err(|e| e.to_string())?),
-                Err(e) if e.contains("release: not found") => {}
-                Err(e) => eprintln!(
-                    "l8s: can't read release {}'s values, so gpuMemoryMiB stays as it is: {e}",
-                    settings.release
-                ),
-            }
-        }
-        for file in &self.values {
-            let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-            values.push(
-                serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?,
-            );
-        }
-        Ok(values)
-    }
-}
-
-/// Whether `values`, merged in order as Helm merges them, list `hosts`, each with its own
-/// `gpuMemoryMiB`, which the chart refuses beside a top-level one.
-fn has_hosts(values: &[Value]) -> bool {
-    values
-        .iter()
-        .rev()
-        .find_map(|v| v.get("hosts"))
-        .and_then(Value::as_array)
-        .is_some_and(|hosts| !hosts.is_empty())
 }
 
 impl Host {
@@ -995,21 +952,6 @@ mod tests {
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
-    }
-
-    #[test]
-    fn hosts_from_the_release_or_a_later_values_file_decide_the_top_level_gpu_memory() {
-        let yaml = |text: &str| serde_saphyr::from_str::<Value>(text).unwrap();
-        let release = yaml("hosts:\n  - {node: host-2, gpuMemoryMiB: 64042}\n");
-        assert!(has_hosts(std::slice::from_ref(&release)));
-        assert!(has_hosts(&[
-            release.clone(),
-            yaml("models: [Qwen3-0.6B-GGUF]\n")
-        ]));
-        assert!(!has_hosts(&[release, yaml("hosts: []\n")]));
-        assert!(has_hosts(&[Value::Null, yaml("hosts: [{node: host-2}]\n")]));
-        assert!(!has_hosts(&[yaml("gpuMemoryMiB: 64042\n")]));
-        assert!(!has_hosts(&[]));
     }
 
     #[test]

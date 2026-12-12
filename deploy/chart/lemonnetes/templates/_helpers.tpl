@@ -188,9 +188,6 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if not .Values.registry.address }}
 {{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
 {{- end }}
-{{- if .Values.gpuMemoryMiB }}
-{{- fail "gpuMemoryMiB is one host's GPU memory; with hosts, set each host's gpuMemoryMiB instead" }}
-{{- end }}
 {{- if not .Values.zot.enabled }}
 {{- fail "with hosts, set zot.enabled=true: the download and ROCm build Jobs push each host's models and build there" }}
 {{- end }}

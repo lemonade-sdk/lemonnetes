@@ -334,9 +334,21 @@ tests:
       - failedTemplate:
           errorMessage: "the engines on host host-c take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431: qwen-c 3693 MiB, gemma-c 5739 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
 
-  - it: refuses the one host's gpuMemoryMiB with hosts
+  - it: ignores the one host's gpuMemoryMiB with hosts, as l8s install sets it again on a GPU host, checking each host's own
     set:
-      gpuMemoryMiB: 64042
+      gpuMemoryMiB: 1
+      hosts:
+        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 9431}
+        - {node: host-b, backend: cpu, devices: null}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: gemma-a, model: Gemma-3-4b, tags: [finance], ctxSize: 4096, host: host-a}
     asserts:
       - failedTemplate:
-          errorMessage: "gpuMemoryMiB is one host's GPU memory; with hosts, set each host's gpuMemoryMiB instead"
+          errorPattern: "the engines on host host-a take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431:"
+
+  - it: installs hosts beside a top-level gpuMemoryMiB, which a rerun of l8s install on a GPU host sets
+    set:
+      gpuMemoryMiB: 1
+    asserts:
+      - notFailedTemplate: {}
