@@ -123,7 +123,8 @@ jobs:
           for file in deploy/coder/claude-code/Dockerfile README.md; do
             helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$file")
             echo "Helm: $helm in $file, $HELM_VERSION in CI"
-            [ -n "$helm" ] && [ "$helm" = "$HELM_VERSION" ]
+            [ -n "$helm" ]
+            [ "$helm" = "$HELM_VERSION" ]
             grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
           done
 
@@ -525,7 +526,8 @@ jobs:
             -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password"}' http://localhost:8080/api/v1/auths/signup)
           exported=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" http://localhost:8080/api/v1/chats/all/db)
           echo "A second sign-up gets $signup, and the admin's export of every chat $exported."
-          [ "$signup" = 403 ] && [ "$exported" = 401 ]
+          [ "$signup" = 403 ]
+          [ "$exported" = 401 ]
           lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
           reach() {
             kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true
@@ -534,7 +536,9 @@ jobs:
           internet=$(reach https://github.com)
           direct=$(reach "http://$lemonade:13305/live")
           echo "From Open WebUI's pod, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
-          [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
+          [ "$gateway" = 200 ]
+          [ "$internet" = 000 ]
+          [ "$direct" = 000 ]
           old=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
           l8s key rotate --secret open-webui/l8s-key
           new=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
