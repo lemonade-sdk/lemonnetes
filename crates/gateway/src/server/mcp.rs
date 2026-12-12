@@ -50,8 +50,8 @@ const EMPTY_LISTS: [(&str, &str); 3] = [
 const SESSION: HeaderName = HeaderName::from_static("mcp-session-id");
 const VERSION: HeaderName = HeaderName::from_static("mcp-protocol-version");
 
-/// A checked message: its id, for a refusal's reply, and the tool a `tools/call` names, by the
-/// prefix agentgateway gives each tool's name.
+/// A checked message: its id, for a refusal's reply, and the tool a `tools/call` names, as
+/// agentgateway lists it: its Tool's name, `_`, and the server's own.
 #[derive(Debug, PartialEq)]
 struct Message {
     id: Value,
@@ -159,12 +159,7 @@ fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
             .params
             .and_then(|p| serde_json::from_str(p.get()).ok())
             .ok_or_else(|| refused(invalid("tools/call names its tool in params.name")))?;
-        Some(
-            call.name
-                .split_once('_')
-                .map_or(&*call.name, |(tool, _)| tool)
-                .to_owned(),
-        )
+        Some(call.name.into_owned())
     } else {
         None
     };
@@ -455,9 +450,14 @@ impl Gateway {
         let Some(tool) = &message.tool else {
             return Ok((received.body, message.id, None));
         };
-        let decided = Name::new(tool.as_str())
+        let (prefix, name) = tool.split_once('_').unwrap_or((tool, ""));
+        let decided = Name::new(prefix)
             .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
-            .and_then(|tool| self.control.check_tool(key, &tool).map_err(Refusal::from));
+            .and_then(|prefix| {
+                self.control
+                    .check_tool(key, &prefix, name)
+                    .map_err(Refusal::from)
+            });
         if let Err(refusal) = decided {
             // The message was taken, and its call refused, as a JSON-RPC error.
             let status = if refusal.status == StatusCode::FORBIDDEN {
@@ -710,7 +710,7 @@ mod tests {
             (r#"{"jsonrpc":"2.0","id":"a","result":{}}"#, None),
             (
                 r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#,
-                Some("runner"),
+                Some("runner_run"),
             ),
             (
                 r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bare"}}"#,
@@ -785,7 +785,7 @@ mod tests {
         );
         assert_eq!(
             check(call.as_bytes()).map(|m| m.tool),
-            Ok(Some("runner".to_owned()))
+            Ok(Some("runner_run".to_owned()))
         );
     }
 
@@ -837,8 +837,12 @@ mod tests {
         let (gateway, received) = gateway(StatusCode::OK).await;
         for (body, code) in [
             (
-                r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_web"}}"#,
+                r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_run"}}"#,
                 "internet_tool_public_only",
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_export"}}"#,
+                "unknown_tool",
             ),
             (
                 r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"absent_tool"}}"#,
@@ -1082,7 +1086,7 @@ mod tests {
         let tools = gateway.tools.as_ref().unwrap();
         let key = KeyHash::of(KEY);
         let _running = [tools.admit(&key).unwrap(), tools.admit(&key).unwrap()];
-        let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner","arguments":{}}}"#;
+        let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#;
 
         let response = gateway
             .clone()

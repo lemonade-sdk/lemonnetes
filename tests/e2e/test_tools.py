@@ -572,26 +572,28 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
         time.sleep(1)
 
 
-@pytest.mark.alone
-def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor_called(
-    gateway, keys
-):
-    # The code runner's server offers run; this Tool names only a tool it doesn't have.
+def apply_tool(name: str, tools: list[str]) -> None:
+    """Creates a public Tool on the code runner's server, which offers only run.
+
+    Args:
+        name: The Tool's name.
+        tools: The server's tools it names.
+    """
     server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"][
         "server"
     ]
     tool = {
         "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
         "kind": "Tool",
-        "metadata": {"name": "other"},
+        "metadata": {"name": name},
         "spec": {
             "server": server,
             "capabilities": {"internet": False},
             "approvedFor": [],
             "isolation": "perCall",
-            "tools": ["absent"],
-            "descriptions": {"absent": "A tool the server doesn't have."},
-            "inputSchemas": {"absent": {"type": "object"}},
+            "tools": tools,
+            "descriptions": {t: "Runs code." for t in tools},
+            "inputSchemas": {t: {"type": "object"} for t in tools},
         },
     }
     subprocess.run(
@@ -601,36 +603,37 @@ def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor
         capture_output=True,
         text=True,
     )
+
+
+@pytest.mark.alone
+def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor_called(
+    gateway, keys
+):
+    # other names only a tool the server lacks, so the server's run is one it doesn't approve.
+    # shown, created once agentgateway's configuration holds other, lists shown_run once
+    # agentgateway has loaded a configuration with both.
+    apply_tool("other", ["absent"])
     try:
         project_now("other", served=True)
-        # Until agentgateway reloads, it has no such server, and answers a call as a failure to
-        # reach it, or ends the session as it reloads; then its rule refuses the call.
+        apply_tool("shown", ["run"])
+        project_now("shown", served=True)
         deadline = time.monotonic() + 180
-        while True:
-            mcp = Mcp(gateway, keys["public"]).start()
-            call = {
-                "jsonrpc": "2.0",
-                "id": 9,
-                "method": "tools/call",
-                "params": {
-                    "name": "other_run",
-                    "arguments": {"language": "python", "code": "print(1)"},
-                },
-            }
-            status, _, messages = mcp.post(call)
-            if status == 400:
-                break
-            assert time.monotonic() < deadline and status in (404, 500), (
-                status,
-                messages,
-            )
+        while "shown_run" not in (names := listed(gateway, keys["public"])):
+            assert time.monotonic() < deadline, "agentgateway never listed shown_run"
             time.sleep(1)
-        assert messages[0]["error"]["message"] == "unknown resource", messages
-        assert "other_run" not in mcp.tools()
-        assert RUN in listed(gateway, keys["finance"])
+        assert "other_run" not in names, names
+        refused = (
+            Mcp(gateway, keys["public"])
+            .start()
+            .call(
+                "tools/call",
+                {"name": "other_run", "arguments": {"language": "python", "code": "1"}},
+            )
+        )
+        assert refused["error"]["message"].startswith("unknown_tool"), refused
     finally:
-        kubectl("delete", "tool", "other")
-        project_now("other", served=False)
+        kubectl("delete", "tool", "other", "shown")
+        project_now("shown", served=False)
 
 
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
