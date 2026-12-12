@@ -1,8 +1,36 @@
 #!/bin/sh
 # A repository's config can name filter and textconv programs that git status, diff, log -p, and show run, under any
 # driver name, so this blanks each one the configuration defines before running git.
+# Reads the configuration that git's options before its command choose, such as -C or --git-dir.
+config_keys() {
+  left=$#
+  take=''
+  seen=''
+  while [ "$left" -gt 0 ]; do
+    arg=$1
+    shift
+    left=$((left - 1))
+    if [ -n "$seen" ]; then
+      continue
+    elif [ "$take" = keep ]; then
+      set -- "$@" "$arg"
+      take=
+    elif [ "$take" = drop ]; then
+      take=
+    else
+      case $arg in
+        -C | -c | --config-env | --git-dir | --work-tree) set -- "$@" "$arg" && take=keep ;;
+        --config-env=* | --git-dir=* | --work-tree=* | --bare) set -- "$@" "$arg" ;;
+        --namespace | --attr-source | --super-prefix) take=drop ;;
+        -*) ;;
+        *) seen=yes ;;
+      esac
+    fi
+  done
+  /usr/bin/git "$@" config --name-only --get-regexp '^(filter\..+\.(clean|smudge|process)|diff\..+\.textconv)$' 2>/dev/null
+}
 count=${GIT_CONFIG_COUNT:-0}
-keys=$(/usr/bin/git config --name-only --get-regexp '^(filter\..+\.(clean|smudge|process)|diff\..+\.textconv)$' 2>/dev/null)
+keys=$(config_keys "$@")
 newline='
 '
 IFS=$newline
