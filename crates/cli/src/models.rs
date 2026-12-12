@@ -1,13 +1,13 @@
 //! `l8s models`: the chart's catalog, the release's declared models, and Lemonade's loaded ones.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use control::crd::{Model, ModelDeployment};
+use control::crd::{Model, ModelDeployment, Sampling, Thinking};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{AttachParams, ListParams};
 use kube::{Api, Client};
@@ -58,43 +58,6 @@ pub struct Entry {
     #[serde(rename = "thinkingSampling")]
     pub thinking_sampling: Option<Sampling>,
     pub checkpoints: BTreeMap<String, Checkpoint>,
-}
-
-/// A card's recommended sampling, by llama-server's request fields.
-#[derive(Deserialize)]
-pub struct Sampling {
-    temperature: Option<f64>,
-    top_p: Option<f64>,
-    top_k: Option<u32>,
-    min_p: Option<f64>,
-    presence_penalty: Option<f64>,
-}
-
-impl fmt::Display for Sampling {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let fields = [
-            ("temperature", self.temperature),
-            ("top_p", self.top_p),
-            ("top_k", self.top_k.map(f64::from)),
-            ("min_p", self.min_p),
-            ("presence_penalty", self.presence_penalty),
-        ];
-        let set: Vec<String> = fields
-            .iter()
-            .filter_map(|(name, value)| value.map(|v| format!("{name} {v}")))
-            .collect();
-        f.write_str(&set.join(", "))
-    }
-}
-
-/// How a model thinks before it answers, as the catalog marks it.
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Thinking {
-    /// Its chat template takes `enable_thinking`; its engines start without thinking.
-    Optional,
-    /// Its card says it always thinks.
-    Always,
 }
 
 #[derive(Deserialize)]
