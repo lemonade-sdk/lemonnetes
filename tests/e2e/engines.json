@@ -52,6 +52,10 @@
     {
       "name": "Qwen3-0.6B",
       "recipe": "llamacpp",
+      "weightsMiB": 365,
+      "kvCacheKiBPerToken": 112,
+      "computeKiBPerToken": 57,
+      "kvCacheMiBPerSlot": 1,
       "checkpoints": {
         "main": {
           "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0",
@@ -64,6 +68,10 @@
     {
       "name": "nomic-embed-text-v1-GGUF",
       "recipe": "llamacpp",
+      "weightsMiB": 75,
+      "kvCacheKiBPerToken": 0,
+      "computeKiBPerToken": 52,
+      "kvCacheMiBPerSlot": 1,
       "labels": [
         "embeddings"
       ],
@@ -79,6 +87,10 @@
     {
       "name": "jina-reranker-v1-tiny-en-GGUF",
       "recipe": "llamacpp",
+      "weightsMiB": 35,
+      "kvCacheKiBPerToken": 0,
+      "computeKiBPerToken": 26,
+      "kvCacheMiBPerSlot": 1,
       "labels": [
         "reranking"
       ],
@@ -94,6 +106,8 @@
     {
       "name": "Whisper-Tiny",
       "recipe": "whispercpp",
+      "weightsMiB": 75,
+      "computeMiB": 333,
       "recipeOptions": {
         "whispercpp_backend": "cpu"
       },
@@ -109,6 +123,8 @@
     {
       "name": "kokoro-v1",
       "recipe": "kokoro",
+      "weightsMiB": 338,
+      "computeMiB": 2850,
       "checkpoints": {
         "main": {
           "checkpoint": "mikkoph/kokoro-onnx",

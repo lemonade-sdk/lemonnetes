@@ -135,6 +135,9 @@ runs:
         kubectl create namespace lemonade
         kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
         values=(-f tests/e2e/models.yaml)
+        if [ -n "$UPGRADE_FROM" ]; then
+          values=(-f "${UPGRADE_FROM%/deploy/chart/lemonnetes}/tests/e2e/models.yaml")
+        fi
         if [ -z "$UPGRADE_FROM" ] && [ "$GATEWAY" = true ]; then
           values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml")
         else

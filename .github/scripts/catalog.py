@@ -4,7 +4,11 @@ Each model Lemonade suggests on a recipe Lemonnetes checks gets every file's pin
 Face's listing, and a GGUF model its expert count and KV cache per token from its header, which is what
 llama.cpp reads. Files resolve as Lemonade resolves them, and the download Job checks each against its
 pin, so a file this gets wrong fails the download rather than serving unpinned. A run records what
-it read in catalog-inputs.json, and --offline writes the catalog from that record alone.
+it read in catalog-inputs.json, and --offline writes the catalog from that record alone. The record's
+measured map holds what can't be read from a file: an engine's memory on the CPU beyond its weights and
+KV cache, from measure-compute.py or findings.md, by the pin of the main checkpoint's largest file,
+with every pin it was measured with. An entry holds only while a model's pins are all those, so a new
+file of any role drops its measurement.
 """
 
 import argparse
@@ -51,6 +55,10 @@ SHARED_CACHE_DRAFTS = {"gemma4-assistant"}
 # src/models: every nth one beside sliding-window layers, or beside recurrent ones.
 SLIDING_PERIOD = {"gemma3": 6, "gpt-oss": 2, "muse-glimmer": 4, "phi3": 1}
 FULL_ATTENTION_INTERVAL = {"qwen3next": 4}
+# Sizes measured on the CPU, which the measured map holds: llama.cpp's compute buffer per batch token, fixed
+# KV cache and recurrent state per slot, and a vision projector's compute buffer, or another engine's memory
+# beyond its weights.
+MEASURED = ("kvCacheMiBPerSlot", "computeKiBPerToken", "computeMiB")
 # Lemonade's quantization token, from src/cpp/server/hf_variants.cpp.
 QUANT = re.compile(
     r"(?:^|[-._/])((?:UD[-_])?(?:Q\d+(?:_\d)?(?:_K)?(?:_(?:M|S|L|XL|XXL))?|IQ\d+(?:_(?:M|S|L|XS|XXS|NL))?"
@@ -99,7 +107,7 @@ class Inputs:
     """What the catalog is written from: Lemonade's list, and each repository's files and GGUF
     headers, fetched and recorded, or with `recorded`, read back from a record."""
 
-    def __init__(self, recorded: dict | None) -> None:
+    def __init__(self, recorded: dict | None, measured: dict) -> None:
         self.live = recorded is None
         self.recorded = recorded or {
             "lemonade": "",
@@ -107,9 +115,11 @@ class Inputs:
             "repositories": {},
             "headers": {},
             "texts": {},
+            "measured": measured,
         }
         self.listed: dict[str, dict[str, list] | None] = {}
         self.used: set[tuple[str, str]] = set()
+        self.measured: set[str] = set()
 
     def read(self, section: str, key: str):
         if key not in self.recorded[section]:
@@ -191,6 +201,11 @@ class Inputs:
     def write(self, path: pathlib.Path) -> None:
         """The record, one entry a line: each repository's pinned files with their size and pin,
         and its other GGUF files, which Lemonade chooses a variant among, by name alone."""
+        self.recorded["measured"] = {
+            pin: sizes
+            for pin, sizes in self.recorded["measured"].items()
+            if pin in self.measured
+        }
         self.recorded["repositories"] = {
             repo: None
             if files is None
@@ -202,7 +217,7 @@ class Inputs:
             for repo, files in sorted(self.listed.items())
         }
         lines = ["{", f'  "lemonade": {json.dumps(self.recorded["lemonade"])},']
-        for section in ("models", "repositories", "headers", "texts"):
+        for section in ("models", "repositories", "headers", "texts", "measured"):
             items = self.recorded[section].items()
             if section != "models":
                 items = sorted(items)
@@ -213,7 +228,7 @@ class Inputs:
             lines += [
                 f'  "{section}": {{',
                 ",\n".join(entries),
-                "  }" + ("" if section == "texts" else ","),
+                "  }" + ("" if section == "measured" else ","),
             ]
         path.write_text("\n".join(lines) + "\n}\n")
 
@@ -450,6 +465,7 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
         checkpoints.pop(role, None)
     pinned: dict[str, dict] = {}
     size = 0
+    largest = (0, "")
     for role, checkpoint in checkpoints.items():
         repo = checkpoint.split(":", 1)[0]
         files = {}
@@ -457,12 +473,23 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
             sha256, length = inputs.pin(repo, path)
             files[path] = sha256
             size += length
+            if role == "main":
+                largest = max(largest, (length, sha256))
         pinned[role] = {"checkpoint": checkpoint, "files": files}
     written: dict = {
         "name": name,
         "recipe": recipe,
         "weightsMiB": -(-size // (1 << 20)),
     }
+    measured = inputs.recorded["measured"].get(largest[1], {})
+    # A measurement holds only for the files it was taken with: a new pin of any role, such as an
+    # mmproj's, drops it.
+    pins = sorted({pin for role in pinned.values() for pin in role["files"].values()})
+    if measured.get("pins") == pins:
+        inputs.measured.add(largest[1])
+        for key, value in measured.items():
+            if key in MEASURED:
+                written[key] = value
     note = ""
     if recipe == "llamacpp":
         kv = 0
@@ -519,14 +546,15 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         f"# .github/scripts/catalog.py writes this from Lemonade {tag}'s suggested models on the recipes CI serves, and",
         "# Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every",
         "# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole",
-        "# context, or a comment says why not.",
+        "# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from",
+        "# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them.",
         "models:",
     ]
     for model, note in models:
         if note:
             lines.append(f"  # {note}")
         lines.append(f"  - name: {scalar(model['name'])}")
-        for key in ("recipe", "weightsMiB", "kvCacheKiBPerToken", "moe"):
+        for key in ("recipe", "weightsMiB", "kvCacheKiBPerToken", *MEASURED, "moe"):
             if key in model:
                 lines.append(f"    {key}: {scalar(model[key])}")
         lines.append(f"    labels: {flow(model['labels'])}")
@@ -567,7 +595,8 @@ def main() -> None:
         re.MULTILINE,
     ).group(1)
     tag = args.tag or pinned
-    inputs = Inputs(json.loads(args.inputs.read_text()) if args.offline else None)
+    record = json.loads(args.inputs.read_text()) if args.inputs.exists() else {}
+    inputs = Inputs(record if args.offline else None, record.setdefault("measured", {}))
     if args.offline and inputs.recorded["lemonade"] != tag:
         sys.exit(
             f"the catalog is for Lemonade {tag}, but the recorded inputs are Lemonade {inputs.recorded['lemonade']}'s: run catalog.py without --offline"

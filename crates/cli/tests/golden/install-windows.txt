@@ -10,5 +10,5 @@ Plan:
   [kube]  apply the custom resource definitions in C:/Users/alice/AppData/Local/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [kube]  apply Namespace lemonade, labeled pod-security.kubernetes.io/enforce=restricted
   [helm]  helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'gateway.image="l8s-gateway:dev"' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' --namespace lemonade --kube-context rancher-desktop
-  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min
-  [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min
+  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless no Node has the memory a pod requests
+  [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless no Node has the memory its pod requests

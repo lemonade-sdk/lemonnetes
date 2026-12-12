@@ -59,7 +59,7 @@ tests:
         documentIndex: 0
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 1536Mi
+          value: 3094Mi
         documentIndex: 1
 
   - it: gives each host's import Lemonade's CPU and memory, and a ROCm host's its devices too

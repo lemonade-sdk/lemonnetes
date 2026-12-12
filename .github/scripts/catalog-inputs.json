@@ -505,5 +505,22 @@
   },
   "texts": {
     "mikkoph/kokoro-onnx:index.json": "{\n    \"model_name\": \"kokoro\",\n    \"model\": \"kokoro-v1.0.onnx\",\n    \"voices\": \"voices-v1.0.bin\"\n}"
+  },
+  "measured": {
+    "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439": {"computeKiBPerToken": 57, "file": "Qwen3-Embedding-0.6B-Q8_0.gguf", "kvCacheMiBPerSlot": 1, "pins": ["06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"]},
+    "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69": {"computeMiB": 454, "file": "ggml-large-v3-turbo.bin", "pins": ["1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"]},
+    "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901": {"computeKiBPerToken": 196, "file": "gpt-oss-20b-MXFP4.gguf", "kvCacheMiBPerSlot": 55, "pins": ["27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"]},
+    "2ca38452bd9f4348251abbc3f8234ecf0ddf9b96bfcbe639d4375b2721175d0b": {"computeKiBPerToken": 157, "file": "Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf", "kvCacheMiBPerSlot": 1, "pins": ["2ca38452bd9f4348251abbc3f8234ecf0ddf9b96bfcbe639d4375b2721175d0b"]},
+    "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb": {"computeKiBPerToken": 57, "file": "Qwen3-0.6B-Q4_0.gguf", "kvCacheMiBPerSlot": 1, "pins": ["33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"]},
+    "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597": {"computeKiBPerToken": 165, "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "kvCacheMiBPerSlot": 1, "pins": ["3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"]},
+    "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d": {"computeKiBPerToken": 196, "file": "gpt-oss-120b-MXFP4.gguf", "kvCacheMiBPerSlot": 82, "pins": ["582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"]},
+    "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450": {"computeKiBPerToken": 153, "computeMiB": 249, "file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "kvCacheMiBPerSlot": 64, "pins": ["707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450", "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"]},
+    "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5": {"computeMiB": 2850, "file": "kokoro-v1.0.onnx", "pins": ["7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5", "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d", "c2fb8a8173680fed91dba2b15d835e5b90630ded75953f40d23f9cefe76ceb75"]},
+    "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863": {"computeKiBPerToken": 174, "computeMiB": 122, "file": "gemma-3-4b-it-Q4_K_M.gguf", "kvCacheMiBPerSlot": 175, "pins": ["882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863", "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb"]},
+    "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a": {"computeKiBPerToken": 157, "file": "Phi-4-mini-instruct-Q4_K_M.gguf", "kvCacheMiBPerSlot": 1, "pins": ["88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"]},
+    "8d57f6344fd0f048aabc3f65fb91ec7e1392084073ad7a85e6ae87cc1e233898": {"computeKiBPerToken": 177, "file": "Qwen3-30B-A3B-Instruct-2507-Q4_0.gguf", "kvCacheMiBPerSlot": 1, "pins": ["8d57f6344fd0f048aabc3f65fb91ec7e1392084073ad7a85e6ae87cc1e233898"]},
+    "ad1a16cbec026ae2a7625ac9f6055d993591acaea64783be595323a508d38042": {"computeKiBPerToken": 41, "file": "bge-reranker-v2-m3-q8_0.gguf", "kvCacheMiBPerSlot": 1, "pins": ["ad1a16cbec026ae2a7625ac9f6055d993591acaea64783be595323a508d38042"]},
+    "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21": {"computeMiB": 333, "file": "ggml-tiny.bin", "pins": ["be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"]},
+    "fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e2093056f088ad": {"computeKiBPerToken": 177, "file": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf", "kvCacheMiBPerSlot": 1, "pins": ["fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e2093056f088ad"]}
   }
 }

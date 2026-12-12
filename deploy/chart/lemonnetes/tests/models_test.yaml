@@ -39,6 +39,11 @@ tests:
       models: &declared
         - name: Gemma-3-4b
           recipe: llamacpp
+          weightsMiB: 3187
+          kvCacheKiBPerToken: 20
+          computeKiBPerToken: 174
+          kvCacheMiBPerSlot: 174
+          computeMiB: 122
           labels: [vision]
           recipeOptions:
             ctx_size: 8192
@@ -54,6 +59,10 @@ tests:
                 mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           source: modelscope
           checkpoints:
             main:
@@ -181,6 +190,8 @@ tests:
       models:
         - name: Whisper-Tiny
           recipe: whispercpp
+          weightsMiB: 75
+          computeMiB: 333
           checkpoints:
             main:
               checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
@@ -188,6 +199,8 @@ tests:
                 ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         - name: kokoro-v1
           recipe: kokoro
+          weightsMiB: 338
+          computeMiB: 2850
           checkpoints:
             main:
               checkpoint: mikkoph/kokoro-onnx
@@ -195,6 +208,8 @@ tests:
                 index.json: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
         - name: SD-Turbo-GGUF
           recipe: sd-cpp
+          weightsMiB: 1930
+          computeMiB: 7509
           recipeOptions:
             sd-cpp_backend: cpu
           checkpoints:
@@ -274,6 +289,10 @@ tests:
       models:
         - name: Qwen3-4B-Instruct-2507-GGUF
           recipe: llamacpp
+          weightsMiB: 4083
+          kvCacheKiBPerToken: 144
+          computeKiBPerToken: 165
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q8_0
@@ -304,6 +323,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -311,6 +334,10 @@ tests:
                 Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 610
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q8_0
@@ -326,6 +353,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -341,6 +372,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             mmproj:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -356,6 +391,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -372,6 +411,8 @@ tests:
       models:
         - name: kokoro-v1
           recipe: kokoro
+          weightsMiB: 338
+          computeMiB: 2850
           checkpoints:
             main:
               checkpoint: mikkoph/kokoro-onnx
@@ -393,6 +434,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -411,6 +456,10 @@ tests:
       models:
         - name: Qwen3 0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -424,9 +473,13 @@ tests:
     template: download.yaml
     documentIndex: 0
     set:
+      # No engines, so the models need no sizes for a CPU memory request.
+      gateway.enabled: false
       models:
         - name: Qwen3-0.6B-vLLM
           recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
@@ -456,6 +509,8 @@ tests:
       models:
         - name: Qwen3-0.6B-vLLM
           recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
@@ -471,6 +526,10 @@ tests:
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
           checkpoints:
             main:
               checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
@@ -484,6 +543,8 @@ tests:
       models:
         - name: Qwen3-0.6B-Halogen
           recipe: halogen
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
@@ -504,6 +565,8 @@ tests:
       models:
         - name: kokoro-v1
           recipe: kokoro
+          weightsMiB: 338
+          computeMiB: 2850
           checkpoints:
             main:
               checkpoint: mikkoph/kokoro-onnx
