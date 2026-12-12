@@ -1124,13 +1124,13 @@ jobs:
           sudo /usr/local/bin/k3s-uninstall.sh
           rm -r ~/.config/l8s
 
-      - name: K3s as l8s install set it up before its hardening, then l8s install over it, which hardens it and keeps a running pod running
+      - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which hardens it, encrypts Secrets, and keeps a running pod and a Secret
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh
           networks=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_NETWORKS: &str = *"[^"]*"' | cut -d'"' -f2)
           sudo env INSTALL_K3S_VERSION="$(sed -n 's/^pub const K3S_VERSION: &str = "\(.*\)";/\1/p' crates/cli/src/install.rs)" \
-            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg=pod-max-pids=4096 $networks" \
+            "INSTALL_K3S_EXEC=--disable=traefik $networks" \
             sh "$RUNNER_TEMP/k3s-install.sh"
           k() { sudo k3s kubectl "$@"; }
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
@@ -1138,6 +1138,7 @@ jobs:
           k -n kube-system run running --image="$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" -- sleep infinity
           k -n kube-system wait --for=condition=Ready pod/running --timeout=3m
           container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
+          k -n kube-system create secret generic kept --from-literal=value=l8s-kept-value
           sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver' > "$RUNNER_TEMP/starts.txt"
           "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci \
             --image-archive "$RUNNER_TEMP/build/gateway.tar" --model "$MODEL"
@@ -1149,6 +1150,9 @@ jobs:
           done
           [ "$(sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver')" -gt "$(cat "$RUNNER_TEMP/starts.txt")" ]
           sudo test -s /var/lib/rancher/k3s/server/logs/audit.log
+          # K3s reports the status once it has annotated the node with its encryption config's hash.
+          timeout 120 bash -c "until sudo k3s secrets-encrypt status 2>/dev/null | grep -qx 'Encryption Status: Enabled'; do sleep 2; done"
+          [ "$(k -n kube-system get secret kept -o jsonpath='{.data.value}' | base64 -d)" = l8s-kept-value ]
           [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')" = "$container" ]
           [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].restartCount}')" = 0 ]
           refused=$(k run privileged --image=busybox --privileged --restart=Never --dry-run=server -- true 2>&1 || true)
