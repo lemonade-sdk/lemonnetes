@@ -152,6 +152,14 @@ def test_a_key_runs_python_and_shell_through_mcp_with_its_label(gateway, keys):
     assert json.loads(headers["l8s-label"])["confidentiality"] == ["finance"]
 
 
+def test_a_sandbox_runs_in_its_own_user_namespace(gateway, keys):
+    mcp = Mcp(gateway, keys["finance"]).start()
+    mapped = ran(mcp.run("python", "print(open('/proc/self/uid_map').read())"))
+    assert mapped["exitCode"] == 0, mapped
+    # The host's own user namespace maps every ID to itself.
+    assert mapped["stdout"].split() != ["0", "0", "4294967295"], mapped
+
+
 @pytest.mark.parametrize("which", ["legal", "finance_legal"])
 def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(
     gateway, keys, which
