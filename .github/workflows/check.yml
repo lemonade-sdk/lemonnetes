@@ -112,7 +112,8 @@ jobs:
             '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.repeat_last_n = 0' \
             '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.temperature = "0.7 --kv-unified"' \
             '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).thinking = "--kv-unified"' \
-            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).ctxSize = "8192 --kv-unified"'; do
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).ctxSize = "8192 --kv-unified"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).recipeOptions.save_options = true'; do
             changed=$(mktemp -d)
             cp -r deploy/chart/lemonnetes "$changed/"
             yq -i "$change" "$changed/lemonnetes/catalog.yaml"

@@ -12,10 +12,14 @@
 {{- end }}
 {{- $entry := get $catalog . }}
 {{- /* A bot writes the catalog, so a catalog model gives its engines only the arguments these allow:
-the sampling fields the chart turns into llama-server's flags, thinking, a context, and in its
-recipe's arguments, only the flags listed here. */}}
+the sampling fields the chart turns into llama-server's flags, thinking, a context, the recipe
+options listed here, and in its recipe's arguments, only the flags listed here. */}}
+{{- $options := list "steps" "cfg_scale" "width" "height" "soft_pixel_cap" "sampling_method" "flow_shift" "sdcpp_args" }}
 {{- $flags := list "--diffusion-fa" "--offload-to-cpu" }}
 {{- range $option, $args := $entry.recipeOptions | default dict }}
+{{- if not (has $option $options) }}
+{{- fail (printf "the chart's catalog gives model %s recipeOptions.%s, which isn't among the options the chart takes from its catalog: %s" $entry.name $option (join ", " $options)) }}
+{{- end }}
 {{- if hasSuffix "_args" $option }}
 {{- range splitList " " (toString $args) | compact }}
 {{- if not (has . $flags) }}
