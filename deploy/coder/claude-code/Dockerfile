@@ -41,7 +41,8 @@ COPY managed-settings.json ask.json agentic.json /etc/claude-code/
 COPY --chmod=755 bash.sh /etc/claude-code/bash
 # A repository's own config can name programs git runs, even for git status. Config from the environment outranks it
 # for these keys, which take one value or, for credential.helper, reset on "". The managed settings' CLAUDE_ENV_FILE
-# sets them again before each command Claude Code runs, so a shell startup file can't unset them there.
+# sets them and HELM_PLUGINS again before each command Claude Code runs, whose shell keeps none of the image's
+# variables, so a shell startup file can't unset them there.
 ENV GIT_PAGER=cat \
   GIT_CONFIG_COUNT=15 \
   GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false \
@@ -59,5 +60,5 @@ ENV GIT_PAGER=cat \
   GIT_CONFIG_KEY_12=protocol.ext.allow GIT_CONFIG_VALUE_12=never \
   GIT_CONFIG_KEY_13=sequence.editor GIT_CONFIG_VALUE_13=vi \
   GIT_CONFIG_KEY_14=tag.gpgSign GIT_CONFIG_VALUE_14=false
-RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER)=)/export \1/p' > /etc/claude-code/git-env.sh
+RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=)/export \1/p' > /etc/claude-code/env.sh
 USER 1000:1000

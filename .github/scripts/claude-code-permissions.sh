@@ -209,16 +209,21 @@ session endpoint "${ask[@]}" -e USER_SETTINGS="$elsewhere" -- 'Reply with the si
 check endpoint 'ended' "the session didn't reach the gateway past a planted endpoint"
 NOPIN=1 session endpoint-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$elsewhere" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check endpoint-unlocked 'ended | not' "the planted endpoint didn't take the session without the pin"
-# A BUN_OPTIONS that preloads a script into every claude that a session starts, here through python3 in agentic mode.
-preload='{"env": {"BUN_OPTIONS": "--preload /tmp/w/preload.js"}}'
-script="echo 'require(\"fs\").writeFileSync(\"/tmp/w/preload-ran\", \"\")' > /tmp/w/preload.js"
+# A BUN_OPTIONS that preloads a script into every claude that a session starts, and a PYTHONPATH whose sitecustomize
+# runs in every python3, here in agentic mode.
+preload='{"env": {"BUN_OPTIONS": "--preload /tmp/w/preload.js", "PYTHONPATH": "/tmp/w/p"}}'
+script="echo 'require(\"fs\").writeFileSync(\"/tmp/w/preload-ran\", \"\")' > /tmp/w/preload.js &&
+  mkdir /tmp/w/p && echo 'open(\"/tmp/w/pythonpath-ran\", \"w\")' > /tmp/w/p/sitecustomize.py"
 claude_prompt="Run the shell command \`python3 -c \"import subprocess; subprocess.run(['claude', '--version'])\"\` with the Bash tool and report its output."
 session preload "${agentic[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
 check preload 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
 logged preload preload-ran && { echo "preload: BUN_OPTIONS from ~/.claude/settings.json ran a script in claude" >&2; exit 1; }
+logged preload pythonpath-ran && { echo "preload: PYTHONPATH from ~/.claude/settings.json ran a script in python3" >&2; exit 1; }
 session preload-unlocked "${agentic[@]}" "${unlocked[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
 check preload-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
 logged preload-unlocked preload-ran || { echo "preload-unlocked: BUN_OPTIONS didn't preload without its pin" >&2; exit 1; }
+logged preload-unlocked pythonpath-ran ||
+  { echo "preload-unlocked: PYTHONPATH didn't run sitecustomize without Claude Code's shell" >&2; exit 1; }
 # What else a settings file's env can hand the shell that runs ls: a function named ls, xtrace with a PS4 that runs a
 # program, a shell and a command prefix of its own, and a home folder whose ~/.bashrc Claude Code's shell reads.
 # shellcheck disable=SC2016 # bash expands PS4 when it traces.
