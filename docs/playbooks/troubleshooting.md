@@ -78,7 +78,18 @@ On K3s's and kind's default storage, a volume binds when a pod first uses it: th
 
 **`helm install` stops with "Set deviceGroups".** Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
-**`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time. For K3s, rerun its install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
+**`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time, the K3s server first, then each other host to the server's version. K3s's install script writes K3s's service anew from what it's given, so give it each host's settings, or it drops them, the audit log and the rest of the [hardening](../security.md#the-clusters-own-hardening) among them:
+
+- Where `l8s install` installed K3s, run a newer release's `l8s install` again, with the options you installed with. It installs the K3s that release pins, with the same settings.
+- Where the several-hosts playbook installed it, rerun K3s's install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3). The config file keeps the settings.
+- On a host `l8s join` added, rerun the script with the agent's command line from its service, and its server and token from the service's environment file:
+
+  ```bash
+  version=v1.37.2+k3s1  # the K3s server's version
+  curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh
+  exec=$(systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
+  sudo sh -c 'set -a; . /etc/systemd/system/k3s-agent.service.env; INSTALL_K3S_VERSION=$1 INSTALL_K3S_EXEC=$2 sh k3s-install.sh' sh "$version" "$exec"
+  ```
 
 **`l8s join` stops with "K3s's agent hasn't joined, and keeps trying".** The message names the log that says why, such as a join token that expired, or port 6443 closed between the hosts. The agent keeps trying, so once the port opens, the host joins. For an expired token, remove K3s as `l8s join` says when run again, make a new token on the K3s server, and join again.
 
