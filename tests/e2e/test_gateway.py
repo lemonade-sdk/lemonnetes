@@ -329,6 +329,15 @@ def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
         ("/v1/responses", {}, False),
         ("/v1/responses", {"reasoning": {"effort": "high"}}, True),
         ("/v1/responses", {"reasoning": {"effort": "none"}}, False),
+        ("/v1/messages", {}, False),
+        (
+            "/v1/messages",
+            {
+                "thinking": {"type": "enabled", "budget_tokens": 1024},
+                "max_tokens": 2048,
+            },
+            False,
+        ),
     ],
 )
 def test_a_thinking_model_thinks_only_for_a_request_that_asks(
@@ -345,6 +354,9 @@ def test_a_thinking_model_thinks_only_for_a_request_that_asks(
     assert status == 200, answer
     if path == "/v1/responses":
         reasoned = any(item["type"] == "reasoning" for item in answer["output"])
+    elif path == "/v1/messages":
+        # Lemonade drops a Messages request's thinking, so it stays off: models.md, Thinking and sampling.
+        reasoned = any(block["type"] == "thinking" for block in answer["content"])
     else:
         reasoned = bool(answer["choices"][0]["message"].get("reasoning_content"))
     assert reasoned == thinks, answer
