@@ -70,7 +70,7 @@ flowchart TB
 
 ## Change a setting
 
-[values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. To change one, put it in a values file, and upgrade with `l8s install --values`. That keeps your other settings and takes the chart's new defaults for the rest. A file's `models` and `engines` replace the release's, so `l8s install` refuses a file that leaves out one the release has, naming it, unless you add `--allow-removal`. In Helm, `--reset-then-reuse-values` does the same. Plain `--reuse-values` keeps the old chart's every value, so a newer chart refuses one it renamed, and changes nothing.
+[values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. To change one, put it in a values file, and upgrade with `l8s install --values`. That keeps your other settings and takes the chart's new defaults for the rest. A file's `models` and `engines` replace the release's, so `l8s install` refuses a file that leaves out one the release has, naming it, unless you add `--allow-removal`. In Helm, `--reset-then-reuse-values` keeps your other settings and takes the new defaults too, but Helm removes a left-out model or engine without asking. Plain `--reuse-values` keeps the old chart's every value, so a newer chart refuses one it renamed, and changes nothing.
 
 For example, save as `rocm.yaml`:
 

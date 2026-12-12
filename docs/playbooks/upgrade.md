@@ -57,7 +57,7 @@ curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/do
 .\l8s.exe install --values upgrade.yaml --allow-removal
 ```
 
-`--allow-removal` lets the upgrade remove the old names, and the engines named after them, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models: on the CPU with Qwen3-0.6B-GGUF, the model answered again 34 seconds after the upgrade began.
+`--allow-removal` lets the upgrade remove the old names, and the engines named after them, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` Lemonade stops while the download Job checks the models.
 
 On Linux, a later `l8s install` without `--values` stops at the networks check. Add `--no-k3s` to it, or move to the new networks. `l8s join` on a host with ufw on refuses too, since it lets through ufw only the new networks; with ufw off, it changes no rules.
 
