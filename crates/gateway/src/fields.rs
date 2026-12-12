@@ -809,16 +809,17 @@ impl Checked<'_> {
                 let asked = raw("chat_template_kwargs")
                     .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
                     .and_then(|kwargs| kwargs.enable_thinking);
+                let from_effort =
+                    effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal"));
                 if let Some(switch) = thinking
-                    && let Some(on) = asked.or_else(|| {
-                        let on = !matches!(effort?.as_str(), "none" | "minimal");
+                    && let Some(on) = asked.or(from_effort)
+                {
+                    if asked.is_none() {
                         set.push((
                             "chat_template_kwargs",
                             format!(r#"{{"enable_thinking":{on}}}"#),
                         ));
-                        Some(on)
-                    })
-                {
+                    }
                     let sampling = if on { &switch.on } else { &switch.off };
                     set.extend(
                         sampling
