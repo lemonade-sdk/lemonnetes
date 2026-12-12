@@ -719,6 +719,11 @@ jobs:
           cp "$dir/key/1.yaml" engines.yaml
           source "$dir/key/1.sh"
           source "$dir/key/2.sh"
+          # The memory the playbook says Lemonade's pod asks for with its two engines, on Try it's CPU install.
+          said=$(grep -o 'asks Kubernetes for [0-9,]* MiB of memory for the two' docs/playbooks/lemonade-on-kubernetes.md | tr -dc 0-9)
+          asked=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[?(@.name=="lemonade")].resources.requests.memory}')
+          echo "With the two engines, Lemonade's pod asks for $asked, and the playbook says ${said:-nothing} MiB."
+          [ -n "$said" ] && [ "$asked" = "${said}Mi" ]
           key=$(bash -euo pipefail "$dir/key/3.sh")
           models=$(source "$dir/key/4.sh")
           echo "The gateway lists these models for alice's finance key: $(jq -c '[.data[].id]' <<< "$models")"
