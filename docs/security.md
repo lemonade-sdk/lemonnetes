@@ -166,8 +166,6 @@ Two boundaries have nothing holding them: the host's root and the pods on it, an
 | **Shifting the host's clock** | None in Lemonnetes; chrony, as distributions configure it, steps the clock only in its first updates after start and otherwise slews it, so an hour's shift takes at least 12 hours | **Stated risk:** a step forward expires every Session, and a step back revives expired ones not yet swept; restarting chronyd or the host reopens its window for steps. `l8s key create` computes a key's expiry from the operator's own clock | None designed |
 | **Unauthenticated clients reaching the host's other listeners** | Each listener's own authentication, such as the API server's and the kubelet's | Lemonnetes adds no host firewall. The gateway's LoadBalancer Service also opens a NodePort on every node: the chart doesn't set `allocateLoadBalancerNodePorts: false` | — |
 
-**Agents and the Rule of Two.** Meta's [Agents Rule of Two](https://ai.meta.com/blog/practical-ai-agent-security/) says an agent should have at most two of: untrustworthy input, sensitive systems or data, and the power to change state or communicate outside. A workspace has the first two, and its closed network removes most of the third; the rows above state what remains. Lemonnetes doesn't enforce the rule itself: nothing gates a Tool by whether it changes state outside, and only one that declares it reaches the internet is held to public sessions.
-
 ## The cluster's own hardening
 
 On Linux, `l8s install` and the several-hosts playbook set up the K3s server, and `l8s join` each other host, as [K3s's CIS hardening guide](https://docs.k3s.io/security/hardening-guide) does. On a K3s v1.37.2+k3s1 server set up this way, kube-bench 0.17.0's `k3s-cis-1.11` profile passes 73 checks and fails 1, with 44 warnings for checks it leaves to a person; CI's e2e-join job runs it on every pull request.
@@ -239,22 +237,20 @@ Audit lines name keys by their Session's UID, which closing a key deletes, so no
 
 ## How the controls map to OWASP and NIST
 
-Risks from OWASP's Top 10 for [LLM](https://genai.owasp.org/top-10-for-llm-applications-2026/) and [Agentic](https://genai.owasp.org/top-10-for-agentic-applications-2026/) Applications 2026, against the rows above.
+OWASP's Top 10 for [LLM](https://genai.owasp.org/top-10-for-llm-applications-2026/) and [Agentic](https://genai.owasp.org/top-10-for-agentic-applications-2026/) Applications 2026, by the [threat rows](#threats) that cover each risk:
 
-| OWASP | Lemonnetes | Not covered |
-| --- | --- | --- |
-| LLM01:2026 Prompt injection; ASI01:2026 Agent goal hijack | A steered model acts only with its key's label and tools | Fetched pages reach the model unmarked; no content filter |
-| LLM02:2026 Sensitive information disclosure | An engine and prompt cache per label; [no content written down](#where-your-data-goes-and-how-long-it-stays) | The prompt cache within a label; ROCm's GPU local memory |
-| LLM03:2026 Excessive agency; ASI02:2026 Tool misuse and exploitation; ASI03:2026 Identity and privilege abuse | A key per person, checked at every request; tools per label; workspaces reach only the gateway and Coder | The key in the agent's container; unchecked tool calls inside a workspace |
-| LLM04:2026 Supply chain; ASI04:2026 Agentic supply chain vulnerabilities | Pinned models and images; Lemonade offline; attested releases | `vllm` and `flm` models and llama.cpp builds aren't pinned; Lemonade's image isn't signed |
-| LLM05:2026 Data and model poisoning | No training; pins stop a swapped file | A file poisoned before it was pinned |
-| LLM06:2026 Unbounded consumption; ASI08:2026 Cascading failures | Bounds before and after the key; slots per engine; refusal when control goes stale | No queue by priority or output cap |
-| LLM07:2026 Misinformation; ASI09:2026 Human-agent trust exploitation | The `L8s-Label` header marks every answer untrusted | Model behavior; no client reads the header |
-| LLM08:2026 Hidden context exposure | The gateway adds nothing to a model's context, and lists a key only its label's tools | A client's system prompt, as LLM02:2026 |
-| LLM09:2026 Vector and embedding weaknesses | Embedding engines per label; no vector store | An app's own vector store |
-| LLM10:2026 Improper output handling; ASI05:2026 Unexpected code execution | Model-written code runs in a new sandbox per call, with no network | Sandboxes and agents share the host's kernel; what clients fetch from answers |
-| ASI06:2026 Memory and context poisoning | Claude Code's hooks and permissions come only from the image | Workspace files persist across runs |
-| ASI07:2026 Insecure inter-agent communication | No channel between workspaces; MCP sessions bound to keys | As LLM02:2026 |
-| ASI10:2026 Rogue agents | Closing a key refuses its next request at once; audit lines of its requests | A revoked person's workspace runs until stopped |
+| OWASP | Threat rows |
+| --- | --- |
+| LLM01:2026 Prompt injection; ASI01:2026 Agent goal hijack | Instructions in a fetched page; a steered agent sending data out |
+| LLM02:2026 Sensitive information disclosure; LLM08:2026 Hidden context exposure | Inferring another person's prompt through the prompt cache; one conversation's content in another's answer; reading another process's GPU local memory |
+| LLM03:2026 Excessive agency; ASI02:2026 Tool misuse and exploitation; ASI03:2026 Identity and privilege abuse | Using the service with a stolen key; a tool passing one label's data to another, or out; an app in the cluster sending data out |
+| LLM04:2026 Supply chain; LLM05:2026 Data and model poisoning; ASI04:2026 Agentic supply chain vulnerabilities | Tampered models, engine builds, or images |
+| LLM06:2026 Unbounded consumption; ASI08:2026 Cascading failures | Floods at the front door, and one person holding an engine |
+| LLM07:2026 Misinformation; ASI09:2026 Human-agent trust exploitation | None: Lemonnetes filters no content, and marks every answer untrusted |
+| LLM09:2026 Vector and embedding weaknesses | None: Lemonnetes keeps no vector store |
+| LLM10:2026 Improper output handling; ASI05:2026 Unexpected code execution | Code from a tool call escaping its sandbox; an agent escaping its container; [assumption 11](#what-it-trusts) |
+| ASI06:2026 Memory and context poisoning | Poisoning an agent's workspace |
+| ASI07:2026 Insecure inter-agent communication | Using another key's MCP session; forging the tags header to agentgateway |
+| ASI10:2026 Rogue agents | Content after revocation |
 
 Against [NIST's AI RMF](https://airc.nist.gov/airmf-resources/airmf/5-sec-core/) and its [Generative AI Profile](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf), mainly its Information Security, Data Privacy, and Value Chain risks: GOVERN is Users, clearances, `l8s:operators`, and the audit trails ([boundary 8](#trust-boundaries)); MAP is this page; MEASURE is [findings.md](findings.md) and CI's tests; MANAGE is [the risks at a glance](#the-risks-at-a-glance) and [what to do when something goes wrong](#when-something-goes-wrong).
