@@ -809,17 +809,21 @@ pub async fn recover(settings: &Settings, failed: String, since: Timestamp) -> S
         message.push_str(&lines);
     }
     let release = &settings.release;
-    let deployed = helm_output(settings, &["history", release, "-o", "json"])
+    let history: Vec<Value> = helm_output(settings, &["history", release, "-o", "json"])
         .ok()
-        .and_then(|history| serde_json::from_str::<Value>(&history).ok())
-        .and_then(|history| {
-            history
-                .as_array()?
-                .iter()
-                .rev()
-                .find(|r| r["status"] == "deployed")?["revision"]
-                .as_i64()
-        });
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default();
+    // An upgrade that failed before Helm made a revision, such as on a value's schema, changed
+    // nothing, so a rollback would only stop and start Lemonade.
+    if history.last().is_some_and(|r| r["status"] == "deployed") {
+        message.push_str("\nHelm made no new revision, so the release runs as before: fix the values, and run l8s install again.");
+        return message;
+    }
+    let deployed = history
+        .iter()
+        .rev()
+        .find(|r| r["status"] == "deployed")
+        .and_then(|r| r["revision"].as_i64());
     let Some(revision) = deployed else {
         message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
         return message;

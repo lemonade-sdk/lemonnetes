@@ -5,6 +5,7 @@ import copy
 import datetime
 import json
 import pathlib
+import re
 import socket
 import subprocess
 import time
@@ -42,7 +43,10 @@ def helm(*args: str) -> subprocess.CompletedProcess:
 
 
 def upgrade_models(
-    tmp_path: pathlib.Path, models: list[dict], engines: list[dict] | None = None
+    tmp_path: pathlib.Path,
+    models: list[dict],
+    engines: list[dict] | None = None,
+    flags: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess:
     """Upgrades the install with these models, keeping its other values.
 
@@ -50,6 +54,7 @@ def upgrade_models(
         tmp_path: A directory for the values file.
         models: The models to declare.
         engines: The engines to declare instead of the install's, if given.
+        flags: More of Helm's flags for the upgrade, such as `--rollback-on-failure`.
 
     Returns:
         The finished upgrade, which may have failed.
@@ -67,7 +72,42 @@ def upgrade_models(
         "--timeout=10m",
         "-f",
         str(values),
+        *flags,
     )
+
+
+def l8s_install(tmp_path: pathlib.Path, values: dict) -> subprocess.CompletedProcess:
+    """Upgrades the install with `l8s install --values`, as the playbooks do, from this chart.
+
+    Args:
+        tmp_path: A directory for the values file.
+        values: The values file's settings.
+
+    Returns:
+        The finished command, which may have failed.
+    """
+    path = tmp_path / "l8s-values.json"
+    path.write_text(json.dumps(values))
+    return subprocess.run(
+        ["l8s", "install", "--no-k3s", "--chart", str(CHART), "--values", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def release() -> dict:
+    """The release, as helm status prints it."""
+    return json.loads(helm("status", "lemonade", "-o", "json").stdout)
+
+
+def serving() -> None:
+    """Checks that the release is deployed, and Lemonade ready on it."""
+    status = release()["info"]["status"]
+    assert status == "deployed", status
+    kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+    ready = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.status.readyReplicas}")
+    assert ready == "1", ready
 
 
 def roll_back(revision: int | None = None) -> None:
@@ -251,6 +291,152 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped_until_an_upgra
     finally:
         roll_back(revision)
     started_after_download()
+
+
+def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good_revision(
+    tmp_path, declared
+):
+    revision = release()["version"]
+    pinned = declared[0]["checkpoints"]["main"]["files"]
+    wrong = copy.deepcopy(declared)
+    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
+    installed = l8s_install(tmp_path, {"models": wrong})
+    try:
+        assert installed.returncode != 0, installed.stderr
+        assert f"{next(iter(pinned))}: FAILED" in installed.stderr, installed.stderr
+        assert re.search(
+            rf"rolled lemonade back to revision {revision}\b", installed.stderr
+        ), installed.stderr
+        serving()
+    finally:
+        if release()["info"]["status"] != "deployed":
+            roll_back(revision)
+    started_after_download()
+
+
+def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
+    tmp_path, declared
+):
+    revision = release()["version"]
+    pinned = declared[0]["checkpoints"]["main"]["files"]
+    wrong = copy.deepcopy(declared)
+    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
+    upgraded = upgrade_models(tmp_path, wrong, flags=("--rollback-on-failure",))
+    try:
+        assert upgraded.returncode != 0, upgraded.stdout
+        assert "has been rolled back" in upgraded.stderr, upgraded.stderr
+        serving()
+    finally:
+        if release()["info"]["status"] != "deployed":
+            roll_back(revision)
+    started_after_download()
+
+
+def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tmp_path):
+    values = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)
+    engines = values.get("engines") or []
+    if not engines:
+        pytest.skip("the install declares no engines to leave out")
+    revision = release()["version"]
+    refused = l8s_install(tmp_path, {"engines": engines[:-1]})
+    assert refused.returncode != 0, refused.stderr
+    assert "this upgrade removes" in refused.stderr, refused.stderr
+    assert engines[-1]["name"] in refused.stderr, refused.stderr
+    assert release()["version"] == revision
+
+
+def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path):
+    # Helm records a revision in a Secret it creates before anything else, and its dry run creates
+    # none, so refusing that Secret fails the upgrade before it makes a revision, past the dry run.
+    name = "l8s-test-refuse-helm-revisions"
+    policy = {
+        "apiVersion": "admissionregistration.k8s.io/v1",
+        "kind": "ValidatingAdmissionPolicy",
+        "metadata": {"name": name},
+        "spec": {
+            "failurePolicy": "Fail",
+            "matchConstraints": {
+                "resourceRules": [
+                    {
+                        "apiGroups": [""],
+                        "apiVersions": ["v1"],
+                        "operations": ["CREATE"],
+                        "resources": ["secrets"],
+                    }
+                ]
+            },
+            "validations": [
+                {
+                    "expression": "!has(object.metadata.labels) || !('owner' in object.metadata.labels) || object.metadata.labels['owner'] != 'helm'",
+                    "message": "refused by the test",
+                }
+            ],
+        },
+    }
+    binding = {
+        "apiVersion": "admissionregistration.k8s.io/v1",
+        "kind": "ValidatingAdmissionPolicyBinding",
+        "metadata": {"name": name},
+        "spec": {
+            "policyName": name,
+            "validationActions": ["Deny"],
+            "matchResources": {
+                "namespaceSelector": {
+                    "matchLabels": {"kubernetes.io/metadata.name": "lemonade"}
+                }
+            },
+        },
+    }
+    probe = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": f"{name}-probe", "labels": {"owner": "helm"}},
+    }
+    revisions = len(json.loads(helm("history", "lemonade", "-o", "json").stdout))
+    subprocess.run(
+        ["kubectl", "apply", "-f", "-"],
+        input=json.dumps(
+            {"apiVersion": "v1", "kind": "List", "items": [policy, binding]}
+        ),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        # Until the API server enforces the new policy.
+        for _ in range(30):
+            probed = subprocess.run(
+                ["kubectl", "-n", "lemonade", "create", "--dry-run=server", "-f", "-"],
+                input=json.dumps(probe),
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if "refused by the test" in probed.stderr:
+                break
+            time.sleep(1)
+        else:
+            pytest.fail(f"the policy refused nothing: {probed.stderr}")
+        installed = l8s_install(tmp_path, {})
+        assert installed.returncode != 0, installed.stderr
+        assert "refused by the test" in installed.stderr, installed.stderr
+        assert "Helm made no new revision" in installed.stderr, installed.stderr
+        assert "rolling lemonade back" not in installed.stderr, installed.stderr
+        after = len(json.loads(helm("history", "lemonade", "-o", "json").stdout))
+        assert after == revisions, (revisions, after)
+    finally:
+        subprocess.run(
+            [
+                "kubectl",
+                "delete",
+                "validatingadmissionpolicybinding,validatingadmissionpolicy",
+                name,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    serving()
 
 
 def test_on_helm_4_2_or_later_a_plain_rollback_right_after_a_wrong_pin_starts_lemonade(

@@ -208,7 +208,8 @@ runs:
             status=$(helm -n lemonade status lemonade -o json | jq -r .info.status)
             ready=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.status.readyReplicas}')
             echo "The release is $status, with ${ready:-no} ready Lemonade."
-            [ "$status" = deployed ] && [ "$ready" = 1 ]
+            [ "$status" = deployed ]
+            [ "$ready" = 1 ]
             kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
           done
         done
