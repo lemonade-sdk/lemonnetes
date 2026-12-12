@@ -3381,7 +3381,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer() {
         let (control, _sessions, engine) = control();
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
@@ -3415,7 +3415,7 @@ mod tests {
             let answered = if held_past_the_wait {
                 let refused = second.await.unwrap().unwrap();
                 let waited = started.elapsed();
-                assert!(waited >= wait && waited < wait * 2, "{waited:?}");
+                assert_eq!(waited, wait);
                 assert_eq!(refused.headers()[RETRY_AFTER], "1");
                 first.write_all(end).await.unwrap();
                 let (parts, body) = refused.into_parts();
@@ -3478,7 +3478,7 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        assert!((1.5..3.0).contains(&longest), "{longest}\n{text}");
+        assert!((longest - 1.5).abs() < f64::EPSILON, "{longest}\n{text}");
     }
 
     #[test]
