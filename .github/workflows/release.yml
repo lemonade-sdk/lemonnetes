@@ -398,23 +398,29 @@ jobs:
 
       - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release and attest
         run: |
-          mkdir "$RUNNER_TEMP/sbom" "$RUNNER_TEMP/syft"
+          mkdir "$RUNNER_TEMP/syft"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # The commit's time and the file's address in place of syft's clock and random namespace, so the tag's run
           # writes the draft's files byte for byte.
           created=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
-          for file in "$RUNNER_TEMP"/release/l8s-*; do
-            name=$(basename "$file")
-            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp \
-              -v "$RUNNER_TEMP/release:/release:ro" -v "$RUNNER_TEMP/syft:/sbom" "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
-              scan "file:/release/$name" -o "spdx-json=/sbom/$name.spdx.json" -q
-            sbom=$RUNNER_TEMP/sbom/$name.sbom.spdx.json
-            jq --arg created "$created" \
-              --arg namespace "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$version/$name.sbom.spdx.json" \
-              '.creationInfo.created = $created | .documentNamespace = $namespace' "$RUNNER_TEMP/syft/$name.spdx.json" > "$sbom"
-            jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:cargo/kube-client@"))] | length == 1' \
-              "$sbom" >/dev/null
+          # Twice, so a pull request shows that syft writes the same SBOMs each run, which the tag's run would otherwise
+          # first show at publish.
+          for out in sbom sbom-again; do
+            mkdir "$RUNNER_TEMP/$out"
+            for file in "$RUNNER_TEMP"/release/l8s-*; do
+              name=$(basename "$file")
+              docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp \
+                -v "$RUNNER_TEMP/release:/release:ro" -v "$RUNNER_TEMP/syft:/sbom" "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
+                scan "file:/release/$name" -o "spdx-json=/sbom/$name.spdx.json" -q
+              sbom=$RUNNER_TEMP/$out/$name.sbom.spdx.json
+              jq --arg created "$created" \
+                --arg namespace "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$version/$name.sbom.spdx.json" \
+                '.creationInfo.created = $created | .documentNamespace = $namespace' "$RUNNER_TEMP/syft/$name.spdx.json" > "$sbom"
+              jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:cargo/kube-client@"))] | length == 1' \
+                "$sbom" >/dev/null
+            done
           done
+          diff -r "$RUNNER_TEMP/sbom" "$RUNNER_TEMP/sbom-again"
           [ "$(find "$RUNNER_TEMP/sbom" -name '*.sbom.spdx.json' | wc -l)" = 6 ]
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in any CLI
