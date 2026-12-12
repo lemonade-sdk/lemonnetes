@@ -482,9 +482,9 @@ jobs:
           source .github/scripts/annotate-failures.sh 'demo'
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
 
-      - name: The demo again while alice's key closes, which gives her workspace a new key
+      - name: The demo again, with Claude Code's own image, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh 'demo again'
           secret=$(kubectl -n agents get secrets -o name | grep -m1 '^secret/l8s-key-')
@@ -493,7 +493,7 @@ jobs:
           # A finalizer keeps the Session as it closes, as one can stay a while after it closes or expires.
           kubectl -n lemonade patch sessions.l8s.lemonade-server.ai "$old" --type=merge -p '{"metadata": {"finalizers": ["ci.l8s.lemonade-server.ai/hold"]}}'
           kubectl -n lemonade delete sessions.l8s.lemonade-server.ai "$old" --wait=false
-          bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+          bash deploy/coder/demo.sh --distribution k3s --gateway-image l8s-gateway:ci --release lemonade
           new=$(key_id)
           kubectl -n lemonade patch sessions.l8s.lemonade-server.ai "$old" --type=json -p '[{"op": "remove", "path": "/metadata/finalizers"}]'
           echo "alice's workspace key was $old, closing, and is now $new."

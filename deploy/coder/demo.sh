@@ -314,6 +314,27 @@ fi
 
 echo "== demo's agent's answer through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
+echo "== The template's managed settings and the image's shell startup files in demo, each read-only"
+"$coder" ssh demo -- sh -s "$gateway_url" <<'EOF'
+set -eu
+refused() {
+  if "$@" 2>/dev/null; then
+    echo "demo: $* wasn't refused" >&2
+    exit 1
+  fi
+}
+settings=/etc/claude-code/managed-settings.d
+grep -qF "\"$1\"" "$settings/gateway.json" || { echo "demo: gateway.json doesn't pin $1" >&2; exit 1; }
+grep -qF "\"$1/mcp\"" /etc/claude-code/managed-mcp.json || { echo "demo: managed-mcp.json lacks $1/mcp" >&2; exit 1; }
+[ -f "$settings/ask.json" ] || [ -f "$settings/agentic.json" ] || { echo "demo: no mode's rules in $settings" >&2; exit 1; }
+refused touch "$settings/added.json"
+refused touch /etc/claude-code/managed-mcp.json
+for file in .bash_profile .profile .bashrc .bash_logout; do
+  cmp -s ~/"$file" "/etc/skel/$file" || { echo "demo: ~/$file isn't the image's" >&2; exit 1; }
+  refused mv ~/"$file" ~/"$file.moved"
+  refused sh -c "echo >> ~/$file"
+done
+EOF
 gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/l8s/ca.crt -o /dev/null -w '%{http_code}' $gateway_url/readyz || true")
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
 direct=

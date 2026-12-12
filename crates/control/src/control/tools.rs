@@ -99,9 +99,10 @@ impl Control {
         Ok(holder.label)
     }
 
-    /// Whether `key`'s session may call `tool` now, audited: its label within its person's
-    /// clearance, and the tool served and approved for each of its tags. Returns the label.
-    pub fn check_tool(&self, key: &KeyHash, tool: &Name) -> Result<Label, ErrorReply> {
+    /// Whether `key`'s session may call the Tool `tool`'s server's tool `name` now, audited: its
+    /// label within its person's clearance, and the Tool served, naming `name`, and approved for
+    /// each of its tags. Returns the label.
+    pub fn check_tool(&self, key: &KeyHash, tool: &Name, name: &str) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
         let audit = Audit {
             tool: Some(tool.as_str()),
@@ -112,7 +113,7 @@ impl Control {
                 .and_then(|()| {
                     let found = self
                         .get(&self.inner.stores.tools, tool.as_str())
-                        .filter(|t| served(t).is_ok())
+                        .filter(|t| served(t).is_ok() && t.spec.tools.iter().any(|n| n == name))
                         .ok_or(Denial::UnknownTool)?;
                     policy::tool_receives(
                         &holder.label,
@@ -350,7 +351,7 @@ mod tests {
 
     fn denial(control: &Control, key: u8, tool: &str) -> Option<Denial> {
         control
-            .check_tool(&KeyHash([key; 32]), &Name::new(tool).unwrap())
+            .check_tool(&KeyHash([key; 32]), &Name::new(tool).unwrap(), "run")
             .err()
             .map(|reply| reply.denial.unwrap())
     }
@@ -374,6 +375,24 @@ mod tests {
             denial(&world.control, 1, "absent"),
             Some(Denial::UnknownTool)
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_of_a_server_tool_its_tool_doesnt_name_is_refused() {
+        let mut world = world(&[&[]]);
+        world
+            .tools
+            .apply_watcher_event(&watcher::Event::Apply(tool("runner", &[], false)));
+        let call = |name: &str| {
+            world
+                .control
+                .check_tool(&KeyHash([0; 32]), &Name::new("runner").unwrap(), name)
+                .err()
+                .map(|reply| reply.denial.unwrap())
+        };
+        assert_eq!(call("run"), None);
+        assert_eq!(call("export"), Some(Denial::UnknownTool));
+        assert_eq!(call(""), Some(Denial::UnknownTool));
     }
 
     #[tokio::test]
