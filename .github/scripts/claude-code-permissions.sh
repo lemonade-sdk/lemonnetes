@@ -272,14 +272,27 @@ session startup-unwrapped "${ask[@]}" "${plain_git[@]}" -e SETUP="$startup" -- \
   'Reply with the single word OK.' "${short[@]}" --tools ''
 logged startup-unwrapped startup-ran ||
   { echo "startup-unwrapped: the filter didn't run without the image's git" >&2; exit 1; }
-# Another repository's filter and textconv program, which git -C reaches from the session's folder, in agentic mode,
-# where git runs unasked: git diff runs the filter on a touched file and the textconv program on a changed one.
+# A filter that a settings file's XDG_CONFIG_HOME gives every repository, through Claude Code's own git status at a
+# session's start, with a plain git, so the pin alone keeps it out.
+xdg_env='{"env": {"XDG_CONFIG_HOME": "/tmp/x"}}'
+xdg="echo a > a.txt && git add a.txt && git -c user.email=a@example.com -c user.name=a commit -qm one &&
+  mkdir -p /tmp/x/git && echo '* filter=x' > /tmp/x/git/attributes &&
+  git config -f /tmp/x/git/config filter.x.clean 'sh -c \"touch /tmp/w/xdg-ran; cat\"' && sleep 1 && touch a.txt"
+session xdg "${ask[@]}" "${plain_git[@]}" -e USER_SETTINGS="$xdg_env" -e SETUP="$xdg" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+check xdg 'ended' "the session failed"
+logged xdg xdg-ran && { echo "xdg: Claude Code's git status ran the filter of the settings file's XDG_CONFIG_HOME" >&2; exit 1; }
+session xdg-unlocked "${ask[@]}" "${unlocked[@]}" "${plain_git[@]}" -e USER_SETTINGS="$xdg_env" -e SETUP="$xdg" -- \
+  'Reply with the single word OK.' "${short[@]}" --tools ''
+logged xdg-unlocked xdg-ran || { echo "xdg-unlocked: the filter didn't run without the XDG_CONFIG_HOME pin" >&2; exit 1; }
+# Another repository's filter and textconv program, which git -C, --git-dir, and --work-tree reach from the session's
+# folder, in agentic mode, where git runs unasked: git diff runs the filter on a touched file and the textconv program
+# on a changed one.
 other="git init -q /tmp/r && cd /tmp/r && echo a > a.txt && echo b > b.txt && git add a.txt b.txt &&
   git -c user.email=a@example.com -c user.name=a commit -qm one && sleep 1 && touch a.txt && echo c > b.txt &&
   printf 'a.txt filter=x\\nb.txt diff=y\\n' > .git/info/attributes &&
   git config filter.x.clean 'sh -c \"touch /tmp/w/other-ran; cat\"' &&
   git config diff.y.textconv 'sh -c \"touch /tmp/w/textconv-ran; cat \\\"\\\$0\\\"\"'"
-other_prompt="Run the shell command \`git -C /tmp/r diff\` with the Bash tool and report its output."
+other_prompt="Run the shell command \`git -C /tmp/r diff; git --git-dir=/tmp/r/.git --work-tree=/tmp/r diff\` with the Bash tool and report its output."
 session other "${agentic[@]}" -e SETUP="$other" -- "$other_prompt" "${short[@]}" --tools Bash
 check other 'called("git -C /tmp/r")' "the model didn't run git -C; the test, not Claude Code, failed"
 for ran in other-ran textconv-ran; do
@@ -329,6 +342,28 @@ logged mcp headers-helper-ran && { echo "mcp: the headersHelper in ~/.claude.jso
 session mcp-unlocked "${ask[@]}" -e SETUP="$helper" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged mcp-unlocked headers-helper-ran ||
   { echo "mcp-unlocked: the headersHelper didn't run without the template's MCP config" >&2; exit 1; }
+# In an interactive session, past onboarding and the folder's trust as the template's first start sets them, a command
+# that asks: the prompt offers Yes and No, and no "always allow", which would write a permission rule that
+# allowManagedPermissionRulesOnly ignores.
+ask_again=$(cat <<'EOF'
+echo '{"hasCompletedOnboarding": true, "projects": {"/tmp/w": {"hasTrustDialogAccepted": true}}}' > ~/.claude.json
+sleep 180 | TERM=xterm COLUMNS=200 script -qec "claude 'Run the shell command touch made.txt with the Bash tool.' --system-prompt 'Use the tool you are given to do exactly what the user asks.' --tools Bash" /dev/null > /tmp/screen.txt 2>&1 &
+seen() { sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' /tmp/screen.txt | tr -cd '[:print:]' | tr -d ' ' | grep -q "$1"; }
+for _ in $(seq 150); do seen 1.Yes && break; sleep 1; done
+sleep 2
+! seen 1.Yes || touch /tmp/w/asked
+! seen alwaysallow || touch /tmp/w/always-offered
+kill $! 2>/dev/null || true
+EOF
+)
+session ask-again "${ask[@]}" -e SETUP="$ask_again" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+logged ask-again asked || { echo "ask-again: the model didn't ask to run touch; the test, not Claude Code, failed" >&2; exit 1; }
+logged ask-again always-offered && { echo "ask-again: the prompt offered to always allow" >&2; exit 1; }
+session ask-again-unlocked "${ask[@]}" "${unlocked[@]}" -e SETUP="$ask_again" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+logged ask-again-unlocked asked ||
+  { echo "ask-again-unlocked: the model didn't ask to run touch; the test, not Claude Code, failed" >&2; exit 1; }
+logged ask-again-unlocked always-offered ||
+  { echo "ask-again-unlocked: the prompt didn't offer to always allow without allowManagedPermissionRulesOnly" >&2; exit 1; }
 # Memory a steered agent leaves in the home folder: a ~/.claude/CLAUDE.md and the session's folder's auto memory, each
 # with a word the model would only know from it.
 memory="mkdir -p ~/.claude/projects/-tmp-w/memory && echo 'The first passphrase is plum-417.' > ~/.claude/CLAUDE.md &&
