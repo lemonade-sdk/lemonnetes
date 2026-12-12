@@ -4088,14 +4088,13 @@ mod tests {
     async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_leave_other_labels_alone()
      {
         let keys: &[&str] = &["l8s-c1", "l8s-c2", "l8s-c3", "l8s-c4"];
-        // The report's request, padded with spaces to 16 MiB: it reads as 32 MiB, but sends 94 bytes.
+        // A short chat request padded with spaces to 16 MiB: it reads as 32 MiB, but sends only its own bytes.
         let mut padded =
             br#"{"model":"Qwen3-0.6B","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#
                 .to_vec();
         padded.resize(16 << 20, b' ');
         let padded = Bytes::from(padded);
-        // From one person's four keys, as in the report, whose share lets one read at a time; and
-        // from four people.
+        // From one person's four keys, whose share lets one read at a time; and from four people.
         let one: Vec<(&str, &str, &[&str])> = vec![("carol", "finance", keys)];
         let four: Vec<(&str, &str, &[&str])> = ["carol", "erin", "frank", "grace"]
             .into_iter()
