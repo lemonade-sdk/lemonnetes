@@ -1318,7 +1318,7 @@ mod tests {
         ] {
             assert!(text.contains(part), "{text}");
         }
-        // engine_fit_test.yaml's sizes, with gpt-oss-20b's KV cache per slot.
+        // Each engine at 16,384 tokens a slot, with gpt-oss-20b's and Qwen3.6's per-slot buffers.
         let catalog = repository_s();
         let gpu = |name: &str| {
             let model = catalog.models.iter().find(|m| m.name == name).unwrap();
@@ -1377,6 +1377,13 @@ mod tests {
             ]],
             "{text}"
         );
+        // A GPU engine at the model's own ctxSize, 65,536 for Qwen3.6, as engine_fit_test.yaml counts it: 29,095 MiB.
+        let chat = catalog_table(&catalog, Some("llamacpp"), &[]);
+        let qwen = chat
+            .lines()
+            .find(|l| l.starts_with("Qwen3.6-35B-A3B-GGUF "))
+            .unwrap();
+        assert!(qwen.contains("  28.5 GiB  "), "{qwen}");
         let all = catalog_table(&catalog, None, &[]);
         assert_eq!(
             all.lines().take_while(|l| !l.is_empty()).count(),

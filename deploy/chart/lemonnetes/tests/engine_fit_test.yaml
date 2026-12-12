@@ -180,3 +180,15 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "take [0-9]+ MiB of GPU memory, more than its gpuMemoryMiB, 1000: rerank [0-9]+ MiB, embed [0-9]+ MiB,"
+
+  - it: rounds each engine's KV cache up to a whole MiB
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 1
+      models: [Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: qwen, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 1000}
+    asserts:
+      # 2,382 of weights, 144 KiB × 1,000 × 4 = 562.5 MiB of KV cache rounded up to 563, 4 of per-slot buffers, and 1,536.
+      - failedTemplate:
+          errorPattern: "take 4485 MiB of GPU memory, more than its gpuMemoryMiB, 1: qwen 4485 MiB,"

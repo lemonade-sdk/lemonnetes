@@ -682,11 +682,14 @@ health {"all_models_loaded": []}
                     .join(host),
             )
         };
+        // sysfs-strix-halo is a Strix Halo's own files, on Linux 7.0; sysfs-r9700 has the totals of the
+        // node-exporter-r9700.txt capture, and graphics core 12.0.1, gfx1201's. The others are synthetic.
         assert_eq!(sysfs("sysfs-strix-halo"), Some(64_042));
         assert_eq!(sysfs("sysfs-r9700"), Some(32_624));
         assert_eq!(sysfs("sysfs-strix-halo-carve-out"), Some(98_304));
         assert_eq!(sysfs("sysfs-w7900-and-780m"), Some(32_000));
-        assert_eq!(sysfs("sysfs-none"), None);
+        assert_eq!(sysfs("sysfs-intel-and-r9700"), Some(32_624));
+        assert_eq!(sysfs("sysfs-intel"), None);
     }
 
     #[test]
