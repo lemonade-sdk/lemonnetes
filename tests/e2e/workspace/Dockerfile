@@ -6,7 +6,9 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl jq \
   && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1000 --user-group --create-home --shell /bin/bash coder
-# The template's init container copies its mode's file from here, as the Claude Code image ships it.
-RUN mkdir /etc/claude-code && echo '{}' | tee /etc/claude-code/ask.json > /etc/claude-code/agentic.json
+# The template's init container copies its mode's file from here, and the shell's startup files from /etc/skel, as the
+# Claude Code image ships them.
+RUN mkdir /etc/claude-code && echo '{}' | tee /etc/claude-code/ask.json > /etc/claude-code/agentic.json \
+  && echo '. "$HOME/.profile"' > /etc/skel/.bash_profile
 USER 1000:1000
 WORKDIR /home/coder

@@ -41,6 +41,16 @@ COPY managed-settings.json ask.json agentic.json /etc/claude-code/
 COPY --chmod=755 bash.sh /etc/claude-code/bash
 # Ahead of /usr/bin on PATH, for every git Claude Code and its commands run.
 COPY --chmod=755 git /usr/local/bin/git
+# The shell's startup files, which the template mounts read-only over the home folder's, so a session can't add a
+# command to every shell's start; add a team's own lines to them here. None reads a file in the home folder: Debian's
+# .bashrc without ~/.bash_aliases and ~/.dircolors, its .profile without ~/bin and ~/.local/bin on PATH, and a
+# .bash_profile, read before .profile, that reads .profile.
+RUN sed -i -e '/^# Alias definitions\./,/^fi$/d' -e 's|test -r ~/.dircolors && eval "$(dircolors -b ~/.dircolors)" \|\| ||' \
+    /etc/skel/.bashrc \
+  && sed -i '/^# set PATH so it includes user/,/^fi$/d' /etc/skel/.profile \
+  && printf '%s\n' '# ~/.bash_profile: from the image, as ~/.profile and ~/.bashrc are.' '. "$HOME/.profile"' \
+    > /etc/skel/.bash_profile \
+  && ! grep -h -v '^ *#' /etc/skel/.bashrc /etc/skel/.profile | grep -e '~/' -e '$HOME/bin' -e '\.local/bin'
 # A repository's own config can name programs git runs, even for git status. Config from the environment outranks it
 # for these keys, which take one value or, for credential.helper, reset on "". The managed settings' CLAUDE_ENV_FILE
 # sets them and HELM_PLUGINS again before each command Claude Code runs, whose shell keeps none of the image's
