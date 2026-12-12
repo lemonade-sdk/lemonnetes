@@ -23,62 +23,32 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
-/// The kubelet's settings on every host, after K3s's CIS hardening guide: a PID cap per pod, so a
-/// fork bomb in an agent or a sandbox can't take the host's PIDs; the container runtime's seccomp
-/// profile for every pod; and only TLS ciphers with forward secrecy and authenticated encryption.
-const K3S_KUBELET: &str = "--kubelet-arg=pod-max-pids=4096 --kubelet-arg=seccomp-default=true --kubelet-arg=tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305";
+/// The kubelet's flags on every host, one a line, after K3s's CIS hardening guide: the kernel
+/// settings it needs checked rather than set; a PID cap per pod, so a fork bomb in an agent or a
+/// sandbox can't take the host's PIDs; the container runtime's seccomp profile for every pod; and
+/// only TLS ciphers with forward secrecy and authenticated encryption.
+const K3S_KUBELET: &str = include_str!("k3s/kubelet.args");
+/// The K3s server's own flags, after K3s's CIS hardening guide, one a line, as CI's K3s takes them
+/// too.
+const K3S_SERVER_ARGS: &str = include_str!("k3s/server.args");
 /// The kernel settings the kubelet sets itself unless `--protect-kernel-defaults` has it only
 /// check them, all six, though K3s's hardening guide lists four.
-const KUBELET_SYSCTLS: &str = "vm.panic_on_oom=0\nvm.overcommit_memory=1\nkernel.panic=10\nkernel.panic_on_oops=1\nkernel.keys.root_maxkeys=1000000\nkernel.keys.root_maxbytes=25000000\n";
+const KUBELET_SYSCTLS: &str = include_str!("k3s/90-kubelet.conf");
 const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
 const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
 const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
 /// The K3s server's own directory, which K3s keeps for root alone, and the files the API server
 /// reads there, at the paths K3s's hardening guide gives them.
 const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
-const K3S_AUDIT_LOG: &str = "/var/lib/rancher/k3s/server/logs/audit.log";
 const K3S_AUDIT_POLICY: &str = "/var/lib/rancher/k3s/server/audit.yaml";
 const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
 /// Each request's metadata, its user, verb, object, and answer's code, never a body, so a Secret's
 /// value never reaches the log; Leases, which every host and controller renews every few seconds,
 /// would crowd out the rest.
-const AUDIT_POLICY: &str = "apiVersion: audit.k8s.io/v1
-kind: Policy
-omitStages: [RequestReceived]
-rules:
-  - level: None
-    resources:
-      - group: coordination.k8s.io
-        resources: [leases]
-  - level: Metadata
-";
+const AUDIT_POLICY: &str = include_str!("k3s/audit.yaml");
 /// Restricted Pod Security in every namespace that doesn't set its own, but kube-system, where
 /// K3s's and the device plugin's pods run; and a cap on the events the API server takes.
-const ADMISSION: &str = "apiVersion: apiserver.config.k8s.io/v1
-kind: AdmissionConfiguration
-plugins:
-  - name: PodSecurity
-    configuration:
-      apiVersion: pod-security.admission.config.k8s.io/v1
-      kind: PodSecurityConfiguration
-      defaults:
-        enforce: restricted
-        enforce-version: latest
-        audit: restricted
-        audit-version: latest
-        warn: restricted
-        warn-version: latest
-      exemptions:
-        namespaces: [kube-system]
-  - name: EventRateLimit
-    configuration:
-      apiVersion: eventratelimit.admission.k8s.io/v1alpha1
-      kind: Configuration
-      limits:
-        - type: Server
-          qps: 5000
-          burst: 20000
-";
+const ADMISSION: &str = include_str!("k3s/psa.yaml");
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
@@ -130,12 +100,13 @@ pub enum Panic {
 }
 
 impl Panic {
-    /// The kubelet's flags, `K3S_KUBELET` and, to reboot, `--protect-kernel-defaults`.
+    /// The kubelet's flags, `K3S_KUBELET`'s, without `--protect-kernel-defaults` to hang.
     pub fn kubelet_flags(self) -> String {
-        match self {
-            Panic::Reboot => format!("--protect-kernel-defaults {K3S_KUBELET}"),
-            Panic::Hang => K3S_KUBELET.to_owned(),
-        }
+        K3S_KUBELET
+            .lines()
+            .filter(|flag| self == Panic::Reboot || *flag != "--protect-kernel-defaults")
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// The steps before K3s starts as `service`, such as `k3s-agent`: to reboot, the kernel
@@ -260,7 +231,7 @@ impl Host {
             os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
-            check_panic(options.panic)?;
+            check_panic(options.panic, systemd())?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         Ok(Self {
@@ -356,14 +327,19 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
-/// Refuses a hang on a host without systemd, which runs its unit.
-pub fn check_panic(panic: Panic) -> Result<(), String> {
-    if panic == Panic::Hang && !Path::new("/run/systemd/system").exists() {
+/// Refuses a hang on a host without `systemd` running, which runs its unit.
+pub fn check_panic(panic: Panic, systemd: bool) -> Result<(), String> {
+    if panic == Panic::Hang && !systemd {
         return Err(
             "--no-panic-reboot runs a systemd unit, and this host doesn't run systemd".to_owned(),
         );
     }
     Ok(())
+}
+
+/// Whether systemd runs this host.
+pub fn systemd() -> bool {
+    Path::new("/run/systemd/system").exists()
 }
 
 /// Whether the unit from an earlier `--no-panic-reboot` is on this host.
@@ -918,7 +894,8 @@ fn k3s_server_steps(
             .chain(panic.steps("k3s", unit_here))
             .chain(server_files),
         &[format!(
-            "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry {kubelet} --kube-apiserver-arg=enable-admission-plugins=NodeRestriction,EventRateLimit,DenyServiceExternalIPs --kube-apiserver-arg=admission-control-config-file={K3S_ADMISSION} --kube-apiserver-arg=audit-policy-file={K3S_AUDIT_POLICY} --kube-apiserver-arg=audit-log-path={K3S_AUDIT_LOG} --kube-apiserver-arg=audit-log-maxage=30 --kube-apiserver-arg=audit-log-maxbackup=10 --kube-apiserver-arg=audit-log-maxsize=100 --kube-apiserver-arg=service-account-extend-token-expiration=false --kube-controller-manager-arg=terminated-pod-gc-threshold=100 {K3S_NETWORKS}"
+            "INSTALL_K3S_EXEC={} {kubelet} {K3S_NETWORKS}",
+            K3S_SERVER_ARGS.lines().collect::<Vec<_>>().join(" ")
         )],
         None,
     )
@@ -1100,6 +1077,91 @@ mod tests {
     }
 
     #[test]
+    fn a_hang_needs_systemd_and_a_reboot_doesn_t() {
+        assert!(
+            check_panic(Panic::Hang, false)
+                .unwrap_err()
+                .contains("doesn't run systemd")
+        );
+        assert_eq!(check_panic(Panic::Hang, true), Ok(()));
+        assert_eq!(check_panic(Panic::Reboot, false), Ok(()));
+    }
+
+    #[test]
+    fn a_hang_writes_and_enables_the_unit_for_its_service_and_a_reboot_removes_it() {
+        let written = |steps: &[Step]| -> Vec<(String, Vec<u8>)> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Run(Run {
+                        argv,
+                        stdin: Some(Input::Bytes { bytes, .. }),
+                        ..
+                    }) => Some((argv.last()?.clone(), bytes.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let commands = |steps: &[Step]| -> Vec<String> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Run(run) if run.stdin.is_none() => Some(run.argv.join(" ")),
+                    _ => None,
+                })
+                .collect()
+        };
+        for service in ["k3s", "k3s-agent"] {
+            let hang = Panic::Hang.steps(service, false);
+            assert_eq!(
+                written(&hang),
+                [(
+                    NO_PANIC_REBOOT_UNIT.to_owned(),
+                    no_panic_reboot_unit(service).into_bytes()
+                )]
+            );
+            assert_eq!(
+                commands(&hang),
+                [
+                    format!("rm -f {KUBELET_SYSCTLS_FILE}"),
+                    format!("systemctl enable {NO_PANIC_REBOOT}")
+                ]
+            );
+            assert_eq!(Panic::Hang.steps(service, true), hang);
+        }
+        let reboot = Panic::Reboot.steps("k3s", true);
+        assert_eq!(
+            commands(&reboot),
+            [
+                format!("systemctl disable --now {NO_PANIC_REBOOT}"),
+                format!("rm -f {NO_PANIC_REBOOT_UNIT}"),
+                format!("sysctl -p {KUBELET_SYSCTLS_FILE}")
+            ]
+        );
+        assert_eq!(
+            written(&reboot),
+            [(
+                KUBELET_SYSCTLS_FILE.to_owned(),
+                KUBELET_SYSCTLS.as_bytes().to_vec()
+            )]
+        );
+        assert_eq!(
+            commands(&Panic::Reboot.steps("k3s", false)),
+            [format!("sysctl -p {KUBELET_SYSCTLS_FILE}")]
+        );
+        assert!(
+            Panic::Reboot
+                .kubelet_flags()
+                .starts_with("--protect-kernel-defaults --kubelet-arg=")
+        );
+        assert!(
+            !Panic::Hang
+                .kubelet_flags()
+                .contains("protect-kernel-defaults")
+        );
+    }
+
+    #[test]
     fn the_audit_log_never_takes_a_body() {
         let policy: Value = serde_saphyr::from_str(AUDIT_POLICY).unwrap();
         let rules = policy["rules"].as_array().unwrap();
@@ -1157,7 +1219,6 @@ mod tests {
                 .iter()
                 .any(|(path, _)| *path == KUBELET_SYSCTLS_FILE)
         );
-        assert!(flags.contains(&format!("audit-log-path={K3S_AUDIT_LOG} ")));
         let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
         let plugins: Vec<&str> = admission["plugins"]
             .as_array()
@@ -1192,19 +1253,30 @@ mod tests {
         .to_string();
         let (_, exec) = installed.split_once("'INSTALL_K3S_EXEC=").unwrap();
         let (exec, _) = exec.split_once('\'').unwrap();
-        for flag in exec.split(' ') {
-            let (key, value) = flag.split_once('=').unwrap_or((flag, "true"));
-            let key = key.trim_start_matches("--");
-            let set = match key {
-                "kubelet-arg" | "kube-apiserver-arg" | "kube-controller-manager-arg" => {
-                    playbook.contains(&format!("  - {value}\n"))
-                        || playbook.contains(&format!("{key}: [{value}]"))
-                }
-                "disable" => playbook.contains(&format!("{key}: [{value}]")),
-                _ => playbook.contains(&format!("\n{key}: {value}\n")),
-            };
-            assert!(set, "{flag}");
-        }
+        let mut installed: Vec<String> = exec.split(' ').map(str::to_owned).collect();
+        let (_, config) = playbook
+            .split_once("sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF\n")
+            .unwrap();
+        let (config, _) = config.split_once("\nEOF\n").unwrap();
+        let config: serde_json::Map<String, Value> = serde_saphyr::from_str(config).unwrap();
+        let mut written: Vec<String> = config
+            .into_iter()
+            .filter(|(key, _)| !["node-name", "tls-san"].contains(&key.as_str()))
+            .flat_map(|(key, value)| {
+                let values = match value {
+                    Value::Array(values) => values,
+                    value => vec![value],
+                };
+                values.into_iter().map(move |value| match value {
+                    Value::Bool(true) => format!("--{key}"),
+                    Value::String(value) => format!("--{key}={value}"),
+                    value => format!("--{key}={value}"),
+                })
+            })
+            .collect();
+        installed.sort();
+        written.sort();
+        assert_eq!(written, installed);
     }
 
     #[test]

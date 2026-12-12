@@ -2,13 +2,30 @@
 # Start a cluster with a default storage class and a network plugin that enforces NetworkPolicy: one
 # node, or with k3d, a server and two agents. Outside GitHub Actions, it keeps its files in a new
 # temporary directory and prints the variables to use it. kind, minikube, and k3d run on a Docker
-# network docker-network.sh makes, and K3s and k3d take l8s install's pod and Service networks.
+# network docker-network.sh makes, and K3s and k3d take l8s install's networks and hardening.
 set -euo pipefail
 
 flavor=${1:?usage: cluster.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d}
 pin() { grep -om1 "$1[^ ]*" "$(dirname "$0")/../pins/Dockerfile"; }
 # The CLI's constant named $1, so K3s here is the one l8s install installs.
 cli_pin() { tr -d '\r\n' < "$(dirname "$0")/../../crates/cli/src/install.rs" | grep -o "const $1: &str = *\"[^\"]*\"" | cut -d'"' -f2; }
+# The files the CLI embeds for K3s: its flags, one a line, the API server's audit policy and admission
+# configuration, and the kernel settings the kubelet checks.
+k3s=$(dirname "$0")/../../crates/cli/src/k3s
+# Where the API server reads the file its flag $1 names.
+k3s_file() { sed -n "s#^--kube-apiserver-arg=$1=##p" "$k3s/server.args"; }
+kernel_settings() {
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    sudo sysctl -q -p "$k3s/90-kubelet.conf"
+    return
+  fi
+  while IFS='=' read -r key value; do
+    if [ "$(sysctl -n "$key")" != "$value" ]; then
+      echo "cluster.sh: the kubelet checks $key=$value; set its settings with sudo sysctl -p $k3s/90-kubelet.conf" >&2
+      exit 2
+    fi
+  done < "$k3s/90-kubelet.conf"
+}
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   kubeconfig=$HOME/.kube/$flavor.yaml
 else
@@ -36,11 +53,15 @@ fetch() {
 
 case "$flavor" in
   k3s)
-    k3s=$(cli_pin K3S_VERSION)
+    version=$(cli_pin K3S_VERSION)
     sha256=$(cli_pin K3S_INSTALL_SH_SHA256)
-    fetch "https://raw.githubusercontent.com/k3s-io/k3s/$k3s/install.sh" "$sha256" "$RUNNER_TEMP/k3s-install.sh"
-    INSTALL_K3S_VERSION="$k3s" INSTALL_K3S_SYMLINK=force \
-      INSTALL_K3S_EXEC="--disable=traefik $(cli_pin K3S_NETWORKS)" sh "$RUNNER_TEMP/k3s-install.sh"
+    fetch "https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh" "$sha256" "$RUNNER_TEMP/k3s-install.sh"
+    kernel_settings
+    sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+    sudo install -m 600 "$k3s/audit.yaml" "$(k3s_file audit-policy-file)"
+    sudo install -m 600 "$k3s/psa.yaml" "$(k3s_file admission-control-config-file)"
+    INSTALL_K3S_VERSION="$version" INSTALL_K3S_SYMLINK=force \
+      INSTALL_K3S_EXEC="$(tr '\n' ' ' < "$k3s/server.args")$(tr '\n' ' ' < "$k3s/kubelet.args")$(cli_pin K3S_NETWORKS)" sh "$RUNNER_TEMP/k3s-install.sh"
     (umask 077 && sudo k3s kubectl config view --raw | tee "$kubeconfig" >/dev/null)
     ;;
   kind)
@@ -112,14 +133,19 @@ case "$flavor" in
     if [ -n "${REGISTRIES_YAML:-}" ]; then
       registry=(--registry-config "$REGISTRIES_YAML" --volume "$REGISTRY_CA:/etc/rancher/k3s/l8s-registry-ca.crt@all")
     fi
-    networks=()
-    for flag in $(cli_pin K3S_NETWORKS); do
-      networks+=(--k3s-arg "$flag@server:0")
+    flags=()
+    for flag in $(cat "$k3s/server.args") $(cli_pin K3S_NETWORKS); do
+      flags+=(--k3s-arg "$flag@server:0")
     done
+    while read -r flag; do
+      flags+=(--k3s-arg "$flag@server:0;agents:*")
+    done < "$k3s/kubelet.args"
+    kernel_settings
     bash "$(dirname "$0")/docker-network.sh" l8s-k3d
     k3d cluster create l8s --agents 2 --network l8s-k3d --wait --timeout 5m \
-      --image "$(pin docker.io/rancher/k3s:)" \
-      --k3s-arg "--disable=traefik@server:0" --k3s-arg "--embedded-registry@server:0" "${networks[@]}" "${registry[@]}"
+      --image "$(pin docker.io/rancher/k3s:)" "${flags[@]}" "${registry[@]}" \
+      --volume "$(realpath "$k3s/audit.yaml"):$(k3s_file audit-policy-file)@server:0" \
+      --volume "$(realpath "$k3s/psa.yaml"):$(k3s_file admission-control-config-file)@server:0"
     ;;
   *)
     echo "unknown flavor: $flavor" >&2
@@ -157,6 +183,23 @@ fi
 
 timeout 120 bash -c "until kubectl get storageclass -o jsonpath='{.items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class==\"true\")].metadata.name}' | grep -q .; do sleep 2; done" ||
   { echo "no default storage class" >&2; kubectl get storageclass; exit 1; }
+
+# K3s and k3d enforce l8s install's admission: restricted Pod Security where a namespace sets no level,
+# and no Service with an external IP.
+if [ "$flavor" = k3s ] || [ "$flavor" = k3d ]; then
+  refused=$(kubectl run cluster-sh-privileged --image="$(pin docker.io/library/busybox:)" --privileged --restart=Never --dry-run=server -- true 2>&1 || true)
+  grep -q 'violates PodSecurity "restricted:latest"' <<< "$refused" ||
+    { echo "cluster.sh: a privileged pod in default wasn't refused: $refused" >&2; exit 1; }
+  refused=$(kubectl apply --dry-run=server -f - 2>&1 <<EOF || true
+apiVersion: v1
+kind: Service
+metadata: {name: cluster-sh-external-ip, namespace: default}
+spec: {ports: [{port: 80}], externalIPs: [192.0.2.10]}
+EOF
+  )
+  grep -q 'Use of external IPs is denied by admission control' <<< "$refused" ||
+    { echo "cluster.sh: a Service with an external IP wasn't refused: $refused" >&2; exit 1; }
+fi
 
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
   echo "export KUBECONFIG=$kubeconfig"

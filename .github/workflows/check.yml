@@ -1181,7 +1181,7 @@ jobs:
           [ "$(k exec web -- cat /tmp/index.html)" = from-host-3 ]
           timeout 180 bash -c 'until docker exec l8s-join-server k3s kubectl top node host-3; do sleep 5; done'
 
-      - name: kube-bench's K3s profile fails nothing on the server or host-3 but 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
+      - name: kube-bench's K3s profile gives the server and host-3 their documented totals, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
         timeout-minutes: 10
         run: |
           curl -fsSL -o "$RUNNER_TEMP/kube-bench.tar.gz" \
@@ -1189,15 +1189,21 @@ jobs:
           echo "6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff  $RUNNER_TEMP/kube-bench.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/kube-bench"
           tar -xzf "$RUNNER_TEMP/kube-bench.tar.gz" -C "$RUNNER_TEMP/kube-bench"
+          # Each host's totals, as docs/security.md gives them, so a run that checks nothing fails too.
           for host in server host-3; do
             targets=node
-            if [ "$host" = server ]; then targets=master,etcd,controlplane,node,policies; fi
+            totals='{"total_pass":19,"total_fail":0,"total_warn":1,"total_info":5}'
+            if [ "$host" = server ]; then
+              targets=master,etcd,controlplane,node,policies
+              totals='{"total_pass":73,"total_fail":1,"total_warn":44,"total_info":14}'
+            fi
             docker cp "$RUNNER_TEMP/kube-bench" "l8s-join-$host:/opt/kube-bench"
             docker exec -w /opt/kube-bench "l8s-join-$host" ./kube-bench run --targets "$targets" --benchmark k3s-cis-1.11 \
               --config-dir cfg --config cfg/config.yaml --json > "$RUNNER_TEMP/kube-bench-$host.json"
-            jq -c .Totals "$RUNNER_TEMP/kube-bench-$host.json"
             failed=$(jq -c '[.Controls[].tests[].results[] | select(.status == "FAIL") | .test_number] - ["1.2.26"]' "$RUNNER_TEMP/kube-bench-$host.json")
             [ "$failed" = '[]' ] || { echo "::error::kube-bench failed $failed on $host"; exit 1; }
+            got=$(jq -c .Totals "$RUNNER_TEMP/kube-bench-$host.json")
+            [ "$got" = "$totals" ] || { echo "::error::kube-bench on $host totals $got, not $totals"; exit 1; }
           done
           docker exec l8s-join-server k3s kubectl -n default create secret generic audit-probe --from-literal=value=l8s-audit-probe-value
           docker exec l8s-join-server k3s kubectl -n default get secret audit-probe -o name

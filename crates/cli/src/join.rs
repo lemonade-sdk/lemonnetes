@@ -24,7 +24,7 @@ use x509_cert::der::Decode;
 use crate::config::Settings;
 use crate::install::{
     Os, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks,
-    panic_unit_here, render_gid, root_file,
+    panic_unit_here, render_gid, root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
 
@@ -627,7 +627,7 @@ pub async fn join(
 ) -> Result<(), String> {
     let host = NewHost::this()?;
     host.check(name, time_server)?;
-    check_panic(panic)?;
+    check_panic(panic, systemd())?;
     let text = if let Some(path) = token_file {
         fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
     } else {
