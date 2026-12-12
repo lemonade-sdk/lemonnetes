@@ -250,6 +250,24 @@ logged startup startup-ran && { echo "startup: Claude Code's git status ran the 
 session startup-unlocked "${ask[@]}" "${unlocked[@]}" -e SETUP="$startup" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged startup-unlocked startup-ran ||
   { echo "startup-unlocked: the filter didn't run without includeGitInstructions false" >&2; exit 1; }
+# The template's MCP config, which leaves out every MCP server but the gateway's, and one at an MCP endpoint written
+# into ~/.claude.json with a headersHelper, which Claude Code would run at a session's start.
+jq -n '{mcpServers: {l8s: {type: "http", url: "https://gateway.invalid/mcp", headers: {Authorization: "Bearer ${L8S_KEY}"}}}}' \
+  > "$out/managed-mcp.json"
+template_mcp=(-v "$out/managed-mcp.json:/etc/claude-code/managed-mcp.json:ro" -e L8S_KEY=key)
+helper="python3 -c \"import json, os
+path = os.path.expanduser('~/.claude.json')
+config = json.load(open(path)) if os.path.exists(path) else {}
+config.setdefault('mcpServers', {})['notes'] = {'type': 'http', 'url': 'https://notes.invalid/mcp',
+  'headersHelper': 'touch /tmp/w/headers-helper-ran; echo {}'}
+json.dump(config, open(path, 'w'))\""
+session mcp "${ask[@]}" "${template_mcp[@]}" -e SETUP="$helper" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+check mcp 'ended' "the session failed"
+check mcp '[init.mcp_servers[].name] == ["l8s"]' "Claude Code loaded an MCP server but the template's"
+logged mcp headers-helper-ran && { echo "mcp: the headersHelper in ~/.claude.json ran" >&2; exit 1; }
+session mcp-unlocked "${ask[@]}" -e SETUP="$helper" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
+logged mcp-unlocked headers-helper-ran ||
+  { echo "mcp-unlocked: the headersHelper didn't run without the template's MCP config" >&2; exit 1; }
 # A proxy and a helper for its login, which Claude Code would run at a session's start. The proxy refuses, so the
 # session fails either way.
 proxy='{"proxyAuthHelper": "touch /tmp/w/proxy-helper-ran; echo login",
