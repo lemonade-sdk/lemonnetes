@@ -300,4 +300,13 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 - **With the gateway, the custom resource definitions,** and the Users and keys made from them: `helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl delete -f -`.
 - **The certificate apps trust,** so apps keep working after a reinstall. With cert-manager, it's the install's CA: `kubectl -n lemonade delete secret lemonade-gateway-ca`. Without it, it's the chart's own certificate: `kubectl -n lemonade delete secret lemonade-gateway-tls`.
 
-K3s's [uninstall script](https://docs.k3s.io/installation/uninstall) also deletes every volume on K3s's default storage, the models' included.
+K3s's [uninstall script](https://docs.k3s.io/installation/uninstall) also deletes every volume on K3s's default storage, the models' included. It leaves two files that `l8s install`, `l8s join`, and the [several-hosts playbook](several-hosts.md) write on each Linux host: `/etc/sysctl.d/90-kubelet.conf`, which sets the kubelet's kernel settings at every boot, `kernel.panic=10` and `kernel.panic_on_oops=1` among them, so the host would still reboot on a kernel panic or oops; and, with `--no-panic-reboot`, the `l8s-no-panic-reboot` unit. After `sudo k3s-uninstall.sh`, or `sudo k3s-agent-uninstall.sh` on a joined host, remove both, set the three settings the kubelet changed back to the kernel's defaults, and apply the distribution's own settings again:
+
+```bash
+sudo rm -f /etc/sysctl.d/90-kubelet.conf
+[ ! -e /etc/systemd/system/l8s-no-panic-reboot.service ] || sudo systemctl disable --now l8s-no-panic-reboot.service
+sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
+sudo systemctl daemon-reload
+sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
+sudo sysctl --system
+```
