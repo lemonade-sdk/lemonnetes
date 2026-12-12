@@ -780,8 +780,8 @@ struct Reasoning {
 
 impl Checked<'_> {
     /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
-    /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a request
-    /// picks the mode by its own `enable_thinking`, else by a reasoning effort, which then also
+    /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a chat or
+    /// Responses request picks the mode by its own `enable_thinking`, else by a reasoning effort, which then also
     /// sets `enable_thinking`, as Lemonade and llama-server turn thinking off for an effort of
     /// `none`, but never on; and it gets its card's sampling for that mode in the fields it leaves
     /// out.
@@ -806,7 +806,9 @@ impl Checked<'_> {
                         .map(|reasoning| reasoning.effort),
                     _ => None,
                 };
+                // Lemonade drops a Messages request's chat template arguments, so they pick no mode there.
                 let asked = raw("chat_template_kwargs")
+                    .filter(|_| self.route != Route::Messages)
                     .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
                     .and_then(|kwargs| kwargs.enable_thinking);
                 let from_effort =
@@ -1070,6 +1072,11 @@ mod tests {
         let mut want = messages.clone();
         want["model"] = json!("user.engine");
         assert_eq!(sent_switching(Route::Messages, &messages), want);
+        // Lemonade drops a Messages request's chat template arguments, so its engine's own mode stands.
+        let kwargs = json!({"model": "m", "messages": [], "max_tokens": 8, "chat_template_kwargs": {"enable_thinking": true}});
+        let mut want = kwargs.clone();
+        want["model"] = json!("user.engine");
+        assert_eq!(sent_switching(Route::Messages, &kwargs), want);
     }
 
     fn refused(route: Route, body: &str) -> &'static str {
