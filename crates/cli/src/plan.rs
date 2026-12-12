@@ -932,6 +932,14 @@ mod tests {
             short_of_memory(&[taint], &[node("7.0.0-42-generic", "16Gi")]),
             None
         );
+        // A request of exactly a Node's allocatable memory fits it once the Node's other pods free it.
+        assert!(matches!(
+            short_of_memory(
+                &[pod("exactly-6f7c9d", "16Gi", short.clone())],
+                &[node("7.0.0-42-generic", "16Gi")]
+            ),
+            Some(ShortOfMemory::ForNow(_))
+        ));
         // With no Node's allocatable memory read, as when listing Nodes failed, nothing says it can never fit.
         let unread: Node =
             serde_json::from_value(serde_json::json!({"metadata": {"name": "host-a"}})).unwrap();
