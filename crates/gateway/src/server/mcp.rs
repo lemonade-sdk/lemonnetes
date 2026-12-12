@@ -890,12 +890,12 @@ mod tests {
                 tools.admit(&KeyHash::of(OTHER_KEY)).unwrap(),
                 tools.admit(&KeyHash::of(OTHER_KEY)).unwrap(),
             ];
-            let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner","arguments":{}}}"#;
+            let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#;
             for (key, session, body, code) in [
                 (
                     KEY,
                     None,
-                    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_web"}}"#,
+                    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_run"}}"#,
                     "internet_tool_public_only",
                 ),
                 (
