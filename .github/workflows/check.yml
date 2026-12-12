@@ -544,7 +544,9 @@ jobs:
           internet=$(reach https://github.com)
           direct=$(reach "http://$lemonade:13305/live")
           echo "From Open WebUI's pod, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
-          [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
+          [ "$gateway" = 200 ]
+          [ "$internet" = 000 ]
+          [ "$direct" = 000 ]
           old=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
           l8s key rotate --secret open-webui/l8s-key
           new=$(kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}')
@@ -554,7 +556,8 @@ jobs:
           }
           refused=$(models "$old") accepted=$(models "$new")
           echo "After l8s key rotate, the gateway answers the old key $refused and the new one $accepted."
-          [ "$refused" = 401 ] && [ "$accepted" = 200 ]
+          [ "$refused" = 401 ]
+          [ "$accepted" = 200 ]
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
