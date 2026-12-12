@@ -419,6 +419,22 @@ tests:
           value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
 
+  - it: pins a pod to the server by the Node's name alone, with no other affinity
+    template: tools.yaml
+    set:
+      node: server-a
+      hosts: [{node: host-a, devices: null}]
+    documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchFields:
+                      - {key: metadata.name, operator: In, values: [server-a]}
+
   - it: leaves the code runner and agentgateway to the scheduler on one host
     template: tools.yaml
     asserts:

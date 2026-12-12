@@ -268,6 +268,18 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- toJson $lemonades }}
 {{- end }}
 
+{{- /* Pins a pod to the K3s server, values' node, by the Node's name. */}}
+{{- define "l8s.onServer" -}}
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchFields:
+            - key: metadata.name
+              operator: In
+              values: [{{ .Values.node | quote }}]
+{{- end }}
+
 {{- /* Where a pod runs, pinned to a node: Lemonade's on its host, and the download Job's on the node that holds the volume. */}}
 {{- define "l8s.placement" -}}
 {{- $node := index . 1 }}
