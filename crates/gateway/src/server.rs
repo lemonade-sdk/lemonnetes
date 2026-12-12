@@ -1263,7 +1263,15 @@ impl Gateway {
                 &engine.deployment,
                 fields::usage(&answer).unwrap_or_default(),
             );
-            let answer = fields::for_client(&answer, &requested).map_or(answer, Bytes::from);
+            let answer = match fields::for_client(&answer, &requested) {
+                Ok(given) => given.map_or(answer, Bytes::from),
+                Err(fields::Unreadable) => {
+                    return Err(unreachable(
+                        "engine_answer_unreadable",
+                        "the model's engine answered with JSON the gateway can't read",
+                    ));
+                }
+            };
             drop((admitted, running));
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
@@ -1351,25 +1359,27 @@ struct Events {
 }
 
 impl Events {
-    /// Reads `bytes`, and gives back the lines they end, as they go on; `None` once a line is
-    /// longer than any answer read whole.
-    fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+    /// Reads `bytes`, and gives back the lines they end, as they go on; why not, once a line is
+    /// longer than any answer read whole, or its data can't be read to give the client.
+    fn read(&mut self, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
         let mut out = Vec::with_capacity(self.line.len() + bytes.len());
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
             self.line.extend_from_slice(piece);
             if self.line.len() > MAX_ANSWER {
-                return None;
+                return Err("an engine's line was too long");
             }
             if piece.ends_with(b"\n") {
-                self.take(&mut out, true);
+                self.take(&mut out, true).map_err(
+                    |fields::Unreadable| "an engine's event wasn't JSON the gateway reads",
+                )?;
             }
         }
-        Some(out)
+        Ok(out)
     }
 
-    /// Puts the line being read in `out`, its `data` with each `model` it names set to the
-    /// client's. A `closed` line, one its newline ended, also counts toward its event.
-    fn take(&mut self, out: &mut Vec<u8>, closed: bool) {
+    /// Puts the line being read in `out`, its `data` as `fields::for_client` gives it, unless
+    /// that can't read it. A `closed` line, one its newline ended, also counts toward its event.
+    fn take(&mut self, out: &mut Vec<u8>, closed: bool) -> Result<(), fields::Unreadable> {
         let line = std::mem::take(&mut self.line);
         let text = line.strip_suffix(b"\n").unwrap_or(&line);
         let text = text.strip_suffix(b"\r").unwrap_or(text);
@@ -1392,10 +1402,12 @@ impl Events {
                 self.usage.update(usage);
             }
         }
-        match (field == b"data")
-            .then(|| fields::for_client(value, &self.model))
-            .flatten()
-        {
+        let given = if field == b"data" && value != b"[DONE]" {
+            fields::for_client(value, &self.model)?
+        } else {
+            None
+        };
+        match given {
             Some(data) => {
                 let (head, _) = text.split_at(text.len() - value.len());
                 let (_, ending) = line.split_at(text.len());
@@ -1405,6 +1417,7 @@ impl Events {
             }
             None => out.extend_from_slice(&line),
         }
+        Ok(())
     }
 }
 
@@ -1469,8 +1482,9 @@ where
                 Poll::Ready(None) => {
                     self.finish(true);
                     let mut rest = Vec::new();
+                    // A last line left open is withheld if it can't be read; clients discard it.
                     if !self.events.line.is_empty() {
-                        self.events.take(&mut rest, false);
+                        _ = self.events.take(&mut rest, false);
                     }
                     return Poll::Ready(
                         (!rest.is_empty()).then(|| Ok(Frame::data(Bytes::from(rest)))),
@@ -1481,15 +1495,18 @@ where
                         Ok(data) => data,
                         Err(frame) => return Poll::Ready(Some(Ok(frame))),
                     };
-                    let Some(mut out) = self.events.read(&data) else {
-                        self.finish(false);
-                        return Poll::Ready(Some(Err("an engine's line was too long".into())));
+                    let mut out = match self.events.read(&data) {
+                        Ok(out) => out,
+                        Err(why) => {
+                            self.finish(false);
+                            return Poll::Ready(Some(Err(why.into())));
+                        }
                     };
                     // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                     if self.inner.is_end_stream() {
                         self.finish(true);
                         if !self.events.line.is_empty() {
-                            self.events.take(&mut out, false);
+                            _ = self.events.take(&mut out, false);
                         }
                     } else {
                         let deadline = Instant::now() + self.idle_timeout;
@@ -2663,6 +2680,56 @@ mod tests {
             assert_eq!(fields["l8s.answer"], answer, "{line}");
         }
         assert!(!text.contains("lighthouse"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_the_gateway_cant_read_to_strip_ends_as_an_engine_failure_never_relayed() {
+        let timings = r#""timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0}"#;
+        for streamed in [false, true] {
+            let (control, _sessions, engine) = control();
+            let (gateway, engine) = gateway_and_engine(control, engine);
+            let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            let duplicated = format!(r#"{{"model":"x","model":"y","choices":[],{timings}}}"#);
+            let (media, answer) = if streamed {
+                (
+                    "text/event-stream",
+                    format!(
+                        "data: {{\"model\":\"x\",\"choices\":[]}}\n\ndata: {duplicated}\n\ndata: [DONE]\n\n"
+                    ),
+                )
+            } else {
+                ("application/json", duplicated)
+            };
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            let mut body = response.into_body();
+            let (mut given, mut failed) = (Vec::new(), false);
+            while let Some(frame) = body.frame().await {
+                match frame {
+                    Ok(frame) => given.extend_from_slice(&frame.into_data().unwrap_or_default()),
+                    Err(_) => failed = true,
+                }
+            }
+            let given = String::from_utf8(given).unwrap();
+            assert!(!given.contains("cache_n"), "streamed {streamed}: {given}");
+            if streamed {
+                assert!(failed, "the stream ends as cut: {given}");
+            } else {
+                let refusal: Value = serde_json::from_str(&given).unwrap();
+                assert_eq!(refusal["error"]["code"], "engine_answer_unreadable");
+            }
+        }
     }
 
     #[tokio::test]
@@ -4666,7 +4733,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_that_ends_without_saying_so_ahead_is_whole_at_its_end() {
         let frames = stream::iter(
-            [&b"data: 1\n\n"[..], b"data: [DONE]\n\n"]
+            [&b"data: {\"n\": 1}\n\n"[..], b"data: [DONE]\n\n"]
                 .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from_static(text)))),
         );
         let (mut body, ends) = tracked(StreamBody::new(frames));
@@ -4742,7 +4809,7 @@ data: {"type":"message_start","message":{"content":[]}}
             ),
             (
                 vec!["data:{\"model\":\"user.engine-finance\"}\n\ndata:{\"choi"],
-                vec!["data:{\"model\":\"Qwen3-0.6B\"}\n\n", "data:{\"choi"],
+                vec!["data:{\"model\":\"Qwen3-0.6B\"}\n\n"],
                 false,
             ),
             (
@@ -4776,7 +4843,7 @@ data: {"type":"message_start","message":{"content":[]}}
 
     #[tokio::test]
     async fn an_answer_the_client_leaves_before_its_end_is_not_whole() {
-        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: 1\n\n")));
+        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: {\"n\": 1}\n\n")));
         let frames = stream::iter([first]).chain(stream::pending());
         let (mut body, ends) = tracked(StreamBody::new(frames));
         assert!(matches!(body.frame().await, Some(Ok(_))));
@@ -4799,20 +4866,23 @@ data: {"type":"message_start","message":{"content":[]}}
     #[tokio::test]
     async fn a_pumped_answer_ends_with_its_engine_though_its_client_has_read_none_of_it() {
         let (body, ends) = tracked(Full::new(Bytes::from_static(
-            b"data: 1\n\ndata: [DONE]\n\n",
+            b"data: {\"n\": 1}\n\ndata: [DONE]\n\n",
         )));
         let unread = pumped(body);
         assert_eq!(ended(&ends).await, [true], "ended, with nothing read");
         let read = unread.collect().await.unwrap().to_bytes();
-        assert_eq!(read, Bytes::from_static(b"data: 1\n\ndata: [DONE]\n\n"));
+        assert_eq!(
+            read,
+            Bytes::from_static(b"data: {\"n\": 1}\n\ndata: [DONE]\n\n")
+        );
     }
 
     #[tokio::test]
     async fn a_pumped_answer_longer_than_the_tail_ends_only_as_its_client_reads_it() {
         let line = |fill: u8| {
-            let mut event = b"data: ".to_vec();
+            let mut event = b"data: {\"x\": \"".to_vec();
             event.resize(TAIL, fill);
-            event.extend_from_slice(b"\n\n");
+            event.extend_from_slice(b"\"}\n\n");
             Ok::<_, Infallible>(Frame::data(Bytes::from(event)))
         };
         let done = Ok(Frame::data(Bytes::from_static(b"data: [DONE]\n\n")));
@@ -4841,7 +4911,7 @@ data: {"type":"message_start","message":{"content":[]}}
 
     #[tokio::test]
     async fn a_pumped_answer_whose_client_leaves_ends_at_once_as_not_whole() {
-        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: 1\n\n")));
+        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: {\"n\": 1}\n\n")));
         let frames = stream::iter([first]).chain(stream::pending());
         let (body, ends) = tracked(StreamBody::new(frames));
         let mut unread = pumped(body);

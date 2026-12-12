@@ -833,35 +833,56 @@ impl Checked<'_> {
 /// `model`, and without what says how much of its prompt the engine's cache served, or how long
 /// the prompt took, which would let one key test whether another at its label sent a prompt. Both
 /// hold for the answer, and for the `message` or `response` it carries, as Messages and Responses
-/// streams do. `None` if it's not an object or has neither, so it goes on as it came.
-pub fn for_client(answer: &[u8], model: &str) -> Option<String> {
-    let fields = top_level(answer).ok()?;
+/// streams do. `None` if it has neither, so it goes on as it came; `Unreadable` if it, or a
+/// `usage`, `message`, or `response` object in it, isn't an object the gateway reads, so nothing
+/// could be dropped from it.
+pub fn for_client(answer: &[u8], model: &str) -> Result<Option<String>, Unreadable> {
+    let fields = top_level(answer).map_err(|_| Unreadable)?;
     rebuilt(&fields, &Value::String(model.to_owned()).to_string(), true)
 }
 
+/// An engine's answer, or event, that the gateway can't read to give its client.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unreadable;
+
 /// `fields` as `for_client` gives them, naming the model `name`, and so for the `message` or
 /// `response` they carry if `carrying`; `None` if that changes nothing.
-fn rebuilt(fields: &[(String, &RawValue)], name: &str, carrying: bool) -> Option<String> {
-    let set: Vec<(&str, Option<String>)> = fields
-        .iter()
-        .filter_map(|(key, value)| match key.as_str() {
-            "model" => Some(("model", Some(name.to_owned()))),
+fn rebuilt<'a>(
+    fields: &[(String, &'a RawValue)],
+    name: &str,
+    carrying: bool,
+) -> Result<Option<String>, Unreadable> {
+    let inner = |value: &'a RawValue| {
+        let text = value.get();
+        if text.starts_with('{') {
+            top_level(text.as_bytes()).map(Some).map_err(|_| Unreadable)
+        } else {
+            Ok(None)
+        }
+    };
+    let mut set: Vec<(&str, Option<String>)> = Vec::new();
+    for (key, value) in fields {
+        match key.as_str() {
+            "model" => set.push(("model", Some(name.to_owned()))),
             "usage" => {
-                let usage = top_level(value.get().as_bytes()).ok()?;
-                usage
-                    .iter()
-                    .any(|(k, _)| CACHE_USAGE.contains(&k.as_str()))
-                    .then(|| ("usage", Some(uncached(&usage))))
+                if let Some(usage) = inner(value)?
+                    && usage.iter().any(|(k, _)| CACHE_USAGE.contains(&k.as_str()))
+                {
+                    set.push(("usage", Some(uncached(&usage))));
+                }
             }
             "message" | "response" if carrying => {
-                let carried = top_level(value.get().as_bytes()).ok()?;
-                Some((key.as_str(), Some(rebuilt(&carried, name, false)?)))
+                if let Some(carried) = inner(value)?
+                    && let Some(given) = rebuilt(&carried, name, false)?
+                {
+                    set.push((key.as_str(), Some(given)));
+                }
             }
-            field if CACHE_FIELDS.contains(&field) => Some((field, None)),
-            _ => None,
-        })
-        .collect();
-    (!set.is_empty()).then(|| object(fields, &set))
+            field if CACHE_FIELDS.contains(&field) => set.push((field, None)),
+            _ => {}
+        }
+    }
+    Ok((!set.is_empty()).then(|| object(fields, &set)))
 }
 
 /// `usage` without its counts of cached tokens. The Messages API leaves cached tokens out of
@@ -1578,12 +1599,12 @@ mod tests {
     fn an_answer_gives_back_the_model_as_the_client_named_it() {
         let answer = br#"{"model": "user.engine", "choices": [{"message": {"content": "42"}}]}"#;
         let given: Value =
-            serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap()).unwrap();
+            serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap().unwrap()).unwrap();
         assert_eq!(
             given,
             json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]})
         );
-        assert!(for_client(b"data: not json", "m").is_none());
+        assert_eq!(for_client(b"data: not json", "m"), Err(Unreadable));
     }
 
     #[test]
@@ -1602,15 +1623,18 @@ mod tests {
                 r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"Qwen3-0.6B","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
             ),
         ] {
-            assert_eq!(for_client(event.as_bytes(), "Qwen3-0.6B").unwrap(), given);
+            assert_eq!(
+                for_client(event.as_bytes(), "Qwen3-0.6B"),
+                Ok(Some(given.to_owned()))
+            );
         }
         for event in [
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"model"}}"#,
             r#"{"type":"message_delta","message":"user.engine"}"#,
-            "[DONE]",
         ] {
-            assert!(
-                for_client(event.as_bytes(), "Qwen3-0.6B").is_none(),
+            assert_eq!(
+                for_client(event.as_bytes(), "Qwen3-0.6B"),
+                Ok(None),
                 "{event}"
             );
         }
@@ -1671,16 +1695,33 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                for_client(answer.as_bytes(), "Qwen3-0.6B").as_deref(),
+                for_client(answer.as_bytes(), "Qwen3-0.6B")
+                    .unwrap()
+                    .as_deref(),
                 Some(given),
                 "{shape}"
             );
         }
         let text = r#"{"choices":[{"delta":{"content":"\"timings\": {\"cache_n\": 1}"}}]}"#;
-        assert!(
-            for_client(text.as_bytes(), "m").is_none(),
+        assert_eq!(
+            for_client(text.as_bytes(), "m"),
+            Ok(None),
             "content stays as it came"
         );
+        for unread in [
+            format!(r#"{{"model":"user.engine","choices":[],"timings":{TIMINGS},"timings":{{}}}}"#),
+            r#"{"model":"user.engine","usage":{"prompt_tokens":3,"prompt_tokens_details":{"cached_tokens":2},"prompt_tokens":3}}"#
+                .to_owned(),
+            r#"{"type":"message_start","message":{"model":"x","model":"y","usage":{"cache_read_input_tokens":2}}}"#
+                .to_owned(),
+            format!(r#"[{{"timings":{TIMINGS}}}]"#),
+        ] {
+            assert_eq!(
+                for_client(unread.as_bytes(), "m"),
+                Err(Unreadable),
+                "{unread}"
+            );
+        }
     }
 
     #[test]
