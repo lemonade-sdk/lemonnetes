@@ -1656,6 +1656,7 @@ mod tests {
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
     use policy::Denial;
+    use rustls::pki_types::pem::PemObject;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -4864,6 +4865,12 @@ data: {"type":"message_start","message":{"content":[]}}
             IDLE,
             1,
         ));
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
+        let certificate =
+            crate::tls::Reloading::new(fixtures.join("gateway.pem"), fixtures.join("gateway.key"))
+                .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
         let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = front.local_addr().unwrap();
         let stall = Duration::from_secs(1);
@@ -4872,16 +4879,33 @@ data: {"type":"message_start","message":{"content":[]}}
         let serving = gateway.clone();
         tokio::spawn(async move {
             let (stream, _) = front.accept().await.unwrap();
-            crate::serve(
-                crate::progress::WriteProgress::new(stream, stall),
-                serving,
-                watcher,
-            )
-            .await;
+            crate::serve_tls(stream, stall, &acceptor, serving, watcher).await;
         });
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(
+                rustls::pki_types::CertificateDer::from_pem_file(fixtures.join("gateway.pem"))
+                    .unwrap(),
+            )
+            .unwrap();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+        ));
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(4096).unwrap();
-        let mut client = socket.connect(address).await.unwrap();
+        let mut client = connector
+            .connect(
+                rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                socket.connect(address).await.unwrap(),
+            )
+            .await
+            .unwrap();
         let body = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
         client
             .write_all(
@@ -4933,6 +4957,161 @@ data: {"type":"message_start","message":{"content":[]}}
         assert!(read.is_ok(), "the gateway closed the connection");
         engine_wrote.await.unwrap();
         drop(graceful);
+    }
+
+    #[tokio::test]
+    async fn a_streamed_answer_gives_back_its_slot_when_its_engine_ends_though_its_client_reads_none()
+     {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let request = Request::post("/v1/chat/completions")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#,
+            )))
+            .unwrap();
+        let call = tokio::spawn(gateway.clone().handle(request));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        let answer = "data: {\"choices\": [{\"delta\": {\"content\": \"4\"}}]}\n\ndata: [DONE]\n\n";
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let _unread = call.await.unwrap().unwrap();
+        let running = gateway.engines.lock()["engine-finance"].1.clone();
+        for _ in 0..500 {
+            if running.available_permits() == PARALLEL {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(running.available_permits(), PARALLEL, "the slot is held");
+    }
+
+    #[test]
+    fn an_engine_that_fails_a_request_ends_it_as_failed_with_no_refusal_line() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for (answer, code) in [
+                (
+                    Some("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"),
+                    "engine_misconfigured",
+                ),
+                (None, "engine_unreachable"),
+            ] {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                match answer {
+                    Some(answer) => socket.write_all(answer.as_bytes()).await.unwrap(),
+                    None => drop(socket),
+                }
+                let response = call.await.unwrap().unwrap();
+                assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+                assert_eq!(refusal_code(response).await, code);
+            }
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let count = |action: &str| {
+            lines
+                .iter()
+                .filter(|l| l["fields"]["l8s.action"] == action)
+                .count()
+        };
+        assert_eq!(count("request_failed"), 2, "{text}");
+        assert_eq!(count("request_refused"), 0, "{text}");
+        assert!(
+            lines
+                .iter()
+                .all(|l| l["fields"]["l8s.decision"] != "forbid"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys() {
+        let (control, _sessions, _engines) = hosts(2);
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let stalled = |key: &str| {
+            Request::post("/v1/chat/completions")
+                .header(AUTHORIZATION, format!("Bearer {key}"))
+                .header(CONTENT_LENGTH, 10)
+                .body(StreamBody::new(stream::pending::<
+                    Result<Frame<Bytes>, Infallible>,
+                >()))
+                .unwrap()
+        };
+        let reading: Vec<_> = (0..16)
+            .map(|n| {
+                let key = if n % 2 == 0 { KEY } else { OTHER_KEY };
+                tokio::spawn(gateway.clone().handle(stalled(key)))
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        let past = gateway.clone().handle(stalled(KEY)).await.unwrap();
+        assert_eq!(refusal_code(past).await, "user_bodies_busy");
+        for read in reading {
+            let timed_out = read.await.unwrap().unwrap();
+            assert_eq!(refusal_code(timed_out).await, "body_timeout");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_labels_waiting_requests_hold_their_own_share_whatever_another_label_holds() {
+        let (control, _engines) = world(
+            &["finance", "legal"],
+            &[("bob", "legal", &["l8s-b"])],
+            false,
+        );
+        let gateway = Arc::new(
+            Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
+                .with_waits(HEADERS_TIMEOUT, Duration::from_millis(200)),
+        );
+        let _finance = gateway.waiting_room("finance", usize::MAX).unwrap();
+        gateway.engines.lock().insert(
+            "engine-legal".to_owned(),
+            (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0))),
+        );
+        let response = gateway
+            .clone()
+            .handle(chat("l8s-b", "/v1/chat/completions", CHAT))
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(refusal["error"]["code"], "engine_busy");
+        assert!(
+            refusal["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("stayed full"),
+            "it waited for a slot, in its own label's share: {refusal}"
+        );
     }
 
     #[tokio::test]

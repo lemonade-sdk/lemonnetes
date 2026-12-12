@@ -504,9 +504,9 @@ mod tests {
 
     use control::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User, UserSpec};
     use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, Stores};
-    use http::header::AUTHORIZATION;
+    use http::header::{AUTHORIZATION, CONTENT_LENGTH};
     use http_body::Frame;
-    use http_body_util::Empty;
+    use http_body_util::{Empty, StreamBody};
     use hyper::server::conn::http1;
     use hyper::service::service_fn;
     use hyper_util::rt::TokioIo;
@@ -940,6 +940,34 @@ mod tests {
             );
             super::super::tests::forbade_once(&logged, &mut at, "too_many_tool_calls");
         });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_persons_messages_share_their_16_reads_across_their_keys() {
+        let (gateway, _received) = gateway(StatusCode::OK).await;
+        let stalled = |key: &str| {
+            Request::post("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {key}"))
+                .header(ACCEPT, "application/json, text/event-stream")
+                .header(CONTENT_LENGTH, 10)
+                .body(StreamBody::new(futures::stream::pending::<
+                    Result<Frame<Bytes>, Infallible>,
+                >()))
+                .unwrap()
+        };
+        let reading: Vec<_> = (0..16)
+            .map(|_| tokio::spawn(gateway.clone().handle(stalled(KEY))))
+            .collect();
+        tokio::task::yield_now().await;
+        let response = gateway.clone().handle(stalled(OTHER_KEY)).await.unwrap();
+        assert_eq!(
+            response.extensions().get::<Refused>().map(|r| r.0),
+            Some("user_bodies_busy"),
+            "alice's other key reads past her 16"
+        );
+        for read in reading {
+            read.abort();
+        }
     }
 
     #[tokio::test]
