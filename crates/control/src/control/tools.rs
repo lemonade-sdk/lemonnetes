@@ -3,7 +3,7 @@
 
 use kube::ResourceExt;
 use policy::{Denial, Label};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{Audit, CONDITION_TYPES, Control};
 use crate::call::ErrorReply;
@@ -186,23 +186,34 @@ impl Control {
                 "timeout".to_owned(),
                 json!({"backendRequestTimeout": format!("{}s", policy::TOOL_ANSWER_TIMEOUT.as_secs())}),
             );
-            // agentgateway lists tools by their prefixed names, as NAME_tool.
-            let stated = tools.iter().flat_map(|tool| {
-                tool.spec.tools.iter().map(move |name| {
-                    let mut merge = Map::new();
-                    if let Some(text) = tool.spec.descriptions.get(name) {
-                        merge.insert("description".to_owned(), json!(text));
-                    }
-                    if let Some(schema) = tool.spec.input_schemas.get(name) {
-                        merge.insert("inputSchema".to_owned(), Value::Object(schema.clone()));
-                    }
-                    (format!("{}_{name}", tool.name_any()), Value::Object(merge))
+            // agentgateway lists tools by their prefixed names, as NAME_tool. Each goes out with only its name and
+            // the Tool's description and input schema, whatever else its server sends.
+            let stated: Vec<(String, Value)> = tools
+                .iter()
+                .flat_map(|tool| {
+                    tool.spec.tools.iter().filter_map(move |name| {
+                        let description = tool.spec.descriptions.get(name)?;
+                        let schema = tool.spec.input_schemas.get(name)?;
+                        let listed = format!("{}_{name}", tool.name_any());
+                        let entry = json!({"name": listed, "description": description, "inputSchema": schema});
+                        Some((listed, entry))
+                    })
                 })
-            });
-            let mut transform = "t".to_owned();
-            for (name, merge) in stated {
-                transform = format!("t.name == {} ? t.merge({merge}) : {transform}", json!(name));
-            }
+                .collect();
+            let names: Vec<&String> = stated.iter().map(|(name, _)| name).collect();
+            let mut entries = stated.iter().rev();
+            let listed = entries.next().map_or_else(
+                || "[]".to_owned(),
+                |(_, last)| {
+                    let entry = entries.fold(last.to_string(), |rest, (name, entry)| {
+                        format!("t.name == {} ? {entry} : {rest}", json!(name))
+                    });
+                    format!(
+                        "mcp.result.tools.filter(t, t.name in {}).map(t, {entry})",
+                        json!(names)
+                    )
+                },
+            );
             // A server's instructions reach the model as its own, so none passes.
             policies.insert(
                 "mcpGuardrails".to_owned(),
@@ -215,9 +226,7 @@ impl Control {
                     {
                         "kind": "expression",
                         "methods": {"tools/list": "response"},
-                        "transform": format!(
-                            "mcp.result.merge({{\"tools\": mcp.result.tools.map(t, {transform})}})"
-                        ),
+                        "transform": format!("mcp.result.merge({{\"tools\": {listed}}})"),
                     },
                 ]}),
             );
@@ -412,7 +421,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tools_descriptions_and_input_schemas_replace_its_servers_own_in_the_tool_list() {
+    async fn a_tool_is_listed_with_only_its_name_and_its_tools_description_and_input_schema() {
         let mut world = world(&[]);
         let mut fetch = tool("docs-fetch", &[], true);
         fetch.spec.tools = vec!["fetch".to_owned()];
@@ -443,7 +452,7 @@ mod tests {
             }, {
                 "kind": "expression",
                 "methods": {"tools/list": "response"},
-                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "runner_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "docs-fetch_fetch" ? t.merge({"description":"Fetches \"kubernetes.io\" only.","inputSchema":{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"}}) : t)})"#,
+                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.filter(t, t.name in ["docs-fetch_fetch","runner_run"]).map(t, t.name == "docs-fetch_fetch" ? {"description":"Fetches \"kubernetes.io\" only.","inputSchema":{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"},"name":"docs-fetch_fetch"} : {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"runner_run"})})"#,
             }]})
         );
     }
@@ -537,7 +546,7 @@ mod tests {
                 }, {
                     "kind": "expression",
                     "methods": {"tools/list": "response"},
-                    "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "search_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "runner_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t.name == "notes_run" ? t.merge({"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"}}) : t)})"#,
+                    "transform": r#"mcp.result.merge({"tools": mcp.result.tools.filter(t, t.name in ["notes_run","runner_run","search_run"]).map(t, t.name == "notes_run" ? {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"notes_run"} : t.name == "runner_run" ? {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"runner_run"} : {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"search_run"})})"#,
                 }]}, "mcpAuthorization": {"rules": [
                     {"allow": r#"mcp.tool.target == "notes" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
                     {"allow": r#"mcp.tool.target == "runner" && mcp.tool.name in ["run"] && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},
