@@ -231,7 +231,7 @@ impl Host {
             os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
-            check_panic(options.panic)?;
+            check_panic(options.panic, systemd())?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         Ok(Self {
@@ -327,14 +327,19 @@ pub fn check_helm(helm: &Path) -> Result<(), String> {
     }
 }
 
-/// Refuses a hang on a host without systemd, which runs its unit.
-pub fn check_panic(panic: Panic) -> Result<(), String> {
-    if panic == Panic::Hang && !Path::new("/run/systemd/system").exists() {
+/// Refuses a hang on a host without `systemd` running, which runs its unit.
+pub fn check_panic(panic: Panic, systemd: bool) -> Result<(), String> {
+    if panic == Panic::Hang && !systemd {
         return Err(
             "--no-panic-reboot runs a systemd unit, and this host doesn't run systemd".to_owned(),
         );
     }
     Ok(())
+}
+
+/// Whether systemd runs this host.
+pub fn systemd() -> bool {
+    Path::new("/run/systemd/system").exists()
 }
 
 /// Whether the unit from an earlier `--no-panic-reboot` is on this host.
@@ -1072,6 +1077,91 @@ mod tests {
     }
 
     #[test]
+    fn a_hang_needs_systemd_and_a_reboot_doesn_t() {
+        assert!(
+            check_panic(Panic::Hang, false)
+                .unwrap_err()
+                .contains("doesn't run systemd")
+        );
+        assert_eq!(check_panic(Panic::Hang, true), Ok(()));
+        assert_eq!(check_panic(Panic::Reboot, false), Ok(()));
+    }
+
+    #[test]
+    fn a_hang_writes_and_enables_the_unit_for_its_service_and_a_reboot_removes_it() {
+        let written = |steps: &[Step]| -> Vec<(String, Vec<u8>)> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Run(Run {
+                        argv,
+                        stdin: Some(Input::Bytes { bytes, .. }),
+                        ..
+                    }) => Some((argv.last()?.clone(), bytes.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let commands = |steps: &[Step]| -> Vec<String> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Run(run) if run.stdin.is_none() => Some(run.argv.join(" ")),
+                    _ => None,
+                })
+                .collect()
+        };
+        for service in ["k3s", "k3s-agent"] {
+            let hang = Panic::Hang.steps(service, false);
+            assert_eq!(
+                written(&hang),
+                [(
+                    NO_PANIC_REBOOT_UNIT.to_owned(),
+                    no_panic_reboot_unit(service).into_bytes()
+                )]
+            );
+            assert_eq!(
+                commands(&hang),
+                [
+                    format!("rm -f {KUBELET_SYSCTLS_FILE}"),
+                    format!("systemctl enable {NO_PANIC_REBOOT}")
+                ]
+            );
+            assert_eq!(Panic::Hang.steps(service, true), hang);
+        }
+        let reboot = Panic::Reboot.steps("k3s", true);
+        assert_eq!(
+            commands(&reboot),
+            [
+                format!("systemctl disable --now {NO_PANIC_REBOOT}"),
+                format!("rm -f {NO_PANIC_REBOOT_UNIT}"),
+                format!("sysctl -p {KUBELET_SYSCTLS_FILE}")
+            ]
+        );
+        assert_eq!(
+            written(&reboot),
+            [(
+                KUBELET_SYSCTLS_FILE.to_owned(),
+                KUBELET_SYSCTLS.as_bytes().to_vec()
+            )]
+        );
+        assert_eq!(
+            commands(&Panic::Reboot.steps("k3s", false)),
+            [format!("sysctl -p {KUBELET_SYSCTLS_FILE}")]
+        );
+        assert!(
+            Panic::Reboot
+                .kubelet_flags()
+                .starts_with("--protect-kernel-defaults --kubelet-arg=")
+        );
+        assert!(
+            !Panic::Hang
+                .kubelet_flags()
+                .contains("protect-kernel-defaults")
+        );
+    }
+
+    #[test]
     fn the_audit_log_never_takes_a_body() {
         let policy: Value = serde_saphyr::from_str(AUDIT_POLICY).unwrap();
         let rules = policy["rules"].as_array().unwrap();
@@ -1163,19 +1253,30 @@ mod tests {
         .to_string();
         let (_, exec) = installed.split_once("'INSTALL_K3S_EXEC=").unwrap();
         let (exec, _) = exec.split_once('\'').unwrap();
-        for flag in exec.split(' ') {
-            let (key, value) = flag.split_once('=').unwrap_or((flag, "true"));
-            let key = key.trim_start_matches("--");
-            let set = match key {
-                "kubelet-arg" | "kube-apiserver-arg" | "kube-controller-manager-arg" => {
-                    playbook.contains(&format!("  - {value}\n"))
-                        || playbook.contains(&format!("{key}: [{value}]"))
-                }
-                "disable" => playbook.contains(&format!("{key}: [{value}]")),
-                _ => playbook.contains(&format!("\n{key}: {value}\n")),
-            };
-            assert!(set, "{flag}");
-        }
+        let mut installed: Vec<String> = exec.split(' ').map(str::to_owned).collect();
+        let (_, config) = playbook
+            .split_once("sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF\n")
+            .unwrap();
+        let (config, _) = config.split_once("\nEOF\n").unwrap();
+        let config: serde_json::Map<String, Value> = serde_saphyr::from_str(config).unwrap();
+        let mut written: Vec<String> = config
+            .into_iter()
+            .filter(|(key, _)| !["node-name", "tls-san"].contains(&key.as_str()))
+            .flat_map(|(key, value)| {
+                let values = match value {
+                    Value::Array(values) => values,
+                    value => vec![value],
+                };
+                values.into_iter().map(move |value| match value {
+                    Value::Bool(true) => format!("--{key}"),
+                    Value::String(value) => format!("--{key}={value}"),
+                    value => format!("--{key}={value}"),
+                })
+            })
+            .collect();
+        installed.sort();
+        written.sort();
+        assert_eq!(written, installed);
     }
 
     #[test]
