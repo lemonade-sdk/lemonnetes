@@ -795,6 +795,17 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B's llama-server arguments spell --ubatch-size two ways, --ubatch_size and --ubatch-size"
 
+  - it: refuses a flag spelled two ways in Lemonade's settings, naming the settings
+    template: deployment.yaml
+    set:
+      deviceGroups: [992]
+      settings:
+        llamacpp:
+          args: --batch_size 1 --batch-size 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "Lemonade's settings' llama-server arguments spell --batch-size two ways, --batch_size and --batch-size"
+
   - it: on the CPU, caps a model's own -ub at llama.cpp's default batch of 2,048 when it sets no -b
     template: deployment.yaml
     set:
