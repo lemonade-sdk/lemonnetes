@@ -806,6 +806,37 @@ tests:
       - failedTemplate:
           errorPattern: "Lemonade's settings' llama-server arguments spell --batch-size two ways, --batch_size and --batch-size"
 
+  - it: on the CPU, reads a -ub of 0 as the batch before taking the larger of -ub and --ubatch-size
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: -b 4096 --ubatch-size 512 -ub 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # Lemonade may pass -ub 0 last, which llama.cpp reads as the batch, 4,096: 512 + 365 for the files + 365 + 1,792,
+      # a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3321Mi
+
   - it: on the CPU, caps a model's own -ub at llama.cpp's default batch of 2,048 when it sets no -b
     template: deployment.yaml
     set:

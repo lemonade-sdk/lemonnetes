@@ -753,16 +753,18 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- range $flag, $size := dict "-ub" "ubatch" "--ubatch-size" "ubatch" "-b" "batch" "--batch-size" "batch" }}
 {{- $value := first (get $flags $flag | default list) | default "" | toString }}
 {{- if regexMatch "^[0-9]+$" $value }}
-{{- $_ := set $sizes $size (max (get $sizes $size | default 0) (atoi $value)) }}
+{{- $_ := set $sizes $size (append (get $sizes $size | default list) (atoi $value)) }}
 {{- end }}
 {{- end }}
 {{- $batch := 2048 }}
 {{- $ubatch := 512 }}
 {{- if $sizes }}
-{{- $batch = get $sizes "batch" | default 2048 }}
-{{- if hasKey $sizes "ubatch" }}
-{{- /* llama.cpp reads -ub 0 as the batch. */}}
-{{- $ubatch = get $sizes "ubatch" | default $batch }}
+{{- with get $sizes "batch" }}
+{{- $batch = max (first .) (last .) }}
+{{- end }}
+{{- with get $sizes "ubatch" }}
+{{- /* llama.cpp reads a -ub of 0 as the batch, whichever spelling Lemonade passes last. */}}
+{{- $ubatch = max (first . | default $batch) (last . | default $batch) }}
 {{- end }}
 {{- else if $embedding }}
 {{- $batch = int $engine.ctxSize }}
