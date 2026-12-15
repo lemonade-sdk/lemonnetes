@@ -87,6 +87,14 @@ fn renamed_well(renamed: &str) {
     );
 }
 
+/// A line's `data` value, as the gateway reads a line: its field is what comes before the first
+/// colon, or the whole line without one, and its value what follows, less one space.
+fn data_value(text: &[u8]) -> Option<&[u8]> {
+    let (field, value) = text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
+    let value = value.strip_prefix(b":").unwrap_or(value);
+    (field == b"data").then(|| value.strip_prefix(b" ").unwrap_or(value))
+}
+
 /// What the gateway passes on of a streamed line's `data`: rewritten, as it came, or nothing, if it
 /// can't be read. `[DONE]` goes on as it came.
 fn passed_data(value: &[u8]) -> Result<Option<String>, fields::Unreadable> {
@@ -142,8 +150,8 @@ fuzz_target!(|data: &[u8]| {
     if let Some(last) = sent.last()
         && !last.ends_with(b"\n")
         && !last.ends_with(b"\r")
-        && let Some(value) = last.strip_prefix(b"data:")
-        && passed_data(value.strip_prefix(b" ").unwrap_or(value)).is_err()
+        && let Some(value) = data_value(last)
+        && passed_data(value).is_err()
     {
         sent.pop();
     }
@@ -156,8 +164,7 @@ fuzz_target!(|data: &[u8]| {
             .find_map(|ending| sent.strip_suffix(*ending))
             .unwrap_or(sent);
         let ending = &sent[text.len()..];
-        let renamed = text.strip_prefix(b"data:").and_then(|value| {
-            let value = value.strip_prefix(b" ").unwrap_or(value);
+        let renamed = data_value(text).and_then(|value| {
             let renamed = passed_data(value).expect("a line the stream passed reads")?;
             if fields::within_depth(value).is_ok() {
                 renamed_well(&renamed);
