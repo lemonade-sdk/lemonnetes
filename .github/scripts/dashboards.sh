@@ -5,12 +5,30 @@
 # wrong. No query may fail.
 set -euo pipefail
 
-tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
-  awk '/^```$/{code = 0} code{print} /^```bash$/{code = 1}' > "$RUNNER_TEMP/dashboards.sh"
-[ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 7 ]
+upgrade='l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
 # The playbook's upgrade, with the build job's CLI and this pull request's chart in place of the release's.
-grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml' "$RUNNER_TEMP/dashboards.sh"
-PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
+if [ "$RUNNER_OS" = Windows ]; then
+  # In Windows PowerShell: the playbook's PowerShell block for the charts, its upgrade, which runs in either shell, and
+  # On Windows' list of the Prometheus Operator's CRDs.
+  grep -qF "\`kubectl get crd -o name | Select-String monitoring.coreos.com\`" docs/playbooks/dashboards.md
+  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/dashboards" --count 1
+  python .github/scripts/docs-blocks.py block docs/playbooks/dashboards.md "## Install Prometheus and Perses" \
+    "$RUNNER_TEMP/dashboards/upgrade.ps1" --containing 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
+  python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/dashboards.ps1" <<'EOF'
+$env:Path = "$env:RUNNER_TEMP\bin;$env:Path"
+. "$env:RUNNER_TEMP\dashboards\1.ps1"
+. "$env:RUNNER_TEMP\dashboards\upgrade.ps1"
+$listed = kubectl get crd -o name | Select-String monitoring.coreos.com
+Write-Output $listed
+if (-not ($listed -match '/podmonitors\.monitoring\.coreos\.com$')) { throw "Select-String doesn't list the PodMonitor CRD" }
+EOF
+  L8S_CHART=deploy/chart/lemonnetes powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/dashboards.ps1"
+else
+  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/dashboards" --language bash --count 3
+  cat "$RUNNER_TEMP"/dashboards/{1,2,3}.sh > "$RUNNER_TEMP/dashboards.sh"
+  grep -qxF "$upgrade" "$RUNNER_TEMP/dashboards.sh"
+  PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
+fi
 # The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
 # completion on each engine fills them, as a person's first request would.
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
@@ -28,8 +46,10 @@ kubectl -n monitoring wait --for=create statefulset/prometheus-kube-prometheus-s
 kubectl -n monitoring rollout status statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=5m
 kubectl -n monitoring rollout status statefulset/perses --timeout=5m
 kubectl -n monitoring rollout status daemonset/kube-prometheus-stack-prometheus-node-exporter --timeout=5m
-kubectl -n monitoring port-forward svc/perses 18080:8080 >"$RUNNER_TEMP/port-forward-perses.log" 2>&1 &
-perses=http://localhost:18080
+python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Open it" "$RUNNER_TEMP/open-it" --language bash --containing 'svc/perses' --count 1
+bash "$RUNNER_TEMP/open-it/1.sh" >"$RUNNER_TEMP/port-forward-perses.log" 2>&1 &
+perses_forward=$!
+perses=http://localhost:8081
 
 for _ in $(seq 60); do
   curl -fs -o "$RUNNER_TEMP/dashboard.json" "$perses/api/v1/projects/lemonnetes/dashboards/lemonnetes" && break
@@ -146,3 +166,30 @@ for _ in $(seq 60); do
   sleep 5
 done
 jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
+
+# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its table names.
+python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## What each graph shows" "$RUNNER_TEMP/alerts" --language bash --count 1
+bash "$RUNNER_TEMP/alerts/1.sh" >"$RUNNER_TEMP/port-forward-prometheus.log" 2>&1 &
+prometheus_forward=$!
+documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^| .\(L8s[A-Za-z]*\). |.*/\1/p' | sort)
+listed=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors 'http://localhost:9090/api/v1/rules?type=alert' |
+  jq -r '.data.groups[].rules[].name' | tr -d '\r' | grep '^L8s' | sort -u)
+echo "Prometheus lists these alerts: $(tr "\n" " " <<< "$listed")"
+[ -n "$documented" ]
+[ "$documented" = "$listed" ] || { echo "the playbook's alerts, $(tr "\n" " " <<< "$documented"), differ from Prometheus's"; exit 1; }
+# The port-forwards hold the step's output open until they end.
+pkill -P "$perses_forward" || true
+pkill -P "$prometheus_forward" || true
+
+# On Linux, Remove it as written, with this pull request's chart in place of the release's.
+if [ "$RUNNER_OS" != Windows ]; then
+  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Remove it" "$RUNNER_TEMP/remove" --language yaml --count 1
+  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Remove it" "$RUNNER_TEMP/remove" --language bash --count 2
+  cp "$RUNNER_TEMP/remove/1.yaml" metrics-off.yaml
+  PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -euo pipefail "$RUNNER_TEMP/remove/1.sh"
+  crds=$(bash -euo pipefail "$RUNNER_TEMP/remove/2.sh")
+  echo "The Prometheus Operator's CRDs left: $(tr "\n" " " <<< "$crds")"
+  grep -qx 'customresourcedefinition.apiextensions.k8s.io/podmonitors.monitoring.coreos.com' <<< "$crds"
+  [ -z "$(kubectl get namespace monitoring --ignore-not-found -o name)" ]
+  [ -z "$(kubectl -n lemonade get podmonitor,prometheusrule -o name)" ]
+fi
