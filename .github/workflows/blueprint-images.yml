@@ -1,0 +1,197 @@
+name: Blueprint images
+
+on:
+  # A fix that lands upstream makes a vulnerability count, so the images are scanned again each week.
+  schedule:
+    - cron: "17 5 * * 3"
+  push:
+    branches: [main]
+    paths: &images
+      - deploy/blueprints/*/image/**
+      - deploy/blueprints/*/chart/kustomization.yaml
+      - .github/trivyignore.yaml
+      - .github/workflows/blueprint-images.yml
+  pull_request:
+    paths: *images
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io/lemonade-sdk
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Each build runs twice, on two runners, so an image another build couldn't repeat byte for byte fails, since each
+  # blueprint's kustomization names its image by the digest these builds make.
+  image:
+    name: Build the ${{ matrix.blueprint }} blueprint's image${{ matrix.again && ', again on another runner' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        blueprint: [agentic-testing, agentic-translation, autogen-studio]
+        again: [false, true]
+    env:
+      BLUEPRINT: ${{ matrix.blueprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: BuildKit
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - name: Build the image for amd64, the only platform AMD's blueprint images are built for
+        run: |
+          mkdir "$RUNNER_TEMP/image"
+          # A fixed time, not the commit's, so the digest moves only when what's in the image does.
+          SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --output "type=oci,dest=$RUNNER_TEMP/image/$BLUEPRINT.tar,rewrite-timestamp=true" "deploy/blueprints/$BLUEPRINT/image"
+          tar -xOf "$RUNNER_TEMP/image/$BLUEPRINT.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
+          echo "The $BLUEPRINT blueprint's image is $REGISTRY/l8s-bp-$BLUEPRINT@$(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, skipping what trivyignore.yaml lists until it expires
+        if: ${{ !matrix.again && github.event_name != 'release' }}
+        run: |
+          mkdir "$RUNNER_TEMP/oci"
+          tar -xf "$RUNNER_TEMP/image/$BLUEPRINT.tar" -C "$RUNNER_TEMP/oci"
+          # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
+          docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
+            "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 --input /image
+
+      - name: An SBOM, from the packages in it
+        if: ${{ !matrix.again && github.event_name == 'release' }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image \
+            "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
+            scan "oci-archive:$BLUEPRINT.tar" -o "spdx-json=$BLUEPRINT.spdx.json" -q
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.again && 'again-' || '' }}${{ matrix.blueprint }}-digest
+          path: ${{ runner.temp }}/image/digest
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !matrix.again && github.event_name == 'release' }}
+        with:
+          name: ${{ matrix.blueprint }}-image
+          path: ${{ runner.temp }}/image/
+
+  pinned:
+    name: The ${{ matrix.blueprint }} blueprint's kustomization names the image both runners built
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        blueprint: [agentic-testing, agentic-translation, autogen-studio]
+    env:
+      BLUEPRINT: ${{ matrix.blueprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*${{ matrix.blueprint }}-digest"
+          path: ${{ runner.temp }}/digests
+
+      - name: Both digests, and the kustomization's
+        run: |
+          built=$(cat "$RUNNER_TEMP/digests/$BLUEPRINT-digest/digest")
+          cmp "$RUNNER_TEMP/digests/again-$BLUEPRINT-digest/digest" "$RUNNER_TEMP/digests/$BLUEPRINT-digest/digest"
+          kustomization=deploy/blueprints/$BLUEPRINT/chart/kustomization.yaml
+          named=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" \
+            ".images[] | select(.newName == \"$REGISTRY/l8s-bp-$BLUEPRINT\") | .digest" < "$kustomization")
+          if [ "$named" != "$built" ]; then
+            echo "::error file=$kustomization::The image's digest is $built, so set its digest in $kustomization to it"
+            exit 1
+          fi
+
+  publish:
+    name: Push the ${{ matrix.blueprint }} blueprint's image to ghcr.io, and attest it
+    needs: pinned
+    if: github.event_name == 'release' && github.repository == 'lemonade-sdk/lemonnetes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      attestations: write # to store the attestations in GitHub
+      id-token: write # for the Sigstore certificate that signs the attestations
+      packages: write # to push the images and their attestations to ghcr.io
+    strategy:
+      fail-fast: false
+      matrix:
+        blueprint: [agentic-testing, agentic-translation, autogen-studio]
+    env:
+      BLUEPRINT: ${{ matrix.blueprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.blueprint }}-image
+          path: ${{ runner.temp }}/image
+
+      - name: Push the image, tagged with the release's version
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          digest=$(cat "$RUNNER_TEMP/image/digest")
+          image=$REGISTRY/l8s-bp-$BLUEPRINT
+          auth=$RUNNER_TEMP/auth.json
+          skopeo login --authfile "$auth" ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          skopeo copy --authfile "$auth" --preserve-digests "oci-archive:$RUNNER_TEMP/image/$BLUEPRINT.tar" "docker://$image:$version"
+          pushed=sha256:$(skopeo inspect --authfile "$auth" --raw "docker://$image:$version" | sha256sum | cut -d' ' -f1)
+          if [ "$pushed" != "$digest" ]; then
+            echo "::error::$image:$version is $pushed, not the kustomization's $digest"
+            exit 1
+          fi
+          {
+            echo "image=$image"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to ghcr.io for docker, where actions/attest reads its credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+
+      - name: Attest the image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest the image's SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/image/${{ matrix.blueprint }}.spdx.json
+          push-to-registry: true
+          create-storage-record: false
