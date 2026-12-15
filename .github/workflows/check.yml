@@ -1356,6 +1356,29 @@ jobs:
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/clone.ps1"
 
+      - name: When a step failed, Try it's hello sent again with its status, headers, size, and time, then the gateway's and Lemonade's whole logs, their previous containers' too
+        if: ${{ failure() && matrix.doc == 'README.md' }}
+        timeout-minutes: 20
+        run: |
+          kubectl -n lemonade get pods -o wide || true
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/hello-again.ps1" <<'EOF'
+          $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
+          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          l8s env | Invoke-Expression
+          Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
+          "Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe -sS -i --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "@-" -H "Content-Type: application/json" --data-binary "@hello.json" -w "`nstatus %{http_code}, %{size_download} bytes in %{time_total} s, the first after %{time_starttransfer} s, curl exit %{exitcode}: %{errormsg}`n"; $global:LASTEXITCODE = 0
+          EOF
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/hello-again.ps1" 2>&1 |
+            bash .github/scripts/redact-credentials.sh | sed -E 's/l8s[-_][0-9a-f]{16,}/<redacted>/g' || true
+          for deploy in lemonade-gateway lemonade; do
+            for previous in false true; do
+              echo "::group::deploy/$deploy's log, previous container: $previous"
+              kubectl -n lemonade logs "deploy/$deploy" --all-containers --previous="$previous" --timestamps 2>&1 |
+                bash .github/scripts/redact-credentials.sh || true
+              echo "::endgroup::"
+            done
+          done
+
       - name: Cluster state
         if: ${{ !success() }}
         run: |
