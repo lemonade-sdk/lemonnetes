@@ -473,7 +473,7 @@ jobs:
             echo "This drafts nothing: the version is $VERSION, and was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Write the notes' alpha warning, and how to verify the release's files
+      - name: Write the notes' prototype warning, and how to verify the release's files
         env:
           DIGEST: ${{ steps.package.outputs.digest }}
           FETCH_DIGEST: ${{ steps.package.outputs.fetch-digest }}
@@ -482,7 +482,7 @@ jobs:
           mkdir "$RUNNER_TEMP/notes"
           cat > "$RUNNER_TEMP/notes/notes.md" <<EOF
           > [!WARNING]
-          > **Alpha.** Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on it.
+          > Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on it.
 
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
@@ -525,7 +525,7 @@ jobs:
           esac
           if ! gh release view "$TAG" --json isPrerelease,body \
             --jq '.isPrerelease and (.body | startswith("> [!WARNING]"))' | grep -qx true; then
-            echo "::error::$TAG must stay a pre-release with its alpha warning first; fix the release, then re-run this job"
+            echo "::error::$TAG must stay a pre-release with its prototype warning first; fix the release, then re-run this job"
             exit 1
           fi
           gh release download "$TAG" --dir "$RUNNER_TEMP/released"
