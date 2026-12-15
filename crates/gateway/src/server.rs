@@ -1226,6 +1226,20 @@ impl Gateway {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let streamed = media.starts_with("text/event-stream");
+        // A failure whose body says nothing a client can show, as an empty one, gets the gateway's own.
+        if !succeeded && !streamed && !media.starts_with("application/json") {
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "Lemonade answered a failure with no JSON body");
+            // An engine's failure, not a decision: the request ends as failed.
+            return Err(Refusal::new(
+                parts.status,
+                "engine_error",
+                format!(
+                    "the model's engine answered {} with no JSON body to say why; l8s logs shows Lemonade's",
+                    parts.status.as_u16()
+                ),
+            )
+            .audited());
+        }
         // Only JSON names a model and reports usage, so only JSON is read whole: audio, or a
         // plain-text transcript, goes on byte for byte as it comes, however long.
         let mut out = if streamed || !media.starts_with("application/json") {
@@ -2892,6 +2906,92 @@ mod tests {
                 assert!(given.contains(r#""input_tokens":2093"#), "{given}");
             }
         }
+    }
+
+    #[test]
+    fn an_engine_failure_with_no_json_body_gets_the_gateways_own_with_its_status_and_ends_as_failed()
+     {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut at = 0;
+        runtime.block_on(async {
+            for (answer, status) in [
+                (
+                    "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                ),
+                (
+                    "HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\ncontent-length: 7\r\n\r\nloading",
+                    StatusCode::SERVICE_UNAVAILABLE,
+                ),
+            ] {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let call =
+                    tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                socket.write_all(answer.as_bytes()).await.unwrap();
+                let response = call.await.unwrap().unwrap();
+                assert_eq!(response.status(), status);
+                assert_eq!(
+                    response.headers()[CONTENT_TYPE],
+                    "application/json",
+                    "{status}"
+                );
+                assert_eq!(
+                    response.headers().contains_key(RETRY_AFTER),
+                    status == StatusCode::SERVICE_UNAVAILABLE,
+                    "{status}"
+                );
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                let refusal: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(refusal["error"]["code"], "engine_error", "{refusal}");
+                assert!(
+                    refusal["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&status.as_u16().to_string()),
+                    "{refusal}"
+                );
+                let text = logged.0.lock().unwrap().clone();
+                let lines: Vec<Value> = String::from_utf8_lossy(&text[at..])
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|line| line["target"] == "audit")
+                    .collect();
+                at = text.len();
+                let actions: Vec<&Value> = lines.iter().map(|l| &l["fields"]["l8s.action"]).collect();
+                assert_eq!(
+                    actions,
+                    ["request_opened", "granted", "request_failed"],
+                    "{status}: {lines:?}"
+                );
+                assert!(
+                    lines.iter().all(|l| l["fields"]["l8s.decision"] != "forbid"),
+                    "{lines:?}"
+                );
+            }
+            // A success that isn't JSON, as audio is, still goes on as it came.
+            let (control, _sessions, engine) = control();
+            let (gateway, engine) = gateway_and_engine(control, engine);
+            let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/audio/speech", r#"{"model": "Qwen3-0.6B", "input": "hi"}"#)));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\ncontent-length: 4\r\n\r\nRIFF")
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, Bytes::from_static(b"RIFF"));
+        });
     }
 
     #[tokio::test]
