@@ -86,6 +86,9 @@ metadata:
     {{- with $lemonade.host }}
     l8s.lemonade-server.ai/host: {{ . }}
     {{- end }}
+  annotations:
+    {{- /* Argo CD makes it after the download, wave 1, and any ROCm build, wave 2, so it never holds the devices they need. */}}
+    argocd.argoproj.io/sync-wave: "3"
 spec:
   {{- /* Every revision sets one, so after an upgrade's or a rollback's download Helm itself starts Lemonade again,
   and its --wait sees it run. An install's pod waits for the download, which a Job stops it for and starts it after. */}}

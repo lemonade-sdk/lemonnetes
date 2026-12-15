@@ -5,6 +5,7 @@ templates:
   - deployment.yaml
   - configmap.yaml
   - networkpolicy.yaml
+  - pvc.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -44,6 +45,8 @@ tests:
             helm.sh/hook: post-install,pre-upgrade,pre-rollback
             helm.sh/hook-weight: "0"
             helm.sh/hook-delete-policy: before-hook-creation
+            argocd.argoproj.io/hook: Sync
+            argocd.argoproj.io/sync-wave: "1"
       - equal:
           path: spec.template.spec.containers[0].image
           value: example.com/lemonade-server:test
@@ -451,6 +454,7 @@ tests:
             helm.sh/hook: post-install,pre-upgrade,pre-rollback
             helm.sh/hook-weight: "-10"
             helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+            argocd.argoproj.io/hook: PreSync
       - equal:
           path: spec.template.spec.serviceAccountName
           value: lemonade-scale
@@ -466,6 +470,35 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
+
+  - it: under Argo CD, stops Lemonade once, before a sync, then downloads with the models' volume, then makes Lemonade
+    templates:
+      - scale.yaml
+      - download.yaml
+      - deployment.yaml
+      - pvc.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: PreSync
+        template: scale.yaml
+        documentIndex: 4
+      - notExists:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+        template: scale.yaml
+        documentIndex: 5
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "1"
+        template: download.yaml
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "1"
+        template: pvc.yaml
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "3"
+        template: deployment.yaml
 
   - it: stops nothing when Lemonade's Deployment isn't there yet, as when a tool runs Helm's hooks before its resources
     template: scale.yaml

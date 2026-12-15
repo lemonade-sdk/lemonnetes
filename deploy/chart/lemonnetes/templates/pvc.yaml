@@ -6,6 +6,8 @@ metadata:
     {{- include "l8s.labels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
+    {{- /* Argo CD makes it in the download's wave: a volume that binds at its first pod never turns healthy in a wave of its own. */}}
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   accessModes:
     - ReadWriteOnce

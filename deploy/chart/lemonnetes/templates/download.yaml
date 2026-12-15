@@ -18,6 +18,7 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* Argo CD runs these once per sync, in wave 1: after zot, with the models' volume, and before Lemonade. */}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,6 +30,8 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
 data:
   {{- if .Values.hosts }}
   {{- $images := include "l8s.images" . | fromJson }}
@@ -76,6 +79,8 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   podSelector:
     matchLabels:
@@ -121,6 +126,8 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "0"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   backoffLimit: 2
   podFailurePolicy:

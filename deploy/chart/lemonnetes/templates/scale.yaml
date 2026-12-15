@@ -1,7 +1,8 @@
 {{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
 download's pod can hold its devices; the Deployment's own count starts it again on an upgrade, and a Job
 after an install or a rollback. With hosts, the download needs no host's devices, so only a host that
-builds for its GPU family stops. */}}
+builds for its GPU family stops. Argo CD runs a Helm hook marked post-install at the end of every sync
+as well, so Argo CD's own annotation makes the stop run once per sync, before it. */}}
 {{- define "l8s.scaleJob" -}}
 {{- $root := index . 0 }}
 {{- $replicas := index . 1 }}
@@ -25,6 +26,9 @@ metadata:
     helm.sh/hook: {{ ternary "post-install,pre-upgrade,pre-rollback" "post-install,post-rollback" (eq $replicas 0) }}
     helm.sh/hook-weight: {{ ternary "-10" "10" (eq $replicas 0) | quote }}
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    {{- if eq $replicas 0 }}
+    argocd.argoproj.io/hook: PreSync
+    {{- end }}
 spec:
   backoffLimit: 2
   template:
@@ -141,6 +145,7 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -153,6 +158,7 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 rules:
   - apiGroups: [apps]
     resources: [deployments/scale]
@@ -180,6 +186,7 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -200,6 +207,7 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 spec:
   podSelector:
     matchLabels:
