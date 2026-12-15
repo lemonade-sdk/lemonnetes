@@ -2,7 +2,7 @@
 
 Every app needs four things. For an app in the cluster, `l8s connect` sets them up ([below](#apps-in-the-cluster)); for one elsewhere, `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
 
-- **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it. Yours must too.
+- **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it. Yours must too. An app set up by Lemonade's own guides, ending in `/api/v1`, works as well: the gateway answers each of its `/v1` routes there too, but Anthropic's `/v1/messages`.
 - **A key,** `OPENAI_API_KEY`. Everyone who uses the app acts as the key's person, at its tags.
 - **A model name** from the install's [`models`](models.md#declare-models). An app's model list shows only those the key's tags may use.
 - **The certificate,** at the path in `L8S_CA`. Outside the cluster, trust it for this URL only, never system-wide.

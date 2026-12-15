@@ -78,14 +78,18 @@ const STICKY_SESSIONS: usize = 1024;
 /// How long Lemonade gets to serve its metrics, within Prometheus's 10 s scrape timeout.
 const LEMONADE_METRICS_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What a path serves: an engine's route, which takes POST; the model list, which takes GET; or
-/// the tools, which take POST and DELETE.
+/// What a path serves: an engine's route, which takes POST; the model list, or one model in it,
+/// which take GET; or the tools, which take POST and DELETE.
 #[derive(Clone, Copy)]
 enum Served {
     Engine(Route),
     Models,
+    Model,
     Tools,
 }
+
+/// Where one model of the model list is, by its name: `/v1/models/{id}`.
+const MODEL_PATH: &str = "/v1/models/";
 
 /// The paths the gateway serves.
 const PATHS: [(&str, Served); 10] = [
@@ -112,13 +116,22 @@ const PATHS: [(&str, Served); 10] = [
 
 /// What `path` serves to `method`, or the refusal that says which methods or paths it takes.
 fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Response<Body>>> {
-    match PATHS.iter().find(|(served, _)| *served == path) {
-        Some((_, served @ Served::Models)) if method == Method::GET => Ok(*served),
-        Some((_, served @ Served::Engine(_))) if method == Method::POST => Ok(*served),
-        Some((_, served @ Served::Tools)) if [Method::POST, Method::DELETE].contains(method) => {
+    let found = PATHS
+        .iter()
+        .find(|(served, _)| *served == path)
+        .map(|(_, served)| served)
+        .or_else(|| {
+            path.strip_prefix(MODEL_PATH)
+                .filter(|id| !id.is_empty() && !id.contains('/'))
+                .map(|_| &Served::Model)
+        });
+    match found {
+        Some(served @ (Served::Models | Served::Model)) if method == Method::GET => Ok(*served),
+        Some(served @ Served::Engine(_)) if method == Method::POST => Ok(*served),
+        Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => {
             Ok(*served)
         }
-        Some((_, served)) => {
+        Some(served) => {
             let mut refusal = refused(
                 &Refusal::new(
                     StatusCode::METHOD_NOT_ALLOWED,
@@ -128,7 +141,7 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                 anthropic,
             );
             let allowed = match served {
-                Served::Models => "GET",
+                Served::Models | Served::Model => "GET",
                 Served::Engine(_) => "POST",
                 // GET would open MCP's stream for a server's own messages, which no tool sends yet.
                 Served::Tools => "POST, DELETE",
@@ -139,22 +152,15 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
             Err(Box::new(refusal))
         }
         None => {
-            let listed: Vec<String> = PATHS
-                .iter()
-                .enumerate()
-                .map(|(i, (served, _))| {
-                    if i + 1 == PATHS.len() {
-                        format!("and {served}")
-                    } else {
-                        (*served).to_owned()
-                    }
-                })
-                .collect();
+            let listed: Vec<&str> = PATHS.iter().map(|(served, _)| *served).collect();
             Err(Box::new(refused(
                 &Refusal::new(
                     StatusCode::NOT_FOUND,
                     "route_not_served",
-                    format!("the gateway serves {}", listed.join(", ")),
+                    format!(
+                        "the gateway serves {}, and {MODEL_PATH}{{id}}, each /v1 route but /v1/messages also under /api/v1",
+                        listed.join(", ")
+                    ),
                 ),
                 false,
             )))
@@ -378,7 +384,6 @@ enum Placed {
 /// A request body as read, with the shares of the byte budget, its person's and the gateway's, it
 /// holds until it's sent.
 struct Received {
-    path: String,
     accept: Option<HeaderValue>,
     content_type: Option<HeaderValue>,
     budget: (OwnedSemaphorePermit, OwnedSemaphorePermit),
@@ -816,8 +821,15 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let arrived = Instant::now();
-        let anthropic = request.uri().path() == "/v1/messages";
+        // Lemonade serves each of its /v1 routes under /api/v1 too, as its own clients call them,
+        // but for /v1/messages.
         let path = request.uri().path();
+        let path = path
+            .strip_prefix("/api")
+            .filter(|rest| rest.starts_with("/v1/") && *rest != "/v1/messages")
+            .unwrap_or(path)
+            .to_owned();
+        let anthropic = path == "/v1/messages";
         // Answered before any key is checked, so a client without one can't keep the connection.
         if request.method() == Method::GET && path == "/readyz" {
             let mut response = match self.control.current() {
@@ -829,7 +841,7 @@ impl Gateway {
                 .insert(CONNECTION, HeaderValue::from_static("close"));
             return Ok(response);
         }
-        let served = match served(request.method(), path, anthropic) {
+        let served = match served(request.method(), &path, anthropic) {
             Ok(served) => served,
             Err(mut refusal) => {
                 refusal
@@ -854,7 +866,7 @@ impl Gateway {
             .map(KeyHash::of);
         let name = match served {
             Served::Engine(route) => route.as_str(),
-            Served::Models => MODELS,
+            Served::Models | Served::Model => MODELS,
             Served::Tools => TOOLS,
         };
         // A caller without a valid key gets its refusal and loses the connection.
@@ -876,7 +888,10 @@ impl Gateway {
         let tags = label::tags(&label);
         let answered = match served {
             Served::Models => self
-                .models(&key)
+                .models(&key, None)
+                .inspect(|_| self.metrics.request(name, &tags, "ok")),
+            Served::Model => self
+                .models(&key, path.strip_prefix(MODEL_PATH))
                 .inspect(|_| self.metrics.request(name, &tags, "ok")),
             Served::Engine(route) => {
                 self.forward(route, key, &user, &tags, arrived, request)
@@ -909,17 +924,28 @@ impl Gateway {
         Ok(labeled(response, &label))
     }
 
-    fn models(&self, key: &KeyHash) -> Result<Response<Body>, Refusal> {
+    /// The models `key` may use, or with `one`, the one of them it names, which a model `key`
+    /// may not use, or none at all, is refused the same as.
+    fn models(&self, key: &KeyHash, one: Option<&str>) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key)?;
-        let data: Vec<Value> = list
+        let mut data = list
             .models
             .iter()
+            .filter(|m| one.is_none_or(|name| m.name == name))
             .map(|m| {
                 let created = m.created.map_or(0, k8s_openapi::jiff::Timestamp::as_second);
                 json!({"id": m.name, "object": "model", "created": created, "owned_by": "l8s"})
-            })
-            .collect();
-        let body = json!({"object": "list", "data": data});
+            });
+        let body = match one {
+            None => json!({"object": "list", "data": data.collect::<Vec<Value>>()}),
+            Some(_) => data.next().ok_or_else(|| {
+                Refusal::new(
+                    StatusCode::NOT_FOUND,
+                    "model_not_found",
+                    "no model of that name serves this key: use one that /v1/models lists",
+                )
+            })?,
+        };
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
 
@@ -1004,7 +1030,6 @@ impl Gateway {
                 "the gateway is reading too many requests; try again shortly",
             )
         })?;
-        let path = request.uri().path().to_owned();
         let accept = request.headers().get(ACCEPT).cloned();
         let content_type = request.headers().get(CONTENT_TYPE).cloned();
         let collected = tokio::time::timeout(
@@ -1022,7 +1047,6 @@ impl Gateway {
         .map_err(|_| too_large())?;
         drop(reading);
         Ok(Received {
-            path,
             accept,
             content_type,
             budget: (share, budget),
@@ -1046,7 +1070,6 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let Received {
-            path,
             accept,
             content_type,
             mut budget,
@@ -1126,6 +1149,11 @@ impl Gateway {
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
         self.remember(opened.session, engine.deployment.clone());
+        // The route's own path, however the client reached it.
+        let path = PATHS
+            .iter()
+            .find(|(_, served)| matches!(served, Served::Engine(r) if *r == route))
+            .map_or("", |(path, _)| *path);
         let upstream = Request::post(format!("http://{}{path}", engine.endpoint))
             .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
             .header(CONTENT_TYPE, sent_type)
@@ -3216,8 +3244,130 @@ mod tests {
                     PATHS.iter().all(|(served, _)| message.contains(served)),
                     "{message}"
                 );
-                assert!(message.ends_with(", and /v1/models"), "{message}");
+                assert!(
+                    message.ends_with(
+                        ", and /v1/models/{id}, each /v1 route but /v1/messages also under /api/v1"
+                    ),
+                    "{message}"
+                );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let send = |method: Method, path: &str, body: &'static str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap();
+            gateway.clone().handle(request)
+        };
+        // Each refusal under /api/v1 is its /v1 twin's, in status, code, and allowed methods.
+        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "input": "hi", "id_slot": 0}"#;
+        for (method, route, body) in [
+            (Method::POST, "/v1/chat/completions", operator),
+            (Method::POST, "/v1/responses", operator),
+            (Method::POST, "/v1/embeddings", operator),
+            (Method::POST, "/v1/rerank", operator),
+            (Method::POST, "/v1/audio/speech", operator),
+            (Method::POST, "/v1/images/generations", operator),
+            (Method::POST, "/v1/audio/transcriptions", ""),
+            (Method::GET, "/v1/chat/completions", ""),
+            (Method::DELETE, "/v1/models", ""),
+            (Method::POST, "/v1/models/Qwen3-0.6B", ""),
+            (Method::GET, "/v1/models/Other", ""),
+        ] {
+            let mut answers = Vec::new();
+            for path in [route.to_owned(), format!("/api{route}")] {
+                let response = send(method.clone(), &path, body).await.unwrap();
+                let status = response.status();
+                let allowed = response.headers().get(ALLOW).cloned();
+                let code = refusal_code(response).await;
+                answers.push((status, allowed, code));
+            }
+            assert_eq!(answers[0], answers[1], "{method} {route}");
+        }
+        // What Lemonade itself serves only under /v1, and what the gateway doesn't serve at all,
+        // isn't served under any other prefix.
+        for path in [
+            "/api/v1/messages",
+            "/api/v1/pull",
+            "/api/v1/load",
+            "/api/v1/mcp",
+            "/api/mcp",
+            "/api/v0/chat/completions",
+            "/v0/chat/completions",
+            "/api/api/v1/chat/completions",
+            "/api/v1/models/Qwen3-0.6B/files",
+            "/v1/models/",
+        ] {
+            let response = send(Method::POST, path, "{}").await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(refusal_code(response).await, "route_not_served", "{path}");
+        }
+        // An alias reaches the engine at the route's /v1 path.
+        let call = tokio::spawn(send(Method::POST, "/api/v1/chat/completions", CHAT));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let request = received(&mut socket).await;
+        assert!(
+            request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
+            "{request}"
+        );
+        answer(call, socket).await;
+    }
+
+    #[tokio::test]
+    async fn one_model_is_answered_only_to_a_key_whose_label_may_use_it() {
+        let (control, _engines) = world(
+            &["finance"],
+            &[
+                ("alice", "finance", &["l8s-a"]),
+                ("bob", "legal", &["l8s-b"]),
+            ],
+            false,
+        );
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let get = |key: &str, path: &str| {
+            gateway.clone().handle(
+                Request::get(path)
+                    .header(AUTHORIZATION, format!("Bearer {key}"))
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            )
+        };
+        for path in ["/v1/models/Qwen3-0.6B", "/api/v1/models/Qwen3-0.6B"] {
+            let response = get("l8s-a", path).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let model: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(model["id"], "Qwen3-0.6B");
+            assert_eq!(model["object"], "model");
+            assert_eq!(model["owned_by"], "l8s");
+        }
+        // Another label's model, and one that doesn't exist, are refused alike.
+        for (key, path) in [
+            ("l8s-b", "/v1/models/Qwen3-0.6B"),
+            ("l8s-a", "/v1/models/Qwen3-4B"),
+            ("l8s-a", "/api/v1/models/qwen3"),
+        ] {
+            let response = get(key, path).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{key} {path}");
+            assert_eq!(
+                refusal_code(response).await,
+                "model_not_found",
+                "{key} {path}"
+            );
         }
     }
 
