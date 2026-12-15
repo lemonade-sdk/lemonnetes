@@ -97,7 +97,10 @@ On K3s's and kind's default storage, a volume binds when a pod first uses it: th
 **The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check, with a pod restricted Pod Security admits:
 
 ```bash
-kubectl run dns-check --rm -i --restart=Never --image=busybox:1.37 --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"dns-check","image":"busybox:1.37","args":["nslookup","huggingface.co"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
+kubectl run dns-check --restart=Never --image=docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"dns-check","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' -- nslookup huggingface.co
+kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.terminated}' pod/dns-check --timeout=2m
+kubectl logs dns-check
+kubectl delete pod dns-check
 ```
 
 If some of the host's DNS servers, from `resolvectl status`, don't answer, point K3s at one that does, in `dns`:

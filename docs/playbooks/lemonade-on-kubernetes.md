@@ -105,14 +105,12 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
      - name: qwen-finance
        model: Qwen3-4B-Instruct-2507-GGUF
        tags: [finance]
-       ctxSize: 8192
      - name: qwen-public
        model: Qwen3-4B-Instruct-2507-GGUF
        tags: []
-       ctxSize: 8192
    ```
 
-   [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 12,502 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
 
 2. Upgrade with them, and check that each engine is ready:
 
@@ -197,9 +195,10 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
 
 ## Run it without the gateway
 
-Set `gateway: {enabled: false}` in a values file, at install or upgrade. Lemonade's own Service then takes port 13308. Apps reach it through a port-forward, with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`. Every app shares the one key, and every conversation shares the engines:
+Set `gateway: {enabled: false}` in a values file, at install or upgrade, with `engines: []` if you declared engines, which only the gateway routes to. Lemonade's own Service then takes port 13308. Apps reach it through a port-forward, with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`. Every app shares the one key, and every conversation shares the engines. Jobs stop and start Lemonade's pod around an upgrade's download, so Helm returns before the new pod is ready; wait for it before the port-forward:
 
 ```bash
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 kubectl -n lemonade port-forward svc/lemonade 13308 >/dev/null &
 export OPENAI_BASE_URL=http://localhost:13308/v1
 export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o go-template='{{index .data "api-key" | base64decode}}')
@@ -208,6 +207,7 @@ export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o go-te
 On Windows, in PowerShell:
 
 ```powershell
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 Start-Job { kubectl -n lemonade port-forward svc/lemonade 13308 } | Out-Null
 $env:OPENAI_BASE_URL = 'http://localhost:13308/v1'
 $env:OPENAI_API_KEY = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}')))

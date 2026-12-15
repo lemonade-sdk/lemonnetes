@@ -1,5 +1,4 @@
-//! Lemonnetes's gateway: HTTPS on one port, a key per person checked by control in this process,
-//! and each request sent only to the engine that serves exactly its session's label.
+//! The gateway's process: its ports, its settings, and its shutdown.
 
 #![cfg_attr(
     not(test),
@@ -13,15 +12,6 @@
         clippy::indexing_slicing
     )
 )]
-
-mod fields;
-mod label;
-mod metrics;
-mod progress;
-mod refusal;
-mod server;
-mod sources;
-mod tls;
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -37,17 +27,17 @@ use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::{GracefulShutdown, Watcher};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::Runtime;
+use hyper_util::server::graceful::GracefulShutdown;
+use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
-use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
+use tracing_appender::non_blocking::NonBlockingBuilder;
 
-use crate::progress::WriteProgress;
-use crate::server::{Gateway, HEADERS_TIMEOUT, SLOT_WAIT};
-use crate::sources::Sources;
+use gateway::server::{self, Gateway, HEADERS_TIMEOUT, SLOT_WAIT};
+use gateway::sources::Sources;
+use gateway::tls;
+use gateway::{HEADER_TIMEOUT, run_to_end, serve_tls};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
@@ -71,9 +61,6 @@ const BODY_BUDGET: u32 = 128 << 20;
 /// prefill included, so a minute of silence means it's gone; a client that reads nothing for as
 /// long loses its connection.
 const IDLE_TIMEOUT_SECONDS: u64 = 60;
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
-const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long answers in flight get to finish after Kubernetes asks the gateway to stop.
 const DRAIN: Duration = Duration::from_secs(25);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
@@ -108,15 +95,6 @@ fn main() -> ExitCode {
             }
         }
     })
-}
-
-/// Runs `work`, then stops `runtime` before `flush`: requests still open in its tasks write their
-/// end to the log as those tasks drop.
-fn run_to_end<T>(runtime: Runtime, flush: WorkerGuard, work: impl Future<Output = T>) -> T {
-    let ended = runtime.block_on(work);
-    drop(runtime);
-    drop(flush);
-    ended
 }
 
 /// A setting the chart passes in the environment, or `default` without one or with an empty one, as
@@ -225,29 +203,6 @@ async fn run() -> Result<(), String> {
         tracing::warn!("stopped with answers still streaming");
     }
     Ok(())
-}
-
-/// Serves one front-door connection over TLS until it ends, its client reads nothing for `idle`
-/// while an answer waits to go out, or `watcher` says to stop.
-async fn serve_tls(
-    stream: TcpStream,
-    idle: Duration,
-    acceptor: &TlsAcceptor,
-    gateway: Arc<Gateway>,
-    watcher: Watcher,
-) {
-    let stream = WriteProgress::new(stream, idle);
-    let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
-        return;
-    };
-    let service = service_fn(move |request| gateway.clone().handle(request));
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(tls), service);
-    if let Err(error) = watcher.watch(connection).await {
-        tracing::debug!(%error, "a connection ended with an error");
-    }
 }
 
 /// Answers plain HTTP on `listener` with `respond`, with connections of its own: a TLS port whose

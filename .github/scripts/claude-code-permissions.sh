@@ -44,8 +44,11 @@ session() {
   local pin=(-v "$out/gateway.json:/etc/claude-code/managed-settings.d/gateway.json:ro")
   [ -z "${NOPIN:-}" ] || pin=()
   echo "== $name: claude $*"
+  local status=0
+  # The timeout runs in the container, since one around docker run leaves the container running. The six sessions
+  # together took at most 137 s in 32 runs, so one past 300 s has stalled.
   # shellcheck disable=SC2016 # The container's shell expands these.
-  timeout 600 docker run --rm --network "$network" "${pin[@]}" "${options[@]}" \
+  docker run --rm --network "$network" "${pin[@]}" "${options[@]}" \
     -e ANTHROPIC_BASE_URL="$url" -e ANTHROPIC_AUTH_TOKEN="$key" -e ANTHROPIC_MODEL="$model" \
     -e ANTHROPIC_DEFAULT_OPUS_MODEL="$model" -e ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
     -e ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" -e CLAUDE_CODE_SUBAGENT_MODEL="$model" \
@@ -54,14 +57,19 @@ session() {
     "$image" sh -c 'mkdir -p ~/.claude /tmp/w && cd /tmp/w && git init -q
       [ -z "${USER_SETTINGS:-}" ] || printf "%s" "$USER_SETTINGS" > ~/.claude/settings.json
       [ -z "${SETUP:-}" ] || sh -c "$SETUP" >&2
-      claude "$@"; ls /tmp/w >&2; cat hello.txt >&2 2>/dev/null; true' claude \
-    -p "$@" --output-format stream-json --verbose >"$out/$name.json" 2>"$out/$name.log"
+      { timeout 300 claude "$@"; s=$?; }; ls /tmp/w >&2; cat hello.txt >&2 2>/dev/null; exit $((s == 124))' claude \
+    -p "$@" --output-format stream-json --verbose >"$out/$name.json" 2>"$out/$name.log" || status=$?
   jq -c 'if .type == "system" then select(.subtype == "init" or .subtype == "permission_denied") |
       {subtype, permissionMode, mcp_servers, decision_reason}
     elif .type == "result" then {subtype, is_error, permission_denials}
     else .message? | objects | .content | arrays | .[] |
       {type, name, input, is_error, text: (.text // .content | if . == null then null else tostring[:200] end)}
-    end | with_entries(select(.value != null))' "$out/$name.json"
+    end | with_entries(select(.value != null))' "$out/$name.json" || [ "$status" != 0 ]
+  if [ "$status" != 0 ]; then
+    echo "$name: docker run exited with $status, 1 when claude was still running after 300 s; its output so far is above, and its stderr:" >&2
+    cat "$out/$name.log" >&2
+    exit 1
+  fi
 }
 
 defs='def init: first(.[] | select(.type == "system" and .subtype == "init"));
