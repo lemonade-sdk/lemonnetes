@@ -1,6 +1,6 @@
 //! What `l8s status` reads live: each host's GPU memory and its engines in Lemonade, from
 //! Lemonade's pod or node-exporter, and each engine's requests, from the gateway's metrics; and the
-//! GPU memory `l8s install` gives the chart, from its own host.
+//! GPU memory `l8s install` gives the chart, from its own host's KFD.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -43,55 +43,36 @@ for path in models health; do
 done
 "#;
 
-/// The graphics core versions amdgpu flags as an APU, as `amdgpu_discovery.c` in Linux 6.18 lists them.
-const APU_GRAPHICS_CORES: [(u64, u64, u64); 15] = [
-    (9, 1, 0),
-    (9, 2, 2),
-    (9, 3, 0),
-    (10, 1, 3),
-    (10, 1, 4),
-    (10, 3, 1),
-    (10, 3, 3),
-    (10, 3, 6),
-    (10, 3, 7),
-    (11, 0, 1),
-    (11, 0, 4),
-    (11, 5, 0),
-    (11, 5, 1),
-    (11, 5, 2),
-    (11, 5, 3),
-];
-
-/// The GPU memory engines on this host take, in MiB, from amdgpu's files under `sysfs`, the ones
-/// `LEMONADE_SCRIPT` reads: GTT on an APU whose VRAM is the smaller, where amdgpu's KFD puts
-/// device memory and RADV reports GTT as the device's, else VRAM; with several GPUs, the smallest,
-/// since Lemonade's pod may get any; `None` without an amdgpu GPU.
+/// The GPU memory engines on this host take, in MiB: for each GPU, the device memory amdgpu's
+/// compute driver, KFD, reports under `sysfs`, which is GTT on an APU whose VRAM is the smaller,
+/// and VRAM otherwise; with several GPUs, the smallest, since Lemonade's pod may get any; `None`
+/// without one.
 pub fn gpu_memory_mib(sysfs: &Path) -> Option<u64> {
-    fs::read_dir(sysfs.join("class/drm"))
+    fs::read_dir(sysfs.join("class/kfd/kfd/topology/nodes"))
         .ok()?
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            entry
-                .file_name()
-                .to_str()?
-                .strip_prefix("card")?
-                .parse::<u32>()
-                .ok()?;
-            let device = entry.path().join("device");
-            let read = |file: &str| -> Option<u64> {
-                fs::read_to_string(device.join(file))
-                    .ok()?
-                    .trim()
-                    .parse()
-                    .ok()
-            };
-            let vram = read("mem_info_vram_total")?;
-            let gtt = read("mem_info_gtt_total")?;
-            let core = ["major", "minor", "revision"]
-                .map(|part| read(&format!("ip_discovery/die/0/GC/0/{part}")));
-            let apu = matches!(core, [Some(major), Some(minor), Some(revision)]
-                if APU_GRAPHICS_CORES.contains(&(major, minor, revision)));
-            Some(if apu && vram < gtt { gtt } else { vram } >> 20)
+        .filter_map(|node| {
+            let node = node.ok()?.path();
+            let properties = fs::read_to_string(node.join("properties")).ok()?;
+            // A node with SIMDs is a GPU; the others are CPUs, whose banks are system memory.
+            properties
+                .lines()
+                .find_map(|line| line.strip_prefix("simd_count "))
+                .filter(|count| count.trim() != "0")?;
+            let bytes: u64 = fs::read_dir(node.join("mem_banks"))
+                .ok()?
+                .filter_map(|bank| {
+                    fs::read_to_string(bank.ok()?.path().join("properties"))
+                        .ok()?
+                        .lines()
+                        .find_map(|line| {
+                            line.strip_prefix("size_in_bytes ")?
+                                .trim()
+                                .parse::<u64>()
+                                .ok()
+                        })
+                })
+                .sum();
+            (bytes > 0).then_some(bytes >> 20)
         })
         .min()
 }
@@ -674,7 +655,7 @@ health {"all_models_loaded": []}
     }
 
     #[test]
-    fn gpu_memory_is_an_apu_s_gtt_else_vram_and_the_smallest_gpu_s() {
+    fn gpu_memory_is_what_kfd_reports_for_the_smallest_gpu() {
         let sysfs = |host: &str| {
             gpu_memory_mib(
                 &Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -682,14 +663,13 @@ health {"all_models_loaded": []}
                     .join(host),
             )
         };
-        // sysfs-strix-halo is a Strix Halo's own files, on Linux 7.0; sysfs-r9700 has the totals of the
-        // node-exporter-r9700.txt capture, and graphics core 12.0.1, gfx1201's. The others are synthetic.
+        // sysfs-strix-halo is a Strix Halo's own KFD files, on Linux 7.0; sysfs-r9700 has the VRAM of the
+        // node-exporter-r9700.txt capture. The others are synthetic, by amdgpu_amdkfd.c's rule.
         assert_eq!(sysfs("sysfs-strix-halo"), Some(64_042));
         assert_eq!(sysfs("sysfs-r9700"), Some(32_624));
         assert_eq!(sysfs("sysfs-strix-halo-carve-out"), Some(98_304));
         assert_eq!(sysfs("sysfs-w7900-and-780m"), Some(32_000));
-        assert_eq!(sysfs("sysfs-intel-and-r9700"), Some(32_624));
-        assert_eq!(sysfs("sysfs-intel"), None);
+        assert_eq!(sysfs("sysfs-cpu"), None);
     }
 
     #[test]

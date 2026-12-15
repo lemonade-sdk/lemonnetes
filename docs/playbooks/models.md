@@ -162,13 +162,13 @@ the engines on host host-1 take 119096 MiB of GPU memory, more than its gpuMemor
 
 gpt-oss-120b-mxfp-GGUF alone, for example, takes 64,619 MiB at the defaults, more than a Strix Halo's 64,042. At an `engineParallel` of 3, it takes 63,961, and with 4 slots at a `ctxSize` of 12,032, 64,007.
 
-`l8s install` sets `gpuMemoryMiB` once, from amdgpu's files in `/sys/class/drm`: on an APU, such as a Strix Halo, its GTT, 64,042 MiB at the kernel's default cap, and on a discrete GPU, its VRAM, such as an R9700's 32,624 MiB ([why](../design.md#engines-sized-under-the-gpus-memory)). With several GPUs, it takes the smallest, since Lemonade's pod may get any. After you change the GTT cap (`ttm.pages_limit`) or the BIOS carve-out, run `l8s install` again. With [several hosts](several-hosts.md), set each host's in its `hosts` entry, as `l8s join` prints it. On a host joined another way, this prints each GPU's VRAM and GTT in bytes; divide by 1,048,576 for MiB:
+`l8s install` sets `gpuMemoryMiB` once, from the device memory amdgpu's compute driver, KFD, reports in `/sys/class/kfd`: on an APU, such as a Strix Halo, its GTT, 64,042 MiB at the kernel's default cap, and on a discrete GPU, its VRAM, such as an R9700's 32,624 MiB ([why](../design.md#engines-sized-under-the-gpus-memory)). With several GPUs, it takes the smallest, since Lemonade's pod may get any. After you change the GTT cap (`ttm.pages_limit`) or the BIOS carve-out, run `l8s install` again. With [several hosts](several-hosts.md), set each host's in its `hosts` entry, as `l8s join` prints it. On a host joined another way, this prints each KFD node's SIMDs and memory in bytes; a node with SIMDs is a GPU, and its `size_in_bytes` divided by 1,048,576 is its MiB:
 
 ```bash
-grep . /sys/class/drm/card*/device/mem_info_vram_total /sys/class/drm/card*/device/mem_info_gtt_total
+grep -H -e simd_count -e size_in_bytes /sys/class/kfd/kfd/topology/nodes/*/properties /sys/class/kfd/kfd/topology/nodes/*/mem_banks/*/properties
 ```
 
-Without `gpuMemoryMiB`, the chart checks nothing: on the CPU, on Windows, after `l8s install --no-k3s`, or with Helm alone. Nor does it count a model `l8s models load` adds beside the engines. An engine past the GPU's memory still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
+Without `gpuMemoryMiB`, the chart checks nothing: on the CPU, on Windows, after `l8s install --no-k3s`, on a kernel built without KFD, or with Helm alone. Nor does it count a model `l8s models load` adds beside the engines. An engine past the GPU's memory still loads, into the host's, and runs slower ([findings](../findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)).
 
 ### Lemonade's host memory
 
