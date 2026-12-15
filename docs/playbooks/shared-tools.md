@@ -21,11 +21,12 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    digest=sha256:b0ee91a42129919179baf5f429979fee3ab1a3dac6855110b4648a6ff4b44103
    sed "s#image: $image\$#&@$digest#" sandbox-with-extensions.yaml > agent-sandbox.yaml
    kubectl apply --server-side -f agent-sandbox.yaml
+   kubectl -n agent-sandbox-system patch deploy agent-sandbox-controller -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"agent-sandbox-controller","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}}}'
    kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
+   The patch lets agent-sandbox's controller, which runs as a user other than root, start under restricted Pod Security, which K3s enforces where `l8s install` installs it. The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
 
    Each sandbox gets its own user namespace, as an agent's workspace does, so nodes need what [Host agents with Coder](agents-with-coder.md#run-the-demo) lists for it: Linux 6.3 or later and containerd 2.0 or later. On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does, or every sandbox fails with `mounting "sysfs"`.
 

@@ -105,21 +105,14 @@ runs:
         print(json.dumps(values))
         EOF
 
-    - name: Install agent-sandbox, which the gateway's tools need, as the playbook does
+    - name: Install agent-sandbox, which the gateway's tools need, with the playbook's steps as written
       if: inputs.gateway == 'true'
       shell: bash
-      env:
-        AGENT_SANDBOX: https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
-        AGENT_SANDBOX_SHA256: 1fe83dff2536a643edf7d001c4585d77155176f6d570204f408159d9ac9d0fe5
       run: |
         source .github/scripts/annotate-failures.sh 'agent-sandbox'
-        curl -fsSL -o "$RUNNER_TEMP/agent-sandbox.yaml" "$AGENT_SANDBOX"
-        echo "$AGENT_SANDBOX_SHA256  $RUNNER_TEMP/agent-sandbox.yaml" | sha256sum -c
-        sed -i 's#image: registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.12$#&@sha256:b0ee91a42129919179baf5f429979fee3ab1a3dac6855110b4648a6ff4b44103#' "$RUNNER_TEMP/agent-sandbox.yaml"
-        kubectl apply --server-side -f "$RUNNER_TEMP/agent-sandbox.yaml"
-        # The code runner labels each sandbox's pod with its caller's kind, under l8s.lemonade-server.ai.
-        kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
-        kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$RUNNER_TEMP/sandbox" \
+          --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+        (cd "$RUNNER_TEMP/sandbox" && bash -euo pipefail 1.sh && bash -euo pipefail 2.sh)
         kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
 
     - name: Install Lemonnetes on the CPU with the test model, and the gateway unless the base chart comes first
