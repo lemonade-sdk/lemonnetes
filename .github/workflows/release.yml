@@ -482,7 +482,7 @@ jobs:
           mkdir "$RUNNER_TEMP/notes"
           cat > "$RUNNER_TEMP/notes/notes.md" <<EOF
           > [!WARNING]
-          > Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on it.
+          > **Prototype.** Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on it.
 
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
@@ -524,7 +524,7 @@ jobs:
               ;;
           esac
           if ! gh release view "$TAG" --json isPrerelease,body \
-            --jq '.isPrerelease and (.body | startswith("> [!WARNING]"))' | grep -qx true; then
+            --jq '.isPrerelease and (.body | gsub("\r"; "") | startswith("> [!WARNING]\n> **Prototype.**"))' | grep -qx true; then
             echo "::error::$TAG must stay a pre-release with its prototype warning first; fix the release, then re-run this job"
             exit 1
           fi
