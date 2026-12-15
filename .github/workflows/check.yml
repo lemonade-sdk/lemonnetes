@@ -614,12 +614,16 @@ jobs:
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          # Open WebUI 0.13.5 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
-            refused=$(curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "http://localhost:8080/api/v1/$kind/create" \
-              -d '{"id": "ci", "name": "ci", "content": "class Tools:\n    pass\n", "meta": {"description": "ci"}}')
-            echo "Creating a Python one of $kind: $refused"
-            grep -qF 'are disabled by ENABLE_PLUGINS' <<< "$refused"
+            status=$(curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+              "http://localhost:8080/api/v1/$kind/create" -d '{"id": "ci", "name": "ci", "content": "class Tools:\n    pass\n", "meta": {"description": "ci"}}')
+            echo "Creating a Python one of $kind: $status, $(cat "$RUNNER_TEMP/create.json")"
+            [ "$status" = 400 ]
           done
+          logs=$(kubectl -n open-webui logs open-webui-0 -c open-webui)
+          grep -qF 'Tools are disabled by ENABLE_PLUGINS or ENABLE_TOOLS' <<< "$logs"
+          grep -qF 'Functions are disabled by ENABLE_PLUGINS or ENABLE_FUNCTIONS' <<< "$logs"
           lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
           reach() {
             kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true
@@ -2021,7 +2025,7 @@ jobs:
           source "$dir/bob/2.sh" | tee status.txt
           grep -qE '^lemonade-chat-.* public ' status.txt
           grep -qE '^lemonade-legal-.* legal ' status.txt
-          models=$(grep '^curl ' "$dir/bob/1.sh")
+          models=$(grep -F "\$OPENAI_BASE_URL/models" "$dir/bob/1.sh")
           eval "$models" > bob-after.json
           jq -e '[.data[].id] == ["Qwen3-0.6B-GGUF"]' bob-after.json
 
