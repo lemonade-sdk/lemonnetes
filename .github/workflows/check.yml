@@ -790,7 +790,8 @@ jobs:
           # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
           "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
+      - &wsl-memory
+        name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
         shell: pwsh
         run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
 
@@ -968,9 +969,7 @@ jobs:
       - *rancher-desktop-install
 
       # The upgraded install requests 7,826 MiB before system pods, past WSL's default of half the runner's 16 GB.
-      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
-        shell: pwsh
-        run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
+      - *wsl-memory
 
       - *rancher-desktop-start
       - *rancher-desktop-redact
