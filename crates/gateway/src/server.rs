@@ -5132,17 +5132,17 @@ data: {"type":"message_start","message":{"content":[]}}
         assert_eq!(ended(&ends).await, [false]);
     }
 
-    #[tokio::test]
-    async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engines_slot() {
-        let (control, _sessions, engine) = control();
-        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            1,
-        ));
+    /// The gateway behind `serve_tls` on a free port of 127.0.0.1, with the CLI's test
+    /// certificate and `stall` as its write timeout, a client that trusts it, and the shutdown its
+    /// connection watches.
+    async fn front_door(
+        gateway: &Arc<Gateway>,
+        stall: Duration,
+    ) -> (
+        std::net::SocketAddr,
+        tokio_rustls::TlsConnector,
+        hyper_util::server::graceful::GracefulShutdown,
+    ) {
         let fixtures =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
         let certificate =
@@ -5151,10 +5151,9 @@ data: {"type":"message_start","message":{"content":[]}}
         let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
         let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = front.local_addr().unwrap();
-        let stall = Duration::from_secs(1);
         let graceful = hyper_util::server::graceful::GracefulShutdown::new();
         let watcher = graceful.watcher();
-        let serving = gateway.clone();
+        let serving = Arc::clone(gateway);
         tokio::spawn(async move {
             let (stream, _) = front.accept().await.unwrap();
             crate::serve_tls(stream, stall, &acceptor, serving, watcher).await;
@@ -5175,6 +5174,81 @@ data: {"type":"message_start","message":{"content":[]}}
             .with_root_certificates(roots)
             .with_no_client_auth(),
         ));
+        (address, connector, graceful)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() {
+        let (control, _sessions, engine) = control();
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
+        let mut client = connector
+            .connect(
+                rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                tokio::net::TcpStream::connect(address).await.unwrap(),
+            )
+            .await
+            .unwrap();
+        // As Windows PowerShell's Set-Content writes hello.json, with CRLF, and curl.exe sends it.
+        let body = "{\"model\": \"Qwen3-0.6B\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}\r\n";
+        client
+            .write_all(
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:13308\r\nUser-Agent: curl/8.13.0\r\nAccept: */*\r\nAuthorization: Bearer {KEY}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        // Lemonade loads the model before it answers, then sends its answer a few bytes at a time.
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        let answer = r#"{"model":"x","object":"chat.completion","choices":[{"message":{"role":"assistant","content":"Hello!"}}],"timings":{"cache_n":0}}"#;
+        let whole = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+            answer.len()
+        );
+        for piece in whole.as_bytes().chunks(7) {
+            socket.write_all(piece).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut given = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let n = client.read(&mut buffer).await.unwrap();
+            given.extend_from_slice(&buffer[..n]);
+            if n == 0 || given.ends_with(b"}") {
+                break;
+            }
+        }
+        let given = String::from_utf8(given).unwrap();
+        assert!(given.starts_with("HTTP/1.1 200 OK\r\n"), "{given}");
+        assert!(given.contains(r#""object":"chat.completion""#), "{given}");
+        assert!(!given.contains("cache_n"), "{given}");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engines_slot() {
+        let (control, _sessions, engine) = control();
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let stall = Duration::from_secs(1);
+        let (address, connector, graceful) = front_door(&gateway, stall).await;
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(4096).unwrap();
         let mut client = connector
