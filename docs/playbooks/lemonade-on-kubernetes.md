@@ -291,9 +291,9 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 
 `helm -n lemonade uninstall lemonade` removes Lemonnetes and its keys. It leaves these:
 
-- **The models' volume,** so a reinstall doesn't download them again: `kubectl -n lemonade delete pvc lemonade-models`.
-- **The policy that admits Prometheus,** if you made it: `kubectl -n lemonade delete networkpolicy lemonade-metrics`.
 - **Helm's hook objects:** the download, stop, and start Jobs, the ROCm build Jobs with hosts, and the objects they use: `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'`.
+- **The models' volume,** so a reinstall doesn't download them again. The download Job's pod holds it, so delete the hook objects first: `kubectl -n lemonade delete pvc lemonade-models`.
+- **The policy that admits Prometheus,** if you made it: `kubectl -n lemonade delete networkpolicy lemonade-metrics`.
 - **With hosts, zot's volume:** `kubectl -n lemonade delete pvc lemonade-pvc-l8s-registry-0`.
 - **With hosts, the registry-status Job** and the objects it uses: `kubectl -n lemonade delete job,networkpolicy,serviceaccount,role,rolebinding -l app.kubernetes.io/component=registry-status`.
 - **With hosts, your `l8s-registry-tls` Secret:** `kubectl -n lemonade delete secret l8s-registry-tls`.
