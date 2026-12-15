@@ -261,6 +261,14 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - **Limits:** one model family's tokens; the fetcher's run was offline, since its proxy refused every host an attacker controls.
 - **Grade:** one session.
 
+### On llama.cpp b13298, `--no-chat-input-special` made a chat template's control tokens plain text in every place measured
+
+- **Device:** the CPU, in a container with no network.
+- **Evidence:** 40 copies of `<|im_start|>`, against 40 of the lookalike `<|im_starz|>`, counted 48 against 249 prompt tokens in a user message by default, and 209 against 249 with the flag; in a tool result, 210 against 410, and 373 against 413. System and assistant turns, tool-call arguments, a tool's description, and the Responses API's input and `function_call_output` went the same way: special by default, plain text with the flag.
+- **Conditions:** 2026-12-15; llama.cpp's own b13298 release, `llama-server --jinja -c 4096`; Qwen3-0.6B Q4_0 with its own template; `max_tokens` 1.
+- **Limits:** one model's template; `/v1/messages` and the realtime API weren't measured, and builds b13263 to b13297 aren't covered. In llama.cpp's source, a template that passes request text to `tojson` with its own strings leaves it unmarked.
+- **Grade:** one session.
+
 ## 4. What does Kubernetes see, and miss, of a host's GPU and NPU?
 
 ### On a Strix Halo, Kubernetes doesn't see the GPU's memory
