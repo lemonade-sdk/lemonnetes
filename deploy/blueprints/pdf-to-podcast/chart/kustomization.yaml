@@ -1,0 +1,21 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-pdf-to-podcast
+    releaseName: pp
+    namespace: bp-podcast
+    valuesFile: values.yaml
+images:
+  - name: curlimages/curl
+    newTag: 8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+patches:
+  - target: {kind: Deployment, name: aimsb-pdf-to-podcast-pp-app}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+  # The worker only converts PDFs, so it waits for no model and holds no key.
+  - target: {kind: Deployment, name: aimsb-pdf-to-podcast-pp-celery-worker}
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/initContainers
