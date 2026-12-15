@@ -152,6 +152,17 @@ curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/cha
 
 A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens, pieces of words, a request on a GPU, and 4,096 on the CPU, too few for a working Claude Code session: [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
 
+## How it compares
+
+Other projects' cells come from their own docs; a dash marks what we didn't find there.
+
+| | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM |
+| --- | --- | --- | --- | --- |
+| **Keys** | One per person, with a label and an expiry | Two for the whole server: a regular key and an admin key | Open WebUI: one per account, acting as that person; Ollama's local API takes none | LiteLLM: virtual keys per person or team, with budgets and expiry; vLLM: server-wide keys |
+| **Who may use which model** | A key reaches only the engines of exactly its label | — | Open WebUI: private models shared with chosen groups or people | LiteLLM: each key's list of models |
+| **Several machines, one URL** | Hosts join one cluster, and the gateway spreads requests | — | Open WebUI: several Ollama servers, one picked at random per request | vLLM: data parallel across nodes behind one entry point; LiteLLM: load balancing across a model's deployments |
+| **Hardware** | Lemonade's; tested on AMD GPUs, with Vulkan or ROCm, and the CPU | llama.cpp on the CPU, Vulkan, ROCm, CUDA, and Metal; FastFlowLM on the NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs |
+
 ## Learn more
 
 - [Your first hour](docs/playbooks/first-hour.md): one computer, from the install to two people sharing models.
