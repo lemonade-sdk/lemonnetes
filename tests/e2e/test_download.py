@@ -392,7 +392,8 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
         "kind": "Secret",
         "metadata": {"name": f"{name}-probe", "labels": {"owner": "helm"}},
     }
-    revisions = len(json.loads(helm("history", "lemonade", "-o", "json").stdout))
+    # By number, not count: past its history limit Helm deletes the oldest revision before making one.
+    revision = release()["version"]
     subprocess.run(
         ["kubectl", "apply", "-f", "-"],
         input=json.dumps(
@@ -422,8 +423,7 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
         assert "refused by the test" in installed.stderr, installed.stderr
         assert "Helm made no new revision" in installed.stderr, installed.stderr
         assert "rolling lemonade back" not in installed.stderr, installed.stderr
-        after = len(json.loads(helm("history", "lemonade", "-o", "json").stdout))
-        assert after == revisions, (revisions, after)
+        assert release()["version"] == revision, (revision, release()["version"])
     finally:
         subprocess.run(
             [
