@@ -788,6 +788,10 @@ mod tests {
         assert!(refused.contains("step 2"), "{refused}");
         let other = "configs:\n  \"a:5000\":\n    tls:\n      ca_file: /etc/ssl/a.crt\n  \"b:30500\":\n    tls:\n      ca_file: /etc/rancher/k3s/l8s-registry-ca.crt\n  \"c:443\":\n";
         assert_eq!(registry_of(other).unwrap(), "b:30500");
+        // l8s reads only strings from registries.yaml, so the quoted and plain booleans and numbers
+        // K3s's own fields take, in configs and mirrors, pass through serde-saphyr 3 as they are.
+        let typed = "mirrors:\n  \"b:30500\":\n    endpoint: [\"https://b:30500\"]\nconfigs:\n  \"b:30500\":\n    tls:\n      ca_file: \"/etc/rancher/k3s/l8s-registry-ca.crt\"\n      insecure_skip_verify: \"false\"\n    auth:\n      timeout: \"30\"\n  \"c:443\":\n    tls:\n      insecure_skip_verify: false\n";
+        assert_eq!(registry_of(typed).unwrap(), "b:30500");
     }
 
     #[test]

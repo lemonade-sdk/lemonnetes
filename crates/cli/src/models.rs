@@ -1068,6 +1068,52 @@ mod tests {
         )
     }
 
+    /// The chart's values.yaml and catalog.yaml, which the chart's authors and catalog.py write: a
+    /// quoted number or boolean in a field l8s reads as one is refused, naming its line, as the
+    /// chart's schema and catalog checks refuse it too.
+    #[test]
+    fn a_quoted_number_or_boolean_in_the_chart_s_files_is_refused_with_its_line() {
+        let refused =
+            serde_saphyr::from_str::<Values>("engineParallel: \"4\"\nengineOverheadMiB: 1536\n")
+                .err()
+                .unwrap()
+                .to_string();
+        assert!(
+            refused.contains("line 1") && refused.contains("invalid u64"),
+            "{refused}"
+        );
+        assert_eq!(
+            serde_saphyr::from_str::<Values>("engineParallel: 4\nengineOverheadMiB: 1536\n")
+                .unwrap()
+                .parallel,
+            4
+        );
+        let entry = |field: &str| {
+            format!(
+                "models:\n  - name: m\n    recipe: llamacpp\n    {field}\n    checkpoints: {{}}\n"
+            )
+        };
+        for (field, refusal) in [
+            ("weightsMiB: \"365\"", "invalid u64"),
+            ("moe: \"true\"", "invalid boolean"),
+        ] {
+            let refused = serde_saphyr::from_str::<CatalogFile>(&entry(field))
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                refused.contains("line 4") && refused.contains(refusal),
+                "{refused}"
+            );
+        }
+        assert!(
+            serde_saphyr::from_str::<CatalogFile>(&entry("moe: true"))
+                .unwrap()
+                .models[0]
+                .moe
+        );
+    }
+
     fn repository_s() -> Catalog {
         let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
         let settings = Settings::resolve(
