@@ -103,7 +103,8 @@ done
 echo "== deleting the Application, with its resources"
 kubectl -n argocd delete application lemonade --timeout=5m
 kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=2m
-[ -z "$(kubectl -n lemonade get pvc lemonade-models -o jsonpath='{.metadata.deletionTimestamp}')" ]
+kubectl -n lemonade get pvc lemonade-models -o json > "$work/pvc.json"
+jq -e '.metadata.deletionTimestamp == null' "$work/pvc.json"
 kubectl -n lemonade run models-kept --restart=Never --image="$busybox" --overrides="$(jq -n --arg image "$busybox" '{spec: {
   securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: "RuntimeDefault"}},
   containers: [{name: "models-kept", image: $image, command: ["sh", "-c", "test -s /data/l8s/models && find /data -name \"*.gguf\" | grep ."],
