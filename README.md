@@ -7,15 +7,53 @@
 
 <h3 align="center">Refreshingly orchestrated local AI</h3>
 
+<p align="center">
+  <a href="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml"><img alt="Check" src="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml/badge.svg?branch=main&event=push"></a>
+  <a href="https://github.com/lemonade-sdk/lemonnetes/releases"><img alt="Release" src="https://img.shields.io/github/v/release/lemonade-sdk/lemonnetes?include_prereleases"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/lemonade-sdk/lemonnetes"></a>
+</p>
+
 > [!WARNING]
 > Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on Lemonnetes.
 
-One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale.
+One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale. It's for a group sharing AI on its own computers, such as a family, a class, a lab, or a team at work.
 
-- **A key per person,** over HTTPS, with each set of data tags on its own engines.
-- **One URL for several hosts,** where the gateway spreads the load, and keeps each key on its last engine, which may still hold its cache, while that engine has a free slot.
+- **A key per person,** over HTTPS, that apps for OpenAI's and Anthropic's APIs already accept.
+- **Data kept apart by label:** give a key a label, such as `research`, and its conversations run only on engines of exactly that label, which share no process and no cache with another label's.
+- **One URL, from one host to several:** start on one Linux or Windows computer, and join more Linux hosts as you grow; the gateway spreads the load.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
+
+Its engines are Lemonade's: on a Strix Halo's GPU, with the engine alone, Qwen3-30B-A3B writes 80.00 tokens a second after a 1,995-token prompt ([findings](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
+
+<!-- A terminal capture: l8s install through the first reply, recorded headless on the release's build. -->
+
+## How it fits together
+
+```mermaid
+flowchart TB
+  clients["Apps on people's computers: curl, the OpenAI SDKs, Goose, Continue, Claude Code"]
+  browsers["People's browsers"]
+  subgraph host["A host, or several in one K3s cluster"]
+    gateway["Gateway, with control in its process"]
+    lemonade["Lemonade: an engine per label and model, each its own process"]
+    openwebui["Open WebUI: a chat app per person, reaching only the gateway"]
+    tools["Tools through /mcp: agentgateway, the code runner, and the docs fetcher"]
+    coder["Coder's control plane and PostgreSQL"]
+    workspaces["Workspaces: a restricted pod per person, reaching only the gateway and Coder"]
+  end
+  clients -->|"HTTPS on 13308, a key per person"| gateway
+  openwebui -->|"HTTPS on 13308, a person's key"| gateway
+  workspaces -->|"HTTPS on 13308, the person's key"| gateway
+  gateway -->|"/mcp"| tools
+  browsers --> openwebui
+  gateway -->|"exact label"| lemonade
+  workspaces -->|"Coder's workspace agent connects out"| coder
+  browsers --> coder
+  lemonade --- gpu["GPU"]
+```
+
+<!-- A dashboard screenshot, recorded headless on the release's build. -->
 
 **Lemonnetes** is said like the end of Kubernetes, and **l8s** is its short form, as k8s is for Kubernetes.
 
@@ -65,12 +103,14 @@ Any app that speaks OpenAI's chat completions or Responses API, or Anthropic's M
 <details>
 <summary>Contributors</summary>
 
-Issues labeled `good first issue` need no GPU, and each has a note on where to start, how to check the result, and whom to ask. [Your first pull request](.github/CONTRIBUTING.md#your-first-pull-request) walks through one, from a fork to a merge.
+[Issues labeled `good first issue`](https://github.com/lemonade-sdk/lemonnetes/labels/good%20first%20issue) need no GPU, and each has a note on where to start, how to check the result, and whom to ask. Tell us what you run it on in [Discussions](https://github.com/lemonade-sdk/lemonnetes/discussions). [Your first pull request](.github/CONTRIBUTING.md#your-first-pull-request) walks through one, from a fork to a merge.
 </details>
 
 ## Try it
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements).
+
+**Try it on a CPU, no GPU needed:** on Linux, add `--cpu` to `l8s install`; on Windows, engines always run on the CPU. `l8s install` sets up K3s for you; on a cluster of your own, Lemonnetes needs Kubernetes 1.36 or later, whose MutatingAdmissionPolicy, stable from 1.36, sets up apps' namespaces and agents' workspaces.
 
 **On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, its own script installs it, asking for your password: `curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash`. Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 

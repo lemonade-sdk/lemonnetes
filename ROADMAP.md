@@ -70,3 +70,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **A restore runbook:** so revoked keys stay revoked; when a team backs up a cluster.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review:** before a beta release.
+
+## Docs
+
+- **A docs site:** these pages as one site, built with a generator such as MkDocs, showing the latest docs only, with no version picker; when the docs outgrow reading them on GitHub.
