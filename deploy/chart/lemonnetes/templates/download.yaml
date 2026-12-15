@@ -16,7 +16,7 @@ metadata:
     {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: Sync
@@ -65,7 +65,7 @@ metadata:
     {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: Sync
@@ -112,7 +112,7 @@ metadata:
     {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "0"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: Sync

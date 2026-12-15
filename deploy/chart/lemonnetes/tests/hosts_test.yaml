@@ -378,3 +378,11 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
+
+  - it: downloads after an install's resources, since the Job pushes to the registry the install makes
+    template: download.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: post-install,pre-upgrade,pre-rollback
+        documentSelector: {path: kind, value: Job}

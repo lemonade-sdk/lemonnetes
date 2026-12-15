@@ -75,13 +75,11 @@ A failed `lemonade-stop` Job's log says why.
 
 **Lemonade says it's in offline mode.** It serves only declared models, and refuses `lemonade pull`. [Declare the model](models.md#declare-models).
 
-**`helm install --wait` fails with "PVC is not Bound".** Install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+**`helm install --wait` fails with "PVC is not Bound", or times out waiting for the models' volume or a ModelDeployment.** With `hosts`, or a chart before 0.2.0, an install's download runs only after Helm stops waiting, and on K3s's and kind's default storage, a volume binds when a pod first uses it. Install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
 ```
-
-On K3s's and kind's default storage, a volume binds when a pod first uses it: the download Job, which Helm starts only after it stops waiting.
 
 **`helm install` stops with "Set deviceGroups".** Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 

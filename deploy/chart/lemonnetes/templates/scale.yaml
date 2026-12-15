@@ -23,7 +23,8 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: {{ ternary "post-install,pre-upgrade,pre-rollback" "post-install,post-rollback" (eq $replicas 0) }}
+    {{- /* On one host, an install's download runs before Lemonade exists, so only an upgrade or a rollback stops it. */}}
+    helm.sh/hook: {{ ternary (ternary "post-install,pre-upgrade,pre-rollback" "pre-upgrade,pre-rollback" (not (empty .Values.hosts))) "post-install,post-rollback" (eq $replicas 0) }}
     helm.sh/hook-weight: {{ ternary "-10" "10" (eq $replicas 0) | quote }}
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
     {{- if eq $replicas 0 }}
@@ -143,7 +144,7 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: PreSync
@@ -156,7 +157,7 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: PreSync
@@ -184,7 +185,7 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: PreSync
@@ -205,7 +206,7 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: PreSync

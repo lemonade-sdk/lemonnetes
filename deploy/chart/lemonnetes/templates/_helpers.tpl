@@ -345,6 +345,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: download
 {{- end }}
 
+{{- /* When the download Job and what it needs run. On one host, before an install's resources, so Lemonade starts on
+models and builds already there and Helm's --wait sees its engines register; with hosts, after them, since the Job
+pushes to zot, which the install makes. */}}
+{{- define "l8s.downloadHooks" -}}
+{{- ternary "post-install,pre-upgrade,pre-rollback" "pre-install,pre-upgrade,pre-rollback" (not (empty .Values.hosts)) }}
+{{- end }}
+
 {{- define "l8s.scaleSelectorLabels" -}}
 app.kubernetes.io/name: l8s
 app.kubernetes.io/instance: {{ .Release.Name }}

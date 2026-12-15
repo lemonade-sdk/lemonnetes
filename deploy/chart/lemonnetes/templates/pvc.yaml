@@ -1,3 +1,4 @@
+{{- define "l8s.volumeClaim" -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -17,3 +18,116 @@ spec:
   resources:
     requests:
       storage: {{ .Values.storage.size }}
+{{- end }}
+{{ include "l8s.volumeClaim" . }}
+{{- if and .Values.models (not .Values.hosts) }}
+---
+{{- /* On one host, an install's download runs before Helm makes the release's resources, so this makes the volume
+first, if it isn't there, with the release's own labels, which Helm then takes it over by. Its rights go once the
+install's first hooks are done. Argo CD makes the volume in the download's wave itself, so it skips these. */}}
+{{- $claim := include "l8s.volumeClaim" . | fromYaml }}
+{{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-name" .Release.Name }}
+{{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-namespace" .Release.Namespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: Skip
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: Skip
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-volume
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-scale
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: Skip
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.scaleSelectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}-scale
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: volume
+          image: {{ .Values.image }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              host=$KUBERNETES_SERVICE_HOST
+              case $host in *:*) host="[$host]" ;; esac
+              code=$(curl -sS -o /tmp/answer -w '%{http_code}' --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+                -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" \
+                -H "Content-Type: application/json" -d "$CLAIM" \
+                "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/persistentvolumeclaims")
+              case $code in
+                201) echo "l8s: made the volume {{ .Release.Name }}-models" ;;
+                409) echo "l8s: the volume {{ .Release.Name }}-models is there already" ;;
+                *) echo "l8s: the API server answered $code for {{ .Release.Name }}-models: $(cat /tmp/answer)"; exit 1 ;;
+              esac
+          env:
+            - name: CLAIM
+              value: {{ toJson $claim | quote }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

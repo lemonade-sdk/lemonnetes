@@ -1224,9 +1224,9 @@ tests:
       gateway.image: l8s-gateway:test
       node: node-a
     asserts:
-      - matchRegex:
+      - equal:
           path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
-          pattern: '^\[ -z "\$\(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null\)" \] && \{ .*curl -q -sf -m 3 -o /dev/null http://127\.0\.0\.1:13305/live; \}$'
+          value: '[ -z "$(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null)" ] && curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live'
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: register, mountPath: /run/l8s-register, readOnly: true}
@@ -1242,31 +1242,3 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '\[ "\$\(cat "\$state/checked/\$model" "\$state/failed/\$model" 2>/dev/null\)" != "\$checked" \] \|\| continue'
-
-  - it: is ready and live while it waits for this revision's builds, which an install's download Job installs only once the pod is ready
-    template: deployment.yaml
-    set:
-      devices: null
-      backend: cpu
-      node: node-a
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
-          pattern: '\{ \[ ! -e /var/lib/lemonade/builds/[0-9a-f]{16}/l8s-installed \] \|\| curl -q -sf -m 3 -o /dev/null http://127\.0\.0\.1:13305/live; \}$'
-      - matchRegex:
-          path: spec.template.spec.containers[0].livenessProbe.exec.command[2]
-          pattern: '^\[ ! -e /var/lib/lemonade/builds/[0-9a-f]{16}/l8s-installed \] \|\| curl -q -sf -m 10 -o /dev/null http://127\.0\.0\.1:13305/live$'

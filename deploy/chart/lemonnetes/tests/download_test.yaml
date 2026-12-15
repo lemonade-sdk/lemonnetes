@@ -26,7 +26,7 @@ set:
           files:
             Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 tests:
-  - it: downloads after an install and before an upgrade or rollback, with Lemonade's image and its own settings
+  - it: downloads before an install's resources, and before an upgrade or rollback, with Lemonade's image and its own settings
     template: download.yaml
     documentIndex: 2
     release:
@@ -42,7 +42,7 @@ tests:
       - equal:
           path: metadata.annotations
           value:
-            helm.sh/hook: post-install,pre-upgrade,pre-rollback
+            helm.sh/hook: pre-install,pre-upgrade,pre-rollback
             helm.sh/hook-weight: "0"
             helm.sh/hook-delete-policy: before-hook-creation
             argocd.argoproj.io/hook: Sync
@@ -440,7 +440,7 @@ tests:
       - failedTemplate:
           errorPattern: "additional properties 'excludedCIDRs' not allowed"
 
-  - it: stops Lemonade before a download, after an install and before an upgrade or rollback, and waits for its pod to go
+  - it: stops Lemonade before an upgrade's or a rollback's download, and waits for its pod to go; an install's download runs before Lemonade exists
     template: scale.yaml
     documentIndex: 4
     asserts:
@@ -452,7 +452,7 @@ tests:
       - equal:
           path: metadata.annotations
           value:
-            helm.sh/hook: post-install,pre-upgrade,pre-rollback
+            helm.sh/hook: pre-upgrade,pre-rollback
             helm.sh/hook-weight: "-10"
             helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
             argocd.argoproj.io/hook: PreSync
@@ -496,6 +496,12 @@ tests:
           path: metadata.annotations["argocd.argoproj.io/sync-wave"]
           value: "1"
         template: pvc.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: Skip
+        template: pvc.yaml
+        documentIndex: 3
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-wave"]
           value: "3"
@@ -690,10 +696,8 @@ tests:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              if [ ! -e /var/lib/lemonade/builds/4d06e4786bf8af4b/l8s-installed ]; then
-                echo "l8s: waiting for the download Job to install this revision's engine builds, key 4d06e4786bf8af4b; l8s logs download shows it"
-                until [ -e /var/lib/lemonade/builds/4d06e4786bf8af4b/l8s-installed ]; do sleep 2; done
-              fi
+              [ -e /var/lib/lemonade/builds/4d06e4786bf8af4b/l8s-installed ] ||
+                { echo "l8s: this revision's engine builds, key 4d06e4786bf8af4b, aren't on the models' volume; l8s logs download says why"; exit 1; }
               exec lemond --host 0.0.0.0 --no-broadcast
         template: deployment.yaml
       - contains:
@@ -737,7 +741,7 @@ tests:
         template: deployment.yaml
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'until \[ -e /var/lib/lemonade/builds/0267b801e7709879/l8s-installed \]'
+          pattern: '\[ -e /var/lib/lemonade/builds/0267b801e7709879/l8s-installed \] \|\|'
         template: deployment.yaml
       - hasDocuments:
           count: 5
@@ -790,7 +794,7 @@ tests:
           count: 5
         template: scale.yaml
       - notExists:
-          path: rules[1]
+          path: rules[2]
         template: scale.yaml
         documentIndex: 1
 
@@ -874,3 +878,49 @@ tests:
       - equal:
           path: spec.template.metadata.annotations["checksum/builds"]
           value: 078febcd74933751
+
+  - it: on one host, makes the models' volume before an install's download, with the release's labels, which Helm then takes it over by, and with rights that go after the install's first hooks
+    template: pvc.yaml
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [persistentvolumeclaims]
+              verbs: [create]
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/hook: pre-install
+            helm.sh/hook-weight: "-20"
+            helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+            argocd.argoproj.io/hook: Skip
+        documentIndex: 1
+      - equal:
+          path: subjects[0].name
+          value: lemonade-scale
+        documentIndex: 2
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/hook: pre-install
+            helm.sh/hook-weight: "-10"
+            helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+            argocd.argoproj.io/hook: Skip
+        documentIndex: 3
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: lemonade-scale
+        documentIndex: 3
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[0].value
+          pattern: '"meta.helm.sh/release-name":"lemonade","meta.helm.sh/release-namespace":"lemonade"'
+        documentIndex: 3
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '409\) echo "l8s: the volume lemonade-models is there already"'
+        documentIndex: 3

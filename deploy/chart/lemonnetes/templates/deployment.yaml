@@ -208,11 +208,9 @@ spec:
                 exit 1
               fi
               {{- with $builds.key }}
-              {{- /* At an install, the download Job runs after this pod is ready, so it waits for the builds here. */}}
-              if [ ! -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ]; then
-                echo "l8s: waiting for the download Job to install this revision's engine builds, key {{ . }}; l8s logs download shows it"
-                until [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ]; do sleep 2; done
-              fi
+              {{- /* The download Job installs them before Helm, or Argo CD, makes or changes this pod. */}}
+              [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ] ||
+                { echo "l8s: this revision's engine builds, key {{ . }}, aren't on the models' volume; l8s logs download says why"; exit 1; }
               {{- end }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:
@@ -234,21 +232,14 @@ spec:
               containerPort: 13305
           # Every second, so new requests leave an engine that stops answering within a few; an answer
           # slowed by a busy CPU still counts.
-          {{- /* Until the download Job installs this revision's builds, which an install's Job does only once the pod is
-          ready, Lemonade waits for them, ready and live; the gateway routes to no engine it hasn't registered. */}}
-          {{- $waiting := ternary (printf "[ ! -e /var/lib/lemonade/builds/%s/l8s-installed ] || " $builds.key) "" (not (empty $builds.key)) }}
           readinessProbe:
-            {{- if or .Values.gateway.enabled $waiting }}
+            {{- if .Values.gateway.enabled }}
+            {{- /* Not while the registrar finds a registered model's files changed since their check. */}}
             exec:
               command:
                 - sh
                 - -c
-                {{- if .Values.gateway.enabled }}
-                {{- /* Not while the registrar finds a registered model's files changed since their check. */}}
-                - '[ -z "$(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null)" ] && { {{ $waiting }}curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live; }'
-                {{- else }}
-                - '{{ $waiting }}curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live'
-                {{- end }}
+                - '[ -z "$(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null)" ] && curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live'
             {{- else }}
             httpGet:
               path: /live
@@ -258,17 +249,9 @@ spec:
             timeoutSeconds: 3
           # lemond answers /live on a thread of its own while a model loads, so five minutes unanswered is a hung server.
           livenessProbe:
-            {{- if $waiting }}
-            exec:
-              command:
-                - sh
-                - -c
-                - '{{ $waiting }}curl -q -sf -m 10 -o /dev/null http://127.0.0.1:13305/live'
-            {{- else }}
             httpGet:
               path: /live
               port: http
-            {{- end }}
             periodSeconds: 10
             timeoutSeconds: 10
             failureThreshold: 30
