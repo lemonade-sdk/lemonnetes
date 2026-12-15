@@ -4,5 +4,5 @@ mke2fs = "mke2fs"
 certifi = "certifi"
 
 [files]
-# Third-party license texts, kept verbatim.
-extend-exclude = ["crates/about.hbs"]
+# Third-party license texts, kept verbatim, and the fuzz targets' seeds, the tests' requests.
+extend-exclude = ["crates/about.hbs", "crates/gateway/fuzz/seeds"]

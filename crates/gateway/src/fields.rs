@@ -1524,6 +1524,15 @@ mod tests {
     }
 
     #[test]
+    fn a_field_the_gateway_doesnt_read_goes_on_raw_even_past_f64s_range() {
+        let checked = check(Route::ChatCompletions, br#"{"model":"m","store":[5e2207]}"#).unwrap();
+        assert_eq!(
+            checked.body_for("user.engine"),
+            br#"{"model":"user.engine","store":[5e2207]}"#
+        );
+    }
+
+    #[test]
     fn usage_is_read_in_each_apis_names_and_nothing_else_of_the_answer() {
         let counts = |prompt, completion| Some(Usage { prompt, completion });
         for (answer, usage) in [

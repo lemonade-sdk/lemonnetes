@@ -1,5 +1,8 @@
 {{- $engines := include "l8s.engines" . | fromJsonArray }}
 {{- if $engines }}
+{{- if not .Values.gateway.enabled }}
+{{- fail "engines are what the gateway sends each key's requests to, so without the gateway, set engines: [] too" }}
+{{- end }}
 {{- if not (include "l8s.node" .) }}
 {{- fail "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template; kubectl get nodes lists them" }}
 {{- end }}
