@@ -15,6 +15,7 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 400 | `prompt_control` | Take `sd_cpp_extra_args` out of the image's prompt. It would set stable-diffusion.cpp's settings past the gateway's bounds |
 | 400 | `system_role` | On `/v1/messages`, put system text in the top-level `system` field, not `messages`. Claude Code's retry does this itself |
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
+| 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
 | 429 | `engine_busy` | The model's engine at the key's label has `engineParallel` requests running and 32 waiting, this one waited `gateway.slotWaitSeconds`, 300 by default, or the requests waiting at the key's label hold 32 MiB, a quarter of the gateway's body budget. Retry after `Retry-After: 1` |

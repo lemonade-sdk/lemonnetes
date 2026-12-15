@@ -780,9 +780,18 @@ def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
     assert model in served, served
     assert sorted(m["id"] for m in models["data"]) == sorted(served), models
     assert models["data"][0]["created"] > 0, models
+    status, aliased, _ = gateway.call("/api/v1/models", key=keys["finance"])
+    assert (status, aliased) == (200, models), aliased
+    for path in [f"/v1/models/{model}", f"/api/v1/models/{model}"]:
+        status, one, _ = gateway.call(path, key=keys["finance"])
+        assert status == 200, one
+        assert one == next(m for m in models["data"] if m["id"] == model), one
     status, models, _ = gateway.call("/v1/models", key=keys["legal"])
     assert status == 200, models
     assert models["data"] == [], models
+    status, refused, _ = gateway.call(f"/v1/models/{model}", key=keys["legal"])
+    assert status == 404, refused
+    assert refused["error"]["code"] == "model_not_found", refused
 
 
 def test_the_model_list_takes_the_key_as_x_api_key_too(gateway, model, keys):
@@ -1362,6 +1371,7 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
     [
         ("GET", "/api/v1/health"),
         ("POST", "/api/v1/pull"),
+        ("POST", "/api/v1/messages"),
         ("POST", "/v1/completions"),
         ("GET", "/internal/config"),
         ("POST", "/v1/slots/0"),
