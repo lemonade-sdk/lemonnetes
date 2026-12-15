@@ -105,6 +105,35 @@ def serving() -> None:
     assert ready == "1", ready
 
 
+def on_its_builds() -> None:
+    """Checks that the latest download Job succeeded, and that Lemonade serves, on the revision's own engine builds."""
+    serving()
+    job = json.loads(kubectl("get", "job", "lemonade-download", "-o", "json"))
+    assert job["status"].get("succeeded") == 1, job["status"]
+    pod = lemonade_pod()
+    key = pod["metadata"]["annotations"]["checksum/builds"]
+    revision = kubectl(
+        "get",
+        "deploy/lemonade",
+        "-o",
+        "jsonpath={.spec.template.metadata.annotations.checksum/builds}",
+    )
+    assert key == revision, (key, revision)
+    (container,) = [c for c in pod["spec"]["containers"] if c["name"] == "lemonade"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["LEMONADE_CACHE_DIR"] == f"/var/lib/lemonade/builds/{key}", env
+    kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "test",
+        "-e",
+        f"/var/lib/lemonade/builds/{key}/l8s-installed",
+    )
+
+
 def roll_back(revision: int | None = None) -> None:
     """Rolls the install back and waits for Lemonade.
 
@@ -228,22 +257,7 @@ def settled() -> None:
 
 
 def test_lemonade_runs_the_engine_builds_the_download_job_installed_under_their_key():
-    kubectl("rollout", "status", "deploy/lemonade", "--timeout=5m")
-    pod = lemonade_pod()
-    key = pod["metadata"]["annotations"]["checksum/builds"]
-    (container,) = [c for c in pod["spec"]["containers"] if c["name"] == "lemonade"]
-    env = {e["name"]: e.get("value") for e in container["env"]}
-    assert env["LEMONADE_CACHE_DIR"] == f"/var/lib/lemonade/builds/{key}", env
-    kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "test",
-        "-e",
-        f"/var/lib/lemonade/builds/{key}/l8s-installed",
-    )
+    on_its_builds()
 
 
 def test_lemonade_reaches_nothing_outside_the_cluster():
@@ -336,7 +350,7 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
     finally:
         if release()["info"]["status"] != "deployed":
             roll_back(revision)
-    serving()
+    on_its_builds()
 
 
 def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
@@ -354,7 +368,7 @@ def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonad
     finally:
         if release()["info"]["status"] != "deployed":
             roll_back(revision)
-    serving()
+    on_its_builds()
 
 
 def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tmp_path):
@@ -491,7 +505,7 @@ def test_on_helm_4_2_or_later_a_plain_rollback_right_after_a_wrong_pin_starts_le
             "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
         )
         assert helm("get", "values", "lemonade", "-o", "json").stdout == previous.stdout
-        serving()
+        on_its_builds()
         assert downloaded(declared[0]["name"])
     finally:
         replicas = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.spec.replicas}")
