@@ -1,0 +1,68 @@
+# Listens on the pod's loopback only, so the key reaches the gateway for this pod's containers alone.
+# A file-based secret needs a node identity, though nothing reads it.
+node: {id: l8s-key, cluster: l8s-key}
+static_resources:
+  listeners:
+    - name: apps
+      address:
+        socket_address: {address: 127.0.0.1, port_value: 13309}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: apps
+                # The gateway holds a request up to its slot wait, then answers or streams for up to 600 s.
+                stream_idle_timeout: 3600s
+                route_config:
+                  virtual_hosts:
+                    - name: gateway
+                      domains: ["*"]
+                      routes:
+                        # Blueprints wait on /health, which the gateway serves, without a key, as /readyz.
+                        - match: {path: /health}
+                          route: {cluster: gateway, prefix_rewrite: /readyz}
+                        - match: {prefix: /}
+                          route: {cluster: gateway, timeout: 0s}
+                http_filters:
+                  - name: envoy.filters.http.credential_injector
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                      overwrite: true
+                      credential:
+                        name: envoy.http.injected_credentials.generic
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                          credential:
+                            name: l8s-key
+                            sds_config:
+                              path_config_source:
+                                path: /etc/envoy/key-sds.yaml
+                                watched_directory: {path: /etc/envoy}
+                          header: Authorization
+                          header_value_prefix: "Bearer "
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: gateway
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: gateway
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: lemonade.lemonade.svc, port_value: 13308}
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: lemonade.lemonade.svc
+          common_tls_context:
+            validation_context:
+              trusted_ca: {filename: /etc/l8s-ca-bundle/ca-certificates.crt}
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: {exact: lemonade.lemonade.svc}
