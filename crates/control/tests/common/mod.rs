@@ -27,6 +27,9 @@ pub const OTHER_DEPLOYMENT: &str = "engine-other";
 pub const NODE: &str = "node-a";
 pub const OTHER_NODE: &str = "node-b";
 pub const MODEL: &str = "Qwen3-0.6B-GGUF";
+/// The address every `endpoint_slice` lists, and with its port, the endpoint control routes to.
+pub const ENDPOINT_ADDRESS: &str = "10.42.0.17";
+pub const ENDPOINT: &str = "10.42.0.17:13305";
 
 pub fn name(s: &str) -> Name {
     Name::new(s).unwrap()
@@ -151,7 +154,7 @@ pub fn endpoint_slice(service: &str, node: &str, ready: bool) -> EndpointSlice {
         },
         address_type: "IPv4".to_owned(),
         endpoints: Some(vec![Endpoint {
-            addresses: vec!["10.42.0.17".to_owned()],
+            addresses: vec![ENDPOINT_ADDRESS.to_owned()],
             conditions: Some(EndpointConditions {
                 ready: Some(ready),
                 ..EndpointConditions::default()
@@ -264,7 +267,17 @@ impl World {
                 endpoint_slice(deployment_name, node_name, true),
             );
         }
+        world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
         world
+    }
+
+    /// Has the Lemonade behind every `endpoint_slice` register `deployments`, and nothing else, as
+    /// the gateway reads it.
+    pub fn register(&self, deployments: &[&str]) {
+        self.control.registrations([(
+            ENDPOINT.to_owned(),
+            Some(deployments.iter().map(|d| (*d).to_owned()).collect()),
+        )]);
     }
 }
 

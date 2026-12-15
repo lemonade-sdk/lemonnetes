@@ -1,7 +1,8 @@
-//! Each ready engine, loaded once ahead of its first request, and which engines Lemonade has
-//! loaded, so routing prefers them and an answer says whether it waited for a load.
+//! Which engines each Lemonade has registered, which control's readiness needs; each ready engine,
+//! loaded once ahead of its first request; and which engines Lemonade has loaded, so routing
+//! prefers them and an answer says whether it waited for a load.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use serde_json::json;
 
 use super::{Gateway, MAX_ANSWER};
 
-/// How often the gateway asks each Lemonade which engines it has loaded.
+/// How often the gateway asks each Lemonade which engines it has registered and loaded.
 const PRELOAD_EVERY: Duration = Duration::from_secs(5);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// On each engine's answer: `true` if the engine wasn't loaded when the request reached it.
@@ -39,6 +40,16 @@ struct LoadedModel {
     model_name: String,
 }
 
+#[derive(Deserialize)]
+struct Listed {
+    data: Vec<ListedModel>,
+}
+
+#[derive(Deserialize)]
+struct ListedModel {
+    id: String,
+}
+
 impl Gateway {
     /// Every `PRELOAD_EVERY`, asks each ready engine's Lemonade which engines it has loaded, and
     /// asks it to load each ready engine it hasn't, once per endpoint.
@@ -52,6 +63,16 @@ impl Gateway {
     }
 
     pub(super) async fn preload_once(self: &Arc<Self>) {
+        let Some(found) = self.control.engine_endpoints() else {
+            return;
+        };
+        let endpoints: BTreeSet<String> = found.into_iter().map(|(_, endpoint)| endpoint).collect();
+        let mut answers = Vec::new();
+        for endpoint in endpoints {
+            let registered = self.registered_at(&endpoint).await;
+            answers.push((endpoint, registered));
+        }
+        self.control.registrations(answers);
         let Some(ready) = self.control.ready_engines() else {
             return;
         };
@@ -81,11 +102,48 @@ impl Gateway {
         loaded
             .engines
             .retain(|engine| ready.iter().any(|(ready, _)| ready == engine));
+        // An engine that leaves and comes back, as in a rollback, is loaded ahead again.
+        loaded
+            .asked
+            .retain(|engine, _| ready.iter().any(|(ready, _)| ready == engine));
+    }
+
+    /// The engines the Lemonade at `endpoint` has registered, by their deployments' names, or
+    /// `None` if it didn't say.
+    async fn registered_at(&self, endpoint: &str) -> Option<BTreeSet<String>> {
+        let listed: Listed =
+            serde_json::from_slice(&self.ask(endpoint, "/v1/models").await?).ok()?;
+        // Lemonade lists a registered model without its `user.` prefix, unless another model
+        // has that name.
+        Some(
+            listed
+                .data
+                .into_iter()
+                .map(|m| {
+                    m.id.strip_prefix("user.")
+                        .map_or_else(|| m.id.clone(), str::to_owned)
+                })
+                .collect(),
+        )
     }
 
     /// The models the Lemonade at `endpoint` has loaded, or `None` if it didn't say.
     async fn loaded_at(&self, endpoint: &str) -> Option<HashSet<String>> {
-        let request = Request::get(format!("http://{endpoint}/api/v1/health"))
+        let health: Health =
+            serde_json::from_slice(&self.ask(endpoint, "/api/v1/health").await?).ok()?;
+        Some(
+            health
+                .all_models_loaded
+                .into_iter()
+                .map(|m| m.model_name)
+                .collect(),
+        )
+    }
+
+    /// The answer to a GET of `path` from the Lemonade at `endpoint`, or `None` if it didn't
+    /// give one in time.
+    async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
+        let request = Request::get(format!("http://{endpoint}{path}"))
             .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
             .body(Empty::new().boxed())
             .ok()?;
@@ -101,14 +159,7 @@ impl Gateway {
         })
         .await
         .ok()??;
-        let health: Health = serde_json::from_slice(&response.to_bytes()).ok()?;
-        Some(
-            health
-                .all_models_loaded
-                .into_iter()
-                .map(|m| m.model_name)
-                .collect(),
-        )
+        Some(response.to_bytes())
     }
 
     /// Asks the Lemonade at `endpoint` to load `engine`, and logs how that went.

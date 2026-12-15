@@ -14,6 +14,8 @@ release:
   namespace: lemonade
 set:
   devices: null
+  # Lemonade's own memory, so these tests' models need no sizes; deployment_test.yaml sizes engines.
+  resources.requests.memory: 4Gi
   gateway.enabled: true
   gateway.image: l8s-gateway:test
   gateway.apiServer.cidrs: [192.0.2.1/32]
@@ -189,6 +191,12 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_ENGINE_PARALLEL, value: "4"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_HOLD_SECONDS, value: "120"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_DRAIN_SECONDS, value: "600"}
 
   - it: gives the gateway its default timeouts when an upgrade's reused values lack them
     template: gateway.yaml
@@ -196,6 +204,8 @@ tests:
     set:
       gateway.slotWaitSeconds: null
       gateway.headersTimeoutSeconds: null
+      gateway.holdSeconds: null
+      gateway.drainSeconds: null
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -203,6 +213,34 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_HEADERS_TIMEOUT_SECONDS, value: "600"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_HOLD_SECONDS, value: "120"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_DRAIN_SECONDS, value: "600"}
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 610
+
+  - it: rolls the gateway out new pod first, and lets the old one leave its Services, then drain its answers
+    template: gateway.yaml
+    documentIndex: 3
+    set:
+      gateway.drainSeconds: 300
+    asserts:
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle
+          value: {preStop: {sleep: {seconds: 5}}}
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 310
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_DRAIN_SECONDS, value: "300"}
 
   - it: admits other pods to the gateway's TLS port alone, and lets it reach only DNS, Lemonade, and the API server
     template: networkpolicy.yaml
@@ -363,7 +401,7 @@ tests:
         documentIndex: 1
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
         documentIndex: 1
 
   - it: makes a new ModelDeployment when an engine's tags change, so it never serves two labels
@@ -381,7 +419,7 @@ tests:
           pattern: ^lemonade-finance-[0-9a-f]{8}$
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
 
   - it: makes a new Model, and new ModelDeployments on it, when the model's approvals change, so no engine's label changes in place
     template: engines.yaml
@@ -406,7 +444,7 @@ tests:
         documentIndex: 0
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
         documentIndex: 1
       - notEqual:
           path: spec.model
@@ -441,7 +479,7 @@ tests:
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
         documentIndex: 1
       - equal:
           path: spec.trustedFor
@@ -517,7 +555,7 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-8fdb1ab4
+          value: lemonade-finance-4e883687
 
   - it: approves a model for its engines' tags unless told otherwise
     template: engines.yaml
@@ -538,17 +576,44 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"model_name": "user.lemonade-finance-legal-2eccfd1f"'
+          pattern: '"model_name": "user.lemonade-finance-legal-770a1ab5"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"ctx_size": 16384'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"llamacpp_args": "-fa on --cache-ram 0 --parallel 4"'
-      - matchRegex:
-          path: data["defaults.json"]
-          pattern: '"max_loaded_models": 2'
+      - equal:
+          path: data["engines.txt"]
+          value: |
+            user.lemonade-finance-4e883687 engine-0.json user.Qwen3-0.6B model-0.json
+            user.lemonade-finance-legal-770a1ab5 engine-1.json user.Qwen3-0.6B model-0.json
         template: configmap.yaml
+      - notMatchRegex:
+          path: data["defaults.json"]
+          pattern: max_loaded_models
+        template: configmap.yaml
+
+  - it: names an engine by its registration too, so a changed context or slot count is a new engine Lemonade never reloads in place
+    template: engines.yaml
+    documentIndex: 1
+    set:
+      engineParallel: 2
+    asserts:
+      - notEqual:
+          path: metadata.name
+          value: lemonade-finance-4e883687
+      - equal:
+          path: spec.trustedFor
+          value: [finance]
+
+  - it: refuses settings.max_loaded_models with engines, since Lemonade's pod sets it to the engines it holds
+    template: download.yaml
+    set:
+      settings: {max_loaded_models: 3}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.max_loaded_models is the chart's with engines"
 
   - it: keeps a model's own arguments, before the chart's cache and slot settings, which win
     template: download.yaml
@@ -576,7 +641,7 @@ tests:
           pattern: '"llamacpp_args": "-fa on --cache-ram 0"'
 
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -596,7 +661,7 @@ tests:
           errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off"
 
   - it: refuses a model whose own arguments turn the host-memory prompt cache back on with a quoted flag
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -660,7 +725,7 @@ tests:
           pattern: '"hrx_args": "-fa on --cache-ram 0"'
 
   - it: refuses a model whose own arguments set llama-server's slots with a quoted flag
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -888,7 +953,7 @@ tests:
           pattern: '"hrx_args": "--flash-attn on --cache-ram 0 --parallel 4"'
 
   - it: refuses a context for an engine whose recipe takes none
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Whisper-Tiny
@@ -947,9 +1012,10 @@ tests:
     set:
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
+      models: [Qwen3-0.6B-GGUF]
       engines:
         - name: chat
-          model: Qwen3-0.6B
+          model: Qwen3-0.6B-GGUF
           tags: [finance]
     asserts:
       - matchRegex:
@@ -957,7 +1023,7 @@ tests:
           pattern: '"ctx_size": 65536,'
 
   - it: refuses a model whose own arguments set the engines' slots
-    template: download.yaml
+    template: engines.yaml
     set:
       models:
         - name: Qwen3-0.6B
@@ -985,7 +1051,7 @@ tests:
           errorPattern: "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template"
 
   - it: refuses an engine of a model that models doesn't list
-    template: download.yaml
+    template: engines.yaml
     set:
       engines:
         - name: other
@@ -1306,3 +1372,60 @@ tests:
           value: l8s-lemonade-lemonade-5000
         template: gateway.yaml
         documentIndex: 3
+
+  - it: lets control read Lemonade's pods and ConfigMaps, and annotate and resize its pods, so an engine change never restarts Lemonade
+    template: gateway.yaml
+    documentIndex: 1
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "configmaps"]
+            verbs: ["list", "watch"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "pods/resize"]
+            verbs: ["patch"]
+
+  - it: leaves Lemonade's memory alone, with no size for control to resize it to, once values set its memory
+    template: configmap.yaml
+    set:
+      resources: {requests: {memory: 6Gi}}
+    asserts:
+      - notExists:
+          path: metadata.annotations
+
+  - it: lets control write to no pod but Lemonade's of this release, and to those only its annotation and memory request
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value: [{apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [pods, pods/resize]}]
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':lemonade-gateway'"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "labels\\['app.kubernetes.io/instance'\\] == 'lemonade' && .*labels\\['app.kubernetes.io/component'\\] == 'lemonade'"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: lemonade
+        documentSelector: {path: spec.policyName, value: l8s-lemonade-lemonade-lemonade-pods}
+
+  - it: labels each version of an engine with the engine's name, so control tells a retag from a removal
+    template: engines.yaml
+    asserts:
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/engine"]
+          value: finance
+        documentSelector: {path: spec.trustedFor, value: [finance]}
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/engine"]
+          value: finance-legal
+        documentSelector: {path: spec.trustedFor, value: [finance, legal]}

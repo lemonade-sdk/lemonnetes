@@ -126,8 +126,9 @@ spec:
 {{- $deployments = append $deployments .name }}
 {{- end }}
 {{- /* Every revision starts every host, so a rollback to one that built nothing brings back a host that a
-later failed build left stopped. */}}
-{{- $stop := $lemonades }}
+later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it.
+On one host, Lemonade stops only for an install that needs its devices, and only when its builds change. */}}
+{{- $stop := ternary $lemonades (list) (include "l8s.builds" . | fromJson).changed }}
 {{- if .Values.hosts }}
 {{- $stop = list }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}

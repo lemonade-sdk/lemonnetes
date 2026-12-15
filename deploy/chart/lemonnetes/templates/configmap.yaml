@@ -6,6 +6,10 @@
 {{- end }}
 {{- end }}
 {{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+{{- if $.Values.gateway.enabled }}
+{{- /* Whether Lemonade's pod may load a changed engine before it unloads the old one: on the CPU, whose memory isn't a device's. */}}
+{{- $_ := set $files "surge" (printf "%t\n" (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}
+{{- end }}
 {{- if $i }}
 ---
 {{- end }}
@@ -15,6 +19,11 @@ metadata:
   name: {{ $lemonade.config }}
   labels:
     {{- include "l8s.labels" $ | nindent 4 }}
+  {{- with include "l8s.memoryMiB" (list $ $lemonade) }}
+  {{- /* Control resizes Lemonade's pod to this, in place. */}}
+  annotations:
+    l8s.lemonade-server.ai/memory-mib: {{ . | quote }}
+  {{- end }}
 data:
   {{- omit $files "download.json" | toYaml | nindent 2 }}
 {{- end }}

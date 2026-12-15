@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::{Candidate, Control, KeyHash, Name};
+use control::{Candidate, Control, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
 use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
     RETRY_AFTER,
@@ -53,6 +53,9 @@ pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long an admitted request waits for one of its engine's slots, unless the chart sets another:
 /// long enough for a model's load and a long answer ahead of it.
 pub const SLOT_WAIT: Duration = Duration::from_secs(300);
+/// How long a request waits for its engine to become ready, unless the chart sets another: through
+/// the kubelet's delivery of a changed engine list, up to its 60 s sync, its pins, and a load.
+pub const HOLD: Duration = Duration::from_secs(120);
 /// How often a Messages API stream gets a ping while its engine is silent between events.
 const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
@@ -180,6 +183,8 @@ pub struct Gateway {
     headers_timeout: Duration,
     /// How long an admitted request waits for a slot.
     slot_wait: Duration,
+    /// How long a request whose model has engines at its label, none ready, waits for one.
+    hold: Duration,
     /// Requests each engine works on at once: its llama-server's slots, which the chart sets.
     engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
@@ -480,6 +485,7 @@ impl Gateway {
             idle_timeout,
             headers_timeout: HEADERS_TIMEOUT,
             slot_wait: SLOT_WAIT,
+            hold: HOLD,
             engine_parallel,
             // Lemonade closes a connection after a streamed answer though it says keep-alive, so a
             // reused one can fail a request already sent.
@@ -501,6 +507,13 @@ impl Gateway {
     pub fn with_waits(mut self, headers_timeout: Duration, slot_wait: Duration) -> Self {
         self.headers_timeout = headers_timeout;
         self.slot_wait = slot_wait;
+        self
+    }
+
+    /// Holds a request whose engines are all unready for up to `hold`, until one is ready.
+    #[must_use]
+    pub fn with_hold(mut self, hold: Duration) -> Self {
+        self.hold = hold;
         self
     }
 
@@ -945,6 +958,23 @@ impl Gateway {
             .inspect_err(|refusal: &Refusal| self.control.refused_before_open(key, refusal.code))
     }
 
+    /// Opens the request, once one of its model's engines at the key's label is ready, waiting
+    /// up to `hold` while they're all unready.
+    async fn open_held(&self, key: &KeyHash, model: &Name) -> Result<RequestOpened, ErrorReply> {
+        let held = Instant::now() + self.hold;
+        let mut changes = self.control.updates();
+        loop {
+            match self.control.open_request(key, Some(model)) {
+                Err(reply) if reply.code == ErrorCode::NotReady && Instant::now() < held => {
+                    if let Ok(Err(_)) = tokio::time::timeout_at(held, changes.changed()).await {
+                        return Err(reply);
+                    }
+                }
+                opened => return opened,
+            }
+        }
+    }
+
     /// Sends the request to its engine, and counts each answer it gives; a refusal it returns is
     /// counted by `handle`.
     async fn forward<B>(
@@ -989,7 +1019,7 @@ impl Gateway {
                 )
             })
             .inspect_err(audited)?;
-        let opened = self.control.open_request(&key, Some(&model))?;
+        let opened = self.open_held(&key, &model).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,
@@ -1500,7 +1530,7 @@ mod schedules;
 
 #[cfg(all(test, not(feature = "shuttle")))]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::io;
     use std::sync::Mutex as StdMutex;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1675,7 +1705,80 @@ mod tests {
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        control.registrations(engines.iter().enumerate().map(|(i, engine)| {
+            let deployment = if i == 0 {
+                "engine-finance".to_owned()
+            } else {
+                format!("engine-finance-{i}")
+            };
+            (
+                engine.local_addr().unwrap().to_string(),
+                Some(BTreeSet::from([deployment])),
+            )
+        }));
         (control, sessions_writer, engines)
+    }
+
+    /// `control()` with its one engine's endpoint not ready, and the writer of its
+    /// `EndpointSlice` and the slice, for a test to make it ready.
+    fn unready() -> (
+        Control,
+        Writer<EndpointSlice>,
+        EndpointSlice,
+        std::net::TcpListener,
+    ) {
+        let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        engine.set_nonblocking(true).unwrap();
+        let (user, session, model, deployment, node, mut slice) =
+            objects(engine.local_addr().unwrap().port());
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let (models, mut models_writer) = reflector::store();
+        let (deployments, mut deployments_writer) = reflector::store();
+        let (nodes, mut nodes_writer) = reflector::store();
+        let (endpoint_slices, mut slices_writer) = reflector::store();
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+                tools: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        );
+        let ready = slice.clone();
+        for endpoint in slice.endpoints.iter_mut().flatten() {
+            endpoint.conditions = Some(EndpointConditions {
+                ready: Some(false),
+                ..EndpointConditions::default()
+            });
+        }
+        put(&mut users_writer, user);
+        put(&mut sessions_writer, session);
+        put(&mut models_writer, model);
+        put(&mut deployments_writer, deployment);
+        put(&mut nodes_writer, node);
+        put(&mut slices_writer, slice);
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        control.registrations([(
+            engine.local_addr().unwrap().to_string(),
+            Some(BTreeSet::from(["engine-finance".to_owned()])),
+        )]);
+        (control, slices_writer, ready, engine)
     }
 
     /// Control before its watches have listed anything, so it can't decide.
@@ -2024,8 +2127,8 @@ mod tests {
         assert_eq!(on, first, "each session keeps its own");
     }
 
-    /// A Lemonade at `engine` that lists the models it has loaded, loads one when asked, and
-    /// answers chat; returns the loads it was asked for.
+    /// A Lemonade at `engine` that has registered engine-finance, lists the models it has loaded,
+    /// loads one when asked, and answers chat; returns the loads it was asked for.
     fn lemonade(engine: tokio::net::TcpListener) -> Arc<StdMutex<Vec<String>>> {
         let asked = Arc::new(StdMutex::new(Vec::new()));
         let loaded = Arc::new(StdMutex::new(Vec::<String>::new()));
@@ -2047,6 +2150,7 @@ mod tests {
                                 .iter()
                                 .map(|name| json!({"model_name": name}))
                                 .collect::<Vec<_>>()}),
+                                "/v1/models" => json!({"data": [{"id": "engine-finance"}]}),
                                 "/api/v1/load" => {
                                     let name = serde_json::from_slice::<Value>(&body).unwrap()["model_name"]
                                     .as_str()
@@ -2126,6 +2230,30 @@ mod tests {
         let answer = gateway.clone().handle(chat()).await.unwrap();
         assert_eq!(answer.headers()[preload::COLD_START], "false");
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_engine_is_ready_once_its_lemonade_lists_it_as_registered() {
+        let (control, _sessions, engine) = control();
+        control.registrations([]);
+        let (gateway, engine) = gateway_and_engine(control.clone(), engine);
+        lemonade(engine);
+        let model = Name::new("Qwen3-0.6B").unwrap();
+        assert_eq!(
+            control
+                .open_request(&KeyHash::of(KEY), Some(&model))
+                .unwrap_err()
+                .code,
+            ErrorCode::NotReady
+        );
+        gateway.preload_once().await;
+        assert_eq!(
+            control
+                .open_request(&KeyHash::of(KEY), Some(&model))
+                .unwrap()
+                .unready,
+            Vec::<String>::new()
+        );
     }
 
     #[tokio::test]
@@ -3386,6 +3514,45 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_isnt_ready_waits_until_it_is() {
+        let (control, mut slices, ready, engine) = unready();
+        let (gateway, engine) = gateway_and_engine(control.clone(), engine);
+        let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!call.is_finished(), "held while the engine isn't ready");
+
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        received(&mut socket).await;
+        answer(call, socket).await;
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_stays_unready_through_the_hold_is_refused_as_not_ready() {
+        let (control, _slices, _ready, engine) = unready();
+        let (gateway, _engine) = gateway_and_engine(control, engine);
+        let gateway = Arc::new(
+            Arc::into_inner(gateway)
+                .unwrap()
+                .with_hold(Duration::from_millis(300)),
+        );
+        let started = Instant::now();
+        let response = gateway
+            .handle(chat(KEY, "/v1/chat/completions", CHAT))
+            .await
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(refusal["error"]["code"], "not_ready");
     }
 
     #[tokio::test]
