@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the chart through Argo CD's core install, from a git daemon in the cluster, then sync again with no
 # change. Each sync must end Synced and Healthy, with Lemonade serving, after one download and, on the CPU, no stop;
-# the sync with no change must keep Lemonade's pod.
+# through the sync with no change, Lemonade's pod must stay, and stay ready.
 # Then deleting the Application, with its resources, must leave the models' volume and the models on it, and Argo CD
 # must take over a Helm install of the chart the same way.
 set -euo pipefail
@@ -74,10 +74,18 @@ app() {
 }
 
 sync() {
-  local name=$1 since state pods before
+  local name=$1 since state pods before watcher=
   echo "== the sync: $name"
   since=$(date -u +%FT%TZ)
-  before=$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')
+  if [ "$name" = "no change" ]; then
+    before=$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')
+    : > "$work/ready"
+    while true; do
+      kubectl -n lemonade get deploy lemonade -o jsonpath='{.status.readyReplicas}{"\n"}' >> "$work/ready" || true
+      sleep 1
+    done &
+    watcher=$!
+  fi
   kubectl -n argocd patch app lemonade --type merge -p '{"operation": {"sync": {"revision": "main"}}}'
   for _ in $(seq 300); do
     state=$(kubectl -n argocd get app lemonade -o json)
@@ -101,8 +109,14 @@ sync() {
   echo "Jobs' pods: $(sort <<< "$pods" | uniq -c | paste -sd ' ')"
   [ "$(grep -cx lemonade-download <<< "$pods")" = 1 ]
   [ "$(grep -cx lemonade-stop <<< "$pods")" = 0 ]
-  [ "$name" != "no change" ] ||
+  if [ -n "$watcher" ]; then
+    kill "$watcher"
+    wait "$watcher" || true
+    echo "Lemonade ready in $(grep -cx 1 "$work/ready") of $(wc -l < "$work/ready") samples"
+    [ -s "$work/ready" ]
+    [ "$(grep -cvx 1 "$work/ready")" = 0 ]
     [ "$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')" = "$before" ]
+  fi
   # shellcheck disable=SC2016 # The key expands in Lemonade's container.
   kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
     sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" http://127.0.0.1:13305/api/v1/models' | grep -q Qwen3-0.6B
