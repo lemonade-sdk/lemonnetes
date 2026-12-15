@@ -1418,7 +1418,7 @@ jobs:
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
   argo-cd:
-    name: Argo CD's first install and a sync with no change, on kind on the CPU
+    name: Argo CD's first install, a sync with no change, its deletion, and its takeover of a Helm install, on kind on the CPU
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
@@ -1440,7 +1440,7 @@ jobs:
 
       - *download-build
 
-      - name: Install through Argo CD, then sync with no change
+      - name: Install through Argo CD, sync with no change, delete the Application, then take over a Helm install
         timeout-minutes: 30
         run: |
           source .github/scripts/annotate-failures.sh 'Argo CD'
