@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install the chart through Argo CD's core install, from a git daemon in the cluster, then sync again with no
-# change. Each sync must end Synced and Healthy, with Lemonade serving, after one download and at most one stop.
+# change. Each sync must end Synced and Healthy, with Lemonade serving, after one download and, on the CPU, no stop;
+# the sync with no change must keep Lemonade's pod.
 # Then deleting the Application, with its resources, must leave the models' volume and the models on it, and Argo CD
 # must take over a Helm install of the chart the same way.
 set -euo pipefail
@@ -73,9 +74,10 @@ app() {
 }
 
 sync() {
-  local name=$1 since state pods
+  local name=$1 since state pods before
   echo "== the sync: $name"
   since=$(date -u +%FT%TZ)
+  before=$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')
   kubectl -n argocd patch app lemonade --type merge -p '{"operation": {"sync": {"revision": "main"}}}'
   for _ in $(seq 300); do
     state=$(kubectl -n argocd get app lemonade -o json)
@@ -98,7 +100,9 @@ sync() {
     select((.lastTimestamp // .eventTime) >= $since and .involvedObject.kind == "Job" and .reason == "SuccessfulCreate") | .involvedObject.name')
   echo "Jobs' pods: $(sort <<< "$pods" | uniq -c | paste -sd ' ')"
   [ "$(grep -cx lemonade-download <<< "$pods")" = 1 ]
-  [ "$(grep -cx lemonade-stop <<< "$pods")" -le 1 ]
+  [ "$(grep -cx lemonade-stop <<< "$pods")" = 0 ]
+  [ "$name" != "no change" ] ||
+    [ "$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')" = "$before" ]
   # shellcheck disable=SC2016 # The key expands in Lemonade's container.
   kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
     sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" http://127.0.0.1:13305/api/v1/models' | grep -q Qwen3-0.6B
