@@ -1850,7 +1850,7 @@ jobs:
           env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
 
-          # 3. The catalog lists the model, add it, and it answers, thinking aloud.
+          # 3. The catalog lists the model, add it, and asked with a reasoning effort, it answers, thinking aloud.
           source "$dir/model/1.sh" | tee catalog.txt
           grep -qE '^Qwen3-0.6B-GGUF +llamacpp ' catalog.txt
           source "$dir/model/2.sh"
