@@ -1,0 +1,97 @@
+fullnameOverride: librechat
+image:
+  registry: ghcr.io
+  repository: librechat-ai/librechat
+  tag: v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+mongodb:
+  enabled: false
+meilisearch:
+  enabled: false
+redis:
+  enabled: false
+librechat-rag-api:
+  enabled: false
+ingress:
+  enabled: false
+serviceAccount:
+  automount: false
+enableServiceLinks: false
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  readOnlyRootFilesystem: true
+volumes:
+  - name: tmp
+    emptyDir: {}
+  - name: logs
+    emptyDir: {}
+  - name: uploads
+    emptyDir: {}
+  - name: data
+    emptyDir: {}
+volumeMounts:
+  - name: tmp
+    mountPath: /tmp
+  - name: logs
+    mountPath: /app/logs
+  - name: uploads
+    mountPath: /app/uploads
+  - name: data
+    mountPath: /app/data
+librechat:
+  imageVolume:
+    size: 1Gi
+  configEnv:
+    ALLOW_REGISTRATION: "false"
+    ALLOW_SOCIAL_LOGIN: "false"
+    ALLOW_SOCIAL_REGISTRATION: "false"
+    ALLOW_EMAIL_LOGIN: "true"
+    ENDPOINTS: custom
+    SEARCH: "false"
+    NO_INDEX: "true"
+    # Otherwise npm looks for its own update at registry.npmjs.org as the server starts.
+    NPM_CONFIG_UPDATE_NOTIFIER: "false"
+    CSP_ENABLED: "true"
+    CSP_REPORT_ONLY: "false"
+  configYamlContent: |
+    version: 1.3.19
+    cache: true
+    interface:
+      retentionMode: all
+      generalChatRetention: 720
+      agents:
+        use: false
+        create: false
+      mcpServers:
+        use: false
+        create: false
+      remoteAgents:
+        use: false
+        create: false
+      marketplace:
+        use: false
+      webSearch: false
+      fileSearch: false
+      sharedLinks:
+        create: false
+        share: false
+        public: false
+    endpoints:
+      custom:
+        - name: Lemonnetes
+          apiKey: user_provided
+          baseURL: https://lemonade.lemonade.svc:13308/v1
+          models:
+            # LibreChat refuses an empty list; each person sees the models their key lists.
+            default: [Qwen3-0.6B-GGUF]
+            fetch: true
+          titleConvo: true
+          titleModel: current_model
