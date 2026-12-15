@@ -92,10 +92,15 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | `/v1/responses` | Yes, without stored responses | Yes |
 | Anthropic's `/v1/messages` | Yes | Yes |
 | `/v1/models` | The models an engine serves for the key's tags | Yes |
+| Lemonade's `/api/v1` prefix | As an alias of each `/v1` route here, with the same checks | Yes |
 | `/v1/completions` | No | Yes |
 | `/v1/embeddings` and `/v1/rerank` | With a `llamacpp` model labeled `embeddings` or `reranking`, on one host or several | Yes |
 | Ollama's `/api/chat` and others | No | From an app that sends the key |
-| Lemonade's `/mcp` | No: the gateway's `/mcp` serves [shared tools](shared-tools.md) | Yes |
+| Lemonade's `/mcp` | No: its tools load, pull, and delete models with Lemonade's one key, across labels; the gateway's `/mcp` serves [shared tools](shared-tools.md) | Yes |
+| Lemonade's router, `collection.router` models | No: the gateway picks the engine by the key's label | No: `models` refuses the recipe |
+| Cloud offload, `/v1/cloud/*` | No | No: the pod removes `cloud_providers`, since data would leave the host |
+| Telemetry, and its token-usage log | No | No: the pod removes `telemetry`, whose traces hold content unless hidden; the gateway's [metrics](../design.md#metrics-and-the-dashboard) count tokens per engine |
+| Lemonade's web app | No: [Open WebUI](connect-apps.md#open-webui) serves chat in the cluster | Not tried |
 | `lemonade load` and unload | No: the gateway asks Lemonade to load each engine once it's ready | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
 | `lemonade pull` and update | No | No: [declare models](#declare-models) instead |
 | `lemonade delete` | No | No: the pod can't write the volume, so remove the model from `models` and upgrade |
