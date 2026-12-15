@@ -54,7 +54,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **ROCm with udmabuf:** with Linux 7.2 or later (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Private models and a revision pin:** when Lemonade accepts a pin.
 - **Control tokens as plain text:** the chart sets llama.cpp's `--no-chat-input-special` once Lemonade carries llama.cpp b13298 or later, so a message or tool result can't forge a turn.
-- **A slim Lemonade image:** a serving image of our own, built and attested by the release workflow, with the full image kept for downloads and builds; when its answers match the full image's in CI.
+- **A slim Lemonade image:** a serving image of our own for engines, with the full image kept for downloads and builds, and how we build and publish it; when its answers match the full image's in CI.
 - **From Lemonade, as it adds them:** a user per engine; Lemonade's keys kept from its engines; Lemonade noticing a stopped engine; verified engine builds and a signed Lemonade image; and a metrics-only key for Lemonade (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 
 ## Windows
