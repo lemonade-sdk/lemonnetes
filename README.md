@@ -154,14 +154,14 @@ A request sent before the model finishes loading waits for it. Any OpenAI-compat
 
 ## How it compares
 
-Other projects' cells come from their own docs; a dash marks what we didn't find there.
+Other projects' cells come from their own docs; a dash marks what we didn't find there. [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus), also from lemonade-sdk, is a self-hosted mesh VPN that connects machines over an encrypted private network; Lemonnetes joins machines into one Kubernetes cluster that places engines and issues keys.
 
-| | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM |
-| --- | --- | --- | --- | --- |
-| **Keys** | One per person, with a label and an expiry | Two for the whole server: a regular key and an admin key | Open WebUI: one per account, acting as that person; Ollama's local API takes none | LiteLLM: virtual keys per person or team, with budgets and expiry; vLLM: server-wide keys |
-| **Who may use which model** | A key reaches only the engines of exactly its label | — | Open WebUI: private models shared with chosen groups or people | LiteLLM: each key's list of models |
-| **Several machines, one URL** | Hosts join one cluster, and the gateway spreads requests | — | Open WebUI: several Ollama servers, one picked at random per request | vLLM: data parallel across nodes behind one entry point; LiteLLM: load balancing across a model's deployments |
-| **Hardware** | Lemonade's; tested on AMD GPUs, with Vulkan or ROCm, and the CPU | llama.cpp on the CPU, Vulkan, ROCm, CUDA, and Metal; FastFlowLM on the NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs |
+| | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM | Lemonade Nexus |
+| --- | --- | --- | --- | --- | --- |
+| **Keys** | One per person, with a label and an expiry | Two for the whole server: a regular key and an admin key | Open WebUI: one per account, acting as that person; Ollama's local API takes none | LiteLLM: virtual keys per person or team, with budgets and expiry; vLLM: server-wide keys | An Ed25519 identity for every server and client, with passkeys |
+| **Who may use which model** | A key reaches only the engines of exactly its label | — | Open WebUI: private models shared with chosen groups or people | LiteLLM: each key's list of models | — |
+| **Several machines, one URL** | Hosts join one cluster, and the gateway spreads requests | — | Open WebUI: several Ollama servers, one picked at random per request | vLLM: data parallel across nodes behind one entry point; LiteLLM: load balancing across a model's deployments | An encrypted mesh between machines, peer to peer, with relays |
+| **Hardware** | Lemonade's; tested on AMD GPUs, with Vulkan or ROCm, and the CPU | llama.cpp on the CPU, Vulkan, ROCm, CUDA, and Metal; FastFlowLM on the NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs | A packaged Linux server, with AMD SEV-SNP for its top tier; clients on desktops, iOS, and Android |
 
 ## Learn more
 
