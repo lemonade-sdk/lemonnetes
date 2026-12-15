@@ -65,6 +65,13 @@ On Linux, a later `l8s install` without `--values` stops at the networks check. 
 
 Run these on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, kubectl and Helm pointed at the cluster, and K3s's default storage. Restoring the Sessions keeps every key working, and also brings back any key closed after they were saved, so steps 1 and 5 close keys before the save and after the restore.
 
+A key Secret of your own, as `apiKey.existingSecret` names, and cert-manager don't survive the move: `k3s-uninstall.sh` deletes them, and the reinstall makes neither, so Lemonade's pods can't start, or the chart refuses `tls.source: cert-manager`. If either command prints anything, upgrade in place instead:
+
+```bash
+helm -n lemonade get values lemonade -o json | jq -r '.apiKey.existingSecret // empty'
+kubectl get crd certificates.cert-manager.io --ignore-not-found
+```
+
 1. Close every key you mean to close, with `~/l8s key close`, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) says: step 3 saves the Sessions, and a key closed after that comes back. Then make a folder that only you can read, since it will hold the gateway's private key:
 
    ```bash
@@ -84,8 +91,6 @@ Run these on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at
    helm -n lemonade get values lemonade -o yaml > values.yaml
    kubectl -n lemonade get secret lemonade-gateway-tls -o json > gateway-tls.json
    ```
-
-   With cert-manager, the gateway's certificate comes from a CA that the reinstall replaces, so apps trust the new one after the move.
 
 3. Save the Users and their keys' Sessions just before stopping the cluster, so a key can't close in between unnoticed. Then stop everything, move Open WebUI's volume out of K3s's folder, and remove K3s with all it runs. Without Open WebUI, leave out the `mkdir` and `mv` lines:
 

@@ -495,8 +495,9 @@ impl Plan {
                     // Whole seconds, as the download Job's creationTimestamp has them.
                     let since = Timestamp::from_second(Timestamp::now().as_second())
                         .map_err(|e| e.to_string())?;
+                    let before = install::latest_revision(settings);
                     if let Err(failed) = run.run() {
-                        return Err(install::recover(settings, failed, since).await);
+                        return Err(install::recover(settings, failed, since, before).await);
                     }
                 }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),

@@ -160,7 +160,8 @@ runs:
           dns=$(kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.clusterIP}')
           values+=(--skip-crds --set clusterResources=false --set "gateway.apiServer.cidrs={${cidrs%,}}" --set "gateway.apiServer.ports={${ports%,}}" --set "clusterDNS.serviceIP=$dns" --kube-as-user ci-namespace-admin)
         fi
-        helm install lemonade "$CHART" --namespace lemonade "${values[@]}"
+        # Helm waits for the post-install download hook; its default 5 m cut a slow runner's download short. Under every calling step's timeout, so Helm reports it.
+        helm install lemonade "$CHART" --namespace lemonade --timeout 20m "${values[@]}"
         if [ "$INSTALL_AS" = namespace-admin ]; then
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain

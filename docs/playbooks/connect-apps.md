@@ -47,22 +47,10 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
    l8s connect open-webui --user alice
    ```
 
-2. Download Open WebUI's chart, and check its SHA-256. bash prints `open-webui-18.5.0.tgz: OK`:
+2. Install Open WebUI's chart, 18.5.0, from its registry by digest, so Helm takes no other bytes, in either shell. The first install downloads a 1.6 GB image:
 
    ```bash
-   curl -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   echo "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53  open-webui-18.5.0.tgz" | sha256sum -c
-   ```
-
-   ```powershell
-   curl.exe -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   if ((Get-FileHash open-webui-18.5.0.tgz).Hash -ne "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53") { throw "open-webui-18.5.0.tgz doesn't match its SHA-256" }
-   ```
-
-   If the check passes, install it in either shell. The first install downloads a 1.6 GB image:
-
-   ```bash
-   helm install open-webui open-webui-18.5.0.tgz --namespace open-webui -f deploy/open-webui/values.yaml
+   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:4564d7df0b17f3e77949b0c0b71c51bed4956236a108e4d72309c71e670b181c --namespace open-webui -f deploy/open-webui/values.yaml
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
 

@@ -431,7 +431,8 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
         "kind": "Secret",
         "metadata": {"name": f"{name}-probe", "labels": {"owner": "helm"}},
     }
-    revisions = len(json.loads(helm("history", "lemonade", "-o", "json").stdout))
+    # By number, not count: past its history limit Helm deletes the oldest revision before making one.
+    revision = release()["version"]
     subprocess.run(
         ["kubectl", "apply", "-f", "-"],
         input=json.dumps(
@@ -461,8 +462,7 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
         assert "refused by the test" in installed.stderr, installed.stderr
         assert "Helm made no new revision" in installed.stderr, installed.stderr
         assert "rolling lemonade back" not in installed.stderr, installed.stderr
-        after = len(json.loads(helm("history", "lemonade", "-o", "json").stdout))
-        assert after == revisions, (revisions, after)
+        assert release()["version"] == revision, (revision, release()["version"])
     finally:
         subprocess.run(
             [
@@ -475,6 +475,54 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
             capture_output=True,
             text=True,
         )
+    serving()
+
+
+def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_release():
+    # A download Job no node can schedule holds the other upgrade in its pre-upgrade hooks, with
+    # its revision pending, until its timeout.
+    revision = release()["version"]
+    holder = subprocess.Popen(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--set",
+            "resources.requests.memory=1000Gi",
+            "--timeout=2m",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(60):
+            if release()["info"]["status"] == "pending-upgrade":
+                break
+            time.sleep(1)
+        else:
+            pytest.fail(
+                f"the other upgrade never held the release: {release()['info']}"
+            )
+        added = subprocess.run(
+            ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-1.7B-GGUF"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert added.returncode != 0, added.stderr
+        assert "another operation" in added.stderr, added.stderr
+        assert "Helm made no new revision" in added.stderr, added.stderr
+        assert "rolling lemonade back" not in added.stderr, added.stderr
+        held = release()
+        assert held["version"] == revision + 1, (revision, held["version"])
+        assert held["info"]["status"] == "pending-upgrade", held["info"]
+    finally:
+        holder.wait(timeout=300)
+    roll_back(revision)
     serving()
 
 

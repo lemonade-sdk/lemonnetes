@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Install the chart through Argo CD's core install, from a git daemon in the cluster, then sync again with no
 # change. Each sync must end Synced and Healthy, with Lemonade serving, after one download and at most one stop.
+# Then deleting the Application, with its resources, must leave the models' volume and the models on it, and Argo CD
+# must take over a Helm install of the chart the same way.
 set -euo pipefail
 
 image=${1:?usage: argo-cd.sh GATEWAY_IMAGE}
 manifest=https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.6/manifests/core-install.yaml
 manifest_sha256=148cc5d3c84c8b6c3b12148f282bbf7e2e80798b6cc2f9d916268ecc01e5be6b
 argocd=quay.io/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
+busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' "$(dirname "$0")/../pins/Dockerfile")
 redis=public.ecr.aws/docker/library/redis:8.10.1-alpine@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
 work=$(mktemp -d)
 
@@ -60,15 +63,18 @@ yq -o=json tests/e2e/models.yaml | jq --arg node "$(kubectl get nodes -o jsonpat
   models, engines: .engines[:1], devices: {}, backend: "cpu", service: {type: "ClusterIP"}, node: $node,
   gateway: {image: $image, apiServer: $api}, tools: {enabled: false},
   tls: {source: "existing", existingSecret: "lemonade-tls"}, apiKey: {existingSecret: "lemonade-keys"}}' > "$work/values.json"
-jq -n --slurpfile values "$work/values.json" '{apiVersion: "argoproj.io/v1alpha1", kind: "Application",
-  metadata: {name: "lemonade", namespace: "argocd"},
-  spec: {project: "default",
-    source: {repoURL: "git://gitd.argocd.svc.cluster.local/chart.git", targetRevision: "main", path: "chart",
-      helm: {releaseName: "lemonade", valuesObject: $values[0]}},
-    destination: {server: "https://kubernetes.default.svc", namespace: "lemonade"}}}' | kubectl apply -f -
+app() {
+  jq -n --slurpfile values "$work/values.json" '{apiVersion: "argoproj.io/v1alpha1", kind: "Application",
+    metadata: {name: "lemonade", namespace: "argocd", finalizers: ["resources-finalizer.argocd.argoproj.io"]},
+    spec: {project: "default",
+      source: {repoURL: "git://gitd.argocd.svc.cluster.local/chart.git", targetRevision: "main", path: "chart",
+        helm: {releaseName: "lemonade", valuesObject: $values[0]}},
+      destination: {server: "https://kubernetes.default.svc", namespace: "lemonade"}}}' | kubectl apply -f -
+}
 
-for sync in install "no change"; do
-  echo "== the sync: $sync"
+sync() {
+  local name=$1 since state pods
+  echo "== the sync: $name"
   since=$(date -u +%FT%TZ)
   kubectl -n argocd patch app lemonade --type merge -p '{"operation": {"sync": {"revision": "main"}}}'
   for _ in $(seq 300); do
@@ -96,4 +102,40 @@ for sync in install "no change"; do
   # shellcheck disable=SC2016 # The key expands in Lemonade's container.
   kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
     sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" http://127.0.0.1:13305/api/v1/models' | grep -q Qwen3-0.6B
+}
+
+app
+sync install
+sync "no change"
+
+echo "== deleting the Application, with its resources"
+kubectl -n argocd delete application lemonade --timeout=5m
+kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=2m
+kubectl -n lemonade get pvc lemonade-models -o json > "$work/pvc.json"
+jq -e '.metadata.deletionTimestamp == null' "$work/pvc.json"
+kubectl -n lemonade run models-kept --restart=Never --image="$busybox" --overrides="$(jq -n --arg image "$busybox" '{spec: {
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: "RuntimeDefault"}},
+  containers: [{name: "models-kept", image: $image, command: ["sh", "-c", "test -s /data/l8s/models && find /data -name \"*.gguf\" | grep ."],
+    volumeMounts: [{name: "data", mountPath: "/data", readOnly: true}],
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}],
+  volumes: [{name: "data", persistentVolumeClaim: {claimName: "lemonade-models"}}]}}')"
+for _ in $(seq 60); do
+  phase=$(kubectl -n lemonade get pod models-kept -o jsonpath='{.status.phase}')
+  [ "$phase" != Succeeded ] && [ "$phase" != Failed ] || break
+  sleep 3
 done
+kubectl -n lemonade logs models-kept
+[ "$phase" = Succeeded ]
+
+echo "== Argo CD taking over a Helm install"
+# Argo CD leaves its hook Jobs, each with its finalizer, and the kept volume, which a new Helm release can't adopt.
+kubectl -n lemonade delete pod models-kept
+for job in $(kubectl -n lemonade get jobs -o name); do
+  kubectl -n lemonade patch "$job" --type merge -p '{"metadata": {"finalizers": null}}'
+done
+kubectl -n lemonade delete jobs --all --cascade=foreground --timeout=2m
+kubectl -n lemonade delete pvc lemonade-models --timeout=2m
+helm install lemonade deploy/chart/lemonnetes --namespace lemonade -f "$work/values.json" --timeout 20m
+kubectl -n lemonade rollout status deploy/lemonade --timeout=10m
+app
+sync takeover
