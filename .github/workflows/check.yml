@@ -1566,6 +1566,23 @@ jobs:
           [ "$(k exec web -- cat /tmp/index.html)" = from-host-3 ]
           timeout 180 bash -c 'until docker exec l8s-join-server k3s kubectl top node host-3; do sleep 5; done'
 
+      - name: Step 5's labels as written, which the server's admin sets and a host's own credential can't
+        timeout-minutes: 5
+        run: |
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/labels" --language bash --containing 'l8s-host-kind=' --count 1
+          { echo 'export KUBECONFIG=~/.config/l8s/kubeconfig'; cat "$RUNNER_TEMP/labels/1.sh"; } > "$RUNNER_TEMP/labels.sh"
+          docker cp "$RUNNER_TEMP/labels.sh" l8s-join-server:/home/alice/labels.sh
+          docker exec -u alice -w /home/alice l8s-join-server bash -euo pipefail labels.sh
+          k() { docker exec l8s-join-server k3s kubectl "$@"; }
+          [ "$(k get node host-2 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = radeon-780m ]
+          [ "$(k get node host-3 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" = true ]
+          if refused=$(docker exec l8s-join-host-2 k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig \
+            label node host-2 node-restriction.kubernetes.io/l8s-tag-finance=true 2>&1); then
+            echo "::error::host-2's own credential trusted it for finance"
+            exit 1
+          fi
+          grep -F 'is not allowed to modify labels' <<< "$refused"
+
       - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
         timeout-minutes: 10
         run: |
