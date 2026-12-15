@@ -94,7 +94,12 @@ impl Options {
         let (plan, installed) = if upgrading {
             (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
         } else {
-            plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
+            plan(
+                &Host::this(self, Path::new("/sys"))?,
+                self,
+                settings,
+                RELEASE_VERSION,
+            )?
         };
         if dry_run {
             print!("{plan}");
@@ -114,8 +119,8 @@ impl Options {
 }
 
 impl Host {
-    /// This host, checked for what the install needs.
-    pub fn this(options: &Options) -> Result<Self, String> {
+    /// This host, checked for what the install needs, with its GPU memory from `sysfs`.
+    pub fn this(options: &Options, sysfs: &Path) -> Result<Self, String> {
         let os = Os::this();
         let variable = if os == Os::Windows {
             "USERNAME"
@@ -124,18 +129,21 @@ impl Host {
         };
         let login = std::env::var(variable)
             .map_err(|_| format!("can't tell who you are: set {variable}"))?;
-        let local_gpu =
-            os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
+        let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
         }
-        let render_gid = if local_gpu { Some(render_gid()?) } else { None };
+        let render_gid = if local_gpu && options.device_groups.is_empty() {
+            Some(render_gid()?)
+        } else {
+            None
+        };
         Ok(Self {
             os,
             login,
             render_gid,
             gpu_memory_mib: local_gpu
-                .then(|| crate::live::gpu_memory_mib(Path::new("/sys")))
+                .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
         })
     }
@@ -952,6 +960,33 @@ mod tests {
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
+    }
+
+    /// This host's own checks, on a Strix Halo's KFD files: a K3s install on its GPU reads them,
+    /// with its device groups given or not, and one on the CPU doesn't.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gpu_install_here_reads_the_gpu_memory_with_or_without_device_groups_given() {
+        let sysfs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo");
+        let given = Options {
+            device_groups: vec![992],
+            ..Options::default()
+        };
+        assert_eq!(
+            Host::this(&given, &sysfs).unwrap().gpu_memory_mib,
+            Some(64_042)
+        );
+        let cpu = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        assert_eq!(Host::this(&cpu, &sysfs).unwrap().gpu_memory_mib, None);
+        let elsewhere = Options {
+            no_k3s: true,
+            device_groups: vec![992],
+            ..Options::default()
+        };
+        assert_eq!(Host::this(&elsewhere, &sysfs).unwrap().gpu_memory_mib, None);
     }
 
     #[test]
