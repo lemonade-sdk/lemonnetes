@@ -16,6 +16,7 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
+use kube_quantity::ParsedQuantity;
 
 use crate::config::{File, Settings};
 use crate::install::{
@@ -661,30 +662,6 @@ pub enum ShortOfMemory {
     ForNow(String),
 }
 
-/// A Kubernetes quantity, such as `7698Mi` or `16314040Ki`, in bytes.
-fn bytes(quantity: &str) -> Option<f64> {
-    let units = [
-        ("Ki", 1024f64),
-        ("Mi", 1024f64.powi(2)),
-        ("Gi", 1024f64.powi(3)),
-        ("Ti", 1024f64.powi(4)),
-        ("Pi", 1024f64.powi(5)),
-        ("Ei", 1024f64.powi(6)),
-        ("k", 1e3),
-        ("M", 1e6),
-        ("G", 1e9),
-        ("T", 1e12),
-        ("P", 1e15),
-        ("E", 1e18),
-        ("m", 1e-3),
-    ];
-    let (number, scale) = units
-        .iter()
-        .find_map(|(suffix, scale)| quantity.strip_suffix(suffix).map(|n| (n, *scale)))
-        .unwrap_or((quantity, 1.0));
-    number.parse::<f64>().ok().map(|n| n * scale)
-}
-
 /// Whether one of `pods` waits because the scheduler found no Node with the memory it requests, and
 /// whether any of `nodes` could ever hold it, which only a Node's allocatable memory, read, can rule
 /// out; with how to give WSL more where a Node runs in it, as Rancher Desktop's on Windows does.
@@ -713,11 +690,16 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
             .map(|q| q.0.as_str())
             .collect()
     });
-    let requested = requests.iter().filter_map(|q| bytes(q)).sum::<f64>();
+    let requested = requests
+        .iter()
+        .filter_map(|q| ParsedQuantity::try_from(*q).ok())
+        .reduce(|sum, q| sum + q);
     let largest = nodes
         .iter()
-        .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
-        .reduce(f64::max);
+        .filter_map(|n| {
+            ParsedQuantity::try_from(n.status.as_ref()?.allocatable.as_ref()?.get("memory")?).ok()
+        })
+        .max();
     let wsl = nodes.iter().any(|node| {
         node.status
             .as_ref()
@@ -732,15 +714,20 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let name = pod.metadata.name.as_deref().unwrap_or("a pod");
     let requested_text = requests.join(" and ");
     let message = message.trim();
-    Some(if largest.is_some_and(|largest| requested > largest) {
-        ShortOfMemory::Never(format!(
-            "{name}'s pod requests {requested_text} of memory, more than any Node's allocatable memory: {message} To fit it, {fix}"
-        ))
-    } else {
-        ShortOfMemory::ForNow(format!(
-            "{name}'s pod waits for {requested_text} of memory, which no Node has free now: {message} If nothing frees it, {fix}"
-        ))
-    })
+    Some(
+        if requested
+            .zip(largest)
+            .is_some_and(|(requested, largest)| requested > largest)
+        {
+            ShortOfMemory::Never(format!(
+                "{name}'s pod requests {requested_text} of memory, more than any Node's allocatable memory: {message} To fit it, {fix}"
+            ))
+        } else {
+            ShortOfMemory::ForNow(format!(
+                "{name}'s pod waits for {requested_text} of memory, which no Node has free now: {message} If nothing frees it, {fix}"
+            ))
+        },
+    )
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
@@ -949,9 +936,6 @@ mod tests {
                 Some(ShortOfMemory::ForNow(_))
             ));
         }
-        assert_eq!(bytes("16314040Ki"), Some(16_314_040.0 * 1024.0));
-        assert_eq!(bytes("1000Ti"), Some(1000.0 * 1024f64.powi(4)));
-        assert_eq!(bytes("500m"), Some(0.5));
     }
 
     #[test]
