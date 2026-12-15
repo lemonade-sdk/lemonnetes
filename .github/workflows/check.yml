@@ -706,8 +706,9 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh
           script=$RUNNER_TEMP/try-it.sh
-          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --language bash --count 2
-          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" > "$script"
+          # Helm's pinned download, the CLI and its install, and the hello.
+          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --language bash --count 3
+          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it/3.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
           install="l8s install "
@@ -1944,7 +1945,7 @@ jobs:
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
-          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$dir/try-it" --language bash --count 2 --drop "$download" \
+          python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$dir/try-it" --language bash --count 3 --drop "$download" \
             --replace 'l8s install ' "$install" --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$dir/install" --language bash --count 1 --replace 'l8s status' "$status"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$dir/hello" --language bash --count 2
@@ -1970,8 +1971,8 @@ jobs:
           cp "$RUNNER_TEMP/build/l8s" "$work/l8s"
           cd "$work"
 
-          # 1. Install, then check every part.
-          source "$dir/try-it/1.sh"
+          # 1. Install, then check every part. Try it's Helm install is setup-helm's, at the same version and SHA-256.
+          source "$dir/try-it/2.sh"
           source "$dir/install/1.sh" | tee status.txt
           grep -qE '^Download +done' status.txt
           grep -qE ' Qwen3-0.6B-GGUF +public ' status.txt
@@ -1980,11 +1981,11 @@ jobs:
           timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
 
           # 2. Say hello, save the key, and load it again in a new terminal.
-          source "$dir/try-it/2.sh" > hello-answer.json
+          source "$dir/try-it/3.sh" > hello-answer.json
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' hello-answer.json
           source "$dir/hello/1.sh"
           [ "$(stat -c %a ~/alice.key)" = 600 ]
-          hello=$(grep '^curl ' "$dir/try-it/2.sh")
+          hello=$(grep -F '/chat/completions' "$dir/try-it/3.sh")
           env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
 
