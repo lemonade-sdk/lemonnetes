@@ -73,7 +73,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Timings in the audit line:** when a slow request can't be placed.
 - **A restore runbook:** so keys revoked after a backup stay revoked on its restore, as the upgrade playbook's move closes them again by hand; when a team backs up a cluster.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
-- **An outside security review:** before a beta release.
+- **An outside security review:** before Lemonnetes is more than a prototype.
 
 ## Tests and internals
 
