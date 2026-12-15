@@ -796,11 +796,29 @@ impl Removals {
     }
 }
 
+/// The release's newest revision number, or 0 if Helm lists none.
+pub fn latest_revision(settings: &Settings) -> i64 {
+    revisions(settings)
+        .iter()
+        .filter_map(|r| r["revision"].as_i64())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The release's revisions, oldest first, as `helm history` lists them, or none if it can't.
+fn revisions(settings: &Settings) -> Vec<Value> {
+    helm_output(settings, &["history", &settings.release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default()
+}
+
 /// After the release's upgrade failed with `failed`: why its download Job failed, if it did after
-/// `since`, then a rollback to the last revision Helm deployed, which downloads that revision's
-/// models and starts Lemonade on them. Without --wait, since a revision an older chart installed
-/// leaves Lemonade's count to a Job that runs only after Helm's wait.
-pub async fn recover(settings: &Settings, failed: String, since: Timestamp) -> String {
+/// `since`, then, if the upgrade made a revision after `before` that failed, a rollback to the last
+/// revision Helm deployed, which downloads that revision's models and starts Lemonade on them.
+/// Without --wait, since a revision an older chart installed leaves Lemonade's count to a Job that
+/// runs only after Helm's wait.
+pub async fn recover(settings: &Settings, failed: String, since: Timestamp, before: i64) -> String {
     let mut message = failed;
     if let Ok(client) = settings.client(false).await
         && let Some(lines) = status::download_failure(client, settings, since).await
@@ -809,15 +827,26 @@ pub async fn recover(settings: &Settings, failed: String, since: Timestamp) -> S
         message.push_str(&lines);
     }
     let release = &settings.release;
-    let history: Vec<Value> = helm_output(settings, &["history", release, "-o", "json"])
-        .ok()
-        .and_then(|history| serde_json::from_str(&history).ok())
-        .unwrap_or_default();
-    // An upgrade that failed before Helm made a revision, such as on a value's schema, changed
-    // nothing, so a rollback would only stop and start Lemonade.
-    if history.last().is_some_and(|r| r["status"] == "deployed") {
-        message.push_str("\nHelm made no new revision, so the release runs as before: fix the values, and run l8s install again.");
+    let history = revisions(settings);
+    // Helm makes no revision for an upgrade it refuses, as on a value's schema or while another
+    // operation holds the release, whose own pending revision a rollback would cut short.
+    let Some(made) = history
+        .iter()
+        .rev()
+        .find(|r| r["revision"].as_i64().is_some_and(|n| n > before))
+    else {
+        message.push_str(
+            "\nHelm made no new revision, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
+        );
         return message;
+    };
+    if made["status"] != "failed" {
+        return format!(
+            "{message}\nHelm's revision {} is {}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
+            made["revision"],
+            made["status"].as_str().unwrap_or("unknown"),
+            settings.namespace
+        );
     }
     let deployed = history
         .iter()
