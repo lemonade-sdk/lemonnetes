@@ -1182,14 +1182,17 @@ jobs:
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/key.ps1"
 
-      - name: Your first hour's Windows steps as written, after Try it's, skipping step 3 as it says to with 16 GB, with alice's key saved and loaded again, Open WebUI from the release's settings file behind the second window's port-forward, and bob's legal key reaching no model
+      - name: Your first hour's Windows steps as written, after Try it's, skipping step 3 as it says to with 16 GB, with alice's key saved and loaded again, Open WebUI with this pull request's settings file behind the second window's port-forward, and bob's legal key reaching no model
         if: matrix.doc == 'README.md'
         timeout-minutes: 30
         run: |
           source .github/scripts/annotate-failures.sh
           blocks=$RUNNER_TEMP/first-hour
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$blocks/hello" --count 2
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2
+          # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file:///$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
           python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
           # Open WebUI's steps 1 and 2: the lines it runs in either shell, and its chart's download.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
@@ -1764,7 +1767,9 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$dir/install" --language bash --count 1 --replace 'l8s status' "$status"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$dir/hello" --language bash --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 3. Add a model" "$dir/model" --language bash --count 3
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2
+          # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file://$GITHUB_WORKSPACE/deploy/open-webui/values.yaml"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
@@ -1809,7 +1814,7 @@ jobs:
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' small.json
           jq -e '.choices[0].message.reasoning_content | length > 0' small.json > /dev/null
 
-          # 4. Open WebUI, from the release's settings file, behind the second terminal's port-forward.
+          # 4. Open WebUI, with this pull request's settings file, behind the second terminal's port-forward.
           source "$dir/browser/1.sh"
           source "$dir/open-webui/1.sh"
           source "$dir/open-webui/2.sh"
