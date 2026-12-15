@@ -1,0 +1,20 @@
+images:
+  orchestrator:
+    tag: "0.2.3@sha256:dbf5a07c093c1820a015abb2a1c44a133abe090d117ac0c17a1e8abe6defc6b5"
+  ner:
+    tag: "0.2.3@sha256:04d7d59a234a73bb6b67ec78dc7e9ad0c769a401bcaa901d77c9124d4a4ffaf5"
+  embedding:
+    tag: "0.2.3@sha256:48e102290c5233937983c83e444b78d7021f677597adbacdf3a4e7f9810510bf"
+  ui:
+    tag: "0.2.3@sha256:5466815b6b337472528c940157f4c7d65338c2451bb96410594affe31e8b3fb5"
+pipeline:
+  llmModel: Gemma-3-4b-it-GGUF
+  llmTimeout: "900"
+medgemma:
+  enabled: false
+  existingService: http://127.0.0.1:13309
+  apiKey: placeholder
+storage:
+  hfCache:
+    storageClassName: local-path
+corsOrigins: http://localhost:8080

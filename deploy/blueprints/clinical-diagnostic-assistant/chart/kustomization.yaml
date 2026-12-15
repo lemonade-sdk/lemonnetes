@@ -1,0 +1,65 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-clinical-diagnostic-assistant
+    releaseName: clinical
+    namespace: bp-clinical
+    valuesFile: values.yaml
+patches:
+  - path: ui-nginx.yaml
+    target: {kind: ConfigMap, name: aimsb-cda-clinical-ui-nginx}
+  - target: {kind: Deployment, name: aimsb-cda-clinical-orchestrator}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+  # Both download public models, so they need no token; HF_HUB_OFFLINE keeps them from reaching Hugging Face once warm.
+  - target: {kind: Deployment, name: aimsb-cda-clinical-ner}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aimsb-cda-clinical-ner
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ner
+                env:
+                  - name: HUGGING_FACE_HUB_TOKEN
+                    $patch: delete
+                  - name: HF_HUB_OFFLINE
+                    value: "1"
+  - target: {kind: Deployment, name: aimsb-cda-clinical-embedding}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aimsb-cda-clinical-embedding
+      spec:
+        template:
+          spec:
+            containers:
+              - name: embedding
+                env:
+                  - name: HUGGING_FACE_HUB_TOKEN
+                    $patch: delete
+                  - name: HF_HUB_OFFLINE
+                    value: "1"
+  - target: {kind: Deployment, name: aimsb-cda-clinical-ui}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ui
+                volumeMounts:
+                  - {name: nginx-cache, mountPath: /var/cache/nginx}
+                  - {name: nginx-run, mountPath: /run}
+            volumes:
+              - {name: nginx-cache, emptyDir: {}}
+              - {name: nginx-run, emptyDir: {}}
