@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Install the chart through Argo CD's core install, from a git daemon in the cluster, then sync again with no
+# change. Each sync must end Synced and Healthy, with Lemonade serving, after one download and at most one stop.
+set -euo pipefail
+
+image=${1:?usage: argo-cd.sh GATEWAY_IMAGE}
+manifest=https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.6/manifests/core-install.yaml
+manifest_sha256=148cc5d3c84c8b6c3b12148f282bbf7e2e80798b6cc2f9d916268ecc01e5be6b
+argocd=quay.io/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
+redis=public.ecr.aws/docker/library/redis:8.10.1-alpine@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
+work=$(mktemp -d)
+
+curl -fsSL -o "$work/argo-cd.yaml" "$manifest"
+echo "$manifest_sha256  $work/argo-cd.yaml" | sha256sum -c -
+sed -i -e "s#image: ${argocd%@*}\$#image: $argocd#" -e "s#image: ${redis%@*}\$#image: $redis#" "$work/argo-cd.yaml"
+[ "$(grep -c '^ *image: .*@sha256:' "$work/argo-cd.yaml")" = "$(grep -c '^ *image: ' "$work/argo-cd.yaml")" ]
+kubectl create namespace argocd
+kubectl -n argocd apply --server-side -f "$work/argo-cd.yaml" >/dev/null
+kubectl wait --for=condition=Established crd/appprojects.argoproj.io crd/applications.argoproj.io --timeout=1m
+# The core install has no API server, which would make the default project.
+kubectl apply -f - <<'EOF'
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: default, namespace: argocd}
+spec:
+  sourceRepos: ["*"]
+  destinations: [{namespace: "*", server: "*"}]
+  clusterResourceWhitelist: [{group: "*", kind: "*"}]
+EOF
+
+# The chart's repository: this checkout's chart, one commit, served by git daemon from Argo CD's own image.
+kubectl -n argocd create deployment gitd --image="$argocd" -- \
+  sh -c 'mkdir -p /tmp/repos && exec git daemon --export-all --base-path=/tmp/repos --reuseaddr'
+kubectl -n argocd expose deployment gitd --port 9418
+mkdir "$work/src"
+cp -r deploy/chart/lemonnetes "$work/src/chart"
+git -C "$work/src" init -q -b main
+git -C "$work/src" add .
+git -C "$work/src" -c user.name=ci -c user.email=ci@example.com commit -qm chart
+git clone -q --bare "$work/src" "$work/chart.git"
+kubectl -n argocd rollout status deploy/gitd --timeout=5m
+kubectl -n argocd cp "$work/chart.git" "$(kubectl -n argocd get pod -l app=gitd -o jsonpath='{.items[0].metadata.name}'):/tmp/repos/chart.git"
+for deployment in argocd-repo-server argocd-redis; do kubectl -n argocd rollout status "deploy/$deployment" --timeout=10m; done
+kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=10m
+
+# What other-distributions.md's GitOps section asks for: the CA and keys as Secrets of their own, and the node and API server named.
+kubectl create namespace lemonade
+kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
+helm show crds deploy/chart/lemonnetes | kubectl apply --server-side -f - >/dev/null
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=ca -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=lemonade -keyout "$work/tls.key" -out "$work/tls.csr" 2>/dev/null
+openssl x509 -req -in "$work/tls.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 2 \
+  -extfile <(echo 'subjectAltName=DNS:lemonade,DNS:lemonade.lemonade.svc,DNS:localhost') -out "$work/tls.crt" 2>/dev/null
+kubectl -n lemonade create secret generic lemonade-tls --type=kubernetes.io/tls \
+  --from-file=tls.crt="$work/tls.crt" --from-file=tls.key="$work/tls.key" --from-file=ca.crt="$work/ca.crt" >/dev/null
+kubectl -n lemonade create secret generic lemonade-keys \
+  --from-literal=api-key="$(openssl rand -hex 24)" --from-literal=admin-api-key="$(openssl rand -hex 24)" >/dev/null
+api=$(kubectl get endpointslice -n default kubernetes -o json | jq -c '{cidrs: [.endpoints[].addresses[] | "\(.)/32"], ports: [.ports[].port]}')
+yq -o=json tests/e2e/models.yaml | jq --arg node "$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')" --arg image "$image" --argjson api "$api" '{
+  models, engines: .engines[:1], devices: {}, backend: "cpu", service: {type: "ClusterIP"}, node: $node,
+  gateway: {image: $image, apiServer: $api}, tools: {enabled: false},
+  tls: {source: "existing", existingSecret: "lemonade-tls"}, apiKey: {existingSecret: "lemonade-keys"}}' > "$work/values.json"
+jq -n --slurpfile values "$work/values.json" '{apiVersion: "argoproj.io/v1alpha1", kind: "Application",
+  metadata: {name: "lemonade", namespace: "argocd"},
+  spec: {project: "default",
+    source: {repoURL: "git://gitd.argocd.svc.cluster.local/chart.git", targetRevision: "main", path: "chart",
+      helm: {releaseName: "lemonade", valuesObject: $values[0]}},
+    destination: {server: "https://kubernetes.default.svc", namespace: "lemonade"}}}' | kubectl apply -f -
+
+for sync in install "no change"; do
+  echo "== the sync: $sync"
+  since=$(date -u +%FT%TZ)
+  kubectl -n argocd patch app lemonade --type merge -p '{"operation": {"sync": {"revision": "main"}}}'
+  for _ in $(seq 300); do
+    state=$(kubectl -n argocd get app lemonade -o json)
+    if ! jq -e --arg since "$since" '.status.operationState.startedAt < $since' <<< "$state" >/dev/null &&
+      ! jq -e '.status.operationState.phase == "Running"' <<< "$state" >/dev/null; then
+      break
+    fi
+    sleep 3
+  done
+  jq '.status.operationState | {phase, message}' <<< "$state"
+  jq -e '.status.operationState.phase == "Succeeded"' <<< "$state" >/dev/null
+  kubectl -n lemonade rollout status deploy/lemonade --timeout=10m
+  for _ in $(seq 100); do
+    state=$(kubectl -n argocd get app lemonade -o json)
+    ! jq -e '.status.sync.status == "Synced" and .status.health.status == "Healthy"' <<< "$state" >/dev/null || break
+    sleep 3
+  done
+  jq -e '.status.sync.status == "Synced" and .status.health.status == "Healthy"' <<< "$state"
+  pods=$(kubectl -n lemonade get events -o json | jq -r --arg since "$since" '.items[] |
+    select((.lastTimestamp // .eventTime) >= $since and .involvedObject.kind == "Job" and .reason == "SuccessfulCreate") | .involvedObject.name')
+  echo "Jobs' pods: $(sort <<< "$pods" | uniq -c | paste -sd ' ')"
+  [ "$(grep -cx lemonade-download <<< "$pods")" = 1 ]
+  [ "$(grep -cx lemonade-stop <<< "$pods")" -le 1 ]
+  # shellcheck disable=SC2016 # The key expands in Lemonade's container.
+  kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
+    sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" http://127.0.0.1:13305/api/v1/models' | grep -q Qwen3-0.6B
+done

@@ -1412,6 +1412,44 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
+  argo-cd:
+    name: Argo CD's first install and a sync with no change, on kind on the CPU
+    needs: [build, lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: Install through Argo CD, then sync with no change
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh 'Argo CD'
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          bash .github/scripts/load-image.sh kind l8s-gateway:ci
+          bash .github/scripts/argo-cd.sh l8s-gateway:ci
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: |
+          kubectl -n argocd get application lemonade -o jsonpath='{.status.operationState}'
+          echo
+          bash .github/scripts/cluster-state.sh kind
+
   claude-code:
     name: Claude Code's permissions in the agents' workspace image
     runs-on: ubuntu-24.04
@@ -1445,7 +1483,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, claude-code]
+    needs: [lint, catalog, rust, cli-windows, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, argo-cd, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
