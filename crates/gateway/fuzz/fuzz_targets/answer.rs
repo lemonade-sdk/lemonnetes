@@ -1,8 +1,8 @@
 //! An engine's answer, as a compromised engine may send it: read whole, an answer the gateway
-//! gives its client is a JSON object naming only the client's model, and gives itself again
-//! unchanged. Streamed, in chunks its first byte sizes, it reads as it does in one piece, each
-//! line, ended by a carriage return, a line feed, or both, goes on as one line, and a rewritten
-//! `data` line keeps its field and line ending.
+//! gives its client is a JSON object naming only the client's model and nothing of its prompt's
+//! cache or timing, and gives itself again unchanged. Streamed, in chunks its first byte sizes, it
+//! reads as it does in one piece, each line, ended by a carriage return, a line feed, or both, goes
+//! on as one line, and a rewritten `data` line keeps its field and line ending.
 
 #![no_main]
 
@@ -39,7 +39,8 @@ fn lines(stream: &[u8]) -> Vec<&[u8]> {
 }
 
 /// Checks an answer, or an event's data, that `for_client` rewrote to `renamed`. Its fields stay
-/// raw JSON, as the gateway keeps them, so a number past f64's range in one is no failure.
+/// raw JSON, as the gateway keeps them, so a number past f64's range in one is no failure. The
+/// cache's fields are looked up by key, since a reply's text may hold their names.
 fn renamed_well(renamed: &str) {
     let answer: HashMap<String, &RawValue> =
         serde_json::from_str(renamed).expect("a renamed answer is a JSON object");
@@ -54,6 +55,27 @@ fn renamed_well(renamed: &str) {
                 Some(MODEL),
                 "an answer names another model: {renamed}"
             );
+        }
+        for field in ["timings", "prompt_progress"] {
+            assert!(
+                !object.contains_key(field),
+                "{field} reached the client: {renamed}"
+            );
+        }
+        if let Some(usage) = object.get("usage")
+            && let Ok(usage) = serde_json::from_str::<HashMap<String, &RawValue>>(usage.get())
+        {
+            for field in [
+                "prompt_tokens_details",
+                "input_tokens_details",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ] {
+                assert!(
+                    !usage.contains_key(field),
+                    "usage's {field} reached the client: {renamed}"
+                );
+            }
         }
     }
     let again =
