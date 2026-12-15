@@ -37,7 +37,9 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Padding for streamed answers:** when a threat model includes LAN observers.
 - **A key on the metrics port:** processes on the gateway's node reach its metrics without one; when a host runs other teams' workloads.
 - **No single point of failure:** any host can run the control plane and the gateway (K3s's embedded etcd across three or more hosts, a gateway on each), so losing one host loses only its engines; when downtime is measured.
-- **More routes:** `/v1/completions`, image edits, streamed speech, and CORS; when a client needs one.
+- **More routes:** `/v1/completions`; image edits, variations, and upscale; audio and 3D generation; streamed speech; Ollama's `/api`; and CORS; when a client needs one.
+- **Realtime transcription:** Lemonade's WebSocket route, with the key outside the URL and an engine per label; when a client needs it.
+- **Video:** Lemonade's asynchronous jobs, each job tied to the Session that made it, so another label's key can't read it back; when a team needs it.
 - **Front-door protocol additions:** HTTP/2, per-key connection caps, `traceparent`, and TCP keepalive; when a client needs one.
 - **A front door per label:** a host name per label; when someone is cleared for several labels.
 - **Keys encrypted to each person:** for example with `age` to their SSH key; when there's more than one operator.
@@ -50,6 +52,9 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **GPU memory that Kubernetes counts:** when Kubernetes places an engine, or a host spills ([proposal](docs/proposals/gpu-memory-ledger.md)).
 - **A prompt cache per Session:** when an engine takes a per-request cache key (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Lemonade's router within a label:** when a team asks.
+- **Lemonade's other recipes:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`, each once it passes the chart's recipe checks; Loom first, for the Strix Halo and the R9700.
+- **Lemonade's container back ends:** they need `docker` or `podman`, which Lemonade's restricted pod doesn't have; when a way to run them that keeps it restricted is found.
+- **vLLM checked again** on the pinned Lemonade's build, on a GPU, before the docs call it checked.
 - **One copy of the weights for all engines:** when llama.cpp loads from dma-buf.
 - **ROCm with udmabuf:** with Linux 7.2 or later (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Private models and a revision pin:** when Lemonade accepts a pin.
@@ -61,6 +66,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 - **Windows hosts natively:** `k3s.exe` nodes running Lemonade as a HostProcess pod, then the GPU and NPU on Windows 11; when native K3s nodes on Windows pass CI ([#82](https://github.com/lemonade-sdk/lemonnetes/issues/82)).
 - **K3s's CIS hardening on Windows:** Rancher Desktop's K3s takes no flags from `l8s`; with native K3s nodes.
+- **macOS:** Lemonnetes in Rancher Desktop on a Mac, tested as on Windows; when a team brings Macs.
 - **More Windows Kubernetes distributions tested:** Docker Desktop, Podman Desktop, and minikube; when a team asks ([#83](https://github.com/lemonade-sdk/lemonnetes/issues/83)).
 
 ## Operations
@@ -71,6 +77,8 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **GPU regression tests and alerts:** nightly, on a dedicated Strix Halo; when CI misses a GPU regression.
 - **GPU memory per pod on the dashboard:** when an exporter maps DRM fdinfo to pods.
 - **Timings in the audit line:** when a slow request can't be placed.
+- **Token counts in the audit line:** each request's input and output tokens, so usage adds up per person.
+- **OTLP traces:** an in-cluster collector, with Lemonade's options that hide content forced on; when a team runs one.
 - **A restore runbook:** so keys revoked after a backup stay revoked on its restore, as the upgrade playbook's move closes them again by hand; when a team backs up a cluster.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review:** before Lemonnetes is more than a prototype.
