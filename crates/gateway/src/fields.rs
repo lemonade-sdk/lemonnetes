@@ -781,10 +781,9 @@ struct Reasoning {
 impl Checked<'_> {
     /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
     /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a chat or
-    /// Responses request picks the mode by its own `enable_thinking`, else by a reasoning effort, which then also
-    /// sets `enable_thinking`, as Lemonade and llama-server turn thinking off for an effort of
-    /// `none`, but never on; and it gets its card's sampling for that mode in the fields it leaves
-    /// out.
+    /// Responses request gets its card's sampling, in the fields it leaves out, for the mode its
+    /// engine will use; a reasoning effort that picks it also sets `enable_thinking`, as
+    /// llama-server turns thinking off for an effort but never on.
     pub fn body_for(&self, engine_model: &str, thinking: Option<&ThinkingSwitch>) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
@@ -811,10 +810,32 @@ impl Checked<'_> {
                     .filter(|_| self.route != Route::Messages)
                     .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
                     .and_then(|kwargs| kwargs.enable_thinking);
+                // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
+                // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
+                // none or off, over the template switch (server-common.cpp).
+                let flag = |name: &str| {
+                    raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok())
+                };
+                let lemonade_off = self.route == Route::ChatCompletions
+                    && match (flag("enable_thinking"), flag("thinking")) {
+                        (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
+                        (None, Some(Value::Object(thinking))) => {
+                            thinking.get("type").and_then(Value::as_str) == Some("disabled")
+                        }
+                        _ => false,
+                    };
+                let effort_off = effort
+                    .as_deref()
+                    .is_some_and(|effort| matches!(effort, "none" | "off"));
                 let from_effort =
-                    effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal"));
+                    effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
+                let on = if lemonade_off || effort_off {
+                    Some(false)
+                } else {
+                    asked.or(from_effort)
+                };
                 if let Some(switch) = thinking
-                    && let Some(on) = asked.or(from_effort)
+                    && let Some(on) = on
                 {
                     if asked.is_none() {
                         set.push((
@@ -1056,6 +1077,36 @@ mod tests {
         want["temperature"] = json!(1.0);
         want["presence_penalty"] = json!(1.5);
         assert_eq!(sent_switching(Route::ChatCompletions, &on), want);
+    }
+
+    #[test]
+    fn the_mode_is_the_one_lemonade_and_llama_server_will_use_and_gets_that_modes_sampling() {
+        let off = |route: Route, body: &Value| {
+            let sent = sent_switching(route, body);
+            assert_eq!(sent["temperature"], json!(0.7), "{body}: {sent}");
+            assert_eq!(sent["top_p"], json!(0.8), "{body}: {sent}");
+        };
+        // Lemonade turns thinking off for a chat request's own enable_thinking or thinking of false,
+        // whatever its effort, and llama-server for an effort of none or off, whatever its template switch.
+        for chat in [
+            json!({"model": "m", "messages": [], "enable_thinking": false, "reasoning_effort": "high"}),
+            json!({"model": "m", "messages": [], "thinking": false, "reasoning_effort": "high"}),
+            json!({"model": "m", "messages": [], "thinking": {"type": "disabled"}, "reasoning_effort": "high"}),
+            json!({"model": "m", "messages": [], "reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": true}}),
+            json!({"model": "m", "messages": [], "reasoning_effort": "off"}),
+        ] {
+            off(Route::ChatCompletions, &chat);
+        }
+        off(
+            Route::Responses,
+            &json!({"model": "m", "input": "hi", "reasoning": {"effort": "none"}, "chat_template_kwargs": {"enable_thinking": true}}),
+        );
+        // Lemonade takes enable_thinking over thinking, and turns nothing on for either.
+        let on = json!({"model": "m", "messages": [], "enable_thinking": true, "thinking": false, "reasoning_effort": "high"});
+        assert_eq!(
+            sent_switching(Route::ChatCompletions, &on)["temperature"],
+            json!(1.0)
+        );
     }
 
     #[test]

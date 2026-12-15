@@ -126,11 +126,11 @@ The catalog marks `thinking: optional` on a model whose chat template takes `ena
 
 | Route | Field | Thinking |
 | --- | --- | --- |
-| `/v1/chat/completions` | `reasoning_effort` | Off for `none` or `minimal`, on for any other |
+| `/v1/chat/completions` | `reasoning_effort` | Off for `none`, `off`, or `minimal`, on for any other |
 | `/v1/responses` | `reasoning.effort` | The same |
 | `/v1/messages` | `thinking` | Stays off |
 
-The gateway takes the mode from `enable_thinking`, else from the effort, and fills the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out. Without the gateway, llama-server turns thinking off for a `reasoning_effort` of `none` or `off`, and turns it on for none ([source](https://github.com/ggml-org/llama.cpp/blob/b12973/tools/server/server-common.cpp#L1653-L1671)). On `/v1/messages`, Lemonade drops both, so an engine for clients such as Claude Code sets `thinking: true`, which the chart takes only on a `thinking: optional` model. For a model you declare, set `thinking: optional` to start its engines without thinking.
+The gateway takes the mode the engine will use: off for an effort of `none` or `off`, which llama-server holds over `enable_thinking`, and on chat completions for Lemonade's own `enable_thinking` or `thinking` of false; else `enable_thinking`; else the effort. It fills the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out. Without the gateway, llama-server turns thinking off for a `reasoning_effort` of `none` or `off`, and turns it on for none ([source](https://github.com/ggml-org/llama.cpp/blob/b12973/tools/server/server-common.cpp#L1653-L1671)). On `/v1/messages`, Lemonade drops both, so an engine for clients such as Claude Code sets `thinking: true`, which the chart takes only on a `thinking: optional` model. For a model you declare, set `thinking: optional` to start its engines without thinking.
 
 Thinking counts in `max_tokens`: at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 
