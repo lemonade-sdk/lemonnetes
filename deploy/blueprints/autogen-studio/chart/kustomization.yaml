@@ -1,0 +1,38 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-autogenstudio
+    releaseName: ag
+    valuesFile: values.yaml
+images:
+  - name: python
+    newName: ghcr.io/lemonade-sdk/l8s-bp-autogen-studio
+    digest: sha256:e3a0010e6ed31d6d4b7594f863a7e22c57e7baadb61f69ef158a236b87b5fec5
+patches:
+  - target:
+      kind: Deployment
+      name: aimsb-autogenstudio-ag
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value:
+          - |
+            autogenstudio ui --appdir /app > /dev/null 2>&1 &
+            pid=$!
+            for _ in $(seq 1 60); do
+              [ -f /app/autogen04202.db ] && break
+              sleep 1
+            done
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            [ -f /app/autogen04202.db ] || { echo "AutoGen Studio made no database in 60 seconds" >&2; exit 1; }
+            export MODEL_NAME=$LLM_MODEL LLM_API_KEY=${LLM_API_KEY:-none}
+            envsubst < /mnt/config/default-gallery.json > /tmp/default-gallery.json
+            sqlite-utils insert --pk id /app/autogen04202.db gallery /tmp/default-gallery.json --replace
+            exec autogenstudio ui --appdir /app --host 0.0.0.0 --port 8081
