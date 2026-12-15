@@ -966,6 +966,12 @@ jobs:
 
       - *rancher-desktop-download
       - *rancher-desktop-install
+
+      # The upgraded install requests 7,826 MiB before system pods, past WSL's default of half the runner's 16 GB.
+      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
+        shell: pwsh
+        run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
+
       - *rancher-desktop-start
       - *rancher-desktop-redact
       - *rancher-desktop-diagnostics
