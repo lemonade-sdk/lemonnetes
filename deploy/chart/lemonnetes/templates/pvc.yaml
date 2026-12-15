@@ -8,8 +8,6 @@ metadata:
     helm.sh/resource-policy: keep
     {{- /* Argo CD makes it in the download's wave: a volume that binds at its first pod never turns healthy in a wave of its own. */}}
     argocd.argoproj.io/sync-wave: "1"
-    {{- /* Argo CD's keep: deleting the Application leaves the models. */}}
-    argocd.argoproj.io/sync-options: Delete=false
 spec:
   accessModes:
     - ReadWriteOnce
