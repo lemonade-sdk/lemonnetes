@@ -124,7 +124,7 @@ A recipe passes once each registered name runs in its own process (measured for 
 
 ### A fixed context per engine
 
-Each llama.cpp engine gets `--parallel N` and a fixed `ctx_size` of N times one request's context, and the chart refuses `--parallel` in the arguments of a model an engine serves. N is `engineParallel`, 4 by default. Left alone, Lemonade sizes the context to free memory: 262,144 tokens and 40,155 MiB of GTT for Qwen3-4B on a Strix Halo ([findings](findings.md#on-a-strix-halo-the-gpus-memory-is-system-memory-capped-at-625-gib-and-lemonades-default-context-fills-it)), and on the CPU it ignores the pod's memory limit ([Lemonade issue 4302](https://github.com/lemonade-sdk/lemonade/issues/4302)).
+Each llama.cpp engine gets `--parallel N` and a fixed `ctx_size` of N times one request's context, and the chart refuses `--parallel` in the arguments of a model an engine serves. N is `engineParallel`, 4 by default. Left alone, Lemonade sizes the context to free memory: 262,144 tokens and 40,155 MiB of GTT for Qwen3-4B on a Strix Halo ([findings](findings.md#on-a-strix-halo-the-gpus-memory-is-system-memory-capped-at-625-gib-and-lemonades-default-context-fills-it)); on the CPU, it sizes it within its container's memory limit, where one is set ([Lemonade PR 4303](https://github.com/lemonade-sdk/lemonade/pull/4303)), but an engine's fixed `ctx_size` leaves neither to chance.
 
 ### Models pinned file by file
 
