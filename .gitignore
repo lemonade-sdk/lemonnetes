@@ -3,3 +3,4 @@ __pycache__/
 /crates/target/
 /.demo/
 .terraform/
+deploy/blueprints/*/chart/charts/
