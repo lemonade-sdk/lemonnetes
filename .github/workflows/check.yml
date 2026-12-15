@@ -135,6 +135,16 @@ jobs:
           echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image"
           [ -n "$toolchain" ] && [ "$image" = "$toolchain" ]
 
+      - name: Coder's image in its values is the one the pins file pins, which Dependabot bumps
+        run: |
+          pinned=$(grep -om1 'ghcr.io/coder/coder:[^ ]*' .github/pins/Dockerfile)
+          values=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" \
+            '"ghcr.io/coder/coder:" + .coder.image.tag + "@" + .coder.image.digest' < deploy/coder/values.yaml)
+          echo "Coder: $values in deploy/coder/values.yaml, $pinned in the pins file"
+          [ -n "$pinned" ]
+          [ "$values" = "$pinned" ] ||
+            { echo "::error::deploy/coder/values.yaml's coder.image tag and digest differ from the pins file's $pinned; update both to the same tag and digest"; exit 1; }
+
       - name: Workflows and scripts
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo \
