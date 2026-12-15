@@ -12,7 +12,8 @@
           "type": "number"
         },
         "top_k": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "min_p": {
           "type": "number"

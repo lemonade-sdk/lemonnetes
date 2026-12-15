@@ -140,6 +140,8 @@ jobs:
           /models/0/ctxSize|models=[$model, "ctxSize": 256}]
           /models/0/sampling|models=[$model, "sampling": {"repeat_penalty": 1.1}}]
           /models/0/thinkingSampling|models=[$model, "thinkingSampling": {"repeat_penalty": 1.1}}]
+          /models/0/sampling/top_k|models=[$model, "sampling": {"top_k": -1}}]
+          /models/0/thinkingSampling/top_k|models=[$model, "thinkingSampling": {"top_k": -1}}]
           EOF
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
           # the stack's recording rules; the dashboard's tests must use its queries word for word.
