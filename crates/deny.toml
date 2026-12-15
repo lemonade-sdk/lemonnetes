@@ -21,6 +21,8 @@ confidence-threshold = 0.93
 exceptions = [
   # Mozilla's root certificates are data, under a permissive data license.
   { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+  # libFuzzer, under LLVM's older license, in the gateway's fuzz targets alone, which no release ships.
+  { crate = "libfuzzer-sys", allow = ["NCSA"] },
 ]
 
 [bans]

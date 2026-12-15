@@ -1,5 +1,4 @@
-//! Lemonnetes's gateway: HTTPS on one port, a key per person checked by control in this process,
-//! and each request sent only to the engine that serves exactly its session's label.
+//! The gateway's process: its ports, its settings, and its shutdown.
 
 #![cfg_attr(
     not(test),
@@ -13,14 +12,6 @@
         clippy::indexing_slicing
     )
 )]
-
-mod fields;
-mod label;
-mod metrics;
-mod refusal;
-mod server;
-mod sources;
-mod tls;
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -38,14 +29,15 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
-use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
+use tracing_appender::non_blocking::NonBlockingBuilder;
 
-use crate::server::{Gateway, HEADERS_TIMEOUT, SLOT_WAIT};
-use crate::sources::Sources;
+use gateway::run_to_end;
+use gateway::server::{self, Gateway, HEADERS_TIMEOUT, SLOT_WAIT};
+use gateway::sources::Sources;
+use gateway::tls;
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
@@ -105,15 +97,6 @@ fn main() -> ExitCode {
             }
         }
     })
-}
-
-/// Runs `work`, then stops `runtime` before `flush`: requests still open in its tasks write their
-/// end to the log as those tasks drop.
-fn run_to_end<T>(runtime: Runtime, flush: WorkerGuard, work: impl Future<Output = T>) -> T {
-    let ended = runtime.block_on(work);
-    drop(runtime);
-    drop(flush);
-    ended
 }
 
 /// A setting the chart passes in the environment, or `default` without one or with an empty one, as

@@ -641,6 +641,7 @@ tests:
     documentIndex: 0
     set:
       gateway.enabled: false
+      engines: []
       models:
         - name: Qwen3-0.6B
           recipe: llamacpp-hrx
@@ -975,6 +976,14 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B sets llama-server's slots; set engineParallel instead"
+
+  - it: refuses engines without the gateway, which sends each key's requests to them
+    template: engines.yaml
+    set:
+      gateway.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "engines are what the gateway sends each key's requests to, so without the gateway, set engines: \\[\\] too"
 
   - it: refuses engines without the Node they run on, where Helm can't read the cluster's Nodes
     template: engines.yaml

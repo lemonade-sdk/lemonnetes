@@ -317,7 +317,7 @@ The kernel's OOM killer and the kubelet act alone, and an OOM kill in Lemonade's
 
 ## Releases and tests
 
-- **CI:** every Check and Release job runs on every pull request, the other distributions with the `smoke` tests only, and the image scan on those that change the chart's images; every night, the full suite runs on every distribution ([CONTRIBUTING.md](../.github/CONTRIBUTING.md#tests)).
+- **CI:** every Check and Release job runs on every pull request, the distributions other than K3s and several hosts with the `smoke` tests only, and the image scan on those that change the chart's images; every night, the full suite runs on every distribution ([CONTRIBUTING.md](../.github/CONTRIBUTING.md#tests)).
 - **Releases:** versions are `0.MINOR.PATCH-alpha`, marked as alpha everywhere a release shows. [RELEASING.md](../.github/RELEASING.md) lists what each release publishes, built twice and published only where both builds match byte for byte, and the playbook shows how to [verify a release](playbooks/lemonade-on-kubernetes.md#verify-a-release). Nothing publishes from main. From 0.1.0-alpha on, no Deployment's or StatefulSet's selector changes between releases: Kubernetes can't change one in place, so an upgrade would fail.
   - **A draft first:** a published release can't take new files, and one published before its files are built leaves its tag behind for good if the build fails.
   - **An admin's tag:** a workflow that created the tag would need a bypass of the tag ruleset, since its bot isn't an admin.

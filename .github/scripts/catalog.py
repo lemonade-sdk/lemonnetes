@@ -26,8 +26,9 @@ import urllib.request
 
 CHART = pathlib.Path(__file__).resolve().parents[2] / "deploy" / "chart" / "lemonnetes"
 LEMONADE = "https://raw.githubusercontent.com/lemonade-sdk/lemonade/{tag}/src/cpp/resources/server_models.json"
-TREE = "https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
-FILE = "https://huggingface.co/{repo}/resolve/main/{path}"
+REVISION = "https://huggingface.co/api/models/{repo}/revision/main"
+TREE = "https://huggingface.co/api/models/{repo}/tree/{revision}?recursive=true"
+FILE = "https://huggingface.co/{repo}/resolve/{revision}/{path}"
 RETRIED = (429, 500, 502, 503, 504)
 
 # The recipes CI serves on the CPU; docs/design.md's "Every recipe Lemonade serves on Linux" gives the others.
@@ -113,6 +114,7 @@ class Inputs:
             "lemonade": "",
             "models": {},
             "repositories": {},
+            "revisions": {},
             "headers": {},
             "texts": {},
             "measured": measured,
@@ -135,13 +137,21 @@ class Inputs:
         return self.recorded["models"]
 
     def files(self, repo: str) -> dict[str, list]:
-        """Each file's size and, where Hugging Face lists it, SHA-256, by path."""
+        """Each file's size and, where Hugging Face lists it, SHA-256, by path, at the commit its
+        main branch is at, which the record keeps."""
         if repo not in self.listed:
             if not self.live:
                 self.listed[repo] = self.read("repositories", repo)
             else:
-                url = TREE.format(repo=repo)
                 files: dict[str, list] | None = {}
+                try:
+                    revision = json.loads(fetch(REVISION.format(repo=repo))[0])["sha"]
+                    self.recorded["revisions"][repo] = revision
+                    url = TREE.format(repo=repo, revision=revision)
+                except urllib.error.HTTPError as error:
+                    if error.code not in (401, 403, 404):
+                        raise
+                    files, url = None, ""
                 while url and files is not None:
                     try:
                         page, link = fetch(url)
@@ -167,7 +177,13 @@ class Inputs:
     def pin(self, repo: str, path: str) -> tuple[str, int]:
         size, sha256 = self.files(repo)[path]
         if sha256 is None and self.live and size <= 1 << 20:
-            body, _ = fetch(FILE.format(repo=repo, path=urllib.parse.quote(path)))
+            body, _ = fetch(
+                FILE.format(
+                    repo=repo,
+                    revision=self.recorded["revisions"][repo],
+                    path=urllib.parse.quote(path),
+                )
+            )
             sha256 = self.files(repo)[path][1] = hashlib.sha256(body).hexdigest()
         if sha256 is None:
             raise Skip(f"{repo}'s {path} has no SHA-256 in Hugging Face's listing")
@@ -178,7 +194,11 @@ class Inputs:
         key = f"{repo}:{path}"
         if self.live:
             self.recorded["texts"][key] = fetch(
-                FILE.format(repo=repo, path=urllib.parse.quote(path))
+                FILE.format(
+                    repo=repo,
+                    revision=self.recorded["revisions"][repo],
+                    path=urllib.parse.quote(path),
+                )
             )[0].decode()
         return self.read("texts", key)
 
@@ -187,7 +207,11 @@ class Inputs:
         key = f"{repo}:{path}"
         if self.live:
             metadata = Header(
-                FILE.format(repo=repo, path=urllib.parse.quote(path))
+                FILE.format(
+                    repo=repo,
+                    revision=self.recorded["revisions"][repo],
+                    path=urllib.parse.quote(path),
+                )
             ).read()
             arch = metadata["general.architecture"]
             self.recorded["headers"][key] = {
@@ -216,8 +240,20 @@ class Inputs:
             }
             for repo, files in sorted(self.listed.items())
         }
+        self.recorded["revisions"] = {
+            repo: self.recorded["revisions"][repo]
+            for repo, files in self.listed.items()
+            if files is not None
+        }
         lines = ["{", f'  "lemonade": {json.dumps(self.recorded["lemonade"])},']
-        for section in ("models", "repositories", "headers", "texts", "measured"):
+        for section in (
+            "models",
+            "repositories",
+            "revisions",
+            "headers",
+            "texts",
+            "measured",
+        ):
             items = self.recorded[section].items()
             if section != "models":
                 items = sorted(items)
