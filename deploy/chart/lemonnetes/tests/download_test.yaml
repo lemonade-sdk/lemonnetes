@@ -471,7 +471,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
 
-  - it: under Argo CD, stops Lemonade once, before a sync, then downloads with the models' volume, then makes Lemonade
+  - it: under Argo CD, stops Lemonade once, before a sync, then downloads with the models' volume, which deleting the app keeps, then makes Lemonade
     templates:
       - scale.yaml
       - download.yaml
@@ -494,6 +494,10 @@ tests:
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-wave"]
           value: "1"
+        template: pvc.yaml
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-options"]
+          value: Delete=false
         template: pvc.yaml
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-wave"]
