@@ -117,6 +117,7 @@ To configure Lemonade:
   - The chart refuses `--cache-ram`, `--kv-unified` (`-kvu`), `--kv-unified-per-slot`, and `--slot-save-path` in any model's `llamacpp_args` or `hrx_args`, and slots or `--cache-idle-slots`, quoted or not, in a model an engine serves ([why](../design.md#llamacpps-host-memory-cache-off)).
   - It also refuses a batch, slots, flash attention, the prompt-cache flags, or the shared KV cache and saved slots in `settings.llamacpp`'s or `settings.hrx`'s arguments, which Lemonade adds to every model's: set the first four in the model's own.
   - It refuses a flag spelled two ways in one model's arguments or one setting, such as `--ubatch_size` and `--ubatch-size`, which llama.cpp reads as one flag: Lemonade sorts the arguments it passes on, so either may come last.
+  - Lemonade's eviction isn't supported yet: the chart refuses `auto_evict`, its threshold and idle timeouts, `evict_weight_factor`, and `pinned`, in `settings` and in a model's `recipeOptions`, since eviction would unload or shrink engines the gateway counts as loaded.
   - `l8s models load` refuses the same in `--llamacpp-args`, `--hrx-args`, or `--rocmfpx-args`, and adds `--cache-ram 0` after them, since they replace the chart's.
   - For a model an engine serves, `l8s models load` refuses `--llamacpp-args`, `--hrx-args`, `--rocmfpx-args`, and `--save-options` outright, since they'd replace the engine's. Set `recipeOptions.llamacpp_args` or `hrx_args`, and `engineParallel`, in values.
 

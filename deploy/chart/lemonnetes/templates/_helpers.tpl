@@ -563,6 +563,20 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
+{{- /* Lemonade's eviction unloads or shrinks idle models, past the engines the gateway loads and counts. */}}
+{{- $eviction := list "auto_evict" "auto_evict_threshold_pct" "evict_idle_timeout" "downsize_idle_timeout" "evict_weight_factor" "pinned" }}
+{{- range $key, $value := $root.Values.settings | default dict }}
+{{- if has $key $eviction }}
+{{- fail (printf "settings.%s is Lemonade's eviction, which the chart doesn't support yet: it would unload engines the gateway counts as loaded" $key) }}
+{{- end }}
+{{- if kindIs "map" $value }}
+{{- range $option := $eviction }}
+{{- if hasKey $value $option }}
+{{- fail (printf "settings.%s.%s is Lemonade's eviction, which the chart doesn't support yet: it would unload engines the gateway counts as loaded" $key $option) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* Lemonade adds these sections' arguments to every model's, so they'd change each engine's batch, slots,
 flash attention, or caches past what the chart sets and sizes Lemonade's memory by, or share their KV cache. */}}
 {{- range $section := list "llamacpp" "hrx" }}
@@ -591,6 +605,13 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- $_ := set $defaults "max_loaded_models" (len $declaredEngines) }}
 {{- end }}
 {{- $declared := include "l8s.models" $root | fromJsonArray }}
+{{- range $model := $declared }}
+{{- range $option := $eviction }}
+{{- if hasKey ($model.recipeOptions | default dict) $option }}
+{{- fail (printf "model %s's recipeOptions.%s is Lemonade's eviction, which the chart doesn't support yet: it would unload engines the gateway counts as loaded" $model.name $option) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $only := .only }}
 {{- $names := dict }}
 {{- $models := dict }}
