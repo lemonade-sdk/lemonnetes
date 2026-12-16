@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Render every blueprint folder as its playbook installs it, after the playbook's own download step. The playbooks
 # apply with kubectl -n, since kustomize sets no namespace on what helmCharts renders, so an object naming another
-# namespace, or a cluster-wide object, which would reach past the blueprint's namespace, fails the check.
+# namespace, or a cluster-wide object, which would reach past the blueprint's namespace, fails the check. So does a
+# container other than the key sidecar that mounts or reads the l8s-key Secret, and an object Kubernetes's schema refuses.
 set -euo pipefail
+
+kubeconform=$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)
 
 # The kinds Kubernetes keeps outside namespaces that a chart might render.
 cluster_wide='["Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition", "StorageClass", "PriorityClass",
@@ -25,13 +28,29 @@ for folder in deploy/blueprints/*/; do
     fi
   done
   [ -n "$download" ] || { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
-  bash -euo pipefail -c "$download"
+  # Docker Hub and ghcr.io refuse a pull now and then.
+  for attempt in 1 2 3; do
+    bash -euo pipefail -c "$download" && break
+    [ "$attempt" -lt 3 ] || { echo "::error::$playbook's download step failed 3 times"; exit 1; }
+    sleep 10
+  done
   out=$(kubectl kustomize --enable-helm "$folder")
   others=$(yq ea -N "select((.metadata.namespace != null and .metadata.namespace != \"$namespace\") or (.kind as \$k | $cluster_wide | any_c(. == \$k))) | .kind + \"/\" + .metadata.name" <<< "$out")
   if [ -n "$others" ]; then
     echo "::error::$name renders objects outside its namespace, $namespace: $others"
     status=1
   fi
+  holders=$(yq ea -o=json -I=0 '.' <<< "$out" | jq -r '
+    (.spec.template.spec // .spec.jobTemplate.spec.template.spec // empty) as $pod
+    | [$pod.volumes[]? | select(.secret.secretName == "l8s-key") | .name] as $volumes
+    | ($pod.containers + ($pod.initContainers // []))[] | select(.name != "l8s-key")
+    | select(any(.volumeMounts[]?; .name as $v | $volumes | index($v)) or any(.env[]?; .valueFrom.secretKeyRef.name == "l8s-key")
+      or any(.envFrom[]?; .secretRef.name == "l8s-key")) | .name')
+  if [ -n "$holders" ]; then
+    echo "::error::$name gives the key to containers other than the key sidecar: $holders"
+    status=1
+  fi
+  docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version 1.36.0 - <<< "$out" || status=1
   echo "$name: $(yq ea -N '.kind' <<< "$out" | sort | uniq -c | awk '{printf "%s %s, ", $1, $2}')in $namespace"
 done
 exit "$status"
