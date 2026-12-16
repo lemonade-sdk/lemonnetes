@@ -305,6 +305,55 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     )
 
 
+def restricted(name: str, spec: dict) -> str:
+    """kubectl run's override for a pod `name` that restricted Pod Security, which K3s enforces in a
+    namespace with no level of its own, admits, with `spec`'s fields too."""
+    return json.dumps(
+        {
+            "spec": {
+                **spec,
+                "securityContext": {
+                    "runAsNonRoot": True,
+                    "runAsUser": 65534,
+                    "seccompProfile": {"type": "RuntimeDefault"},
+                },
+                "containers": [
+                    {
+                        "name": name,
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "capabilities": {"drop": ["ALL"]},
+                        },
+                    }
+                ],
+            }
+        }
+    )
+
+
+# Pods that would land on the untrusted host but for a pin, such as one a spoofed label satisfies.
+PREFER_UNTRUSTED = {
+    "affinity": {
+        "nodeAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+                {
+                    "weight": 100,
+                    "preference": {
+                        "matchFields": [
+                            {
+                                "key": "metadata.name",
+                                "operator": "In",
+                                "values": [UNTRUSTED],
+                            }
+                        ]
+                    },
+                }
+            ]
+        }
+    }
+}
+
+
 @pytest.mark.smoke
 def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label_or_a_pod_names_a_host(
     gateway,
@@ -331,31 +380,6 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
     )
     namespace = f"l8s-pin-{os.urandom(3).hex()}"
 
-    def restricted(name: str, spec: dict) -> str:
-        """kubectl run's override for a pod `name` that restricted Pod Security, which K3s enforces in
-        a namespace with no level of its own, admits, with `spec`'s fields too."""
-        return json.dumps(
-            {
-                "spec": {
-                    **spec,
-                    "securityContext": {
-                        "runAsNonRoot": True,
-                        "runAsUser": 65534,
-                        "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "containers": [
-                        {
-                            "name": name,
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "capabilities": {"drop": ["ALL"]},
-                            },
-                        }
-                    ],
-                }
-            }
-        )
-
     try:
         assert spoof.returncode == 0, spoof.stderr
         subprocess.run(["kubectl", "create", "namespace", namespace], check=True)
@@ -369,27 +393,6 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             ],
             check=True,
         )
-        # A pin the spoofed label satisfies would let them land on the untrusted host, which they prefer.
-        prefer_untrusted = {
-            "affinity": {
-                "nodeAffinity": {
-                    "preferredDuringSchedulingIgnoredDuringExecution": [
-                        {
-                            "weight": 100,
-                            "preference": {
-                                "matchFields": [
-                                    {
-                                        "key": "metadata.name",
-                                        "operator": "In",
-                                        "values": [UNTRUSTED],
-                                    }
-                                ]
-                            },
-                        }
-                    ]
-                }
-            }
-        }
         for n in range(6):
             subprocess.run(
                 [
@@ -401,7 +404,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                     "--restart=Never",
                     f"--image={pinned('docker.io/library/busybox')}",
                     "--override-type=strategic",
-                    f"--overrides={restricted(f'holder-{n}', prefer_untrusted)}",
+                    f"--overrides={restricted(f'holder-{n}', PREFER_UNTRUSTED)}",
                     "--",
                     "sleep",
                     "600",
@@ -564,6 +567,85 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             ],
             check=True,
         )
+        subprocess.run(
+            ["kubectl", "delete", "namespace", namespace, "--wait=false"],
+            check=False,
+        )
+
+
+def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gateway(
+    gateway,
+):
+    namespace = f"l8s-app-{os.urandom(3).hex()}"
+    try:
+        subprocess.run(
+            ["l8s", "connect", namespace, "--user", "alice", "--expires", "1h"],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "app",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('app', PREFER_UNTRUSTED)}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        app = ["kubectl", "-n", namespace]
+        subprocess.run(
+            [*app, "wait", "--for=condition=Ready", "pod/app", "--timeout=2m"],
+            check=True,
+            capture_output=True,
+        )
+        pod = json.loads(
+            subprocess.run(
+                [*app, "get", "pod", "app", "-o", "json"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        )
+        assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
+        env = {e["name"]: e["value"] for e in pod["spec"]["containers"][0]["env"]}
+        assert env["SSL_CERT_FILE"] == "/etc/l8s-ca-bundle/ca-certificates.crt", env
+        mounted = subprocess.run(
+            [*app, "exec", "app", "--", "cat", "/etc/l8s-ca-bundle/ca.crt"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert (
+            mounted.strip()
+            == pathlib.Path(os.environ["GATEWAY_CA"]).read_text().strip()
+        )
+    finally:
+        key = subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "get",
+                "secret",
+                "l8s-key",
+                "-o",
+                "go-template={{.data.key | base64decode}}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        if key:
+            subprocess.run(["l8s", "key", "close"], input=key, text=True, check=True)
         subprocess.run(
             ["kubectl", "delete", "namespace", namespace, "--wait=false"],
             check=False,

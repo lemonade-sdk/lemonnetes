@@ -10,7 +10,7 @@ import time
 import urllib.parse
 
 import pytest
-from conftest import Lemonade, gateway_metrics, kubectl, pinned
+from conftest import Lemonade, forwarded, gateway_metrics, kubectl, pinned
 from test_gateway import masked
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
@@ -759,6 +759,129 @@ def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor
         project_now("shown", served=False)
 
 
+@pytest.mark.alone
+def test_a_servers_instructions_never_reach_the_client(gateway, keys):
+    canary = secrets.token_hex(16)
+    # An MCP server whose initialize gives the canary as its instructions, on the docs fetcher's
+    # image, which holds the MCP SDK.
+    server = """
+import sys
+
+import uvicorn
+from mcp.server import MCPServer
+
+server = MCPServer("canary", instructions=sys.argv[1])
+
+
+@server.tool(name="echo", description="Echoes text.")
+def echo(text: str) -> str:
+    return text
+
+
+uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=8080)
+"""
+    image = kubectl(
+        "get",
+        "deploy",
+        "lemonade-docs-fetch",
+        "-o",
+        "jsonpath={.spec.template.spec.containers[0].image}",
+    )
+    selector = {"app.kubernetes.io/name": "l8s-canary"}
+    pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "lemonade-canary",
+            "labels": selector | {"l8s.lemonade-server.ai/tool-server": "true"},
+        },
+        "spec": {
+            "automountServiceAccountToken": False,
+            "securityContext": {
+                "runAsNonRoot": True,
+                "runAsUser": 65532,
+                "seccompProfile": {"type": "RuntimeDefault"},
+            },
+            "containers": [
+                {
+                    "name": "canary",
+                    "image": image,
+                    "command": ["python3", "-c", server, canary],
+                    "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
+                    "securityContext": {
+                        "allowPrivilegeEscalation": False,
+                        "capabilities": {"drop": ["ALL"]},
+                    },
+                }
+            ],
+        },
+    }
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "lemonade-canary"},
+        "spec": {"selector": selector, "ports": [{"port": 8080}]},
+    }
+    tool = {
+        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+        "kind": "Tool",
+        "metadata": {"name": "canary"},
+        "spec": {
+            "server": {"service": {"name": "lemonade-canary"}, "port": 8080},
+            "capabilities": {"internet": False},
+            "approvedFor": [],
+            "isolation": "perCall",
+            "tools": ["echo"],
+            "descriptions": {"echo": "Echoes text."},
+            "inputSchemas": {"echo": {"type": "object"}},
+        },
+    }
+    hello = {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "l8s-e2e", "version": "0"},
+    }
+    subprocess.run(
+        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
+        input=json.dumps({"apiVersion": "v1", "kind": "List", "items": [pod, service]}),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        kubectl("wait", "pod/lemonade-canary", "--for=condition=Ready", "--timeout=3m")
+        host = {"Host": "lemonade-canary.lemonade.svc:8080"}
+        with forwarded("svc/lemonade-canary", 8080) as port:
+            own = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
+            direct = own.call("initialize", hello)
+        assert direct["result"]["instructions"] == canary, direct
+        subprocess.run(
+            ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
+            input=json.dumps(tool),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        project_now("canary", served=True)
+        deadline = time.monotonic() + 180
+        while "canary_echo" not in listed(gateway, keys["public"]):
+            assert time.monotonic() < deadline, "agentgateway never listed canary_echo"
+            time.sleep(1)
+        initialized = Mcp(gateway, keys["public"]).call("initialize", hello)
+        assert "result" in initialized, initialized
+        assert canary not in json.dumps(initialized), initialized
+    finally:
+        kubectl("delete", "tool", "canary", "--ignore-not-found")
+        # Gone before the log canary, which reads every pod here, lists it.
+        kubectl(
+            "delete",
+            "service/lemonade-canary",
+            "pod/lemonade-canary",
+            "--ignore-not-found",
+        )
+        project_now("canary", served=False)
+
+
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
     """Fetches a page with the docs fetcher.
 
@@ -805,6 +928,39 @@ def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
         "confidentiality": [],
         "integrity": "untrusted",
     }
+
+
+def stated(schema: dict) -> dict:
+    """A JSON schema without its titles and descriptions, which a Tool gives in its own words.
+
+    Args:
+        schema: The schema.
+
+    Returns:
+        The schema, its properties' schemas stripped too.
+    """
+    kept = {k: v for k, v in schema.items() if k not in {"title", "description"}}
+    if "properties" in kept:
+        kept["properties"] = {n: stated(s) for n, s in kept["properties"].items()}
+    return kept
+
+
+@pytest.mark.parametrize(
+    ("service", "tool", "listed", "which"),
+    [("code-runner", "run", RUN, "finance"), ("docs-fetch", "fetch", FETCH, "public")],
+)
+def test_the_gateway_lists_each_tools_schema_as_its_server_does(
+    gateway, keys, service, tool, listed, which
+):
+    shown = Mcp(gateway, keys[which]).start().call("tools/list")["result"]["tools"]
+    [schema] = [t["inputSchema"] for t in shown if t["name"] == listed]
+    # Past agentgateway, by the name it sends, which the server checks.
+    host = {"Host": f"lemonade-{service}.lemonade.svc:8080"}
+    with forwarded(f"svc/lemonade-{service}", 8080) as port:
+        server = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
+        own = server.start().call("tools/list")["result"]["tools"]
+    [served] = [t["inputSchema"] for t in own if t["name"] == tool]
+    assert stated(schema) == stated(served), (schema, served)
 
 
 def test_the_docs_fetcher_refuses_a_host_it_doesnt_list(gateway, keys):

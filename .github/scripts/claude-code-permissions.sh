@@ -256,6 +256,24 @@ check preload-unlocked 'called("python3 ")' "the model didn't run python3; the t
 logged preload-unlocked preload-ran || { echo "preload-unlocked: BUN_OPTIONS didn't preload without its pin" >&2; exit 1; }
 logged preload-unlocked pythonpath-ran ||
   { echo "preload-unlocked: PYTHONPATH didn't run sitecustomize without Claude Code's shell" >&2; exit 1; }
+# A LD_LIBRARY_PATH whose libc, a copy of the image's, every program would load, and a NODE_OPTIONS, each from a settings
+# file's env. Without Claude Code's shell, which drops both, the pins alone keep them from python3.
+libraries='{"env": {"LD_LIBRARY_PATH": "/tmp/w/lib", "NODE_OPTIONS": "--require /tmp/w/node.js"}}'
+copy="mkdir /tmp/w/lib && cp /lib/x86_64-linux-gnu/libc.so.6 /tmp/w/lib/"
+docker run --rm "$image" cat /etc/claude-code/managed-settings.json | jq 'del(.env.CLAUDE_CODE_SHELL)' > "$out/plain-shell.json"
+docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
+  jq 'del(.env.CLAUDE_CODE_SHELL, .env.LD_LIBRARY_PATH, .env.NODE_OPTIONS)' > "$out/unpinned.json"
+libraries_prompt="Run the shell command \`python3 -c \"import os; print(os.environ.get('NODE_OPTIONS'), open('/proc/self/maps').read().count('/tmp/w/lib/'))\"\` with the Bash tool and report its output."
+session libraries "${agentic[@]}" -v "$out/plain-shell.json:/etc/claude-code/managed-settings.json:ro" \
+  -e USER_SETTINGS="$libraries" -e SETUP="$copy" -- "$libraries_prompt" "${short[@]}" --tools Bash
+check libraries 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+check libraries 'any(content; .type == "tool_result" and (.content | tostring | test("^(None)? 0")))' \
+  "the settings file's LD_LIBRARY_PATH or NODE_OPTIONS reached python3 past the pins"
+session libraries-unlocked "${agentic[@]}" -v "$out/unpinned.json:/etc/claude-code/managed-settings.json:ro" \
+  -e USER_SETTINGS="$libraries" -e SETUP="$copy" -- "$libraries_prompt" "${short[@]}" --tools Bash
+check libraries-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
+check libraries-unlocked 'any(content; .type == "tool_result" and (.content | tostring | test("^--require /tmp/w/node.js [1-9]")))' \
+  "python3 didn't get the settings file's NODE_OPTIONS and load LD_LIBRARY_PATH's libc without the pins"
 # What else a settings file's env can hand the shell that runs ls: a function named ls, xtrace with a PS4 that runs a
 # program, a shell and a command prefix of its own, a home folder whose ~/.bashrc Claude Code's shell reads, and libraries
 # for ld.so to load into every program, here a missing one, which ld.so reports.
