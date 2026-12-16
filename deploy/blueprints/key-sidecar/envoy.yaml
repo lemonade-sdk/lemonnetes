@@ -23,14 +23,15 @@ static_resources:
                         - match: {path: /health}
                           route: {cluster: gateway, prefix_rewrite: /readyz}
                         # /m/MODEL/... is the gateway's /..., for a blueprint that takes the first model /v1/models
-                        # lists and has no setting for it; the Lua filter answers /m/MODEL/v1/models itself.
+                        # lists and has no setting for it; the Lua filter answers /m/MODEL/v1/models itself. MODEL is
+                        # a Lemonnetes model name, so . or .. or an encoded slash there matches nothing, and goes on as is.
                         - match:
-                            safe_regex: {regex: "^/m/[A-Za-z0-9._-]+/.*"}
+                            safe_regex: {regex: "^/m/[A-Za-z0-9][A-Za-z0-9._-]*/.*"}
                           route:
                             cluster: gateway
                             timeout: 0s
                             regex_rewrite:
-                              pattern: {regex: "^/m/[A-Za-z0-9._-]+/"}
+                              pattern: {regex: "^/m/[A-Za-z0-9][A-Za-z0-9._-]*/"}
                               substitution: /
                         - match: {prefix: /}
                           route: {cluster: gateway, timeout: 0s}
@@ -41,7 +42,7 @@ static_resources:
                       default_source_code:
                         inline_string: |
                           function envoy_on_request(handle)
-                            local model = string.match(handle:headers():get(":path"), "^/m/([%w%._%-]+)/v1/models$")
+                            local model = string.match(handle:headers():get(":path"), "^/m/(%w[%w%._%-]*)/v1/models$")
                             if model then
                               handle:respond({[":status"] = "200", ["content-type"] = "application/json"},
                                 '{"object":"list","data":[{"id":"' .. model .. '","object":"model","owned_by":"l8s"}]}')
