@@ -1,7 +1,6 @@
 {{- if .Values.zot.enabled }}
-{{- if not .Values.hostKinds }}
-{{- fail "zot holds the images hosts mount: set hostKinds, or zot.enabled=false" }}
-{{- end }}
+{{- /* On one host too, so the first upgrade with hostKinds finds the registry there to push to. */}}
+{{- include "l8s.zotOnServer" . }}
 {{- if not .Values.registry.clients }}
 {{- fail "with zot, set registry.clients to the addresses nodes pull from, such as the hosts' subnet" }}
 {{- end }}

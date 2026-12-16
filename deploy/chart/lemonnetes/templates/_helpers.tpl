@@ -184,18 +184,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if not .Values.zot.enabled }}
 {{- fail "with hostKinds, set zot.enabled=true: the download and ROCm build Jobs push each host's models and builds there" }}
 {{- end }}
-{{- /* By the Node's name, since a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's. */}}
-{{- $pinned := dict "key" "metadata.name" "operator" "In" "values" (list .Values.node) }}
-{{- $terms := dig "nodeAffinity" "requiredDuringSchedulingIgnoredDuringExecution" "nodeSelectorTerms" list (.Values.zot.affinity | default dict) }}
-{{- $byName := not (empty $terms) }}
-{{- range $terms }}
-{{- if not (has $pinned (.matchFields | default list)) }}
-{{- $byName = false }}
-{{- end }}
-{{- end }}
-{{- if or .Values.zot.nodeSelector (not $byName) }}
-{{- fail (printf "with hostKinds, pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: [{key: metadata.name, operator: In, values: [%s]}], and leave zot.nodeSelector empty: a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's, and zot holds every image hosts mount" .Values.node) }}
-{{- end }}
+{{- include "l8s.zotOnServer" . }}
 {{- if and .Release.IsUpgrade (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name) }}
 {{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hostKinds" }}
 {{- end }}
@@ -1012,6 +1001,25 @@ app.kubernetes.io/component: code-runner
 {{- define "l8s.codeRunnerLabels" -}}
 {{ include "l8s.codeRunnerSelectorLabels" . }}
 {{ include "l8s.chartLabels" . }}
+{{- end }}
+
+{{- /* zot, on the server's Node by its name, since a host's kubelet may set its own labels,
+kubernetes.io/hostname among them, to the server's, and zot holds every image hosts mount. */}}
+{{- define "l8s.zotOnServer" -}}
+{{- if not .Values.node }}
+{{- fail "with zot or hostKinds, set node to the server's Node, where the download Job and the registry run" }}
+{{- end }}
+{{- $pinned := dict "key" "metadata.name" "operator" "In" "values" (list .Values.node) }}
+{{- $terms := dig "nodeAffinity" "requiredDuringSchedulingIgnoredDuringExecution" "nodeSelectorTerms" list (.Values.zot.affinity | default dict) }}
+{{- $byName := not (empty $terms) }}
+{{- range $terms }}
+{{- if not (has $pinned (.matchFields | default list)) }}
+{{- $byName = false }}
+{{- end }}
+{{- end }}
+{{- if or .Values.zot.nodeSelector (not $byName) }}
+{{- fail (printf "pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: [{key: metadata.name, operator: In, values: [%s]}], and leave zot.nodeSelector empty: a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's, and zot holds every image hosts mount" .Values.node) }}
+{{- end }}
 {{- end }}
 
 {{- /* With hostKinds, the mirrors of hosts' static pods already in the namespaces the no-node-pods policy

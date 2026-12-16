@@ -239,7 +239,31 @@ tests:
       - failedTemplate:
           errorPattern: "registry.clients.0.*does not match pattern"
 
-  - it: refuses zot without hostKinds
+  - it: runs zot on one host too, on the server by its Node's name, so the first upgrade with hostKinds finds it there to push to
+    set:
+      hostKinds: null
+      engines: []
+      deviceGroups: [992]
+    asserts:
+      - notFailedTemplate: {}
+        template: registry.yaml
+      - equal:
+          path: data.username
+          value: bDhzLXB1c2g=
+        template: registry.yaml
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-push
+      # On one host, the download Job pushes nothing; the next, with hostKinds, does.
+      - equal:
+          path: spec.template.spec.containers[*].name
+          value: download
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
+
+  - it: refuses zot on one host unless it's pinned to the server's Node by name
     template: registry.yaml
     set:
       hostKinds: null
@@ -248,7 +272,7 @@ tests:
       deviceGroups: [992]
     asserts:
       - failedTemplate:
-          errorPattern: "zot holds the images hosts mount"
+          errorPattern: "pin zot to the node registry.address names by its Node's name, .*values: \\[node-a\\]"
 
   - it: lists each repository's image and each host's build for the download Job to pack
     template: download.yaml
