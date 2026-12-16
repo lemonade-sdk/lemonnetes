@@ -38,7 +38,7 @@ flowchart TB
     openwebui["Open WebUI: a chat app per person, reaching only the gateway"]
     tools["Tools through /mcp: agentgateway, the code runner, and the docs fetcher"]
     coder["Coder's control plane and PostgreSQL"]
-    workspaces["Workspaces: a restricted pod per person, reaching only the gateway, Coder, and DNS"]
+    workspaces["Workspaces: a restricted pod per person, reaching only the gateway and Coder"]
   end
   clients -->|"HTTPS on 13308, a key per person"| gateway
   openwebui -->|"HTTPS on 13308, a person's key"| gateway
