@@ -23,6 +23,7 @@ mod join;
 mod kinds;
 mod live;
 mod models;
+mod node;
 mod people;
 mod plan;
 mod registry;
@@ -146,7 +147,7 @@ enum Command {
         #[arg(long, requires = "several_hosts")]
         yes: bool,
     },
-    /// On the K3s server, make join tokens for new hosts.
+    /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
     Node(NodeCommand),
     /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
@@ -230,6 +231,24 @@ struct Join {
 
 #[derive(Subcommand)]
 enum NodeCommand {
+    /// Add a host: print l8s join's command for it, with a token for this one Node, wait for it to
+    /// join through it, trust it for the tags given, and serve on it.
+    Add {
+        /// The new host's Node name.
+        name: String,
+        /// A tag whose data the host may see; give it again for more. Without one, the host serves
+        /// only untagged engines.
+        #[arg(long = "trust", value_name = "TAG")]
+        trust: Vec<String>,
+        /// How long the token works.
+        #[arg(long, default_value = "30m", value_parser = join::ttl)]
+        ttl: SignedDuration,
+    },
+    /// Trust a host for a tag's data, and place that tag's engines there.
+    Trust { name: String, tag: String },
+    /// Stop trusting a host for a tag's data: the gateway stops sending it that tag's requests at
+    /// once, and the upgrade after removes those engines.
+    Untrust { name: String, tag: String },
     /// Print a join token for l8s join: K3s's own, bundled with this K3s server's registry, the
     /// registry's CA, and the K3s version the server runs.
     Token {
@@ -511,6 +530,15 @@ impl Command {
 impl NodeCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
+            NodeCommand::Add { name, trust, ttl } => {
+                node::add(settings, &name, &trust, ttl, dry_run).await
+            }
+            NodeCommand::Trust { name, tag } => {
+                node::trust(settings, &name, &tag, false, dry_run).await
+            }
+            NodeCommand::Untrust { name, tag } => {
+                node::trust(settings, &name, &tag, true, dry_run).await
+            }
             NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
         }
     }

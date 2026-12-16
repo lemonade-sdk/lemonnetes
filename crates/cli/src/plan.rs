@@ -16,6 +16,7 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
+use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
 use crate::install::{
@@ -326,6 +327,11 @@ pub enum Kube {
         label: String,
         value: String,
     },
+    /// Removes a label from a Node, as a cluster admin.
+    UnlabelNode {
+        node: String,
+        label: String,
+    },
     /// Waits for a `StatefulSet`'s pods to be ready.
     StatefulSetReady {
         namespace: String,
@@ -367,6 +373,7 @@ impl fmt::Display for Kube {
             Kube::LabelNode { node, label, value } => {
                 write!(f, "label Node {node} {label}={value}")
             }
+            Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
             Kube::StatefulSetReady { namespace, name } => write!(
                 f,
                 "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
@@ -613,7 +620,10 @@ impl Kube {
             }
             Kube::EnableLb => enable_lb(client).await,
             Kube::Apply(input) => create(client, input).await,
-            Kube::LabelNode { node, label, value } => label_node(client, node, label, value).await,
+            Kube::LabelNode { node, label, value } => {
+                label_node(client, node, label, json!(value)).await
+            }
+            Kube::UnlabelNode { node, label } => label_node(client, node, label, Value::Null).await,
             Kube::ScaleToZero {
                 namespace,
                 deployment,
@@ -767,19 +777,19 @@ async fn enable_lb(client: Client) -> Result<(), String> {
         .await
         .map_err(|_| format!("no K3s server Node after {}", spoken(NODE_TIMEOUT)))?;
     for name in servers.into_iter().filter_map(|node| node.metadata.name) {
-        label_node(nodes.clone().into_client(), &name, ENABLE_LB, "true").await?;
+        label_node(nodes.clone().into_client(), &name, ENABLE_LB, json!("true")).await?;
     }
     Ok(())
 }
 
-/// Sets `label` to `value` on Node `node`.
-async fn label_node(client: Client, node: &str, label: &str, value: &str) -> Result<(), String> {
+/// Sets `label` to `value` on Node `node`, or with null, removes it.
+async fn label_node(client: Client, node: &str, label: &str, value: Value) -> Result<(), String> {
     let patch = serde_json::json!({"metadata": {"labels": {label: value}}});
     Api::<Node>::all(client)
         .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
         .await
         .map(drop)
-        .map_err(|e| format!("labeling Node {node} {label}={value}: {e}"))
+        .map_err(|e| format!("setting Node {node}'s label {label}: {e}"))
 }
 
 /// The label that has K3s's `ServiceLB` publish a `LoadBalancer`'s address on those Nodes alone.

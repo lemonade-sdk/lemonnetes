@@ -1,0 +1,263 @@
+//! `l8s node add`, `trust`, and `untrust`: a host joins through a token made for it, then serves,
+//! trusted for the tags a cluster admin names, and for no other.
+
+use std::time::{Duration, Instant};
+
+use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::jiff::{SignedDuration, Timestamp};
+use kube::Api;
+
+use crate::config::{RELEASE_VERSION, Settings};
+use crate::install::{Options, upgrade_with};
+use crate::join::{JOIN_ID, check_node_name, issue};
+use crate::plan::{Kube, Plan, Step};
+
+/// The label that trusts a host for a tag's data, under the prefix `NodeRestriction` keeps from its
+/// own kubelet.
+pub const TAG: &str = "node-restriction.kubernetes.io/l8s-tag-";
+/// How long a host may take to join once its token expires: K3s's download and start.
+const JOIN_AFTER: Duration = Duration::from_mins(10);
+
+/// Refuses a tag no node label can hold, as the chart does.
+fn check_tag(tag: &str) -> Result<(), String> {
+    let fits = !tag.is_empty()
+        && tag.len() <= 55
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        && tag
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && tag
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_alphanumeric());
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "tag {tag} can't be in a node label: a tag is at most 55 letters, digits, '-', '_', and '.', starting and ending with a letter or digit"
+        ))
+    }
+}
+
+/// Whether `node` came through the token with `join_id`, made at `since`: `None` while it hasn't
+/// reported yet, and refused if it reports another token's ID or registered before the token.
+pub fn came_through(node: &Node, join_id: &str, since: Timestamp) -> Result<Option<()>, String> {
+    let name = node.metadata.name.as_deref().unwrap_or_default();
+    let created = node.metadata.creation_timestamp.as_ref().map(|time| time.0);
+    if created.is_none_or(|created| created < since - SignedDuration::from_secs(1)) {
+        return Err(format!(
+            "Node {name} registered before l8s node add made its token, so it didn't join through it: l8s labels nothing"
+        ));
+    }
+    match node
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(JOIN_ID))
+    {
+        None => Ok(None),
+        Some(id) if id == join_id => Ok(Some(())),
+        Some(_) => Err(format!(
+            "Node {name} joined through another token than the one l8s node add made for it, so l8s labels nothing: remove it with kubectl delete node {name}, and add it again"
+        )),
+    }
+}
+
+/// On the K3s server: a token for Node `name`, the `l8s join` command that uses it, then once the
+/// host has joined through it, the host trusted for `trust`, labeled its kind, and served on.
+pub async fn add(
+    settings: &Settings,
+    name: &str,
+    trust: &[String],
+    ttl: SignedDuration,
+    dry_run: bool,
+) -> Result<(), String> {
+    check_node_name(name)?;
+    for tag in trust {
+        check_tag(tag)?;
+    }
+    let client = settings.client(false).await?;
+    let nodes: Api<Node> = Api::all(client);
+    if nodes
+        .get_opt(name)
+        .await
+        .map_err(|e| format!("reading Node {name}: {e}"))?
+        .is_some()
+    {
+        return Err(format!(
+            "Node {name} is already in the cluster, so a host joining as {name} couldn't be told from it: pick another name, or remove it first with kubectl delete node {name}"
+        ));
+    }
+    let since = Timestamp::now();
+    let Some(token) = issue(settings, ttl, Some(name), dry_run).await? else {
+        println!(
+            "\nThen l8s prints l8s join's command for {name}, waits for {name} to join through it, trusts it for {}, labels its kind, and serves on it, as l8s install does.",
+            if trust.is_empty() {
+                "no tag".to_owned()
+            } else {
+                trust.join(", ")
+            }
+        );
+        return Ok(());
+    };
+    let line = serde_json::to_string(&token).map_err(|e| e.to_string())?;
+    eprintln!(
+        "l8s: on {name}, run this, within {ttl:#}; it holds a token that joins the cluster, so keep it from others:"
+    );
+    println!("printf '%s\\n' '{line}' | l8s join --name {name}");
+    let started = Instant::now();
+    let deadline = Duration::try_from(ttl).unwrap_or_default() + JOIN_AFTER;
+    let mut said = Instant::now();
+    loop {
+        if let Some(node) = nodes
+            .get_opt(name)
+            .await
+            .map_err(|e| format!("reading Node {name}: {e}"))?
+            && came_through(&node, &token.join_id, since)?.is_some()
+        {
+            break;
+        }
+        if started.elapsed() > deadline {
+            return Err(format!(
+                "{name} hasn't joined through its token in {}: once it has, l8s install labels its kind and serves on it, and l8s node trust {name} <tag> trusts it",
+                crate::live::wait(deadline)
+            ));
+        }
+        if said.elapsed() > Duration::from_secs(30) {
+            eprintln!(
+                "l8s: waiting for {name} to join, for at most {} more",
+                crate::live::wait(deadline.saturating_sub(started.elapsed()))
+            );
+            said = Instant::now();
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    eprintln!("l8s: {name} joined.");
+    let mut steps: Vec<Step> = trust
+        .iter()
+        .map(|tag| {
+            Step::Kube(Kube::LabelNode {
+                node: name.to_owned(),
+                label: format!("{TAG}{tag}"),
+                value: "true".to_owned(),
+            })
+        })
+        .collect();
+    let options = Options::default();
+    match crate::grow::grow(&options, settings).await? {
+        Some(grow) => {
+            steps.extend(crate::grow::plan(&grow, &options, settings, RELEASE_VERSION)?.0);
+        }
+        None => {
+            return Err(format!(
+                "{name} joined, but l8s found no kind to make of it: run l8s install, which says why"
+            ));
+        }
+    }
+    Plan(steps).run(settings).await?;
+    eprintln!(
+        "l8s: serving on {name}{}.",
+        if trust.is_empty() {
+            ", with untagged engines".to_owned()
+        } else {
+            format!(", trusted for {}", trust.join(", "))
+        }
+    );
+    Ok(())
+}
+
+/// Trusts Node `name` for `tag`'s data, or with `untrust`, no longer, then upgrades the release,
+/// which places or removes that tag's engines there; control stops sending a removed tag's
+/// requests there at once, before the upgrade.
+pub async fn trust(
+    settings: &Settings,
+    name: &str,
+    tag: &str,
+    untrust: bool,
+    dry_run: bool,
+) -> Result<(), String> {
+    check_tag(tag)?;
+    let label = format!("{TAG}{tag}");
+    let mut steps = vec![Step::Kube(if untrust {
+        Kube::UnlabelNode {
+            node: name.to_owned(),
+            label,
+        }
+    } else {
+        Kube::LabelNode {
+            node: name.to_owned(),
+            label,
+            value: "true".to_owned(),
+        }
+    })];
+    steps.extend(upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?.0);
+    let plan = Plan(steps);
+    if dry_run {
+        print!("{plan}");
+        return Ok(());
+    }
+    plan.run(settings).await?;
+    eprintln!(
+        "l8s: {name} is {} for {tag}.",
+        if untrust {
+            "no longer trusted"
+        } else {
+            "trusted"
+        }
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(created: &str, id: Option<&str>) -> Node {
+        let mut annotations = serde_json::Map::new();
+        if let Some(id) = id {
+            annotations.insert(JOIN_ID.to_owned(), id.into());
+        }
+        serde_json::from_value(serde_json::json!({
+            "metadata": {"name": "host-2", "creationTimestamp": created, "annotations": annotations},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_host_counts_only_once_it_reports_this_token_s_id_and_registered_after_it() {
+        let since: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
+        let id = "01234567890123456789012345678901";
+        assert_eq!(
+            came_through(&node("2026-12-16T12:01:00Z", None), id, since),
+            Ok(None)
+        );
+        assert_eq!(
+            came_through(&node("2026-12-16T12:01:00Z", Some(id)), id, since),
+            Ok(Some(()))
+        );
+        let other = came_through(
+            &node(
+                "2026-12-16T12:01:00Z",
+                Some("10987654321098765432109876543210"),
+            ),
+            id,
+            since,
+        )
+        .unwrap_err();
+        assert!(other.contains("another token"), "{other}");
+        let before = came_through(&node("2026-12-16T11:00:00Z", Some(id)), id, since).unwrap_err();
+        assert!(before.contains("registered before"), "{before}");
+    }
+
+    #[test]
+    fn a_tag_is_one_a_node_label_can_hold() {
+        check_tag("finance").unwrap();
+        check_tag("finance.eu-2").unwrap();
+        for bad in ["", "finance/eu", "-finance", &"a".repeat(56)] {
+            assert!(check_tag(bad).is_err(), "{bad}");
+        }
+    }
+}
