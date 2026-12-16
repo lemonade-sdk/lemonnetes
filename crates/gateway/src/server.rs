@@ -3179,16 +3179,27 @@ mod tests {
                 IDLE,
                 PARALLEL,
             ));
-            for body in [
-                format!(r#"{{"model": "Qwen3-0.6B", "messages": [], "id_slot": "{canary}"}}"#),
-                format!(r#"{{"model": "Qwen3-0.6B", "messages": [{{"content": "{canary}"}}]}}"#),
+            for (body, code) in [
+                (
+                    format!(r#"{{"model": "Qwen3-0.6B", "messages": [], "id_slot": "{canary}"}}"#),
+                    "operator_field",
+                ),
+                (
+                    format!(r#"{{"model": "Qwen3-0.6B", "messages": [{{"content": "{canary}"}}]}}"#),
+                    "invalid_body",
+                ),
             ] {
                 let request = Request::post("/v1/chat/completions")
                     .header(AUTHORIZATION, format!("Bearer {KEY}"))
                     .body(Full::new(Bytes::from(body)))
                     .unwrap();
-                let response = gateway.clone().handle(request).await.unwrap();
-                assert!(!response.status().is_success());
+                let response =
+                    tokio::time::timeout(Duration::from_secs(5), gateway.clone().handle(request))
+                        .await
+                        .unwrap_or_else(|_| panic!("{code}: the gateway didn't refuse at once"))
+                        .unwrap();
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{code}");
+                assert_eq!(refusal_code(response).await, code);
             }
         });
         drop(guard);
