@@ -229,7 +229,7 @@ fn hosts_of(grow: &crate::grow::Grow) -> String {
 
 /// Says what serving on hosts does: labeling joined hosts with their kinds, and on a one-host
 /// install, switching it to several, with where its requests pause.
-fn announce(grow: &crate::grow::Grow) {
+pub fn announce(grow: &crate::grow::Grow) {
     if !grow.switch {
         eprintln!(
             "l8s: labeling the hosts that joined, by their hardware's kinds, and upgrading to serve on them: {}. Hosts already serving pause nothing.",

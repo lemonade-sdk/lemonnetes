@@ -404,13 +404,15 @@ fn token_command(kubeconfig: &Path, ttl: SignedDuration) -> Run {
     ])
 }
 
-/// On the K3s server, prints a join token that works for `ttl`, then on standard error what to do
-/// with it, or with `dry_run`, how l8s would.
+/// On the K3s server, on a release on one host, switches it to several hosts first, then prints a
+/// join token that works for `ttl`, then on standard error what to do with it, or with `dry_run`,
+/// how l8s would.
 pub async fn node_token(
     settings: &Settings,
     ttl: SignedDuration,
     dry_run: bool,
 ) -> Result<(), String> {
+    crate::node::switch_first(settings, "a host", dry_run).await?;
     let Some(token) = issue(settings, ttl, None, dry_run).await? else {
         return Ok(());
     };

@@ -1684,14 +1684,17 @@ jobs:
           echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
           add=$!
-          # Until it prints l8s join's command, or ends without it.
-          for _ in $(seq 120); do
+          # Until it prints l8s join's command, after switching one host to several in the grow case, or ends without it.
+          for _ in $(seq 900); do
             if grep -q "l8s join --name $host" "$RUNNER_TEMP/add.out" || ! kill -0 "$add" 2>/dev/null; then break; fi
             sleep 1
           done
           grep -q "l8s join --name $host" "$RUNNER_TEMP/add.out" ||
             { echo "::error::l8s node add printed no l8s join command; its standard error:"; cat "$RUNNER_TEMP/add.err"; exit 1; }
           token=$(sed -n "s/^printf '%s\\\\n' '\(.*\)' | l8s join --name $host\$/\1/p" "$RUNNER_TEMP/add.out")
+          label() { kubectl get node "$1" -o jsonpath="{.metadata.labels.node-restriction\.kubernetes\.io/$2}"; }
+          # Before the host can join, the server is a host of its kind, so the guards that keep keys on it are on.
+          [ "$(label k3d-l8s-server-0 l8s-host-kind)" = cpu ] || { echo "::error::l8s node add printed the join command before the switch to several hosts"; exit 1; }
           id=$(jq -r .joinId <<< "$token")
           [ "$(jq -r .name <<< "$token")" = "$host" ]
           # The token's ID on another Node, agent-0, which registered before it, trusts that Node for nothing.
@@ -1704,7 +1707,6 @@ jobs:
           wait "$add" || { cat "$RUNNER_TEMP/add.err"; exit 1; }
           echo "$to $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           cat "$RUNNER_TEMP/add.err"
-          label() { kubectl get node "$1" -o jsonpath="{.metadata.labels.node-restriction\.kubernetes\.io/$2}"; }
           [ "$(label "$host" l8s-tag-finance)" = true ]
           [ "$(label "$host" l8s-host-kind)" = cpu ]
           [ "$(label k3d-l8s-server-0 l8s-host-kind)" = cpu ]

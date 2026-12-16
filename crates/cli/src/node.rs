@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{RELEASE_VERSION, Settings};
 use crate::grow::HOST_KIND;
 use crate::hardware::{HARDWARE, Report};
-use crate::install::{Options, device_plugin_steps, installed, upgrade_with};
+use crate::install::{Options, SeveralHosts, device_plugin_steps, installed, upgrade_with};
 use crate::join::{JOIN_ID, check_node_name, issue};
 use crate::plan::{Kube, Plan, Step};
 
@@ -250,7 +250,33 @@ async fn wait_to_join(
     }
 }
 
-/// On the K3s server: a token for Node `name`, the `l8s join` command that uses it, then once the
+/// On a release that runs on one host, switches it to several first, as `l8s install
+/// --several-hosts` does, so the guards that keep keys on the server, which `hostKinds` turns on,
+/// are on before `host` joins; with `dry_run`, says so.
+pub async fn switch_first(settings: &Settings, host: &str, dry_run: bool) -> Result<(), String> {
+    if !installed(settings)? || crate::grow::runs_on_hosts(settings)? {
+        return Ok(());
+    }
+    let options = Options {
+        several_hosts: SeveralHosts::Yes,
+        ..Options::default()
+    };
+    if dry_run {
+        println!(
+            "First, l8s switches {} to several hosts, this server the first, as l8s install --several-hosts does, so their guards are on before {host} joins.\n",
+            settings.release
+        );
+    } else if let Some(grow) = crate::grow::grow(&options, settings).await? {
+        crate::install::announce(&grow);
+        crate::grow::plan(&grow, &options, settings, RELEASE_VERSION)?
+            .run(settings)
+            .await?;
+    }
+    Ok(())
+}
+
+/// On the K3s server: on a release on one host, the switch to several hosts; a token for Node
+/// `name`, the `l8s join` command that uses it, then once the
 /// host has joined through it, the host trusted for `trust`, labeled its kind, and served on.
 pub async fn add(
     settings: &Settings,
@@ -275,6 +301,7 @@ pub async fn add(
             "Node {name} is already in the cluster, so a host joining as {name} couldn't be told from it: pick another name, or remove it first with kubectl delete node {name}"
         ));
     }
+    switch_first(settings, name, dry_run).await?;
     let since = Timestamp::now();
     let Some(token) = issue(settings, ttl, Some(name), dry_run).await? else {
         println!(
