@@ -159,7 +159,7 @@ impl Request {
             );
         }
         eprintln!(
-            "Give the apps' containers the variables below. Each new pod's containers also get SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, and NODE_EXTRA_CA_CERTS, naming /etc/l8s-ca-bundle/ca-certificates.crt, unless they set them, and with several hosts, each new pod runs on the K3s server; restart pods that started before, such as with kubectl -n {namespace} rollout restart deployment, so they do too."
+            "Give the apps' containers the variables below. Each new pod's containers also get SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, and NODE_EXTRA_CA_CERTS, naming /etc/l8s-ca-bundle/ca-certificates.crt, unless they set them, and with several hosts, each new pod runs on the K3s server; restart pods that started before, such as with kubectl -n {namespace} rollout restart deployment, so they do too, and if one ran on another host, whose root could read its key, then run l8s key rotate --secret {target} and restart them again."
         );
         Ok(format!(
             "env:\n  - name: OPENAI_BASE_URL\n    value: {url}\n  - name: L8S_MCP_URL\n    value: {}/mcp\n  - name: OPENAI_API_KEY\n    valueFrom:\n      secretKeyRef: {{name: {}, key: key}}\n",

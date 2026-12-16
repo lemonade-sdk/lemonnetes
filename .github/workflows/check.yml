@@ -1506,6 +1506,29 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
+      - name: After Coder ran on a host, the demo again moves it to the K3s server, then replaces alice's key, which that host could read
+        if: matrix.shard == 'apps'
+        timeout-minutes: 25
+        run: |
+          source .github/scripts/annotate-failures.sh 'demo rerun'
+          secret=$(kubectl -n agents get secret -o name | grep -m1 '/l8s-key-')
+          old=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+          # As before its namespace's label: with the server cordoned, Coder's pod starts on a host.
+          kubectl label namespace coder l8s.lemonade-server.ai/on-server-
+          kubectl cordon k3d-l8s-server-0
+          kubectl -n coder rollout restart deploy/coder
+          kubectl -n coder rollout status deploy/coder --timeout=10m
+          kubectl uncordon k3d-l8s-server-0
+          kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | grep -q '^coder-[^ ]* k3d-l8s-agent-'
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+          new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+          [ "$new" != "$old" ] || { echo "::error::alice's key is still the one a host could read"; exit 1; }
+          kubectl -n lemonade wait --for=delete "sessions.l8s.lemonade-server.ai/$old" --timeout=1m
+          off=$(for ns in coder agents; do
+            kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.nodeName}{"\n"}{end}'
+          done | awk '$2 != "k3d-l8s-server-0"')
+          [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
+
       - name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3d
