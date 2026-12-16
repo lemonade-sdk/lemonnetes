@@ -18,7 +18,28 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 
 ## Models
 
-TODO: MedGemma, as Erika decides. CI uses Gemma-3-4b-it-GGUF as a stand-in, from the catalog. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
+AMD's default is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so Lemonnetes serves it with the `vllm` recipe, on a GPU, from a token of yours:
+
+1. Accept Google's terms on [the model's page](https://huggingface.co/google/medgemma-27b-it), with your Hugging Face account.
+2. Give the download Job your token, as [Gated models](../models.md#gated-models) says, and declare the model in your values file:
+
+   ```yaml
+   huggingFace:
+     existingSecret: hf-token
+   models:
+     - name: MedGemma-27B-it-vLLM
+       recipe: vllm
+       labels: [chat]
+       checkpoints:
+         main:
+           checkpoint: google/medgemma-27b-it
+   ```
+
+3. Name it in `pipeline.llmModel` in [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml).
+
+- **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. Its 27.4 billion 16-bit weights take about 55 GB, more than a 32 GB Radeon AI PRO R9700 holds. A Strix Halo's 64 GB might hold them with room for its context; only a run will tell. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice.
+- **Pinned by name only:** a `vllm` model has no file pins, and Lemonade can't fetch a chosen revision, so each download takes what Google's `main` holds then ([Gated models](../models.md#gated-models)).
+- **On the CPU,** as CI runs it, Gemma-3-4b-it-GGUF from the catalog stands in. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
 
 ## Install it
 
