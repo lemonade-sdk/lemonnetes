@@ -704,15 +704,26 @@ pub fn plan(
 
 /// Once the agent runs: waiting for its Node `name` to register, then reporting `report`, and the
 /// token's join ID, on it.
+/// The shell that waits for Node `$1` to register, saying why every 30 s itself, since a line l8s
+/// redraws would draw over sudo's password prompt; with `quiet`, as `--quiet` asks, silently.
+fn registration_wait(quiet: bool) -> String {
+    let get = format!(
+        r#"{K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1""#
+    );
+    if quiet {
+        return format!("until {get} > /dev/null 2>&1; do sleep 2; done");
+    }
+    format!(
+        r#"start=$(date +%s); n=0; until said=$({get} 2>&1); do [ $((n % 15)) -ne 0 ] || echo "l8s: $(date -u +%Y-%m-%dT%H:%M:%SZ) $(($(date +%s) - start))s waiting for Node $1 to register: $(printf "%s\n" "$said" | tail -n 1)"; n=$((n + 1)); sleep 2; done"#
+    )
+}
+
 fn registered(token: &JoinToken, name: &str, report: &Report) -> Result<[Step; 2], String> {
-    // Under OpenRC, K3s's install script returns once the agent starts, before it registers. The
-    // wait says why every 30 s itself, since a spinner would draw over sudo's password prompt.
+    // Under OpenRC, K3s's install script returns once the agent starts, before it registers.
     let mut registered = Run::root([
         "sh".to_owned(),
         "-c".to_owned(),
-        format!(
-            r#"start=$(date +%s); n=0; until said=$({K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1" 2>&1); do [ $((n % 15)) -ne 0 ] || echo "l8s: $(date -u +%Y-%m-%dT%H:%M:%SZ) $(($(date +%s) - start))s waiting for Node $1 to register: $(printf "%s\n" "$said" | tail -n 1)"; n=$((n + 1)); sleep 2; done"#
-        ),
+        registration_wait(crate::progress::QUIET.load(std::sync::atomic::Ordering::Relaxed)),
         "sh".to_owned(),
         name.to_owned(),
     ]);
@@ -807,6 +818,19 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registration_wait_says_why_unless_quiet() {
+        let said = registration_wait(false);
+        assert!(said.contains(r#"echo "l8s: "#), "{said}");
+        let quiet = registration_wait(true);
+        assert!(!quiet.contains("echo"), "{quiet}");
+        assert!(
+            quiet.starts_with("until /usr/local/bin/k3s kubectl"),
+            "{quiet}"
+        );
+        assert!(quiet.ends_with("; do sleep 2; done"), "{quiet}");
+    }
     use crate::config::{Dirs, File, Flags};
     use crate::plan::{Input, golden};
 
