@@ -1,5 +1,5 @@
 # In a namespace labeled l8s.lemonade-server.ai/blueprint=true, each new pod gets what restricted Pod Security
-# requires where it sets nothing: non-root, uid 1000, RuntimeDefault seccomp, no privilege escalation, and no
+# requires where it sets nothing: non-root, uid and gid 1000, RuntimeDefault seccomp, no privilege escalation, and no
 # capabilities. A value the pod sets stays its own, so a pod restricted refuses is still refused.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
@@ -13,7 +13,7 @@ spec:
         operations: [CREATE]
         resources: [pods]
   matchConditions:
-    # A Windows pod may not set runAsUser, seccomp, capabilities, or allowPrivilegeEscalation, so it's left as it is.
+    # A Windows pod may not set runAsUser, runAsGroup, seccomp, capabilities, or allowPrivilegeEscalation, so it's left as it is.
     - name: linux
       expression: "!has(object.spec.os) || object.spec.os.name != 'windows'"
   failurePolicy: Fail
@@ -29,6 +29,12 @@ spec:
         expression: >-
           has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) ? Object{} :
           Object{spec: Object.spec{securityContext: Object.spec.securityContext{runAsUser: 1000}}}
+    # Without it, a uid the image's /etc/passwd doesn't name runs in group 0, root's.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          has(object.spec.securityContext) && has(object.spec.securityContext.runAsGroup) ? Object{} :
+          Object{spec: Object.spec{securityContext: Object.spec.securityContext{runAsGroup: 1000}}}
     - patchType: ApplyConfiguration
       applyConfiguration:
         expression: >-
