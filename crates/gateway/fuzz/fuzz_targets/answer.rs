@@ -111,10 +111,13 @@ fuzz_target!(|data: &[u8]| {
 
     // Read whole. A body nested past the gateway's depth may outrun a plain parser's.
     let shallow = fields::within_depth(answer).is_ok();
-    if let Ok(Some(renamed)) = fields::for_client(answer, MODEL)
-        && shallow
-    {
-        renamed_well(&renamed);
+    match fields::for_client(answer, MODEL) {
+        Ok(Some(renamed)) if shallow => renamed_well(&renamed),
+        // Nothing to rewrite, so the answer goes on as it came.
+        Ok(None) if shallow => {
+            renamed_well(std::str::from_utf8(answer).expect("an answer passed as it came is UTF-8"))
+        }
+        _ => {}
     }
     // serde_json leaves the text of skipped strings unchecked, so this checks JSON's syntax alone.
     if fields::usage(answer).is_some() || fields::carries_output(answer) {

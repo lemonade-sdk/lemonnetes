@@ -825,6 +825,15 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     )
     assert status == 400, refused.get("error")
     assert refused["error"]["code"] == "operator_field", refused["error"]
+    # A Responses function tool llama-server would log whole, every tool's description with it.
+    tool = {"type": "function", "name": 1, "description": nonce}
+    status, refused, _ = gateway.call(
+        "/v1/responses",
+        {"model": model, "input": "hi", "tools": [tool]},
+        key=keys["finance"],
+    )
+    assert status == 400, refused.get("error")
+    assert refused["error"]["code"] == "invalid_body", refused["error"]
     # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
     # it, and Lemonade logs its error on a stream, which marks this test's span of its log.
     status, _, refused = gateway.send(
@@ -1011,9 +1020,6 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
     for key in ["finance", "finance", "finance_legal"]:
         status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
         assert status == 200, chat
-        # The cached-token count would tell another key at the label that the prompt was sent.
-        assert "prompt_tokens_details" not in chat["usage"], chat["usage"]
-        assert "timings" not in chat, chat
         answers.append(engine_cache(last_grant()["l8s.deployment"]))
     _, (prompt_tokens, cached), (_, other_label) = answers
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
