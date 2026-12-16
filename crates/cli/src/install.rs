@@ -1183,10 +1183,12 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
 /// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
 /// or once `k3s-uninstall.sh` removed `k3s_server`, the datastore of the K3s whose kubeconfig l8s
 /// keeps, the kubeconfig's cluster isn't the one the install would make, so `installed` never runs
-/// then.
+/// then. config.json pins no context for the K3s l8s installs, so a kubeconfig there with a
+/// pinned context, as `--no-k3s` leaves, is another cluster's.
 pub fn upgrades(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
-    let uninstalled = settings.kubeconfig.as_deref()
-        == Some(settings.dirs.config.join("kubeconfig").as_path())
+    let uninstalled = settings.file.context.is_none()
+        && settings.kubeconfig.as_deref()
+            == Some(settings.dirs.config.join("kubeconfig").as_path())
         && !k3s_server.exists();
     Ok(!options.values.is_empty()
         && (options.no_k3s || (settings.dirs.file().exists() && !uninstalled))
@@ -2788,6 +2790,43 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(fresh, Ok(false));
         let refused = unreachable.unwrap_err();
+        assert!(refused.contains("cluster unreachable"), "{refused}");
+    }
+
+    /// `--no-k3s` pins the context of the kubeconfig it used, which may sit where l8s keeps the
+    /// one it copies from K3s, as on kind in Your first hour's check.
+    #[cfg(unix)]
+    #[test]
+    fn values_files_upgrade_a_no_k3s_install_whose_kubeconfig_sits_where_l8s_keeps_k3s_s() {
+        let cluster = UnreachableCluster::new();
+        let dir = std::env::temp_dir().join(format!("l8s-no-k3s-here-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::copy(&cluster.0, &kubeconfig).unwrap();
+        let file = File {
+            kubeconfig: Some(kubeconfig),
+            context: Some("l8s-test".to_owned()),
+            ..File::default()
+        };
+        file.write(&dir.join("config.json")).unwrap();
+        let installed = Settings::resolve(
+            Flags::default(),
+            file,
+            Dirs {
+                config: dir.clone(),
+                cache: dir.join("cache"),
+            },
+        );
+        let options = Options {
+            values: vec![PathBuf::from("engines.yaml")],
+            ..Options::default()
+        };
+        let upgrading = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &dir.join("server"))
+        };
+        fs::remove_dir_all(&dir).unwrap();
+        let refused = upgrading.unwrap_err();
         assert!(refused.contains("cluster unreachable"), "{refused}");
     }
 
