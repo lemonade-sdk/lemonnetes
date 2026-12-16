@@ -116,7 +116,7 @@ def downloaded(name: str) -> bool:
         "--",
         "sh",
         "-c",
-        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" '
+        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
         f'"http://127.0.0.1:13305/v1/models/user.{name}"',
     )
     return json.loads(model)["downloaded"]
@@ -337,7 +337,7 @@ def test_a_file_changed_after_the_download_keeps_lemonade_from_starting_until_an
         "--",
         "sh",
         "-c",
-        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" '
+        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
         f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
     )
     (path,) = [
@@ -411,7 +411,7 @@ def test_adding_a_model_downloads_it_before_lemonade_serves_it_and_removing_it_d
         "--",
         "sh",
         "-c",
-        'curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $LEMONADE_API_KEY" '
+        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -o /dev/null -w "%{http_code}" -H @- '
         f'"http://127.0.0.1:13305/v1/models/user.{again["name"]}"',
     )
     assert asked == "404", asked

@@ -639,7 +639,7 @@ jobs:
           # The first account administers Open WebUI, as a person makes it in the browser.
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
-          curl -sfN -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
+          printf 'Authorization: Bearer %s\n' "$token" | curl -sfN -H @- -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
             -d '{"model": "Qwen3-0.6B", "stream": true, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}' > "$RUNNER_TEMP/open-webui.sse"
           answer=$(sed -n 's/^data: //p' "$RUNNER_TEMP/open-webui.sse" | grep -vxF '[DONE]' | jq -j '.choices[0].delta.content // empty')
           echo "Open WebUI's answer, streamed through the gateway: $answer"
@@ -648,12 +648,12 @@ jobs:
           curl -sf -D - -o /dev/null http://localhost:8080/ | grep -qiF "content-security-policy: img-src 'self' data: blob:;"
           signup=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
             -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password"}' http://localhost:8080/api/v1/auths/signup)
-          exported=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" http://localhost:8080/api/v1/chats/all/db)
+          exported=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o /dev/null -w '%{http_code}' -H @- http://localhost:8080/api/v1/chats/all/db)
           echo "A second sign-up gets $signup, and the admin's export of every chat $exported."
           [ "$signup" = 403 ]
           [ "$exported" = 401 ]
           # No Python tools or functions, no running an answer's code, and no sharing to Open WebUI's community site; tool servers stay on.
-          features=$(curl -sf -H "Authorization: Bearer $token" http://localhost:8080/api/config |
+          features=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config |
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
@@ -663,7 +663,7 @@ jobs:
           [ "$telemetry" = "true true false false" ]
           # Open WebUI 0.14.0 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
-            status=$(curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            status=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
               "http://localhost:8080/api/v1/$kind/create" -d '{"id": "ci", "name": "ci", "content": "class Tools:\n    pass\n", "meta": {"description": "ci"}}')
             echo "Creating a Python one of $kind: $status, $(cat "$RUNNER_TEMP/create.json")"
             [ "$status" = 400 ]
@@ -843,7 +843,7 @@ jobs:
           jq -e 'any(.data[]; .id == "Qwen3-4B-Instruct-2507-GGUF")' <<< "$models"
           ask() {
             eval "$(L8S_KEY=$key l8s env)"
-            curl -sf --max-time 600 --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' "$OPENAI_BASE_URL/chat/completions" \
+            printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl -sf --max-time 600 --cacert "$L8S_CA" -H @- -H 'Content-Type: application/json' "$OPENAI_BASE_URL/chat/completions" \
               -d '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}' |
               jq -r '.choices[0].message.content'
           }
@@ -855,7 +855,7 @@ jobs:
             bash -euo pipefail "$dir/lemonade/1.sh" > "$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
             forward=$!
             curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13305/live
-            curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" http://localhost:13305/v1/models
+            printf 'Authorization: Bearer %s\n' "$1" | curl -s -o /dev/null -w '%{http_code}' -H @- http://localhost:13305/v1/models
             pkill -P "$forward"
             wait "$forward" || true
           }
@@ -880,7 +880,7 @@ jobs:
           printf 'gateway: {enabled: false}\nengines: []\n' > no-gateway.yaml
           helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 15m
           source "$dir/no-gateway/1.sh"
-          models=$(curl -sf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models")
+          models=$(printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl -sf --retry 30 --retry-delay 1 --retry-all-errors -H @- "$OPENAI_BASE_URL/models")
           echo "Lemonade lists these models without the gateway: $(jq -c '[.data[].id]' <<< "$models")"
           jq -e '.data | length > 0' <<< "$models"
           [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
@@ -1066,7 +1066,8 @@ jobs:
             if ($answer -notmatch '42') { throw "Open WebUI didn't answer 42" }
           }
           function Get-Status([string]$Key) {
-            curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $Key" "$env:OPENAI_BASE_URL/models"
+            $env:L8S_STATUS_KEY = $Key
+            curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%L8S_STATUS_KEY' --expand-header 'Authorization: Bearer {{L8S_STATUS_KEY}}' "$env:OPENAI_BASE_URL/models"
           }
           l8s user add alice
           $env:L8S_AS = 'ci-operator'
@@ -1079,7 +1080,7 @@ jobs:
           $old = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
           $env:L8S_KEY = $old
           l8s env | Invoke-Expression
-          curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors -o NUL --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/models" -H "Authorization: Bearer $old"
+          curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors -o NUL --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/models" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}'
 
           . "$blocks\rotate.ps1"
           $new = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
@@ -1321,7 +1322,7 @@ jobs:
           # A new terminal.
           Remove-Item Env:L8S_KEY, Env:OPENAI_API_KEY, Env:OPENAI_BASE_URL, Env:L8S_CA
           . "$blocks\hello\2.ps1"
-          $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+          $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
           Write-Output "The gateway answers alice's key, loaded again from alice.key, with $status"
           if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
 
@@ -1371,7 +1372,7 @@ jobs:
           Set-Content no-gateway.yaml 'gateway: {enabled: false}'
           helm -n lemonade upgrade lemonade "lemonnetes-$env:CHART_VERSION.tgz" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 10m
           . "$env:RUNNER_TEMP\no-gateway\1.ps1"
-          $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+          $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "Lemonade lists these models, without the gateway: $ids"
           if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507-GGUF through the port-forward" }
@@ -1399,7 +1400,7 @@ jobs:
           $env:L8S_KEY = l8s key create --user alice --expires 1h
           l8s env | Invoke-Expression
           Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
-          $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"
+          $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H "Content-Type: application/json" --data-binary "@hello.json"
           $content = (($answer -join "`n") | ConvertFrom-Json).choices[0].message.content
           Write-Output "The answer through the gateway the clone built: $content"
           if ($content -notmatch '42') { throw "The gateway the clone built didn't answer 42" }
@@ -1910,7 +1911,7 @@ jobs:
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
           # At demo.yaml's 32,768-token context, Qwen3-0.6B's thinking can outlast the gateway's 10 minutes.
-          answer=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
+          answer=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
             -d '{"model": "Qwen3-0.6B", "max_tokens": 256, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only. /no_think"}]}' |
             jq -r '.choices[0].message.content')
           echo "Open WebUI's answer, through the gateway: $answer"
@@ -1922,7 +1923,7 @@ jobs:
           mcp=${OPENAI_BASE_URL%/v1}/mcp
           curl -sf --cacert "$L8S_CA" --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "${OPENAI_BASE_URL%/v1}/readyz"
           post() {
-            curl -sSf --cacert "$L8S_CA" -H "Authorization: Bearer $L8S_KEY" -H 'Content-Type: application/json' \
+            printf 'Authorization: Bearer %s\n' "$L8S_KEY" | curl -sSf --cacert "$L8S_CA" -H @- -H 'Content-Type: application/json' \
               -H 'Accept: application/json, text/event-stream' "$@" "$mcp"
           }
           session=$(post -D - -o /dev/null -d '{"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -1957,8 +1958,8 @@ jobs:
           forward=$!
           port=$(grep -o -- '--port [0-9]*' "$dir/forward/1.sh" | cut -d' ' -f2)
           status() {
-            curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 1 --retry-connrefused --cacert "$L8S_CA" \
-              -H "Authorization: Bearer $1" "https://localhost:$port/v1/models"
+            printf 'Authorization: Bearer %s\n' "$1" | curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 1 --retry-connrefused --cacert "$L8S_CA" \
+              -H @- "https://localhost:$port/v1/models"
           }
           source "$dir/person/2.sh"
           source "$dir/person/3.sh"
@@ -2079,7 +2080,7 @@ jobs:
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
-          answer=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
+          answer=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- -H 'Content-Type: application/json' http://localhost:8080/api/chat/completions \
             -d '{"model": "Qwen3-0.6B-GGUF", "max_tokens": 256, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only. /no_think"}]}' |
             jq -r '.choices[0].message.content')
           echo "Open WebUI's answer, through the gateway: $answer"
