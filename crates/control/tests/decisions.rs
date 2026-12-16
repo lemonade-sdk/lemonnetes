@@ -1072,10 +1072,6 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
         ),
         "only the engine already loaded takes work"
     );
-    assert_eq!(
-        world.control.engines_at(ENDPOINT_ADDRESS),
-        BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()])
-    );
     world.control.memory_short(ENDPOINT_ADDRESS, false);
     let (mut candidates, unready) = ready(&world);
     candidates.sort();

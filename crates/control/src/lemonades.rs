@@ -4,6 +4,7 @@
 //! need, and an annotation with the memory the kubelet has given the pod so far, which its
 //! registrar waits for before it registers a new engine.
 
+use std::collections::BTreeSet;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -100,6 +101,23 @@ pub(crate) fn mib(quantity: &str) -> Option<u64> {
     Some((value * bytes / (1024.0 * 1024.0)).floor() as u64)
 }
 
+/// Whether `loaded` has an engine that `config_map`'s `engines.txt`, the list its memory request
+/// is sized to, doesn't name.
+fn holds_unlisted(config_map: &ConfigMap, loaded: &BTreeSet<String>) -> bool {
+    let listed: BTreeSet<&str> = config_map
+        .data
+        .as_ref()
+        .and_then(|data| data.get("engines.txt"))
+        .into_iter()
+        .flat_map(|engines| engines.lines())
+        .filter_map(|line| line.split_whitespace().next())
+        .map(|engine| engine.strip_prefix("user.").unwrap_or(engine))
+        .collect();
+    loaded
+        .iter()
+        .any(|engine| !listed.contains(engine.as_str()))
+}
+
 /// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
 /// and resizes its memory request to the one its `ConfigMap` names.
 async fn step(
@@ -147,13 +165,12 @@ async fn step(
         .and_then(|q| mib(&q.0));
     let allocated = allocated_mib.map(|mib| mib.to_string());
     // Control's readiness keeps an engine this pod hasn't loaded from work while the pod has less
-    // memory than its engines need, and the pod's request shrinks only once the engines it no
-    // longer lists have unloaded.
+    // memory than its engines need, and the pod's request shrinks only once the engines its
+    // `ConfigMap` no longer lists have unloaded.
     let mut draining = false;
     if let Some(address) = pod.status.as_ref().and_then(|s| s.pod_ip.as_ref()) {
         let short = wanted_mib.is_some_and(|w| allocated_mib.unwrap_or(0) < w);
-        let loaded = control.memory_short(address, short);
-        draining = !loaded.is_subset(&control.engines_at(address));
+        draining = holds_unlisted(&config_map, &control.memory_short(address, short));
     }
     if wanted.is_some()
         && let Some(allocated) = allocated
@@ -213,7 +230,36 @@ async fn step(
 
 #[cfg(test)]
 mod tests {
-    use super::{mib, quantity};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use k8s_openapi::api::core::v1::ConfigMap;
+
+    use super::{holds_unlisted, mib, quantity};
+
+    #[test]
+    fn the_request_holds_while_lemonade_has_loaded_an_engine_its_config_map_no_longer_lists() {
+        let config_map = |engines: Option<&str>| ConfigMap {
+            data: engines.map(|e| BTreeMap::from([("engines.txt".to_owned(), e.to_owned())])),
+            ..ConfigMap::default()
+        };
+        let loaded =
+            |names: &[&str]| -> BTreeSet<String> { names.iter().map(|&n| n.to_owned()).collect() };
+        // The new list arrives before the retired engine's ModelDeployment goes, while its answers run.
+        let listed = config_map(Some(
+            "user.lemonade-finance-2 engine-0.json user.Qwen3-0.6B model-0.json
+",
+        ));
+        assert!(holds_unlisted(
+            &listed,
+            &loaded(&["lemonade-finance-1", "lemonade-finance-2"])
+        ));
+        assert!(!holds_unlisted(&listed, &loaded(&["lemonade-finance-2"])));
+        assert!(!holds_unlisted(&listed, &loaded(&[])));
+        assert!(holds_unlisted(
+            &config_map(None),
+            &loaded(&["lemonade-finance-1"])
+        ));
+    }
 
     #[test]
     fn a_size_is_written_as_the_api_server_writes_it() {

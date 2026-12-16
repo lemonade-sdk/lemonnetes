@@ -1052,21 +1052,6 @@ impl Control {
             .collect()
     }
 
-    /// The engines, by name, that the Lemonade pod at `address` should hold, from their
-    /// deployments.
-    pub fn engines_at(&self, address: &str) -> BTreeSet<String> {
-        self.engine_endpoints()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(_, endpoint)| {
-                endpoint
-                    .rsplit_once(':')
-                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
-            })
-            .map(|(engine, _)| engine)
-            .collect()
-    }
-
     /// Changes each time the engines Lemonade has registered change.
     pub(crate) fn registrations_changed(
         &self,
