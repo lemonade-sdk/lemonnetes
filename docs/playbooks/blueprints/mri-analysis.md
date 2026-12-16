@@ -90,8 +90,8 @@ Or analyze one from the shell. The app's image carries a sample: `MR_small.dcm`,
 ```bash
 pod=$(kubectl -n "$ns" get pod -l app=aimsb-mri-analysis-mri -o jsonpath='{.items[0].metadata.name}')
 kubectl -n "$ns" cp "$pod:/usr/local/lib/python3.12/site-packages/pydicom/data/test_files/MR_small.dcm" MR_small.dcm
-id=$(curl -sf --retry 30 --retry-delay 2 --retry-all-errors -F file=@MR_small.dcm -F "patient_info=Made-up patient" -F "image_type=MRI Brain" http://localhost:7861/api/analyze | jq -r .job_id)
-until curl -sf "http://localhost:7861/api/analyze/$id" | jq -e '.state != "running"' >/dev/null; do sleep 5; done
+id=$(curl -sf --retry 30 --retry-delay 2 --retry-all-errors -F file=@MR_small.dcm -F "patient_info=Made-up patient" -F "image_type=MRI Brain" http://localhost:7861/api/analyze | jq -er .job_id)
+for _ in $(seq 360); do curl -sf "http://localhost:7861/api/analyze/$id" | jq -e '.state != "running"' >/dev/null && break; sleep 5; done
 curl -sf "http://localhost:7861/api/analyze/$id" > analysis.json
 jq '{state, step, error, summary: .result.summary}' analysis.json
 jq -r .result.report analysis.json
@@ -101,7 +101,8 @@ jq -r .result.report analysis.json
 $pod = kubectl -n $ns get pod -l app=aimsb-mri-analysis-mri -o jsonpath='{.items[0].metadata.name}'
 kubectl -n $ns cp "${pod}:/usr/local/lib/python3.12/site-packages/pydicom/data/test_files/MR_small.dcm" MR_small.dcm
 $id = (curl.exe -sf -F file=@MR_small.dcm -F "patient_info=Made-up patient" -F "image_type=MRI Brain" http://localhost:7861/api/analyze | ConvertFrom-Json).job_id
-do { Start-Sleep 5; $run = Invoke-RestMethod "http://localhost:7861/api/analyze/$id" } while ($run.state -eq "running")
+$tries = 0
+do { Start-Sleep 5; $run = Invoke-RestMethod "http://localhost:7861/api/analyze/$id"; $tries++ } while ($run.state -eq "running" -and $tries -lt 360)
 $run | Select-Object state, step, error | ConvertTo-Json
 $run.result.report
 ```

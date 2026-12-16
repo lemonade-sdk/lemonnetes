@@ -87,8 +87,8 @@ Open `http://localhost:8501`. Pick **Use default dataset (recommended)**, its 50
 Or run one from the shell, and print the criteria and the first draft:
 
 ```bash
-id=$(curl -sf --retry 30 --retry-delay 2 --retry-all-errors -F "screening_task=Colonoscopy screening" -F "provider_name=Bob's clinic" -F "provider_email=bob@example.com" -F "provider_phone=555-0100" -F use_default_dataset=true http://localhost:8501/api/campaigns | jq -r .campaign_id)
-until curl -sf "http://localhost:8501/api/campaigns/$id" | jq -e '.status != "processing"' >/dev/null; do sleep 10; done
+id=$(curl -sf --retry 30 --retry-delay 2 --retry-all-errors -F "screening_task=Colonoscopy screening" -F "provider_name=Bob's clinic" -F "provider_email=bob@example.com" -F "provider_phone=555-0100" -F use_default_dataset=true http://localhost:8501/api/campaigns | jq -er .campaign_id)
+for _ in $(seq 180); do curl -sf "http://localhost:8501/api/campaigns/$id" | jq -e '.status != "processing"' >/dev/null && break; sleep 10; done
 curl -sf "http://localhost:8501/api/campaigns/$id" > campaign.json
 jq '{status, error, criteria, summary}' campaign.json
 jq -r '.emails[0].content' campaign.json
@@ -96,7 +96,8 @@ jq -r '.emails[0].content' campaign.json
 
 ```powershell
 $id = (curl.exe -sf -F "screening_task=Colonoscopy screening" -F "provider_name=Bob's clinic" -F "provider_email=bob@example.com" -F "provider_phone=555-0100" -F use_default_dataset=true http://localhost:8501/api/campaigns | ConvertFrom-Json).campaign_id
-do { Start-Sleep 10; $run = Invoke-RestMethod "http://localhost:8501/api/campaigns/$id" } while ($run.status -eq "processing")
+$tries = 0
+do { Start-Sleep 10; $run = Invoke-RestMethod "http://localhost:8501/api/campaigns/$id"; $tries++ } while ($run.status -eq "processing" -and $tries -lt 180)
 $run | Select-Object status, error, criteria, summary | ConvertTo-Json
 $run.emails[0].content
 ```
