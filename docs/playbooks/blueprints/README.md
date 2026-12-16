@@ -85,7 +85,7 @@ Preventative healthcare, AI report generator, MRI analysis, financial stock inte
 | agentic-testing | Works, with its folder and an image you build | Its browser alone reaches the internet, and it needs a `ctxSize` of 32,768. Small models report passes the log doesn't show | [Agentic testing](agentic-testing.md) |
 | agentic-translation | Works, with its folder and an image you build | Text only: its speech input, Qwen3-ASR, has no Lemonade recipe, so it stays off | [Agentic translation](agentic-translation.md) |
 | ai-report-generator | Works, with its folder | Without a Tavily key, it writes from its bundled sources, with no internet. Its liveness probe restarts it during a long model call | [AI report generator](ai-report-generator.md) |
-| autogen-studio | In progress | One key for everyone who uses the studio, and code the model writes runs in its pod, outside a sandbox | — |
+| autogen-studio | Works, with its folder and an image you build | No sign-in, so one install per person, and code the model writes runs in its pod, contained but not sandboxed | [AutoGen Studio](autogen-studio.md) |
 | clinical-diagnostic-assistant | In progress | MedGemma isn't in the catalog, so declare it, and its NER and SapBERT pods download models from Hugging Face | — |
 | continuedev-assistant | In progress | Autocomplete needs `/v1/completions`, which the gateway doesn't serve | — |
 | financial-stock-intelligence | Works, with its folder | Installs its packages from PyPI as it starts and reads Yahoo Finance, so its pod needs the internet, at the empty label. Runs as root otherwise | [Financial stock intelligence](financial-stock-intelligence.md) |
