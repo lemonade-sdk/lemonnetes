@@ -1353,7 +1353,7 @@ impl Gateway {
 
 /// `answer`, read in a task of its own up to `TAIL` bytes ahead of its client, so it ends, and
 /// gives back `held`, its engine's slot, when its engine is done rather than when its client is.
-/// A piece longer than `TAIL` goes on in copies of at most `TAIL`, so no more than that waits for
+/// Each piece goes on in copies of at most `TAIL`, so no more than that, in memory too, waits for
 /// the client once the slot is back. Its client leaving ends it at once.
 fn pumped<B, H>(mut answer: B, held: H) -> Body
 where
@@ -1373,16 +1373,14 @@ where
                 return;
             };
             let failed = frame.is_err();
-            // Copied one at a time, as each finds room, so the whole piece is copied only once.
+            // Copied one at a time, as each finds room: a slice would keep its whole allocation,
+            // which can be far longer than the slice once an event's rewrite has shrunk it.
             let pieces: Box<dyn Iterator<Item = Result<Frame<Bytes>, BoxError>> + Send> =
                 match frame.map(Frame::into_data) {
-                    Ok(Ok(data)) if data.len() > TAIL => {
-                        Box::new((0..data.len()).step_by(TAIL).map(move |at| {
-                            let piece = data.slice(at..data.len().min(at + TAIL));
-                            Ok(Frame::data(Bytes::copy_from_slice(&piece)))
-                        }))
-                    }
-                    Ok(Ok(data)) => Box::new(std::iter::once(Ok(Frame::data(data)))),
+                    Ok(Ok(data)) => Box::new((0..data.len()).step_by(TAIL).map(move |at| {
+                        let piece = data.slice(at..data.len().min(at + TAIL));
+                        Ok(Frame::data(Bytes::copy_from_slice(&piece)))
+                    })),
                     Ok(Err(frame)) => Box::new(std::iter::once(Ok(frame))),
                     Err(error) => Box::new(std::iter::once(Err(error))),
                 };
@@ -5352,6 +5350,19 @@ data: {"type":"message_start","message":{"content":[]}}
             read,
             Bytes::from_static(b"data: {\"n\": 1}\n\ndata: [DONE]\n\n")
         );
+    }
+
+    #[tokio::test]
+    async fn a_pumped_piece_holds_no_more_memory_than_its_length_though_its_event_shrank() {
+        let mut event = br#"data: {"choices": [], "timings": {"x": ""#.to_vec();
+        event.resize(event.len() + (4 << 20), b'a');
+        event.extend_from_slice(b"\"}}\n\n");
+        let (body, _ends) = tracked(Full::new(Bytes::from(event)));
+        let mut unread = pumped(body, ());
+        let data = unread.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(data, Bytes::from_static(b"data: {\"choices\":[]}\n\n"));
+        let held = data.try_into_mut().unwrap().capacity();
+        assert_eq!(held, 22, "a piece of 22 bytes holds {held}");
     }
 
     #[tokio::test]
