@@ -1,5 +1,6 @@
 """Fixtures for the end-to-end tests, which run against a live Lemonnetes install."""
 
+import contextlib
 import dataclasses
 import email.message
 import json
@@ -12,6 +13,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 
 import pytest
 import pytest_timeout
@@ -152,15 +154,28 @@ def gateway_metrics(path: str = "/metrics") -> str:
     Returns:
         The metrics' text.
     """
+    with (
+        forwarded("deploy/lemonade-gateway", 13310) as port,
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{port}{path}", timeout=30
+        ) as response,
+    ):
+        return response.read().decode()
+
+
+@contextlib.contextmanager
+def forwarded(target: str, port: int) -> Iterator[int]:
+    """A kubectl port-forward to a target in the install's namespace, open while the block runs.
+
+    Args:
+        target: Such as `deploy/lemonade-gateway` or `svc/lemonade-code-runner`.
+        port: The target's port.
+
+    Yields:
+        The local port on 127.0.0.1.
+    """
     with subprocess.Popen(
-        [
-            "kubectl",
-            "-n",
-            "lemonade",
-            "port-forward",
-            "deploy/lemonade-gateway",
-            ":13310",
-        ],
+        ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         encoding="utf-8",
@@ -174,8 +189,8 @@ def gateway_metrics(path: str = "/metrics") -> str:
                 line = first.get(timeout=60)
             except queue.Empty:
                 line = ""
-            # kubectl prints "Forwarding from 127.0.0.1:<port> -> 13310" once it listens, or
-            # its IPv6 line first, with the same port.
+            # kubectl prints "Forwarding from 127.0.0.1:<port> -> <target's port>" once it listens,
+            # or its IPv6 line first, with the same port.
             listening = re.search(
                 r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
             )
@@ -186,10 +201,7 @@ def gateway_metrics(path: str = "/metrics") -> str:
                     f"kubectl port-forward didn't come up: {line.strip()!r}, "
                     f"{forward.stderr.read().strip()!r}"
                 )
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{listening[1]}{path}", timeout=30
-            ) as response:
-                return response.read().decode()
+            yield int(listening[1])
         finally:
             forward.terminate()
 
