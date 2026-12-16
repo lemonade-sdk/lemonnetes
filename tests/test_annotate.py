@@ -240,7 +240,7 @@ def test_a_warning_masks_a_minted_key_and_keeps_object_names():
 @pytest.mark.parametrize(
     "token",
     [
-        "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJib2IifQ.c2lnbmF0dXJl",
+        "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl",
         "Zx9QwErTyU-AbCdEfGhIjKlMnOpQrStUv",
     ],
     ids=["a JWT", "a Coder session token"],
