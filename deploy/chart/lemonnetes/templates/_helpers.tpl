@@ -167,6 +167,18 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if and .Release.IsUpgrade (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name) }}
 {{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hostKinds" }}
 {{- end }}
+{{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.hostKind, the field control's trust check reads. */}}
+{{- with lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "modeldeployments.l8s.lemonade-server.ai" }}
+{{- $current := false }}
+{{- range .spec.versions }}
+{{- if and (eq .name "v1alpha1") (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict .) "hostKind") }}
+{{- $current = true }}
+{{- end }}
+{{- end }}
+{{- if not $current }}
+{{- fail (printf "the cluster's ModelDeployment definition predates hostKinds, so the API server would drop each ModelDeployment's spec.hostKind, and control would serve engines without checking their hosts' labels: apply this chart's definitions first, with helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
+{{- end }}
+{{- end }}
 {{- $settings := .Values.settings | default dict }}
 {{- range $name, $kind := .Values.hostKinds }}
 {{- $backend := $kind.backend | default $.Values.backend }}

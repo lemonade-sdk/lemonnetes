@@ -159,9 +159,10 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 ## Add a host, or stop trusting one
 
-Helm reads the hosts' labels at each install and upgrade, so after a change to them, upgrade with the values you installed with:
+Helm reads the hosts' labels at each install and upgrade, so after a change to them, apply the chart's custom resource definitions, which Helm installs only on a first install, and upgrade with the values you installed with:
 
 ```bash
+helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
 helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade -f hosts.yaml --timeout 30m
 ```
 
@@ -208,6 +209,8 @@ Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.co
 ## Upgrade, or move from one host
 
 Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster, as `helm template` does, so the chart would render no host's Lemonade for them.
+
+Apply each new version's custom resource definitions before its upgrade, as [Add a host, or stop trusting one](#add-a-host-or-stop-trusting-one) does. An older ModelDeployment definition would drop the field control reads to check each engine's host labels, so the chart refuses to upgrade until it's applied.
 
 The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. To move from one host:
 
