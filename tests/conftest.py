@@ -218,8 +218,10 @@ class Load:
                 )
             ended = time.monotonic()
             try:
-                finished = status == 200 and all(
-                    c.get("finish_reason") for c in json.loads(answer)["choices"]
+                finished = (
+                    status == 200
+                    and bool(choices := json.loads(answer)["choices"])
+                    and all(c.get("finish_reason") for c in choices)
                 )
             except (ValueError, KeyError):
                 finished = False
