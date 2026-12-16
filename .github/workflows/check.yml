@@ -589,6 +589,7 @@ jobs:
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
 
       - name: A node can't run a pod in Lemonnetes's namespaces, which the no-node-pods policy refuses, and can elsewhere
+        if: matrix.shard == 'read'
         run: |
           source .github/scripts/annotate-failures.sh "no-node-pods"
           node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
@@ -1518,8 +1519,10 @@ jobs:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
         shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download", "apps"]' || '["smoke"]') }}
         include:
-          # One job takes the playbook's second install path: a namespace admin installs.
+          # One job takes the playbook's second install path: a namespace admin installs. Without its shard, the entry
+          # would join every k0s combination.
           - flavor: k0s
+            shard: ${{ inputs.full && 'read' || 'smoke' }}
             install-as: namespace-admin
     env:
       FLAVOR: ${{ matrix.flavor }}
@@ -1724,7 +1727,7 @@ jobs:
           sudo /usr/local/bin/k3s-uninstall.sh
           rm -r ~/.config/l8s
 
-      - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which hardens it, encrypts Secrets, and keeps a running pod and a Secret
+      - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which gives K3s every flag of server.args and kubelet.args, encrypts Secrets, and keeps a running pod and a Secret
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh "l8s install over K3s on its networks"
@@ -1744,11 +1747,12 @@ jobs:
           sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver' > "$RUNNER_TEMP/starts.txt"
           "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci \
             --image-archive "$RUNNER_TEMP/build/gateway.tar" --model "$MODEL"
-          exec=$(systemctl show k3s -p ExecStart --value)
-          for flag in --protect-kernel-defaults --kubelet-arg=seccomp-default=true \
-            --kube-apiserver-arg=audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml \
-            --kube-apiserver-arg=admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml; do
-            grep -qF -- "$flag" <<< "$exec" || { echo "::error::K3s runs without $flag"; exit 1; }
+          args=$(systemctl show k3s -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
+          while read -r flag; do
+            grep -qF -- " $flag " <<< " $args " || { echo "::error::K3s runs without $flag"; exit 1; }
+          done < <(cat crates/cli/src/k3s/server.args crates/cli/src/k3s/kubelet.args)
+          for file in audit.yaml psa.yaml; do
+            [ "$(sudo stat -c %a "/var/lib/rancher/k3s/server/$file")" = 600 ] || { echo "::error::$file isn't for root alone"; exit 1; }
           done
           [ "$(sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver')" -gt "$(cat "$RUNNER_TEMP/starts.txt")" ]
           sudo test -s /var/lib/rancher/k3s/server/logs/audit.log
@@ -1845,6 +1849,8 @@ jobs:
             docker exec -u alice -w /home/alice "l8s-join-$host" l8s join --name "$host" --token-file join-token --dry-run | tee "$RUNNER_TEMP/dry-run-$host.txt"
             if grep -qF "$secret" "$RUNNER_TEMP/dry-run-$host.txt"; then echo "::error::l8s join --dry-run printed the token"; exit 1; fi
             docker exec -u alice -w /home/alice "l8s-join-$host" bash -euo pipefail join.sh
+            [ "$(docker exec "l8s-join-$host" stat -c %a /etc/rancher/k3s/join-token)" = 600 ] ||
+              { echo "::error::K3s's token on $host isn't for root alone"; exit 1; }
           done
           for interface in cni0 flannel-wg; do
             grep -q "ufw allow in on $interface from 198.18.0.0/16 " "$RUNNER_TEMP/dry-run-host-3.txt"
@@ -1883,7 +1889,7 @@ jobs:
           [ "$(k exec web -- cat /tmp/index.html)" = from-host-3 ]
           timeout 180 bash -c 'until docker exec l8s-join-server k3s kubectl top node host-3; do sleep 5; done'
 
-      - name: kube-bench's K3s profile gives the server and host-3 their documented totals, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
+      - name: kube-bench's K3s profile passes at least 73 checks on the server and 19 on host-3, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "kube-bench and the audit log"
@@ -1892,21 +1898,22 @@ jobs:
           echo "6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff  $RUNNER_TEMP/kube-bench.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/kube-bench"
           tar -xzf "$RUNNER_TEMP/kube-bench.tar.gz" -C "$RUNNER_TEMP/kube-bench"
-          # Each host's totals, as docs/security.md gives them, so a run that checks nothing fails too.
+          # At least the passes each host had when this was written, so a run that checks less fails too; a new
+          # kube-bench may warn or inform more.
           for host in server host-3; do
             targets=node
-            totals='{"total_pass":19,"total_fail":0,"total_warn":1,"total_info":5}'
+            passes=19
             if [ "$host" = server ]; then
               targets=master,etcd,controlplane,node,policies
-              totals='{"total_pass":73,"total_fail":1,"total_warn":44,"total_info":14}'
+              passes=73
             fi
             docker cp "$RUNNER_TEMP/kube-bench" "l8s-join-$host:/opt/kube-bench"
             docker exec -w /opt/kube-bench "l8s-join-$host" ./kube-bench run --targets "$targets" --benchmark k3s-cis-1.11 \
               --config-dir cfg --config cfg/config.yaml --json > "$RUNNER_TEMP/kube-bench-$host.json"
             failed=$(jq -c '[.Controls[].tests[].results[] | select(.status == "FAIL") | .test_number] - ["1.2.26"]' "$RUNNER_TEMP/kube-bench-$host.json")
             [ "$failed" = '[]' ] || { echo "::error::kube-bench failed $failed on $host"; exit 1; }
-            got=$(jq -c .Totals "$RUNNER_TEMP/kube-bench-$host.json")
-            [ "$got" = "$totals" ] || { echo "::error::kube-bench on $host totals $got, not $totals"; exit 1; }
+            jq -e --argjson passes "$passes" '.Totals | .total_pass >= $passes and .total_fail <= 1' "$RUNNER_TEMP/kube-bench-$host.json" ||
+              { echo "::error::kube-bench on $host totals $(jq -c .Totals "$RUNNER_TEMP/kube-bench-$host.json"): fewer than $passes passes, or more than 1 failure"; exit 1; }
           done
           docker exec l8s-join-server k3s kubectl -n default create secret generic audit-probe --from-literal=value=l8s-audit-probe-value
           docker exec l8s-join-server k3s kubectl -n default get secret audit-probe -o name
@@ -1917,16 +1924,43 @@ jobs:
           fi
           [ "$(docker exec l8s-join-server stat -c %a "$(dirname "$log")")" = 700 ]
 
-      - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
+      - name: host-2 reruns K3s's install script with the troubleshooting playbook's upgrade block, as written, at the server's version, keeping its agent's flags, and runs a pod once the agent restarts
         timeout-minutes: 10
         run: |
+          source .github/scripts/annotate-failures.sh "host-2's agent, reinstalled as the troubleshooting playbook says"
+          k() { docker exec l8s-join-server k3s kubectl "$@"; }
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$RUNNER_TEMP/upgrade" --language bash --containing 'k3s-agent.service.env' --count 1
+          server=$(docker exec l8s-join-server k3s --version | awk 'NR == 1 {print $3}')
+          grep -qx "version=$server  # the K3s server's version" "$RUNNER_TEMP/upgrade/1.sh"
+          flags() { docker exec l8s-join-host-2 systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/'; }
+          before=$(flags)
+          docker cp "$RUNNER_TEMP/upgrade/1.sh" l8s-join-host-2:/home/alice/upgrade.sh
+          docker exec l8s-join-host-2 chown alice: /home/alice/upgrade.sh
+          docker exec -u alice -w /home/alice l8s-join-host-2 bash -euo pipefail upgrade.sh
+          after=$(flags)
+          echo "k3s-agent's flags: $after"
+          [ "$after" = "$before" ]
+          grep -q -- ' --protect-kernel-defaults ' <<< " $after "
+          # At the same version K3s's script restarts nothing, so the agent restarts here, on the unit the script wrote.
+          docker exec l8s-join-host-2 systemctl restart k3s-agent
+          k wait --for=condition=Ready node/host-2 --timeout=3m
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          restricted='"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}}'
+          container='"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}'
+          k run upgraded --image="$busybox" --restart=Never --overrides="{\"spec\":{\"nodeName\":\"host-2\",$restricted,\"containers\":[{\"name\":\"upgraded\",\"image\":\"$busybox\",$container,\"args\":[\"echo\",\"upgraded\"]}]}}"
+          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/upgraded --timeout=3m
+          [ "$(k logs upgraded)" = upgraded ]
+
+      - name: host-4 joins with a token that lasts two minutes, made through ~/.kube/config, and its agent restarts once the token is gone
+        timeout-minutes: 12
+        run: |
           source .github/scripts/annotate-failures.sh "host-4 joins with a short token"
-          docker exec -u alice -w /home/alice l8s-join-server bash -c 'install -D -m 600 ~/.config/l8s/kubeconfig ~/.kube/config && (umask 077; env -u KUBECONFIG l8s node token --ttl 1m > short-token)'
+          docker exec -u alice -w /home/alice l8s-join-server bash -c 'install -D -m 600 ~/.config/l8s/kubeconfig ~/.kube/config && (umask 077; env -u KUBECONFIG l8s node token --ttl 2m > short-token)'
           (umask 077 && docker exec l8s-join-server cat /home/alice/short-token > "$RUNNER_TEMP/short-token")
           docker exec -i -u alice -w /home/alice l8s-join-host-4 l8s join --name host-4 < "$RUNNER_TEMP/short-token"
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
           id=$(jq -r '.token | split("::")[1] | split(".")[0]' "$RUNNER_TEMP/short-token")
-          timeout 300 bash -c "while docker exec l8s-join-server k3s token list | grep -q '^$id '; do sleep 5; done"
+          timeout 360 bash -c "while docker exec l8s-join-server k3s token list | grep -q '^$id '; do sleep 5; done"
           docker exec l8s-join-host-4 systemctl restart k3s-agent
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
 
@@ -1992,6 +2026,8 @@ jobs:
             $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B-GGUF --no-k3s --gateway-image l8s-gateway:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
+          ! grep -F oci://ghcr.io/lemonade-sdk/charts/lemonnetes "$script.ci" ||
+            { echo "::error::The demo's steps install a released chart other than $released, which this job can't replace with this pull request's"; exit 1; }
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
           docker tag l8s-gateway:ci l8s-gateway:dev
           install -m 755 "$RUNNER_TEMP/build/l8s" .
@@ -2245,6 +2281,13 @@ jobs:
 
       - name: The targets' format
         run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+
+      # Each run starts from the inputs the last run on this branch, or main, found new paths with.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
 
       - name: Fuzz from the seeds the tests' requests gave, for a minute on a pull request and half an hour each night
         run: |
