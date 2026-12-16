@@ -195,6 +195,14 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo \
             "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" -color
+          # A file whose first line is a shebang runs on Linux, in an image or a container, so it's LF in the index and
+          # in every checkout, a Windows one too.
+          git grep -I -l -e '^#!/' -- . | while read -r file; do
+            head -n 1 "$file" | grep -q '^#!/' || continue
+            [ "$(git check-attr eol -- "$file" | sed 's/.*: //')" = lf ] ||
+              { echo "::error file=$file::$file starts with a shebang, so .gitattributes needs eol=lf for it"; exit 1; }
+            git ls-files --eol -- "$file" | grep -q '^i/lf ' || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
+          done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
             "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \

@@ -1,4 +1,4 @@
-# The workspace: docker build -t l8s-claude-code deploy/coder/claude-code
+# The workspace: docker build -t l8s-claude-code deploy/coder/claude-code, with BuildKit, for COPY --chmod.
 # Its tools without Claude Code, as CI checks them: docker build --target tools deploy/coder/claude-code
 FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e AS unittest
 
