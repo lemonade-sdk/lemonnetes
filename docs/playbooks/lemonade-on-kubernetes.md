@@ -161,7 +161,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
    ```powershell
    $env:L8S_KEY = '<the key>'
    l8s env | Invoke-Expression
-   "Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "@-" "$env:OPENAI_BASE_URL/models"
+   curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
    ```
 
    `l8s env` sets `OPENAI_BASE_URL`, `L8S_MCP_URL`, the gateway's `/mcp`, `OPENAI_API_KEY` from `L8S_KEY`, and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide.
