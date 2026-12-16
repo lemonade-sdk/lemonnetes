@@ -22,7 +22,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Tools with side effects:** web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages. With the first tool that has side effects, or when a team asks.
 - **The code runner's sandboxes in VMs:** with agents in microVMs, or code from untrusted sources.
 - **Agents in Firecracker microVMs:** no network device or key in the VM; when a review requires it, or an escape is published ([proposal](docs/proposals/firecracker-agents.md)).
-- **A key-holding sidecar:** the key out of the agent's container; when a review requires it.
+- **A key-holding sidecar for agents:** the key out of the workspace's container, as the blueprints' Envoy key sidecar keeps it out of their apps; when a review requires it.
 - **Self-service agents:** an agent controller issuing agents' keys, whose requests wait behind people's; when per-workspace keys burden the operator ([proposal](docs/proposals/firecracker-agents.md#the-agent-controller)).
 - **Wiping a workspace when its label changes:** when files a steered agent left behind turn up.
 - **Coder on the LAN over TLS:** when a team reaches Coder from several computers.
@@ -41,8 +41,12 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Realtime transcription:** Lemonade's WebSocket route, with the key outside the URL and an engine per label; when a client needs it.
 - **Video:** Lemonade's asynchronous jobs, each job tied to the Session that made it, so another label's key can't read it back; when a team needs it.
 - **Front-door protocol additions:** HTTP/2, per-key connection caps, `traceparent`, and TCP keepalive; when a client needs one.
+- **Request rate limits per person,** across their keys, as the body budget already is; when one person's requests slow others'.
+- **Full service names for apps:** the gateway's certificate naming `<release>.<namespace>.svc.cluster.local`, so apps can use a name that no host's DNS search domain can take; when an app needs one.
+- **`/mcp` failures in the audit:** a line for each tool call that fails, as refusals get; when a team audits tool use.
 - **A front door per label:** a host name per label; when someone is cleared for several labels.
 - **Keys encrypted to each person:** for example with `age` to their SSH key; when there's more than one operator.
+- **Sign-in for people through OIDC:** Users and their clearances from a team's identity provider, in place of `l8s user add`; when a team has one.
 - **Cloud models for public data:** when a team asks ([#35](https://github.com/lemonade-sdk/lemonnetes/issues/35), [proposal](docs/proposals/remote-providers-and-engines.md)).
 - **Remote engines:** outside endpoints an admin trusts for named labels; when a label needs one ([#35](https://github.com/lemonade-sdk/lemonnetes/issues/35), [proposal](docs/proposals/remote-providers-and-engines.md#remote-engines)).
 
@@ -53,7 +57,8 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **A prompt cache per Session:** when an engine takes a per-request cache key (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Lemonade's router within a label:** when a team asks.
 - **Lemonade's other recipes:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`, each once it passes the chart's recipe checks; Loom first, for the Strix Halo and the R9700.
-- **Lemonade's container back ends:** they need `docker` or `podman`, which Lemonade's restricted pod doesn't have; when a way to run them that keeps it restricted is found.
+- **Lemonade's container back ends as pods:** they need `docker` or `podman`, which Lemonade's restricted pod doesn't have; when Lemonade can run them as Kubernetes pods ([lemonade-sdk/lemonade#4519](https://github.com/lemonade-sdk/lemonade/issues/4519)).
+- **No grammar or schema in engines' logs:** llama.cpp prints a whole grammar on a parse error, and a JSON schema's patterns; when llama.cpp stops printing them.
 - **vLLM checked again** on the pinned Lemonade's build, on a GPU, before the docs call it checked.
 - **One copy of the weights for all engines:** when llama.cpp loads from dma-buf.
 - **ROCm with udmabuf:** with Linux 7.2 or later (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
@@ -79,7 +84,10 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Timings in the audit line:** when a slow request can't be placed.
 - **Token counts in the audit line:** each request's input and output tokens, so usage adds up per person.
 - **OTLP traces:** an in-cluster collector, with Lemonade's options that hide content forced on; when a team runs one.
-- **A restore runbook:** so keys revoked after a backup stay revoked on its restore, as the upgrade playbook's move closes them again by hand; when a team backs up a cluster.
+- **Backups and restore:** which volumes and Secrets to keep, a snapshot of K3s's datastore, and a restore that keeps revoked keys revoked. Velero's file-system backup takes K3s's default local volumes, not hostPath ones; when a team backs up a cluster.
+- **Behind a corporate HTTP proxy:** `HTTPS_PROXY` and `NO_PROXY` for K3s, containerd, and the download Job; when a team's hosts reach the internet only through one.
+- **Air-gapped installs:** K3s, images, builds, and models from a mirror the team runs; when a team's hosts have no internet.
+- **Rights after their policy:** at an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace; when the chart can grant them after the policy loads.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review:** before Lemonnetes is more than a prototype.
 
