@@ -1,0 +1,23 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-agentic-testing
+    releaseName: at
+    namespace: bp-testing
+    valuesFile: values.yaml
+resources:
+  - playwright-internet.yaml
+images:
+  - name: python
+    newName: l8s-bp-agentic-testing
+    newTag: "0.5.4"
+  - name: mcr.microsoft.com/playwright/mcp
+    newTag: v0.0.68@sha256:a9d607e571d70954acc36de7a45e7f424a94cebdfba973b1f404435108c60f3f
+patches:
+  - target:
+      kind: Deployment
+      name: aimsb-agentic-testing-at-ui
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"

@@ -1,0 +1,9 @@
+ui:
+  image:
+    pullPolicy: Never
+  env:
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+llm:
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+  model: Qwen3-VL-8B-Instruct-GGUF
