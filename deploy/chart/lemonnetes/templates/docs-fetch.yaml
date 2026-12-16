@@ -153,6 +153,7 @@ spec:
         runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      # A listed host is tried once as given, and the proxy, by its bare name, in this namespace first.
       dnsConfig:
         options:
           - name: ndots
@@ -163,7 +164,7 @@ spec:
           args:
             - --transport=streamable-http
             - --no-readability-js
-            - --proxy-url=http://{{ $proxy }}.{{ .Release.Namespace }}.svc:3128
+            - --proxy-url=http://{{ $proxy }}:3128
             - --allowed-hosts
             {{- range $hosts }}
             - {{ . | quote }}

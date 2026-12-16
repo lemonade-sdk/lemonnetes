@@ -46,7 +46,7 @@ tests:
       - failedTemplate:
           errorPattern: "tools need the gateway"
 
-  - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving names once
+  - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving its tools' name.namespace.svc in the cluster before as given
     template: tools.yaml
     documentIndex: 2
     asserts:
@@ -61,9 +61,8 @@ tests:
       - equal:
           path: spec.template.spec.securityContext.runAsUser
           value: 65532
-      - equal:
-          path: spec.template.spec.dnsConfig.options
-          value: [{name: ndots, value: "1"}]
+      - notExists:
+          path: spec.template.spec.dnsConfig
       - contains:
           path: spec.template.spec.containers[0].env
           content:

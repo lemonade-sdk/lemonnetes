@@ -61,11 +61,6 @@ spec:
         runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      # A name the cluster doesn't serve is tried once as given: the host's search domains can each take seconds.
-      dnsConfig:
-        options:
-          - name: ndots
-            value: "1"
       containers:
         - name: agentgateway
           image: {{ .Values.tools.agentgateway.image }}
