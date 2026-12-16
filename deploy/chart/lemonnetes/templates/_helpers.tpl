@@ -898,16 +898,17 @@ across an engine's slots or save the slots to disk. */}}
 
 {{- /* Refuses, in llama-server flags (index . 0) that (index . 1) sets, those that log requests and
 answers: verbosity past trace, at which llama-server logs each request and streamed chunk
-(server-http.cpp), and a log file. */}}
+(server-http.cpp), a log file, and a directory of prompts. */}}
 {{- define "l8s.refuseBodyLogs" -}}
-{{- range $flag := list "-v" "--verbose" "--log-verbose" "--log-file" }}
+{{- range $flag := list "-v" "--verbose" "--log-verbose" "--log-file" "--log-prompts-dir" }}
 {{- if hasKey (index $ 0) $flag }}
 {{- fail (printf "%s sets llama-server's %s, which logs requests and answers, against the chart's content-free logs (security.md)" (index $ 1) $flag) }}
 {{- end }}
 {{- end }}
 {{- range $flag := list "-lv" "--verbosity" "--log-verbosity" }}
 {{- range $level := get (index $ 0) $flag | default list }}
-{{- if gt (atoi $level) 4 }}
+{{- /* llama-server's std::stoi reads a number's leading digits, so 5.0 and 5x are 5. */}}
+{{- if gt (regexFind "^[+-]?[0-9]+" $level | atoi) 4 }}
 {{- fail (printf "%s sets llama-server's %s %s, past trace (4), at which llama-server logs requests and answers, against the chart's content-free logs (security.md)" (index $ 1) $flag $level) }}
 {{- end }}
 {{- end }}

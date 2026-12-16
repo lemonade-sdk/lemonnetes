@@ -271,6 +271,15 @@ tests:
       - failedTemplate:
           errorPattern: "settings.log_level is debug, at which Lemonade logs parts of requests and answers"
 
+  - it: refuses Lemonade's trace log level
+    template: deployment.yaml
+    set:
+      settings:
+        log_level: trace
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.log_level is trace, at which Lemonade logs parts of requests and answers"
+
   - it: takes Lemonade's warning log level
     template: configmap.yaml
     set:
@@ -1100,6 +1109,36 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's --kv-unified, which shares one KV cache across its slots"
+
+  - it: refuses llama-server's verbose logs in Lemonade's settings for every llama.cpp model (-v)
+    template: deployment.yaml
+    set:
+      settings:
+        llamacpp:
+          cpu_args: -v
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's -v, which logs requests and answers"
+
+  - it: refuses llama-server's prompt log in Lemonade's settings for every llama-server model (--log-prompts-dir)
+    template: deployment.yaml
+    set:
+      settings:
+        hrx:
+          args: --log-prompts-dir /tmp/prompts
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.hrx.args, which Lemonade adds to every model's arguments, sets llama-server's --log-prompts-dir, which logs requests and answers"
+
+  - it: refuses llama-server's verbosity past trace in Lemonade's settings, as llama-server reads the number (--verbosity=5x)
+    template: deployment.yaml
+    set:
+      settings:
+        llamacpp:
+          vulkan_args: --verbosity=5x
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.vulkan_args, which Lemonade adds to every model's arguments, sets llama-server's --verbosity 5x, past trace \\(4\\)"
 
   - it: refuses Lemonade's eviction in its settings, which would unload engines the gateway counts as loaded
     template: download.yaml
