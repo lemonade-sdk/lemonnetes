@@ -2,13 +2,14 @@
 
 Each model Lemonade suggests on a recipe Lemonnetes checks gets every file's pin and size from Hugging
 Face's listing, and a GGUF model its expert count and KV cache per token from its header, which is what
-llama.cpp reads. Files resolve as Lemonade resolves them, and the download Job checks each against its
-pin, so a file this gets wrong fails the download rather than serving unpinned. A run records what
-it read in catalog-inputs.json, and --offline writes the catalog from that record alone. The record's
-measured map holds what can't be read from a file: an engine's memory on the CPU beyond its weights and
-KV cache, from measure-compute.py or findings.md, by the pin of the main checkpoint's largest file,
-with every pin it was measured with. An entry holds only while a model's pins are all those, so a new
-file of any role drops its measurement.
+llama.cpp reads, and whether it thinks from its chat template. Files resolve as Lemonade resolves them, and
+the download Job checks each against its pin, so a file this gets wrong fails the download rather than
+serving unpinned. A run records what it read in catalog-inputs.json, and --offline writes the catalog from
+that record alone. The record also keeps two maps a run doesn't fetch. The measured map holds what can't be
+read from a file: an engine's memory on the CPU beyond its weights and KV cache, from measure-compute.py or
+findings.md, by the pin of the main checkpoint's largest file, with every pin it was measured with. An entry
+holds only while a model's pins are all those, so a new file of any role drops its measurement. The cards
+map is a reviewed reading of each model's card: its recommended sampling, and whether it always thinks.
 """
 
 import argparse
@@ -26,8 +27,9 @@ import urllib.request
 
 CHART = pathlib.Path(__file__).resolve().parents[2] / "deploy" / "chart" / "lemonnetes"
 LEMONADE = "https://raw.githubusercontent.com/lemonade-sdk/lemonade/{tag}/src/cpp/resources/server_models.json"
-TREE = "https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
-FILE = "https://huggingface.co/{repo}/resolve/main/{path}"
+REVISION = "https://huggingface.co/api/models/{repo}/revision/main"
+TREE = "https://huggingface.co/api/models/{repo}/tree/{revision}?recursive=true"
+FILE = "https://huggingface.co/{repo}/resolve/{revision}/{path}"
 RETRIED = (429, 500, 502, 503, 504)
 
 # The recipes CI serves on the CPU; docs/design.md's "Every recipe Lemonade serves on Linux" gives the others.
@@ -79,6 +81,16 @@ GGUF_SCALARS = {
     11: "q",
     12: "d",
 }
+# Contexts a slot of a chat model's engine on a device may get beyond the chart's 16,384, longest first. A slot's
+# KV cache stays within what 16,384 gives Qwen3-4B's, at 144 KiB a token, and the engine, as the chart's fit check
+# counts it, within the smallest of an R9700's VRAM and a Strix Halo's GTT, as l8s install reads them, it fits at
+# 16,384.
+CONTEXTS = (65536, 32768)
+DEVICE_CONTEXT = 16384
+SLOT_KV_KIB = 144 * DEVICE_CONTEXT
+DEVICES_MIB = (32624, 64042)
+# The sampling a card recommends that llama-server takes as a default, which a request's own fields override.
+SAMPLING = ("temperature", "top_p", "top_k", "min_p", "presence_penalty")
 PLAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:+-]*$")
 
 
@@ -104,17 +116,21 @@ def fetch(url: str, headers: dict[str, str] | None = None) -> tuple[bytes, str]:
 
 
 class Inputs:
-    """What the catalog is written from: Lemonade's list, and each repository's files and GGUF
-    headers, fetched and recorded, or with `recorded`, read back from a record."""
+    """What the catalog is written from: Lemonade's list, and each repository's files, GGUF headers,
+    and chat templates, fetched into `recorded` when `live`, or else read back from it; and a
+    reviewed reading of model cards, which a live run keeps."""
 
-    def __init__(self, recorded: dict | None, measured: dict) -> None:
+    def __init__(self, recorded: dict | None, measured: dict, cards: dict) -> None:
         self.live = recorded is None
         self.recorded = recorded or {
             "lemonade": "",
             "models": {},
             "repositories": {},
+            "revisions": {},
             "headers": {},
+            "templates": {},
             "texts": {},
+            "cards": cards,
             "measured": measured,
         }
         self.listed: dict[str, dict[str, list] | None] = {}
@@ -135,13 +151,21 @@ class Inputs:
         return self.recorded["models"]
 
     def files(self, repo: str) -> dict[str, list]:
-        """Each file's size and, where Hugging Face lists it, SHA-256, by path."""
+        """Each file's size and, where Hugging Face lists it, SHA-256, by path, at the commit its
+        main branch is at, which the record keeps."""
         if repo not in self.listed:
             if not self.live:
                 self.listed[repo] = self.read("repositories", repo)
             else:
-                url = TREE.format(repo=repo)
                 files: dict[str, list] | None = {}
+                try:
+                    revision = json.loads(fetch(REVISION.format(repo=repo))[0])["sha"]
+                    self.recorded["revisions"][repo] = revision
+                    url = TREE.format(repo=repo, revision=revision)
+                except urllib.error.HTTPError as error:
+                    if error.code not in (401, 403, 404):
+                        raise
+                    files, url = None, ""
                 while url and files is not None:
                     try:
                         page, link = fetch(url)
@@ -167,7 +191,13 @@ class Inputs:
     def pin(self, repo: str, path: str) -> tuple[str, int]:
         size, sha256 = self.files(repo)[path]
         if sha256 is None and self.live and size <= 1 << 20:
-            body, _ = fetch(FILE.format(repo=repo, path=urllib.parse.quote(path)))
+            body, _ = fetch(
+                FILE.format(
+                    repo=repo,
+                    revision=self.recorded["revisions"][repo],
+                    path=urllib.parse.quote(path),
+                )
+            )
             sha256 = self.files(repo)[path][1] = hashlib.sha256(body).hexdigest()
         if sha256 is None:
             raise Skip(f"{repo}'s {path} has no SHA-256 in Hugging Face's listing")
@@ -178,7 +208,11 @@ class Inputs:
         key = f"{repo}:{path}"
         if self.live:
             self.recorded["texts"][key] = fetch(
-                FILE.format(repo=repo, path=urllib.parse.quote(path))
+                FILE.format(
+                    repo=repo,
+                    revision=self.recorded["revisions"][repo],
+                    path=urllib.parse.quote(path),
+                )
             )[0].decode()
         return self.read("texts", key)
 
@@ -187,7 +221,11 @@ class Inputs:
         key = f"{repo}:{path}"
         if self.live:
             metadata = Header(
-                FILE.format(repo=repo, path=urllib.parse.quote(path))
+                FILE.format(
+                    repo=repo,
+                    revision=self.recorded["revisions"][repo],
+                    path=urllib.parse.quote(path),
+                )
             ).read()
             arch = metadata["general.architecture"]
             self.recorded["headers"][key] = {
@@ -196,7 +234,15 @@ class Inputs:
                 if v is not None
                 and (k == "general.architecture" or k.startswith(f"{arch}."))
             }
+            # llama-server passes enable_thinking to every chat template, true unless --reasoning off.
+            self.recorded["templates"][key] = "enable_thinking" in (
+                metadata.get("tokenizer.chat_template") or ""
+            )
         return self.read("headers", key)
+
+    def switches_thinking(self, repo: str, path: str) -> bool:
+        """Whether the GGUF's chat template reads enable_thinking."""
+        return self.read("templates", f"{repo}:{path}")
 
     def write(self, path: pathlib.Path) -> None:
         """The record, one entry a line: each repository's pinned files with their size and pin,
@@ -216,8 +262,22 @@ class Inputs:
             }
             for repo, files in sorted(self.listed.items())
         }
+        self.recorded["revisions"] = {
+            repo: self.recorded["revisions"][repo]
+            for repo, files in self.listed.items()
+            if files is not None
+        }
         lines = ["{", f'  "lemonade": {json.dumps(self.recorded["lemonade"])},']
-        for section in ("models", "repositories", "headers", "texts", "measured"):
+        for section in (
+            "models",
+            "repositories",
+            "revisions",
+            "headers",
+            "templates",
+            "texts",
+            "cards",
+            "measured",
+        ):
             items = self.recorded[section].items()
             if section != "models":
                 items = sorted(items)
@@ -453,8 +513,11 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
     return total
 
 
-def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
-    """A catalog entry for Lemonade's `model`, and a note on any value left out."""
+def entry(
+    name: str, model: dict, inputs: Inputs, slots: int, overhead: int
+) -> tuple[dict, str]:
+    """A catalog entry for Lemonade's `model`, with engines of `slots` slots, each taking `overhead` MiB of a GPU's
+    memory beyond its weights and KV cache, and a note on any value left out."""
     recipe = model["recipe"]
     checkpoints = dict(model.get("checkpoints") or {"main": model["checkpoint"]})
     if "mmproj" in model:
@@ -502,6 +565,8 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
             metadata = inputs.header(repo, first)
             arch = metadata["general.architecture"]
             moe = moe or bool(metadata.get(f"{arch}.expert_count"))
+            if role == "main":
+                trained = metadata.get(f"{arch}.context_length", 0)
             try:
                 if (
                     role == "draft"
@@ -513,9 +578,42 @@ def entry(name: str, model: dict, inputs: Inputs) -> tuple[dict, str]:
             except Skip as reason:
                 note = f"kvCacheKiBPerToken not derived: {reason}"
         if not note:
-            written["kvCacheKiBPerToken"] = -(-kv // 1024)
+            per_token = written["kvCacheKiBPerToken"] = -(-kv // 1024)
+            engine = {
+                c: written["weightsMiB"]
+                + -(-per_token * c * slots // 1024)
+                + written.get("kvCacheMiBPerSlot", 0) * slots
+                + overhead
+                for c in (DEVICE_CONTEXT, *CONTEXTS)
+            }
+            device = next((d for d in DEVICES_MIB if engine[DEVICE_CONTEXT] <= d), 0)
+            fits = [
+                c
+                for c in CONTEXTS
+                if c <= trained and per_token * c <= SLOT_KV_KIB and engine[c] <= device
+            ]
+            if fits and "chat" in model["labels"]:
+                written["ctxSize"] = fits[0]
         if moe:
             written["moe"] = True
+        repo = pinned["main"]["checkpoint"].split(":", 1)[0]
+        card = inputs.recorded["cards"].get(name, {})
+        if "chat" in model["labels"]:
+            # A card that says it always thinks, or gives no reliable way off, wins over the template.
+            if card.get("always"):
+                written["thinking"] = "always"
+            elif inputs.switches_thinking(repo, next(iter(pinned["main"]["files"]))):
+                written["thinking"] = "optional"
+            # Engines start without thinking where they can, so with the card's set for that mode.
+            optional = written.get("thinking") == "optional"
+            chosen = {
+                "sampling": (card.get("nonThinking") if optional else None)
+                or card.get("all"),
+                "thinkingSampling": card.get("thinking") if optional else None,
+            }
+            for key, values in chosen.items():
+                if values:
+                    written[key] = {k: values[k] for k in SAMPLING if k in values}
     written["labels"] = model["labels"]
     if model.get("recipe_options"):
         written["recipeOptions"] = model["recipe_options"]
@@ -547,19 +645,31 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         "# Hugging Face; change the script, not this file. Each model is pinned by the SHA-256 Hugging Face lists for every",
         "# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole",
         "# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from",
-        "# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them.",
+        "# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them. thinking:",
+        "# optional marks a model whose chat template takes enable_thinking, and always one whose card says it always",
+        "# thinks or gives no reliable way off. sampling is the card's for how its engines start, and thinkingSampling",
+        "# its card's for a request that turns thinking on; catalog-inputs.json links each card.",
         "models:",
     ]
     for model, note in models:
         if note:
             lines.append(f"  # {note}")
         lines.append(f"  - name: {scalar(model['name'])}")
-        for key in ("recipe", "weightsMiB", "kvCacheKiBPerToken", *MEASURED, "moe"):
+        for key in (
+            "recipe",
+            "weightsMiB",
+            "kvCacheKiBPerToken",
+            *MEASURED,
+            "ctxSize",
+            "moe",
+            "thinking",
+        ):
             if key in model:
                 lines.append(f"    {key}: {scalar(model[key])}")
         lines.append(f"    labels: {flow(model['labels'])}")
-        if "recipeOptions" in model:
-            lines.append(f"    recipeOptions: {flow(model['recipeOptions'])}")
+        for key in ("sampling", "thinkingSampling", "recipeOptions"):
+            if key in model:
+                lines.append(f"    {key}: {flow(model[key])}")
         lines.append("    checkpoints:")
         for role, checkpoint in model["checkpoints"].items():
             lines.append(f"      {role}:")
@@ -595,8 +705,16 @@ def main() -> None:
         re.MULTILINE,
     ).group(1)
     tag = args.tag or pinned
+    slots = int(re.search(r"^engineParallel: (\d+)$", values, re.MULTILINE).group(1))
+    overhead = int(
+        re.search(r"^engineOverheadMiB: (\d+)$", values, re.MULTILINE).group(1)
+    )
     record = json.loads(args.inputs.read_text()) if args.inputs.exists() else {}
-    inputs = Inputs(record if args.offline else None, record.setdefault("measured", {}))
+    inputs = Inputs(
+        record if args.offline else None,
+        record.setdefault("measured", {}),
+        record.setdefault("cards", {}),
+    )
     if args.offline and inputs.recorded["lemonade"] != tag:
         sys.exit(
             f"the catalog is for Lemonade {tag}, but the recorded inputs are Lemonade {inputs.recorded['lemonade']}'s: run catalog.py without --offline"
@@ -621,7 +739,7 @@ def main() -> None:
             chosen[lemonade_name] = model
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         futures = {
-            name: pool.submit(entry, name, model, inputs)
+            name: pool.submit(entry, name, model, inputs, slots, overhead)
             for name, model in chosen.items()
         }
     models: list[tuple[dict, str]] = []

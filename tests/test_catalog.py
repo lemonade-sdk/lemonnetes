@@ -10,12 +10,14 @@ catalog = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(catalog)
 
 
+def written(record: dict, name: str) -> dict:
+    inputs = catalog.Inputs(record, record["measured"], record["cards"])
+    entry, _ = catalog.entry(name, record["models"][name], inputs, 4, 1536)
+    return entry
+
+
 def gemma(record: dict) -> dict:
-    inputs = catalog.Inputs(record, record["measured"])
-    written, _ = catalog.entry(
-        "Gemma-3-4b-it-GGUF", record["models"]["Gemma-3-4b-it-GGUF"], inputs
-    )
-    return written
+    return written(record, "Gemma-3-4b-it-GGUF")
 
 
 def test_a_measurement_holds_only_for_every_file_it_was_taken_with() -> None:
@@ -27,3 +29,15 @@ def test_a_measurement_holds_only_for_every_file_it_was_taken_with() -> None:
     written = gemma(record)
     for size in ("computeMiB", "computeKiBPerToken", "kvCacheMiBPerSlot"):
         assert size not in written, written
+
+
+def test_a_chat_model_gets_no_longer_context_than_its_gguf_was_trained_on() -> None:
+    record = json.loads((SCRIPTS / "catalog-inputs.json").read_text())
+    header = record["headers"][
+        "unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
+    ]
+    assert written(record, "Qwen3.6-35B-A3B-GGUF")["ctxSize"] == 65536
+    header["qwen35moe.context_length"] = 32768
+    assert written(record, "Qwen3.6-35B-A3B-GGUF")["ctxSize"] == 32768
+    header["qwen35moe.context_length"] = 16384
+    assert "ctxSize" not in written(record, "Qwen3.6-35B-A3B-GGUF")

@@ -1,8 +1,11 @@
 //! What `l8s status` reads live: each host's GPU memory and its engines in Lemonade, from
-//! Lemonade's pod or node-exporter, and each engine's requests, from the gateway's metrics.
+//! Lemonade's pod or node-exporter, and each engine's requests, from the gateway's metrics; and the
+//! GPU memory `l8s install` gives the chart, from its own host's KFD.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Pod;
@@ -39,6 +42,40 @@ for path in models health; do
   printf '%s %s\n' "$path" "$(curl -q -sf -m 5 -H "Authorization: Bearer $LEMONADE_API_KEY" "http://127.0.0.1:13305/api/v1/$path" | tr -d '\n')"
 done
 "#;
+
+/// The GPU memory engines on this host take, in MiB: for each GPU, the device memory amdgpu's
+/// compute driver, KFD, reports under `sysfs`, which is GTT on an APU whose VRAM is the smaller,
+/// and VRAM otherwise; with several GPUs, the smallest, since Lemonade's pod may get any; `None`
+/// without one.
+pub fn gpu_memory_mib(sysfs: &Path) -> Option<u64> {
+    fs::read_dir(sysfs.join("class/kfd/kfd/topology/nodes"))
+        .ok()?
+        .filter_map(|node| {
+            let node = node.ok()?.path();
+            let properties = fs::read_to_string(node.join("properties")).ok()?;
+            // A node with SIMDs is a GPU; the others are CPUs, whose banks are system memory.
+            properties
+                .lines()
+                .find_map(|line| line.strip_prefix("simd_count "))
+                .filter(|count| count.trim() != "0")?;
+            let bytes: u64 = fs::read_dir(node.join("mem_banks"))
+                .ok()?
+                .filter_map(|bank| {
+                    fs::read_to_string(bank.ok()?.path().join("properties"))
+                        .ok()?
+                        .lines()
+                        .find_map(|line| {
+                            line.strip_prefix("size_in_bytes ")?
+                                .trim()
+                                .parse::<u64>()
+                                .ok()
+                        })
+                })
+                .sum();
+            (bytes > 0).then_some(bytes >> 20)
+        })
+        .min()
+}
 
 /// Bytes of one kind of GPU memory in use, of the total.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -212,12 +249,7 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             .and_then(|o| o.get("llamacpp_args"))
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let flags = crate::models::llama_server_flags(args);
-        let slots = ["--parallel", "-np"]
-            .iter()
-            .find_map(|f| flags.get(*f))
-            .and_then(|values| values.first())
-            .and_then(|n| n.parse().ok());
+        let slots = crate::models::llama_server_slots(args);
         let context = total.map(|total| total / slots.filter(|s| *s > 0).unwrap_or(1));
         let loaded = loaded.contains(&id);
         engines.insert(
@@ -546,6 +578,14 @@ mod tests {
                 loaded: false
             })
         );
+        let both = parse_lemonade(
+            "models {\"data\": [{\"id\": \"user.lemonade-finance-1\", \"recipe_options\": {\"ctx_size\": 16384, \"llamacpp_args\": \"--cache-ram 0 --parallel 2 -np 4\"}}]}\nhealth {\"all_models_loaded\": []}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            both.engines.get("lemonade-finance-1").and_then(|e| e.slots),
+            Some(4)
+        );
         let quoted = parse_lemonade(
             r#"models {"data": [{"id": "user.lemonade-finance-1", "recipe_options": {"ctx_size": 16384, "llamacpp_args": "--cache-ram 0 \"--parallel\"  2"}}]}
 health {"all_models_loaded": []}
@@ -612,6 +652,24 @@ health {"all_models_loaded": []}
             })
         );
         assert_eq!(queues.len(), 1);
+    }
+
+    #[test]
+    fn gpu_memory_is_what_kfd_reports_for_the_smallest_gpu() {
+        let sysfs = |host: &str| {
+            gpu_memory_mib(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(host),
+            )
+        };
+        // sysfs-strix-halo is a Strix Halo's own KFD files, on Linux 7.0; sysfs-r9700 has the VRAM of the
+        // node-exporter-r9700.txt capture. The others are synthetic, by amdgpu_amdkfd.c's rule.
+        assert_eq!(sysfs("sysfs-strix-halo"), Some(64_042));
+        assert_eq!(sysfs("sysfs-r9700"), Some(32_624));
+        assert_eq!(sysfs("sysfs-strix-halo-carve-out"), Some(98_304));
+        assert_eq!(sysfs("sysfs-w7900-and-780m"), Some(32_000));
+        assert_eq!(sysfs("sysfs-cpu"), None);
     }
 
     #[test]

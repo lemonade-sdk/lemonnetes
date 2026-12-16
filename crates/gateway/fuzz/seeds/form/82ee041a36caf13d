@@ -1,0 +1,7 @@
+multipart/form-data; boundary=b0
+--b0
+Content-Disposition: form-data; name="file"; filename="a.wav"
+Content-Type: audio/wav
+
+RIFF
+--b0--

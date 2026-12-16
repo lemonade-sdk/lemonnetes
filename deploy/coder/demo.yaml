@@ -1,4 +1,4 @@
-# Small enough for any host's CPU. Claude Code's own instructions and tools take about 9,500 tokens of
+# Small enough for any host's CPU. Claude Code's own instructions and tools take 9,600 to 9,800 tokens of
 # the engine's context.
 models:
   - name: Qwen3-0.6B

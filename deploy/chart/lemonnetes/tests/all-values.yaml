@@ -83,6 +83,8 @@ devices:
   amd.com/gpu: 1
   example.com/npu: 1
 deviceGroups: [992, 44]
+gpuMemoryMiB: 64042
+engineOverheadMiB: 1024
 service:
   port: 13310
   type: NodePort
