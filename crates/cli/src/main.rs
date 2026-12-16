@@ -27,6 +27,7 @@ mod models;
 mod node;
 mod people;
 mod plan;
+mod redact;
 mod registry;
 mod status;
 #[cfg(test)]

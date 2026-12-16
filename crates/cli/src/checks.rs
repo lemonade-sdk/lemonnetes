@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::config::Settings;
 use crate::install::check_helm_version;
 use crate::plan::is_ready;
+use crate::redact::redact;
 use crate::status::why_not_ready;
 
 const TROUBLESHOOTING: &str = "docs/playbooks/troubleshooting.md";
@@ -487,7 +488,8 @@ async fn job_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
             None => None,
         };
         let text = match line {
-            Some(line) => format!("Job {name} failed: {line}"),
+            // People paste this into issues, and a proxy's URL in a log can hold its password.
+            Some(line) => format!("Job {name} failed: {}", redact(&line)),
             None => format!("Job {name} failed"),
         };
         let otherwise = if name.ends_with("-download") || name.contains("-build-") {
