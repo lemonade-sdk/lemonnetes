@@ -1183,12 +1183,12 @@ jobs:
           function Start-Background([string]$Name, [string[]]$Arguments) {
             $process = Start-Process $Arguments[0] -ArgumentList $Arguments[1..($Arguments.Length - 1)] -NoNewWindow -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\$Name.log" -RedirectStandardError "$env:RUNNER_TEMP\$Name.err.log"
             Add-Content $pids $process.Id
-            $process.Id
+            $process
           }
           # Each restart replaces Open WebUI's pod, so the port-forward starts again, as a person would start it.
           function Test-OpenWebUI([string]$Account) {
-            # Windows leaves a stopped process's children running, so its kubectl is stopped by PID too; conhost.exe ends with the programs it hosts.
-            if ($script:forward) { Stop-Process -Id (@($script:forward) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $script:forward" | Where-Object Name -ne 'conhost.exe' | ForEach-Object ProcessId)) -PassThru | Wait-Process }
+            # Windows leaves a stopped process's children running, so its kubectl is stopped by PID too; a ParentProcessId outlives its parent and PIDs are reused, so only a kubectl.exe started after the forward counts.
+            if ($script:forward -and -not $script:forward.HasExited) { Stop-Process -Id (@($script:forward.Id) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($script:forward.Id) AND Name = 'kubectl.exe'" | Where-Object CreationDate -ge $script:forward.StartTime | ForEach-Object ProcessId)) -PassThru | Wait-Process }
             $script:forward = Start-Background 'port-forward-open-webui' @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\forward.ps1")
             for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
             $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri "http://localhost:8080/api/v1/auths/$Account" -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
@@ -1467,8 +1467,8 @@ jobs:
           $answer = $chat.choices[0].message.content
           Write-Output "Open WebUI's answer, through the gateway: $answer"
           if ($answer -notmatch '42') { throw "Open WebUI didn't answer 42" }
-          # Windows leaves a stopped process's children running, so its kubectl is stopped by PID too; conhost.exe ends with the programs it hosts.
-          Stop-Process -Id (@($forward.Id) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($forward.Id)" | Where-Object Name -ne 'conhost.exe' | ForEach-Object ProcessId)) -PassThru | Wait-Process
+          # Windows leaves a stopped process's children running, so its kubectl is stopped by PID too; a ParentProcessId outlives its parent and PIDs are reused, so only a kubectl.exe started after the forward counts.
+          if (-not $forward.HasExited) { Stop-Process -Id (@($forward.Id) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($forward.Id) AND Name = 'kubectl.exe'" | Where-Object CreationDate -ge $forward.StartTime | ForEach-Object ProcessId)) -PassThru | Wait-Process }
 
           $models = . "$blocks\bob\1.ps1"
           # The curl line's answer, after l8s user add's line.
