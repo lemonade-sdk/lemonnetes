@@ -792,6 +792,33 @@ async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them
 }
 
 #[tokio::test]
+async fn a_host_losing_a_tag_cuts_its_open_answers_even_once_its_engine_is_removed() {
+    const KIND: (&str, &str) = (HOST_KIND_LABEL, "cpu");
+    const FINANCE: (&str, &str) = ("node-restriction.kubernetes.io/l8s-tag-finance", "true");
+    let mut world = World::new();
+    let mut placed = deployment(DEPLOYMENT, NODE, &["finance"]);
+    placed.spec.host_kind = Some("cpu".to_owned());
+    put(&mut world.deployments, placed.clone());
+    put(&mut world.nodes, labeled(&[KIND, FINANCE]));
+    let streaming = started(&world, "key-a", DEPLOYMENT);
+
+    // The upgrade that follows the admin's change removes the engine, which alone lets open
+    // answers finish; the Node's lost tag must still cut them.
+    remove(&mut world.deployments, placed);
+    put(&mut world.nodes, labeled(&[KIND]));
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), streaming)
+        ),
+        Denial::NodeNotTrusted {
+            node: NODE.to_owned()
+        }
+    );
+}
+
+#[tokio::test]
 async fn an_engine_not_placed_by_host_labels_ignores_its_nodes_labels() {
     let mut world = World::new();
     put(&mut world.nodes, labeled(&[(HOST_KIND_LABEL, "cpu")]));
