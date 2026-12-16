@@ -592,6 +592,15 @@
         }
       }
     },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keySecret": {
+          "type": "string"
+        }
+      }
+    },
     "resources": {
       "type": ["object", "null"]
     },

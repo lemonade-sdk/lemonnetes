@@ -319,6 +319,12 @@ apiKey:
   # A Secret with two different, non-empty keys, api-key and admin-api-key, in place of generated ones.
   existingSecret: ""
 
+# helm test checks that the gateway answers over TLS and refuses a request without a key. With this
+# Secret in the release's namespace holding a short-lived key, as l8s key create --secret writes, it
+# also asks a chat model the key reaches, through the gateway. Empty: <release>-test-key.
+tests:
+  keySecret: ""
+
 # CPU and memory for Lemonade's pod and the download Job; with a memory limit, also set settings.ctx_size.
 resources: {}
 

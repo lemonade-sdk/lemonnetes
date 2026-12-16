@@ -1,0 +1,139 @@
+{{- /* helm test: the gateway answers its readiness over TLS, as the chart's CA vouches, and refuses a request
+without a key with 401. With tests.keySecret, a short-lived key's Secret, a chat model the key reaches
+answers through it, from Lemonade; the Secret is optional, so helm test runs either way. */}}
+{{- if .Values.gateway.enabled }}
+{{- $chat := list }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $labels := .labels | default list }}
+{{- if and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) }}
+{{- $chat = append $chat .name }}
+{{- end }}
+{{- end }}
+{{- $keySecret := .Values.tests.keySecret | default (printf "%s-test-key" .Release.Name) }}
+{{- $labels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "test" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-test
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+      ports:
+        - port: https
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ .Release.Name }}-test
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+  containers:
+    - name: test
+      image: {{ .Values.image }}
+      env:
+        - name: GATEWAY
+          value: https://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+        - name: CHAT_MODELS
+          value: {{ join " " $chat | quote }}
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          ask() { curl -sS --cacert /etc/l8s-gateway/ca.crt --retry 10 --retry-delay 2 --retry-connrefused "$@"; }
+          ready=$(ask -o /dev/null -w '%{http_code}' "$GATEWAY/readyz") || ready="no answer"
+          [ "$ready" = 200 ] || { echo "l8s: the gateway's /readyz gave $ready, not 200"; exit 1; }
+          echo "l8s: the gateway is ready, over TLS with the chart's CA"
+          refused=$(ask -o /dev/null -w '%{http_code}' "$GATEWAY/v1/models")
+          [ "$refused" = 401 ] || { echo "l8s: without a key, the gateway gave $refused, not 401"; exit 1; }
+          echo "l8s: without a key, the gateway refuses with 401"
+          if [ ! -f /etc/l8s-key/key ]; then
+            echo "l8s: without the Secret {{ $keySecret }}, no model was asked"
+            exit 0
+          fi
+          [ -n "$CHAT_MODELS" ] || { echo "l8s: the Secret {{ $keySecret }} holds a key, and models declares no chat model to ask"; exit 1; }
+          key=$(cat /etc/l8s-key/key)
+          code=$(ask -o /tmp/models.json -w '%{http_code}' -H "Authorization: Bearer $key" "$GATEWAY/v1/models")
+          [ "$code" != 401 ] || { echo "l8s: the key in the Secret {{ $keySecret }} is closed or expired: write a new one there with l8s key create --secret"; exit 1; }
+          [ "$code" = 200 ] || { echo "l8s: with the key, /v1/models gave $code:"; cat /tmp/models.json; exit 1; }
+          listed=$(perl -MJSON::PP -0777 -ne 'print map { "$_->{id}\n" } @{decode_json($_)->{data}}' /tmp/models.json)
+          model=
+          for name in $CHAT_MODELS; do
+            if printf '%s\n' "$listed" | grep -qxF "$name"; then model=$name; break; fi
+          done
+          [ -n "$model" ] || { echo "l8s: the key reaches none of the chat models: $CHAT_MODELS"; exit 1; }
+          ask --fail-with-body -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+            -d "{\"model\": \"$model\", \"messages\": [{\"role\": \"user\", \"content\": \"Say hello.\"}], \"max_tokens\": 8}" \
+            "$GATEWAY/v1/chat/completions" > /tmp/answer.json
+          # A thinking model may spend the few tokens on its reasoning, leaving content empty.
+          perl -MJSON::PP -0777 -ne 'exit !(ref decode_json($_)->{choices}[0]{message} eq "HASH")' /tmp/answer.json ||
+            { echo "l8s: $model answered without a message:"; cat /tmp/answer.json; exit 1; }
+          echo "l8s: $model answered through the gateway"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+      securityContext:
+        {{- include "l8s.containerSecurityContext" . | nindent 8 }}
+      volumeMounts:
+        - name: gateway-ca
+          mountPath: /etc/l8s-gateway
+          readOnly: true
+        - name: key
+          mountPath: /etc/l8s-key
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+    - name: gateway-ca
+      secret:
+        secretName: {{ include "l8s.tlsSecret" . }}
+        items:
+          - key: ca.crt
+            path: ca.crt
+    - name: key
+      secret:
+        secretName: {{ $keySecret }}
+        optional: true
+        items:
+          - key: key
+            path: key
+{{- end }}

@@ -31,10 +31,11 @@ mod status;
 #[cfg(test)]
 mod test_support;
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
@@ -54,7 +55,15 @@ struct Cli {
     #[command(flatten)]
     global: Global,
     #[command(subcommand)]
-    command: Command,
+    invocation: Invocation,
+}
+
+#[derive(Subcommand)]
+enum Invocation {
+    #[command(flatten)]
+    Cluster(Command),
+    #[command(flatten)]
+    Text(Text),
 }
 
 #[derive(Args)]
@@ -225,6 +234,39 @@ enum Command {
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
     },
+}
+
+// Printed from l8s's own commands before reading settings, so a broken config.json can't stop it.
+#[derive(Subcommand)]
+enum Text {
+    /// Print a shell's completions for l8s, which the .deb and .rpm install for bash, zsh, and
+    /// fish; in PowerShell, l8s completions powershell | Out-String | Invoke-Expression loads them.
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Print l8s's manual page, in roff, which the .deb and .rpm install as man l8s.
+    Man,
+}
+
+impl Text {
+    fn print(self) -> Result<(), String> {
+        // Written to memory first, since clap_complete's generate panics when a write fails.
+        let mut text = Vec::new();
+        match self {
+            Text::Completions { shell } => {
+                clap_complete::generate(shell, &mut Cli::command(), "l8s", &mut text);
+            }
+            Text::Man => clap_mangen::Man::new(Cli::command())
+                .render(&mut text)
+                .map_err(|e| format!("writing the manual page: {e}"))?,
+        }
+        match std::io::stdout().write_all(&text) {
+            // A reader that stops early, as head does, has what it wanted.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+            written => written.map_err(|e| format!("printing to standard output: {e}")),
+        }
+    }
 }
 
 #[derive(Args)]
@@ -430,6 +472,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<ExitCode, String> {
+    let command = match cli.invocation {
+        Invocation::Text(text) => return text.print().map(|()| ExitCode::SUCCESS),
+        Invocation::Cluster(command) => command,
+    };
     let Global {
         namespace,
         release,
@@ -444,8 +490,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         release,
         ..Flags::default()
     };
-    let settings = Settings::of_process(cli.command.flags(base))?;
-    match cli.command {
+    let settings = Settings::of_process(command.flags(base))?;
+    match command {
         Command::Install {
             models,
             cpu,

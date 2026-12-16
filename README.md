@@ -123,6 +123,8 @@ l8s install --model Qwen3-4B-Instruct-2507-GGUF
 
 Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](docs/security.md#the-clusters-own-hardening)).
 
+A package manager can install the `l8s` CLI in place of the first two lines: on Debian or Ubuntu, `curl -fsSLO https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; or on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. The packages also come for arm64, as the `arm64` files, for a computer whose `l8s` manages a cluster elsewhere; a host that runs Lemonade, as `l8s install` makes this one, must be Linux on x86-64. The packages also install `l8s`'s completions for bash, zsh, and fish, and its manual page, `man l8s`.
+
 Give alice a key, load the gateway's URL and certificate, and say hello. curl reads the key on its input, so it stays out of the process list other people on the computer see:
 
 ```bash
@@ -143,6 +145,8 @@ $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
+For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. In your profile, the file `$PROFILE` names, it loads in each new PowerShell once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`: a Windows client's default, Restricted, runs no profile.
+
 Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file, and curl.exe reads the key from the environment:
 
 ```powershell
@@ -154,6 +158,12 @@ curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_K
 ```
 
 A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens, pieces of words, a request on a GPU, or 32,768 or 65,536 for a model whose memory allows, and 4,096 on the CPU. [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
+
+**Package managers** install `l8s` from this repository, and update it with each release:
+
+- With Homebrew, on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, which also installs its completions and `man l8s`.
+- With Scoop, on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
+- With krew, on Linux, as `kubectl l8s`: `kubectl krew index add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `kubectl krew install lemonnetes/l8s`.
 
 ## How it compares
 

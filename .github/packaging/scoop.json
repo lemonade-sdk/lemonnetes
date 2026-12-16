@@ -1,0 +1,17 @@
+{
+    "version": "${version}",
+    "description": "The CLI that installs Lemonnetes, and manages its people, keys, and models.",
+    "homepage": "https://github.com/lemonade-sdk/lemonnetes",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "${url}/l8s-windows-amd64.exe#/l8s.exe",
+            "hash": "${windows_amd64}"
+        },
+        "arm64": {
+            "url": "${url}/l8s-windows-arm64.exe#/l8s.exe",
+            "hash": "${windows_arm64}"
+        }
+    },
+    "bin": "l8s.exe"
+}

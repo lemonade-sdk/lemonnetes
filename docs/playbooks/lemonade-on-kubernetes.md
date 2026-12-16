@@ -54,11 +54,30 @@ gh release download v0.1.0-alpha --repo lemonade-sdk/lemonnetes --pattern l8s-li
 gh attestation verify l8s-linux-amd64 --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
 ```
 
-`SHA256SUMS` lists every file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
+Every file attached to the release, the `.deb` and `.rpm` among them, verifies the same way. `SHA256SUMS` lists every file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
+
+On a Mac, download the CLI in a terminal, with curl. macOS blocks a file a browser downloads, since the CLI isn't notarized yet. Check it against `SHA256SUMS` before it goes on your PATH. On an Intel Mac, use `l8s-macos-amd64`:
+
+```bash
+curl -fsSLO https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-macos-arm64
+curl -fsSLO https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+sudo install -d /usr/local/bin
+sudo install -m 0755 l8s-macos-arm64 /usr/local/bin/l8s
+l8s --version
+```
 
 Verify the images, `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha` and `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, the same way. Each architecture's image has its own digest, with attested provenance and an attested SPDX SBOM. The SBOM lists the gateway's Rust crates or the docs fetcher's Python packages. [THIRD-PARTY.md](../../THIRD-PARTY.md) lists the rest of each image. Each CLI file has an attested SPDX SBOM of its Rust crates too, attached to the release as `<file>.sbom.spdx.json`. The images' and the chart's attestations are also on ghcr.io, beside what they attest, for tools that read them there. `gh attestation verify --bundle-from-oci` checks those copies.
 
-Only the Release workflow, run for a `v*` tag, makes these attestations. So a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
+The images and the charts are also signed with [cosign](https://docs.sigstore.dev/cosign/), keylessly, by the Release workflow at the release's tag, for tools that check signatures, such as Kubernetes admission policies. With cosign 3:
+
+```bash
+cosign verify ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+```
+
+The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha`, and `ghcr.io/lemonade-sdk/charts/lemonnetes-crds:0.1.0-alpha`. Each architecture's image is signed too.
+
+Only the Release workflow, run for a `v*` tag, makes these attestations and signatures. So a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 
 ## Point kubectl and Helm at the cluster
 

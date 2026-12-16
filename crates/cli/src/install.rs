@@ -1335,9 +1335,11 @@ fn chart_steps(
     ));
     steps.push(Step::Kube(Kube::Namespace(installed.namespace.clone())));
     steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
+    // crd_steps applied the definitions; Helm's own apply on a first install would drop a CRD chart's ownership of them.
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
+        "--skip-crds".to_owned(),
         installed.release.clone(),
         chart,
     ];
@@ -1414,7 +1416,13 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
     }
     let mut show = helm(installed, show, &installed.namespace);
     show.stdout = Some(crds.clone());
-    [Step::Helm(show), Step::Kube(Kube::Crds(crds))]
+    [
+        Step::Helm(show),
+        Step::Kube(Kube::Crds {
+            path: crds,
+            version: version.cloned(),
+        }),
+    ]
 }
 
 /// Whether `l8s install --values`, or `--several-hosts`, upgrades the release in place: it
@@ -3802,7 +3810,9 @@ mod tests {
                 .unwrap()
                 .0
                 .to_string();
-            let (_, chart) = steps.split_once("upgrade --install lemonade ").unwrap();
+            let (_, chart) = steps
+                .split_once("upgrade --install --skip-crds lemonade ")
+                .unwrap();
             chart
                 .split(" --reset-then-reuse-values")
                 .next()

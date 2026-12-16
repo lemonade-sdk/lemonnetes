@@ -6,7 +6,7 @@ You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 an
 
 ## 1. Install
 
-Run the first block of [Try it](../../README.md#try-it), for Linux or Windows. It downloads `l8s`, the Lemonnetes command, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB.
+Run the first block of [Try it](../../README.md#try-it), for Linux or Windows, on an x86-64 computer, which becomes the host that runs Lemonade. It downloads `l8s`, the Lemonnetes command, or, on Linux, apt or dnf installs it from the release's `.deb` or `.rpm`, as Try it shows, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB.
 
 Along the way, it prints Helm's notes, a summary the chart writes for administrators, with commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. The download is done when the install prints its last line:
 
