@@ -26,14 +26,16 @@ use serde_json::{Value, json};
 use crate::config::{File, Settings};
 use crate::fits::Fits;
 use crate::install::{
-    self, HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm,
-    check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
+    self, HELM_MINIMUM, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
+    Removals, check_helm, check_k3s_here, check_kubernetes_version, check_rancher_desktop,
+    k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
 use crate::status::condition;
 
 pub const FIELD_MANAGER: &str = "l8s";
+const PSA_ENFORCE: &str = "pod-security.kubernetes.io/enforce";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
 const ENGINES_POLL: Duration = Duration::from_secs(2);
@@ -362,6 +364,9 @@ pub fn quote(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kube {
     WaitNode,
+    /// Stops unless the API server runs Kubernetes `KUBERNETES_MINIMUM` or later, before any step
+    /// changes the cluster.
+    KubernetesVersion,
     /// Creates or updates the namespace, enforcing the restricted Pod Security Standard.
     Namespace(String),
     /// Waits for the Deployment to roll out, if the release has it, as one without its gateway
@@ -447,6 +452,13 @@ impl fmt::Display for Kube {
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
             ),
+            Kube::KubernetesVersion => {
+                let (major, minor) = KUBERNETES_MINIMUM;
+                write!(
+                    f,
+                    "stop unless the cluster runs Kubernetes {major}.{minor} or later, which the chart needs"
+                )
+            }
             Kube::ProxySecret {
                 namespace, name, ..
             } => write!(
@@ -475,37 +487,10 @@ impl fmt::Display for Kube {
                 crate::grow::REGISTRY_TLS,
                 config.display()
             ),
-            Kube::LabelNode {
-                node,
-                label,
-                value,
-                uid,
-            } => match uid {
-                Some(uid) => write!(
-                    f,
-                    "label Node {node} {label}={value}, while its UID is {uid}"
-                ),
-                None => write!(f, "label Node {node} {label}={value}"),
-            },
-            Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
-            Kube::Admit {
-                namespace,
-                config_map,
-                node,
-                admission,
-            } => match admission {
-                Some(Admission { join_id, uid }) => write!(
-                    f,
-                    "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
-                ),
-                None => write!(
-                    f,
-                    "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
-                ),
-            },
-            Kube::UnannotateNode { node, annotation } => {
-                write!(f, "remove Node {node}'s annotation {annotation}")
-            }
+            Kube::LabelNode { .. }
+            | Kube::UnlabelNode { .. }
+            | Kube::Admit { .. }
+            | Kube::UnannotateNode { .. } => self.fmt_node(f),
             Kube::StatefulSetReady { namespace, name } => write!(
                 f,
                 "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
@@ -539,6 +524,46 @@ impl fmt::Display for Kube {
                 "wait for each of the release's engines' ModelDeployments in {namespace} to be Ready, if the release has the gateway, for at most {}",
                 spoken(ROLLOUT_TIMEOUT)
             ),
+        }
+    }
+}
+
+impl Kube {
+    /// Says what a step on a Node does: label it, admit it, or remove a label or annotation.
+    fn fmt_node(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Kube::LabelNode {
+                node,
+                label,
+                value,
+                uid,
+            } => match uid {
+                Some(uid) => write!(
+                    f,
+                    "label Node {node} {label}={value}, while its UID is {uid}"
+                ),
+                None => write!(f, "label Node {node} {label}={value}"),
+            },
+            Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                admission,
+            } => match admission {
+                Some(Admission { join_id, uid }) => write!(
+                    f,
+                    "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
+                ),
+                None => write!(
+                    f,
+                    "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
+                ),
+            },
+            Kube::UnannotateNode { node, annotation } => {
+                write!(f, "remove Node {node}'s annotation {annotation}")
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -909,26 +934,36 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     let namespace = Namespace {
         metadata: ObjectMeta {
             name: Some(name.to_owned()),
-            labels: Some(
-                [(
-                    "pod-security.kubernetes.io/enforce".to_owned(),
-                    "restricted".to_owned(),
-                )]
-                .into(),
-            ),
+            labels: Some([(PSA_ENFORCE.to_owned(), "restricted".to_owned())].into()),
             ..ObjectMeta::default()
         },
         ..Namespace::default()
     };
-    Api::<Namespace>::all(client)
+    let api = Api::<Namespace>::all(client);
+    match api
         .patch(
             name,
             &PatchParams::apply(FIELD_MANAGER),
             &Patch::Apply(&namespace),
         )
         .await
-        .map(drop)
-        .map_err(|e| format!("applying Namespace {name}: {e}"))
+    {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status)) if status.is_conflict() => {
+            let level = api
+                .get_opt(name)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|namespace| namespace.metadata.labels)
+                .and_then(|labels| labels.get(PSA_ENFORCE).cloned())
+                .unwrap_or_default();
+            Err(format!(
+                "Namespace {name} has {PSA_ENFORCE}={level}, which another tool set, and Lemonnetes runs its pods only under restricted, so l8s changed nothing there: if the namespace's other pods run under restricted too, set it with kubectl label namespace {name} {PSA_ENFORCE}=restricted --overwrite and run l8s install again; otherwise install in a namespace of its own, with --namespace"
+            ))
+        }
+        Err(e) => Err(format!("applying Namespace {name}: {e}")),
+    }
 }
 
 /// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
@@ -980,6 +1015,13 @@ impl Kube {
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
             Kube::WaitNode => wait_node(client).await,
+            Kube::KubernetesVersion => {
+                let version = client
+                    .apiserver_version()
+                    .await
+                    .map_err(|e| format!("reading the cluster's Kubernetes version: {e}"))?;
+                check_kubernetes_version(&version.major, &version.minor)
+            }
             Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::ProxySecret {
                 namespace,
@@ -1749,6 +1791,55 @@ mod tests {
             ) && refused.contains("Insufficient memory"),
             "{refused}"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_namespace_another_tool_set_to_another_pod_security_level_is_named_and_left_as_it_is()
+    {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let name = "l8s-plan-test-privileged";
+        let namespaces = Api::<Namespace>::all(client.clone());
+        let labeled = serde_json::json!({"metadata": {"labels": {PSA_ENFORCE: "privileged"}}});
+        let as_kubectl_label = PatchParams {
+            field_manager: Some("kubectl-label".to_owned()),
+            ..PatchParams::default()
+        };
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        namespaces
+            .patch(name, &as_kubectl_label, &Patch::Merge(&labeled))
+            .await
+            .unwrap();
+        let refused = Kube::Namespace(name.to_owned()).run(client.clone()).await;
+        let level =
+            namespaces.get(name).await.unwrap().metadata.labels.unwrap()[PSA_ENFORCE].clone();
+        namespaces
+            .delete(name, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "Namespace {name} has {PSA_ENFORCE}=privileged, which another tool set"
+            )),
+            "{refused}"
+        );
+        assert!(refused.contains("--namespace"), "{refused}");
+        assert_eq!(level, "privileged");
     }
 
     /// What a wait writes, as a log would hold it.

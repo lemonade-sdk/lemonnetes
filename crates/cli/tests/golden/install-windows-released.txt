@@ -7,9 +7,10 @@ Plan:
   [you]   rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --wait --wait-timeout=330s > 'C:/Users/alice/AppData/Local/l8s/rdctl-start.log' 2>&1, stopped after 6 min
   [write] C:/Users/alice/AppData/Roaming/l8s/config.json: {"context":"rancher-desktop","namespace":"lemonade","release":"lemonade","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
+  [kube]  stop unless the cluster runs Kubernetes 1.36 or later, which the chart needs
+  [kube]  apply Namespace lemonade, labeled pod-security.kubernetes.io/enforce=restricted
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade --kube-context rancher-desktop > 'C:/Users/alice/AppData/Local/l8s/crds.yaml')
   [kube]  apply the custom resource definitions in C:/Users/alice/AppData/Local/l8s/crds.yaml server-side, as field manager helm, taking their fields
-  [kube]  apply Namespace lemonade, labeled pod-security.kubernetes.io/enforce=restricted
   [write] C:/Users/alice/AppData/Local/l8s/cpu-values.json: {"engineParallel":2}
   [check] helm upgrade --install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' -f 'C:/Users/alice/AppData/Local/l8s/cpu-values.json' --namespace lemonade --kube-context rancher-desktop --dry-run=server -o json, then say what the download fetches, and stop unless the models' files fit the models' volume, and Lemonade's memory request fits a Node's allocatable memory
   [helm]  helm upgrade --install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' -f 'C:/Users/alice/AppData/Local/l8s/cpu-values.json' --namespace lemonade --kube-context rancher-desktop
