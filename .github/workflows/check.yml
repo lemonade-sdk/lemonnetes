@@ -1628,6 +1628,8 @@ jobs:
           for port in '51820 proto udp' '10250 proto tcp' '5001,6443 proto tcp'; do
             grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
           done
+          # zot's port stays closed on a host, which serves no registry, as the playbook's requirements say.
+          if grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt" | grep -q 30500; then echo "::error::l8s join let in zot's port, 30500, on a host"; exit 1; fi
           if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
 
       - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods and metrics, and logs and exec
