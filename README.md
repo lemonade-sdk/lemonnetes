@@ -93,6 +93,8 @@ sudo install l8s /usr/local/bin/
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
+Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](docs/security.md#the-clusters-own-hardening)).
+
 Give alice a key, load the gateway's URL and certificate, and say hello. curl reads the key on its input, so it stays out of the process list other people on the computer see:
 
 ```bash
