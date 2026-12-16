@@ -67,6 +67,9 @@ jobs:
             helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set renderWithoutCluster=true --set tools.enabled=true \
               --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
               --set clusterDNS.serviceIP=10.43.0.10
+            echo ---
+            # Lemonade's own image, which slim: false and vLLM engines run.
+            helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set slim=false
           } > "$RUNNER_TEMP/rendered.yaml"
           yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
           # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
