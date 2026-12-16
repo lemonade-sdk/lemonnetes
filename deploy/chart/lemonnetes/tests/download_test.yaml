@@ -843,6 +843,18 @@ tests:
           path: metadata.labels["l8s.lemonade-server.ai/revision"]
           value: "7"
 
+  - it: asks for no device in the download Job either with an empty devices map, which values in a custom resource keep where they drop a null
+    template: download.yaml
+    documentIndex: 2
+    set:
+      devices: {}
+      backend: cpu
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+
   - it: keys Lemonade's builds by values alone, the same whether or not Helm reads the cluster
     template: deployment.yaml
     set:
