@@ -158,6 +158,9 @@ spec:
               set -eu
               rm -f /var/lib/lemonade/l8s-download
               trap 'exit 1' TERM INT
+              {{- /* An older chart's Lemonade saved its settings here, over download.json's, such as offline; this chart's keeps them apart. */}}
+              config=$HOME/.config/lemonade/config.json
+              [ ! -e "$config" ] || mv "$config" "$config.serving"
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }

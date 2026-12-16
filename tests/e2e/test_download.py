@@ -174,11 +174,11 @@ def downloaded(name: str) -> bool:
     return json.loads(model)["downloaded"]
 
 
-def flip_on_the_volume(path: str) -> None:
-    """Flips one bit of a file on the models' volume, from a pod that can write it.
+def on_the_volume(*command: str) -> None:
+    """Runs a command in Lemonade's image, in a pod that can write the models' volume, where Lemonade's pod mounts it.
 
     Args:
-        path: The file, where Lemonade's pod mounts the volume.
+        command: The command and its arguments.
     """
     image = kubectl(
         "get",
@@ -189,7 +189,7 @@ def flip_on_the_volume(path: str) -> None:
     flip = {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": "lemonade-flip"},
+        "metadata": {"name": "lemonade-on-the-volume"},
         "spec": {
             "restartPolicy": "Never",
             "securityContext": {
@@ -199,9 +199,9 @@ def flip_on_the_volume(path: str) -> None:
             },
             "containers": [
                 {
-                    "name": "flip",
+                    "name": "on-the-volume",
                     "image": image,
-                    "command": ["perl", "-e", FLIP, path],
+                    "command": list(command),
                     "securityContext": {
                         "allowPrivilegeEscalation": False,
                         "capabilities": {"drop": ["ALL"]},
@@ -228,11 +228,11 @@ def flip_on_the_volume(path: str) -> None:
     )
     kubectl(
         "wait",
-        "pod/lemonade-flip",
+        "pod/lemonade-on-the-volume",
         "--for=jsonpath={.status.phase}=Succeeded",
         "--timeout=3m",
     )
-    kubectl("delete", "pod/lemonade-flip")
+    kubectl("delete", "pod/lemonade-on-the-volume")
 
 
 @pytest.fixture
@@ -694,7 +694,7 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     assert of_model and others, engines
     ready = ("True", "EngineReady")
     # Lemonade's pod can't write the file, so it changes as damaged storage could change it.
-    flip_on_the_volume(path)
+    on_the_volume("perl", "-e", FLIP, path)
     try:
         kubectl("delete", "pods", "-l", LEMONADE)
         until_ready(
@@ -750,7 +750,7 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     before = lemonade_pod()["metadata"]["uid"]
     # Checked once already: Lemonade serves the model's engines.
     assert lemonade_ready()
-    flip_on_the_volume(path)
+    on_the_volume("perl", "-e", FLIP, path)
     try:
         deadline = time.monotonic() + 120
         while lemonade_ready():
@@ -762,7 +762,7 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
         assert f"l8s: user.{name}'s files changed since their check" in log, log
     finally:
         # A second flip restores the file, and its check passes again.
-        flip_on_the_volume(path)
+        on_the_volume("perl", "-e", FLIP, path)
     deadline = time.monotonic() + 120
     while not lemonade_ready():
         assert time.monotonic() < deadline, "Lemonade never came back into rotation"
@@ -813,6 +813,52 @@ def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restartin
     finally:
         roll_back()
     assert lemonade_pod()["metadata"]["uid"] == before
+    assert downloaded(declared[0]["name"])
+
+
+def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
+    tmp_path, declared, settled
+):
+    # Where an older chart's Lemonade saved its settings, and the download Job's Lemonade would load them over its own.
+    saved = "/var/lib/lemonade/.config/lemonade/config.json"
+    on_the_volume(
+        "sh",
+        "-c",
+        'mkdir -p "${0%/*}" && printf %s "$1" > "$0"',
+        saved,
+        '{"offline": true}',
+    )
+    # A file no test downloads, so the Job's Lemonade must download it, which offline refuses.
+    uncached = {
+        "name": "jina-reranker-v1-tiny-en-Q2_K",
+        "recipe": "llamacpp",
+        "weightsMiB": 31,
+        "kvCacheKiBPerToken": 0,
+        "computeKiBPerToken": 26,
+        "kvCacheMiBPerSlot": 1,
+        "labels": ["reranking"],
+        "checkpoints": {
+            "main": {
+                "checkpoint": "mradermacher/jina-reranker-v1-tiny-en-GGUF:Q2_K",
+                "files": {
+                    "jina-reranker-v1-tiny-en.Q2_K.gguf": "55f60f0b5ac52de4e2a6e291111a41733bc5bcd613bfa27b7acf948fe7558bcb"
+                },
+            }
+        },
+    }
+    upgraded = upgrade_models(tmp_path, [*declared, uncached])
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        deadline = time.monotonic() + 180
+        while not registered(uncached["name"]):
+            assert time.monotonic() < deadline, (
+                "Lemonade's pod never registered the model"
+            )
+            time.sleep(2)
+        assert downloaded(uncached["name"])
+    finally:
+        on_the_volume("rm", "-f", saved, f"{saved}.serving")
+        roll_back()
     assert downloaded(declared[0]["name"])
 
 

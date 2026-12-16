@@ -682,7 +682,7 @@ tests:
           path: spec.template.spec.initContainers[0].terminationMessagePolicy
           value: FallbackToLogsOnError
 
-  - it: starts each Lemonade of its pod with settings from values alone, on an emptyDir, and leaves the download Job's settings on the volume to it
+  - it: starts each Lemonade of its pod with settings from values alone, on an emptyDir
     asserts:
       - equal:
           path: spec.template.spec.containers[0].command
@@ -707,11 +707,6 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: XDG_CONFIG_HOME, value: /var/lib/lemonade-config}
         template: deployment.yaml
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'config\.json|XDG_CONFIG_HOME'
-        template: download.yaml
-        documentIndex: 2
 
   - it: on one host, installs Vulkan's or the CPU's builds under their key beside a serving Lemonade, with no devices and no stop, and Lemonade runs that key's
     set:
@@ -941,3 +936,16 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '409\) echo "l8s: the volume lemonade-models is there already"'
         documentIndex: 3
+
+  - it: sets aside, before its Lemonade starts, the settings an older chart's Lemonade saved on the volume, which would override its own
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| mv "\$config" "\$config\.serving"\nlemond --host 127\.0\.0\.1 '
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HOME
+            value: /var/lib/lemonade
