@@ -270,6 +270,13 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
     )
     assert status == 400, refused
     assert refused["error"]["code"] == "invalid_body", refused
+    # Nor a Responses tool of a type llama-server would skip, logging the type.
+    status, refused, _ = gateway.call(
+        "/v1/responses",
+        {"model": model, "input": prompt, "tools": [{"type": canary}]},
+        key=keys["finance"],
+    )
+    assert (status, refused["error"]["code"]) == (400, "invalid_body"), refused
     # A sandbox is deleted with its call, so its log is read while the program still runs.
     earlier = set(claimed_sandboxes())
     mcp = Mcp(gateway, keys["finance"]).start()
