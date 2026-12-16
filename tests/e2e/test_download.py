@@ -297,10 +297,10 @@ def lemonade_pod() -> dict:
     return pod
 
 
-def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(
+def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollback_restores_it(
     tmp_path, declared, gateway, finance_key, settled
 ):
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     before = lemonade_pod()["metadata"]["uid"]
     pinned = declared[0]["checkpoints"]["main"]["files"]
     wrong = copy.deepcopy(declared)
@@ -319,6 +319,14 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(
     ]
     inodes = kubectl(*served)
     assert inodes, "no served file"
+    # The wrong pin renames the model's Model object, which the failed revision never made; Helm 3
+    # and Helm 4 before 4.2.0 then fail a rollback with no revision named, as troubleshooting says.
+    version = helm("version", "--template", "{{.Version}}").stdout.strip()
+    numbers = tuple(
+        int(part) for part in version.lstrip("v").split("+")[0].split("-")[0].split(".")
+    )
+    plain = numbers >= (4, 2, 0)
+    rolled = None
     try:
         with Load(
             gateway, finance_key, declared[0]["name"], threads=2, name="wrong-pin"
@@ -350,7 +358,19 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(
         )
         assert_whole(load.between(started, ended), declared[0]["name"])
     finally:
-        roll_back(revision)
+        # As the troubleshooting playbook's first rollback, with no revision named, where Helm can.
+        if plain:
+            rolled = helm("rollback", "lemonade", "--timeout=10m")
+        if rolled is None or rolled.returncode != 0:
+            roll_back(revision)
+    assert rolled is None or rolled.returncode == 0, rolled.stderr
+    kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+    previous = helm(
+        "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
+    )
+    assert helm("get", "values", "lemonade", "-o", "json").stdout == previous.stdout
+    on_its_builds()
+    assert downloaded(declared[0]["name"])
     assert lemonade_pod()["metadata"]["uid"] == before
 
 
@@ -604,41 +624,6 @@ exec {real} "$@"
     assert other["info"]["status"] == "failed", other["info"]
     roll_back(revision)
     serving()
-
-
-def test_on_helm_4_2_or_later_a_plain_rollback_right_after_a_wrong_pin_starts_lemonade(
-    tmp_path, declared
-):
-    # The wrong pin renames the model's Model object, which the failed revision never made; Helm 3
-    # and Helm 4 before 4.2.0 then fail a rollback with no revision named, as troubleshooting says.
-    version = helm("version", "--template", "{{.Version}}").stdout.strip()
-    numbers = tuple(
-        int(part) for part in version.lstrip("v").split("+")[0].split("-")[0].split(".")
-    )
-    if numbers < (4, 2, 0):
-        pytest.skip(f"Helm {version} fails a plain rollback after a failed upgrade")
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {
-        path: "0" * 64 for path in wrong[0]["checkpoints"]["main"]["files"]
-    }
-    upgraded = upgrade_models(tmp_path, wrong)
-    assert upgraded.returncode != 0, upgraded.stdout
-    try:
-        # As the troubleshooting playbook's first rollback, with no revision named.
-        roll_back()
-        status = json.loads(helm("status", "lemonade", "-o", "json").stdout)
-        assert status["info"]["status"] == "deployed", status["info"]
-        previous = helm(
-            "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
-        )
-        assert helm("get", "values", "lemonade", "-o", "json").stdout == previous.stdout
-        on_its_builds()
-        assert downloaded(declared[0]["name"])
-    finally:
-        replicas = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.spec.replicas}")
-        if replicas == "0":
-            roll_back(revision)
 
 
 def test_lemonade_can_change_nothing_on_its_volume():
