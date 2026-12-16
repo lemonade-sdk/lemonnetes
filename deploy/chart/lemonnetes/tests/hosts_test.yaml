@@ -660,6 +660,37 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-1
 
+  - it: refuses a pod there that names a Node but the server, or is bound to one, since the kubelet of a pod's Node reads its Secrets
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            has(request.subResource) && request.subResource == "binding"
+            ? object.target.name == "server-a"
+            : !has(object.spec.nodeName) || object.spec.nodeName == "server-a"
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].resources
+          value: [pods, pods/binding]
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/gateway-ca: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes-1
+
   - it: refuses every pod a node creates, a static pod's mirror, in the release's namespace, its sandboxes', and those labeled on-server
     template: cluster.yaml
     asserts:

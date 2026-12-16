@@ -219,7 +219,7 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
 
 
 @pytest.mark.smoke
-def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label(
+def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label_or_a_pod_names_a_host(
     gateway,
 ):
     """A host's kubelet may set its own kubernetes.io/hostname label to the server's, so the chart
@@ -293,6 +293,27 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                 break
             time.sleep(2)
         assert placed_on == [SERVER] * 6, placed_on
+        # A pod that names its Node skips the scheduler, and the kubelet there reads its Secrets.
+        named = subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "named",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                f'--overrides={{"spec":{{"nodeName":"{UNTRUSTED}"}}}}',
+                "--",
+                "sleep",
+                "600",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert named.returncode != 0, named.stdout
+        assert "names or is bound to no other Node" in named.stderr, named.stderr
     finally:
         subprocess.run(
             [
