@@ -5,6 +5,8 @@
 //! partway finishes when run again.
 
 use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::io::IsTerminal;
 use std::path::Path;
@@ -125,9 +127,14 @@ pub struct ThisHost {
 }
 
 impl ThisHost {
-    /// What's on the host whose root directory is `root`. Only files l8s alone writes show that l8s
-    /// set K3s up: K3s's hardening guide has everyone write the kubelet's kernel settings.
-    pub fn this(settings: &Settings, root: &Path) -> Result<Self, String> {
+    /// What's on the host whose root directory is `root`, with `kubeconfig_env`, `KUBECONFIG`. Only
+    /// files l8s alone writes show that l8s set K3s up: K3s's hardening guide has everyone write
+    /// the kubelet's kernel settings.
+    pub fn this(
+        settings: &Settings,
+        kubeconfig_env: Option<&OsStr>,
+        root: &Path,
+    ) -> Result<Self, String> {
         let os = Os::this();
         let [server, agent, token, before, panic_unit, timesyncd] = [
             K3S_UNINSTALL,
@@ -138,9 +145,15 @@ impl ThisHost {
             TIMESYNCD,
         ]
         .map(|path| os == Os::Linux && root.join(path.trim_start_matches('/')).exists());
+        // l8s install records its kubeconfig in config.json; the several-hosts playbook, without
+        // it, has KUBECONFIG name l8s's copy of K3s's.
+        let copy = settings.dirs.config.join("kubeconfig");
         let ours = os == Os::Linux
-            && settings.kubeconfig.as_deref()
-                == Some(settings.dirs.config.join("kubeconfig").as_path());
+            && settings
+                .kubeconfig
+                .as_deref()
+                .or_else(|| kubeconfig_env.map(Path::new))
+                == Some(copy.as_path());
         let k3s = if ours {
             K3s::Server { present: server }
         } else if token || (agent && (before || panic_unit)) {
@@ -320,7 +333,11 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
 impl Options {
     /// Uninstalls, or with `dry_run`, prints how; then says what stays.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let here = ThisHost::this(settings, Path::new("/"))?;
+        let here = ThisHost::this(
+            settings,
+            env::var_os("KUBECONFIG").as_deref(),
+            Path::new("/"),
+        )?;
         let plan = plan(&here, *self, settings);
         if dry_run {
             print!("{plan}");
@@ -966,7 +983,7 @@ mod tests {
             ),
         ] {
             let root = root(name, files);
-            let here = ThisHost::this(settings, &root).unwrap();
+            let here = ThisHost::this(settings, None, &root).unwrap();
             fs::remove_dir_all(&root).unwrap();
             assert_eq!(here.k3s, k3s, "{name}");
             assert_eq!(
@@ -976,6 +993,26 @@ mod tests {
             );
             assert!(!here.timesyncd, "{name}");
         }
+    }
+
+    // The several-hosts playbook's server without l8s install: K3s's kubeconfig copied to l8s's,
+    // and named by KUBECONFIG, as the playbook exports it, not in config.json.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_server_the_playbook_set_up_is_found_by_kubeconfig_naming_l8s_s_copy() {
+        let root = root("playbook-server", &[K3S_UNINSTALL, KUBELET_SYSCTLS_FILE]);
+        let found = |env: &str| {
+            ThisHost::this(&settings(None, None), Some(OsStr::new(env)), &root)
+                .unwrap()
+                .k3s
+        };
+        let playbook = found("/home/alice/.config/l8s/kubeconfig");
+        let other = found("/home/alice/.kube/config");
+        let several = found("/home/alice/.config/l8s/kubeconfig:/home/alice/.kube/config");
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(playbook, SERVER);
+        assert_eq!(other, K3s::Elsewhere);
+        assert_eq!(several, K3s::Elsewhere);
     }
 
     #[test]
@@ -1154,7 +1191,7 @@ mod tests {
                     since["configs"]["mirror.example.lan:5000"]["tls"].clone();
                 fs::write(&registries, serde_json::to_string(&file).unwrap()).unwrap();
             }
-            let here = ThisHost::this(&ours(), &root).unwrap();
+            let here = ThisHost::this(&ours(), None, &root).unwrap();
             assert_eq!(here.k3s, SERVER, "{name}");
             run_as_root(&root, &plan(&here, keep, &ours()).0);
             let after = fs::read_to_string(&registries).ok();
