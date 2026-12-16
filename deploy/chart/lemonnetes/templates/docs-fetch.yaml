@@ -60,7 +60,8 @@ spec:
       containers:
         - name: envoy
           image: {{ .Values.tools.docsFetch.proxy.image }}
-          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning"]
+          # One worker: Envoy starts one per hardware thread, each polling while idle, for a proxy that tunnels a few fetches.
+          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1"]
           ports:
             - name: proxy
               containerPort: 3128
