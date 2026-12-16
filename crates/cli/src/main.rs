@@ -125,6 +125,9 @@ enum Command {
         /// The gateway's image, until a released chart pins it.
         #[arg(long)]
         gateway_image: Option<String>,
+        /// The slim Lemonade image, built from deploy/lemonade, until a released chart pins it.
+        #[arg(long)]
+        lemonade_image: Option<String>,
         /// An image archive for K3s to import as it starts, such as the gateway's from docker
         /// save.
         #[arg(long)]
@@ -497,6 +500,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             cpu,
             no_k3s,
             gateway_image,
+            lemonade_image,
             image_archive,
             device_groups,
             values,
@@ -513,16 +517,13 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 cpu,
                 no_k3s,
                 gateway_image,
+                lemonade_image,
                 image_archive,
                 device_groups,
                 values,
                 registry_host,
                 server_kind,
-                several_hosts: match (several_hosts, yes) {
-                    (false, _) => SeveralHosts::No,
-                    (true, false) => SeveralHosts::Ask,
-                    (true, true) => SeveralHosts::Yes,
-                },
+                several_hosts: SeveralHosts::of(several_hosts, yes),
                 panic: if no_panic_reboot {
                     Panic::Hang
                 } else {

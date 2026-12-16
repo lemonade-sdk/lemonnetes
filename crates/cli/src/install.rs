@@ -594,6 +594,7 @@ pub struct Options {
     pub cpu: bool,
     pub no_k3s: bool,
     pub gateway_image: Option<String>,
+    pub lemonade_image: Option<String>,
     pub image_archive: Option<PathBuf>,
     /// The groups that may open the GPU's device files on the cluster's node.
     pub device_groups: Vec<u32>,
@@ -620,6 +621,17 @@ pub enum SeveralHosts {
     Yes,
 }
 
+impl SeveralHosts {
+    /// From `--several-hosts`, and `--yes`, which switches without asking.
+    pub fn of(several_hosts: bool, yes: bool) -> Self {
+        match (several_hosts, yes) {
+            (false, _) => Self::No,
+            (true, false) => Self::Ask,
+            (true, true) => Self::Yes,
+        }
+    }
+}
+
 impl Options {
     /// Whether this `l8s install` asks for nothing but what hosts need: no models, devices, CPU,
     /// or images, which only a full install sets.
@@ -627,6 +639,7 @@ impl Options {
         self.models.is_empty()
             && !self.cpu
             && self.gateway_image.is_none()
+            && self.lemonade_image.is_none()
             && self.image_archive.is_none()
             && self.device_groups.is_empty()
     }
@@ -1360,6 +1373,9 @@ fn chart_steps(
     if let Some(image) = &options.gateway_image {
         set("gateway.image", json!(image));
     }
+    if let Some(image) = &options.lemonade_image {
+        set("slimImage", json!(image));
+    }
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
@@ -1481,6 +1497,7 @@ pub fn upgrade(
     if !options.models.is_empty()
         || options.cpu
         || options.gateway_image.is_some()
+        || options.lemonade_image.is_some()
         || options.image_archive.is_some()
         || !options.device_groups.is_empty()
     {
@@ -2281,7 +2298,8 @@ mod tests {
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
-            image_archive: Some(PathBuf::from("gateway.tar")),
+            lemonade_image: Some("l8s-lemonade:dev".to_owned()),
+            image_archive: Some(PathBuf::from("images.tar")),
             ..Options::default()
         };
         golden(
@@ -3492,6 +3510,7 @@ mod tests {
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
+            lemonade_image: Some("l8s-lemonade:dev".to_owned()),
             ..Options::default()
         };
         let settings = settings(

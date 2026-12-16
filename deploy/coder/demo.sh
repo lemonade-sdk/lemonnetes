@@ -6,7 +6,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|k3d|rancher-desktop" \
-    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE]" >&2
+    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE [--lemonade-image IMAGE]] [--release NAME] [--namespace NAMESPACE]" >&2
   echo "       deploy/coder/demo.sh --sign-ins [--release NAME] [--namespace NAMESPACE]" >&2
   exit 2
 }
@@ -15,6 +15,7 @@ distribution=
 workspace=deploy/coder/claude-code
 workspace_image=
 gateway_image=
+lemonade_image=
 build_from_source=
 release=lemonade
 namespace=lemonade
@@ -22,11 +23,12 @@ named=
 sign_ins=
 while [ $# -gt 0 ]; do
   case $1 in
-    --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
+    --distribution | --workspace | --workspace-image | --gateway-image | --lemonade-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
     --distribution) distribution=$2 ;;
     --workspace) workspace=$2 ;;
     --workspace-image) workspace_image=$2 ;;
     --gateway-image) gateway_image=$2 ;;
+    --lemonade-image) lemonade_image=$2 ;;
     --release) release=$2 named=yes ;;
     --namespace) namespace=$2 ;;
     --build) build_from_source=yes; shift; continue ;;
@@ -40,7 +42,8 @@ case $distribution in
   '') [ -n "$sign_ins" ] || usage ;;
   *) usage ;;
 esac
-[ -z "$build_from_source" ] || [ -z "$gateway_image" ] || usage
+[ -z "$build_from_source" ] || [ -z "$gateway_image$lemonade_image" ] || usage
+[ -z "$lemonade_image" ] || [ -n "$gateway_image" ] || usage
 if [ -z "$sign_ins" ] && { [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; }; then
   echo "$workspace needs a Dockerfile and a check.sh" >&2
   exit 2
@@ -159,7 +162,7 @@ if [ -n "$sign_ins" ]; then
 fi
 (umask 077 && mkdir -p .demo/bin)
 
-# By default, the release's chart, whose gateway image it pins, and the l8s the README's Try it downloads.
+# By default, the release's chart, whose gateway and slim Lemonade images it pins, and the l8s the README's Try it downloads.
 chart=(oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml | tr -d '\r')")
 image=()
 l8s=l8s
@@ -167,9 +170,11 @@ if [ -n "$build_from_source" ] || [ -n "$gateway_image" ]; then
   chart=(deploy/chart/lemonnetes)
 fi
 if [ -n "$build_from_source" ]; then
-  echo "== Building the gateway's image and the l8s CLI from this clone"
+  echo "== Building the gateway's and the slim Lemonade images and the l8s CLI from this clone"
   build l8s-gateway crates
   gateway_image=$tagged
+  build l8s-lemonade deploy/lemonade
+  lemonade_image=$tagged
   if [ "$distribution" = rancher-desktop ]; then
     nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
   else
@@ -182,6 +187,8 @@ elif [ -z "$gateway_image" ] && ! command -v l8s >/dev/null; then
   l8s=./l8s
 fi
 [ -z "$gateway_image" ] || image=(--set gateway.image="$gateway_image")
+# Without it, a chart from the clone runs the existing release's slimImage; a first install has none.
+[ -z "$lemonade_image" ] || image+=(--set slimImage="$lemonade_image")
 # An image already in the cluster, such as one CI built where no Docker builds Linux images, takes the build's place.
 if [ -z "$workspace_image" ]; then
   echo "== Building the workspace's image and loading it into the cluster"
