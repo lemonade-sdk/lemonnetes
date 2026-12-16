@@ -36,6 +36,7 @@ metadata:
   labels:
     app.kubernetes.io/name: zot
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: registry
     {{- include "l8s.chartLabels" . | nindent 4 }}
 data:
   htpasswd: {{ printf "%s\n" $htpasswd | b64enc }}
@@ -49,6 +50,7 @@ metadata:
   labels:
     app.kubernetes.io/name: zot
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: registry
     {{- include "l8s.chartLabels" . | nindent 4 }}
 automountServiceAccountToken: false
 ---
@@ -59,6 +61,7 @@ metadata:
   labels:
     app.kubernetes.io/name: zot
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: registry
     {{- include "l8s.chartLabels" . | nindent 4 }}
 spec:
   podSelector:

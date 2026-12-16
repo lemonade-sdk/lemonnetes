@@ -115,6 +115,8 @@ app.kubernetes.io/component: lemonade
 {{- end }}
 
 {{- define "l8s.chartLabels" -}}
+app.kubernetes.io/version: {{ .Chart.Version | replace "+" "_" | quote }}
+app.kubernetes.io/part-of: l8s
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- end }}

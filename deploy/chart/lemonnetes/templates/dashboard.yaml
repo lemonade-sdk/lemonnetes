@@ -12,6 +12,7 @@ metadata:
     {{- include "l8s.chartLabels" . | nindent 4 }}
     app.kubernetes.io/name: l8s
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: dashboard
     perses.dev/resource: "true"
 data:
   project.json: {{ dict "kind" "Project" "metadata" (dict "name" "lemonnetes") | toJson | quote }}
