@@ -80,9 +80,9 @@ struct Inner {
     registered: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
     /// By endpoint, the engines its Lemonade has loaded, as the gateway last read them.
     loaded: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
-    /// The addresses of the Lemonade pods the kubelet hasn't yet given the memory their engines
-    /// need, as `lemonades` reads them.
-    short: watch::Sender<BTreeSet<String>>,
+    /// By Lemonade pod address, as `lemonades` last read it: whether the kubelet hasn't yet given
+    /// it the memory its engines need, and the engines its `ConfigMap` lists.
+    memory: watch::Sender<BTreeMap<String, (bool, BTreeSet<String>)>>,
     /// The endpoint of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
     lemonades: watch::Sender<BTreeSet<String>>,
 }
@@ -231,7 +231,7 @@ impl Control {
                 failing: Mutex::default(),
                 registered: watch::Sender::new(BTreeMap::new()),
                 loaded: watch::Sender::new(BTreeMap::new()),
-                short: watch::Sender::new(BTreeSet::new()),
+                memory: watch::Sender::new(BTreeMap::new()),
                 lemonades: watch::Sender::new(BTreeSet::new()),
             }),
         }
@@ -481,13 +481,13 @@ impl Control {
         // loaded takes work, and the gateway loads no other.
         let host = endpoint
             .rsplit_once(':')
-            .map_or(endpoint.as_str(), |(h, _)| h);
-        let short = self
-            .inner
-            .short
-            .borrow()
-            .contains(host.trim_matches(['[', ']']));
-        if short
+            .map_or(endpoint.as_str(), |(h, _)| h)
+            .trim_matches(['[', ']']);
+        // Read with the loads as they are now, so a hold ends as soon as the gateway reads that the
+        // engines its list dropped have unloaded.
+        let memory = self.inner.memory.borrow().get(host).cloned();
+        let held = memory.is_some_and(|(short, listed)| short || self.draining(host, &listed));
+        if held
             && !self
                 .inner
                 .loaded
@@ -1164,6 +1164,16 @@ impl Control {
 
     /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
     pub fn lemonade_pods(&self, endpoints: BTreeSet<String>) {
+        let hosts: BTreeSet<&str> = endpoints
+            .iter()
+            .filter_map(|endpoint| endpoint.rsplit_once(':'))
+            .map(|(host, _)| host.trim_matches(['[', ']']))
+            .collect();
+        self.inner.memory.send_if_modified(|memory| {
+            let before = memory.len();
+            memory.retain(|address, _| hosts.contains(address.as_str()));
+            memory.len() != before
+        });
         self.inner.lemonades.send_replace(endpoints);
     }
 
@@ -1186,6 +1196,25 @@ impl Control {
     /// kept registered. Returns whether it may hold one the list dropped, as it may until the
     /// gateway has read what it holds, as after the gateway starts.
     pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
+        let changed = self.inner.memory.send_if_modified(|memory| {
+            let now = (short, listed.clone());
+            if memory.get(address) == Some(&now) {
+                false
+            } else {
+                memory.insert(address.to_owned(), now);
+                true
+            }
+        });
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+        self.draining(address, listed)
+    }
+
+    /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds
+    /// one, as the gateway last read, or the gateway hasn't read it yet.
+    fn draining(&self, address: &str, listed: &BTreeSet<String>) -> bool {
         // A model's own registration, loaded by a request made to Lemonade directly, is no engine
         // the registrar drains, and Lemonade evicts it for one that needs its place.
         let models: BTreeSet<String> = self
@@ -1196,37 +1225,21 @@ impl Control {
             .iter()
             .map(|model| model.spec.name.clone())
             .collect();
-        let draining = {
-            let loaded = self.inner.loaded.borrow();
-            let mut at = loaded
-                .iter()
-                .filter(|(endpoint, _)| {
-                    endpoint
-                        .rsplit_once(':')
-                        .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
-                })
-                .peekable();
-            at.peek().is_none()
-                || at.any(|(_, names)| {
-                    names
-                        .iter()
-                        .any(|name| !listed.contains(name) && !models.contains(name))
-                })
-        };
-        let changed = {
-            self.inner.short.send_if_modified(|held| {
-                if short || draining {
-                    held.insert(address.to_owned())
-                } else {
-                    held.remove(address)
-                }
+        let loaded = self.inner.loaded.borrow();
+        let mut at = loaded
+            .iter()
+            .filter(|(endpoint, _)| {
+                endpoint
+                    .rsplit_once(':')
+                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
             })
-        };
-        if changed {
-            self.inner.registered.send_modify(|_| {});
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
-        draining
+            .peekable();
+        at.peek().is_none()
+            || at.any(|(_, names)| {
+                names
+                    .iter()
+                    .any(|name| !listed.contains(name) && !models.contains(name))
+            })
     }
 
     /// Changes each time the engines Lemonade has registered change.
