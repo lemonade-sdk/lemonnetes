@@ -72,6 +72,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 - **No init containers.** Both pods' init containers install curl with `apk add`, which needs root and the internet, before they wait for their dependencies. Without them, Kubernetes restarts a pod until what it needs answers.
 - **ChromaDB's volume** from `local-path`, K3s's storage class, in place of `mlstorage`, AMD's own, and its image by digest.
 - **`HF_HUB_OFFLINE`:** the app looks up a tokenizer by the embedding model's name, which Hugging Face doesn't have; offline, the lookup fails at once, and the app counts characters instead.
+- **Memory:** 256 MiB requested for each of the agent, the MCP server, and ChromaDB, with a tenth of a CPU, and 1 GiB at most, or 2 GiB for ChromaDB, whose use grows with the collections. AMD's chart reserves 4, 2, and 4 GiB. On kind, with the roster below, their peaks were 159, 132, and 16 MiB.
 
 ## Ask a question
 
@@ -92,6 +93,15 @@ curl -sf -F files=@roster.txt -F collection=default http://localhost:7860/api/kb
 curl -sf -H "Content-Type: application/json" -d '{"question": "Who is the on-call nurse at the Lemon Grove clinic on Tuesdays, and at what extension?"}' http://localhost:7860/process > answer.json
 jq -r '.answer' answer.json
 jq '.citations | length' answer.json
+```
+
+```powershell
+"The Lemon Grove clinic keeps its on-call roster here. On Tuesdays, the on-call nurse is alice, at extension 4417. On Thursdays, it is bob, at extension 5520." | Set-Content roster.txt
+curl.exe -sf --retry 30 --retry-delay 2 --retry-all-errors -o NUL http://localhost:7860/healthz
+curl.exe -sf -F files=@roster.txt -F collection=default http://localhost:7860/api/kb/upload > upload.ndjson
+$answer = Invoke-RestMethod -Method Post -ContentType application/json -Body '{"question": "Who is the on-call nurse at the Lemon Grove clinic on Tuesdays, and at what extension?"}' http://localhost:7860/process
+$answer.answer
+$answer.citations.Count
 ```
 
 ## What stays outside Lemonnetes
