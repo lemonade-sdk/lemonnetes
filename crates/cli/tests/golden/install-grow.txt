@@ -3,8 +3,8 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [you]   install -D -m 0644 /dev/stdin /home/alice/.cache/l8s/grow-values.json < [node host-1, zot pinned to it, and the registry its registries.yaml names]
+  [you]   install -D -m 0644 /dev/stdin /home/alice/.cache/l8s/grow-hosts.json < [hostKinds gfx1151, w7900, of the hosts' hardware]
   [you]   install -D -m 0644 /dev/stdin /home/alice/.cache/l8s/grow-first-values.json < [node, zot, and registry, as your values set them]
-  [you]   install -D -m 0644 /dev/stdin /home/alice/.cache/l8s/grow-hosts.json < [hostKinds' w7900, as this host serves alone]
   [kube]  create Secret lemonade/l8s-registry-tls: zot's certificate, unless it's there
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
@@ -14,6 +14,7 @@ Plan:
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has
   [kube]  wait for StatefulSet lemonade/l8s-registry's pods to be ready, for at most 5 min
   [kube]  label Node host-1 node-restriction.kubernetes.io/l8s-host-kind=w7900
+  [kube]  label Node host-2 node-restriction.kubernetes.io/l8s-host-kind=gfx1151
   [kube]  scale Deployment lemonade/lemonade to 0, and wait for its pods to go, for at most 5 min
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields

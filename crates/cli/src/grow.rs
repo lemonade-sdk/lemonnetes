@@ -1,6 +1,7 @@
-//! The first `l8s install --values` that gives a one-host install `hostKinds`: two upgrades, the
-//! first running zot on the server, the second adding the hosts, with the server one of them, so its
-//! Lemonade serves until its own host's takes over.
+//! Hosts for a release: host kinds made from the hardware joined hosts report, their Nodes labeled,
+//! and the upgrade that serves on them. On a release that runs on one host, that switches it to
+//! several first, in two upgrades, the first running zot on the server, the second adding the
+//! hosts, the server one of them, so its Lemonade serves until its own host's takes over.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -16,6 +17,7 @@ use crate::hardware::one_family;
 use crate::install::render_gid;
 use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
+use crate::kinds::joined;
 use crate::live::gpu_memory_mib;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, REGISTRIES, certificate};
@@ -25,15 +27,20 @@ pub const REGISTRY_TLS: &str = "l8s-registry-tls";
 /// The label that makes a Node a host of a kind.
 pub const HOST_KIND: &str = "node-restriction.kubernetes.io/l8s-host-kind";
 
-/// What growing a one-host install needs that its values don't say.
+/// What serving on hosts needs that the values given don't say.
 #[derive(Debug)]
 pub struct Grow {
     /// The K3s server's Node, where the gateway, zot, and the download Job run.
     pub server: String,
     /// The host kind the server takes, so its own Lemonade still serves.
     pub kind: String,
-    /// With `--several-hosts` and values that give no `hostKinds`, one kind for this host, as it
-    /// serves alone, which the second upgrade takes.
+    /// The release runs on one host, so this switches it to several, in two upgrades.
+    pub switch: bool,
+    /// Each Node to label a host, and its kind: joined hosts no kind labels yet, and when
+    /// switching, the server.
+    pub labels: Vec<(String, String)>,
+    /// The host kinds l8s makes, of joined hosts' reports, and when switching with values that
+    /// give none, the server's, which the last upgrade takes.
     pub hosts: Option<Value>,
     /// The server's kind runs on `ROCm`, whose build Job needs the GPU the one-host Lemonade holds.
     pub rocm: bool,
@@ -84,12 +91,10 @@ fn host_of(registry: &str) -> &str {
     registry.rsplit_once(':').map_or(registry, |(host, _)| host)
 }
 
-/// Whether `options.values` give hosts to a release that has none, and if so, what growing it needs.
+/// What serving on hosts needs, if anything: hosts that joined with no kind yet, values that give
+/// a one-host release hosts, or `--several-hosts` on one.
 pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>, String> {
-    let mut given = values_of(&options.values)?;
-    if !has_hosts(&given) && options.several_hosts == SeveralHosts::No {
-        return Ok(None);
-    }
+    let given = values_of(&options.values)?;
     let current: Value = serde_json::from_str(&helm_output(
         settings,
         &[
@@ -102,15 +107,6 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         ],
     )?)
     .map_err(|e| e.to_string())?;
-    if has_hosts(&current) {
-        return Ok(None);
-    }
-    let mut hosts = None;
-    if !has_hosts(&given) {
-        let kind = kind_of(&current, &given, Path::new("/sys"))?;
-        hosts = Some(json!({"hostKinds": kind}));
-        merge(&mut given, json!({"hostKinds": kind}));
-    }
     let client = settings.client(false).await?;
     let server = match given
         .get("node")
@@ -120,27 +116,45 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         Some(node) if !node.is_empty() => node.to_owned(),
         _ => server_node(client.clone()).await?,
     };
-    let kinds = given
+    let mut kinds = current
         .get("hostKinds")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let kind = match (&options.server_kind, kinds.len()) {
-        (Some(kind), _) if kinds.contains_key(kind) => kind.clone(),
-        (Some(kind), _) => {
-            return Err(format!(
-                "--server-kind is {kind}, which hostKinds doesn't define: {}",
-                kinds.keys().cloned().collect::<Vec<_>>().join(", ")
-            ));
+    let named = given
+        .get("hostKinds")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    kinds.extend(named.clone());
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| format!("listing Nodes: {e}"))?
+        .items;
+    let joined = joined(&nodes, &server, &kinds)?;
+    let switch = !has_hosts(&current);
+    if !switch && joined.labels.is_empty()
+        || switch
+            && joined.labels.is_empty()
+            && named.is_empty()
+            && options.several_hosts == SeveralHosts::No
+    {
+        return Ok(None);
+    }
+    let mut added = joined.kinds;
+    let mut labels = joined.labels;
+    let kind = if switch {
+        let kind = server_kind(options, &named, &current, &given, &added)?;
+        if let Some((name, value)) = kind.1 {
+            added.insert(name, value);
         }
-        (None, 1) => kinds.keys().next().cloned().unwrap_or_default(),
-        (None, _) => {
-            return Err(format!(
-                "this install runs on one host, {server}, which serves on as a host of the kinds in hostKinds: name its kind with --server-kind, one of {}",
-                kinds.keys().cloned().collect::<Vec<_>>().join(", ")
-            ));
-        }
+        labels.insert(0, (server.clone(), kind.0.clone()));
+        kind.0
+    } else {
+        String::new()
     };
+    kinds.extend(added.clone());
     let backend = kinds
         .get(&kind)
         .and_then(|kind| kind.get("backend"))
@@ -149,6 +163,32 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let (values, registries) = server_values(&server)?;
+    let first: Map<String, Value> = ["node", "zot", "registry"]
+        .into_iter()
+        .filter_map(|key| Some((key.to_owned(), given.get(key)?.clone())))
+        .collect();
+    let tls = if switch {
+        registry_tls(client, settings, &given, registries).await?
+    } else {
+        None
+    };
+    Ok(Some(Grow {
+        server,
+        kind,
+        switch,
+        labels,
+        hosts: (!added.is_empty()).then(|| json!({"hostKinds": added})),
+        rocm: backend == "rocm",
+        values: Value::Object(values),
+        first: Value::Object(first),
+        tls,
+    }))
+}
+
+/// The values l8s sets ahead of yours for `server`: `node`, zot pinned to it by name, and the
+/// registry's address and clients where this host's registries.yaml names it, which it returns too.
+fn server_values(server: &str) -> Result<(Map<String, Value>, Option<String>), String> {
     let pin = json!({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": [server]}]}]}}});
     let mut values = Map::new();
     values.insert("node".to_owned(), json!(server));
@@ -164,20 +204,51 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
             json!({"address": registry, "clients": [own_network(host_of(registry))?]}),
         );
     }
-    let first: Map<String, Value> = ["node", "zot", "registry"]
-        .into_iter()
-        .filter_map(|key| Some((key.to_owned(), given.get(key)?.clone())))
-        .collect();
-    let tls = registry_tls(client, settings, &given, registries).await?;
-    Ok(Some(Grow {
-        server,
-        hosts,
-        kind,
-        rocm: backend == "rocm",
-        values: Value::Object(values),
-        first: Value::Object(first),
-        tls,
-    }))
+    Ok((values, registries))
+}
+
+/// The kind the server takes as it switches to several hosts: `--server-kind`, or the one kind
+/// the values `named`, else one of its hardware, the same as one of `added` if one is, else made
+/// from its one-host values, `current` and `given`, which it returns too.
+fn server_kind(
+    options: &Options,
+    named: &Map<String, Value>,
+    current: &Value,
+    given: &Value,
+    added: &Map<String, Value>,
+) -> Result<(String, Option<(String, Value)>), String> {
+    if let Some(kind) = &options.server_kind {
+        return if named.contains_key(kind) || added.contains_key(kind) {
+            Ok((kind.clone(), None))
+        } else {
+            Err(format!(
+                "--server-kind is {kind}, which no host kind is: {}",
+                named
+                    .keys()
+                    .chain(added.keys())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        };
+    }
+    if named.len() == 1 {
+        return Ok((named.keys().next().cloned().unwrap_or_default(), None));
+    }
+    let made = kind_of(current, given, Path::new("/sys"))?;
+    let Some((name, value)) = made.as_object().and_then(|made| made.iter().next()) else {
+        return Err("no host kind for the server".to_owned());
+    };
+    if let Some((same, _)) = added.iter().find(|(_, other)| *other == value) {
+        return Ok((same.clone(), None));
+    }
+    let mut label = name.clone();
+    let mut n = 2;
+    while named.contains_key(&label) || added.contains_key(&label) {
+        label = format!("{name}-{n}");
+        n += 1;
+    }
+    Ok((label.clone(), Some((label, value.clone()))))
 }
 
 /// Secret `REGISTRY_TLS` to create, where the cluster lacks it, for the registry `given` values or
@@ -336,38 +407,54 @@ pub fn plan(
         &grow.first,
         "node, zot, and registry, as your values set them".to_owned(),
     );
-    let mut steps = vec![set, yours];
-    let mut second = vec!["-f".to_owned(), ours.clone()];
+    let mut steps = vec![set];
+    let mut last = vec!["-f".to_owned(), ours.clone()];
     if let Some(hosts) = &grow.hosts {
+        let names: Vec<&String> = hosts
+            .get("hostKinds")
+            .and_then(Value::as_object)
+            .map_or_else(Vec::new, |kinds| kinds.keys().collect());
         let (write, path) = file(
             "grow-hosts.json",
             hosts,
-            format!("hostKinds' {}, as this host serves alone", grow.kind),
+            format!(
+                "hostKinds {}, of the hosts' hardware",
+                names
+                    .iter()
+                    .map(|name| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         );
         steps.push(write);
-        second.extend(["-f".to_owned(), path]);
+        last.extend(["-f".to_owned(), path]);
     }
-    if let Some(tls) = &grow.tls {
-        steps.push(Step::Kube(Kube::Apply(Box::new(tls.clone()))));
+    if grow.switch {
+        steps.push(yours);
+        if let Some(tls) = &grow.tls {
+            steps.push(Step::Kube(Kube::Apply(Box::new(tls.clone()))));
+        }
+        steps.extend(
+            upgrade_with(
+                settings,
+                version,
+                ["-f".to_owned(), ours, "-f".to_owned(), first],
+            )?
+            .0,
+        );
+        steps.push(Step::Kube(Kube::StatefulSetReady {
+            namespace: settings.namespace.clone(),
+            name: "l8s-registry".to_owned(),
+        }));
     }
-    steps.extend(
-        upgrade_with(
-            settings,
-            version,
-            ["-f".to_owned(), ours.clone(), "-f".to_owned(), first],
-        )?
-        .0,
-    );
-    steps.push(Step::Kube(Kube::StatefulSetReady {
-        namespace: settings.namespace.clone(),
-        name: "l8s-registry".to_owned(),
+    steps.extend(grow.labels.iter().map(|(node, kind)| {
+        Step::Kube(Kube::LabelNode {
+            node: node.clone(),
+            label: HOST_KIND.to_owned(),
+            value: kind.clone(),
+        })
     }));
-    steps.push(Step::Kube(Kube::LabelNode {
-        node: grow.server.clone(),
-        label: HOST_KIND.to_owned(),
-        value: grow.kind.clone(),
-    }));
-    if grow.rocm {
+    if grow.switch && grow.rocm {
         steps.push(Step::Kube(Kube::ScaleToZero {
             namespace: settings.namespace.clone(),
             deployment: settings.release.clone(),
@@ -377,7 +464,7 @@ pub fn plan(
         upgrade_with(
             settings,
             version,
-            second.into_iter().chain(
+            last.into_iter().chain(
                 options
                     .values
                     .iter()
@@ -416,8 +503,13 @@ mod tests {
         };
         let grow = Grow {
             server: "host-1".to_owned(),
-            hosts: Some(json!({"hostKinds": {"w7900": {}}})),
+            hosts: Some(json!({"hostKinds": {"w7900": {}, "gfx1151": {}}})),
             kind: "w7900".to_owned(),
+            switch: true,
+            labels: vec![
+                ("host-1".to_owned(), "w7900".to_owned()),
+                ("host-2".to_owned(), "gfx1151".to_owned()),
+            ],
             rocm: true,
             values: json!({"node": "host-1"}),
             first: json!({}),

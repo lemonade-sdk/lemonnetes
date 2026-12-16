@@ -20,6 +20,7 @@ mod grow;
 mod hardware;
 mod install;
 mod join;
+mod kinds;
 mod live;
 mod models;
 mod people;

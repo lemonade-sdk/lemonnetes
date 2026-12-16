@@ -109,27 +109,47 @@ pub enum SeveralHosts {
 }
 
 impl Options {
+    /// Whether this `l8s install` asks for nothing but what hosts need: no models, devices, CPU,
+    /// or images, which only a full install sets.
+    fn serves_hosts_alone(&self) -> bool {
+        self.models.is_empty()
+            && !self.cpu
+            && self.gateway_image.is_none()
+            && self.image_archive.is_none()
+            && self.device_groups.is_empty()
+    }
+
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        if self.serves_hosts_alone()
+            && (self.no_k3s || settings.dirs.file().exists())
+            && installed(settings)?
+            && let Some(grow) = crate::grow::grow(self, settings).await?
+        {
+            // Hosts that joined, labeled and served on, with nothing else to install.
+            announce(&grow);
+            if grow.switch && self.several_hosts != SeveralHosts::No && !dry_run {
+                confirm(self.several_hosts == SeveralHosts::Yes)?;
+            }
+            let plan = crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?;
+            if dry_run {
+                print!("{plan}");
+                return Ok(());
+            }
+            check_helm(&settings.helm)?;
+            plan.run(settings).await?;
+            eprintln!("l8s: serving on {}.", hosts_of(&grow));
+            return Ok(());
+        }
         if upgrades(self, settings)? {
-            let upgrade = upgrade(self, settings, RELEASE_VERSION)?;
-            let plan = match crate::grow::grow(self, settings).await? {
-                Some(grow) => {
-                    announce(&grow);
-                    if self.several_hosts != SeveralHosts::No && !dry_run {
-                        confirm(self.several_hosts == SeveralHosts::Yes)?;
-                    }
-                    crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?
-                }
-                None if self.values.is_empty() => {
-                    eprintln!(
-                        "l8s: {} already runs as several hosts, so there's nothing to switch.",
-                        settings.release
-                    );
-                    return Ok(());
-                }
-                None => upgrade,
-            };
+            let plan = upgrade(self, settings, RELEASE_VERSION)?;
+            if self.values.is_empty() {
+                eprintln!(
+                    "l8s: {} already runs as several hosts, so there's nothing to switch.",
+                    settings.release
+                );
+                return Ok(());
+            }
             if dry_run {
                 print!("{plan}");
                 return Ok(());
@@ -176,8 +196,25 @@ impl Options {
     }
 }
 
-/// Says what growing to several hosts does, and where its requests pause.
+/// The hosts `grow` labels, as l8s names them when they serve.
+fn hosts_of(grow: &crate::grow::Grow) -> String {
+    grow.labels
+        .iter()
+        .map(|(node, kind)| format!("{node}, a host of kind {kind}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Says what serving on hosts does: labeling joined hosts with their kinds, and on a one-host
+/// install, switching it to several, with where its requests pause.
 fn announce(grow: &crate::grow::Grow) {
+    if !grow.switch {
+        eprintln!(
+            "l8s: labeling the hosts that joined, by their hardware's kinds, and upgrading to serve on them: {}. Hosts already serving pause nothing.",
+            hosts_of(grow)
+        );
+        return;
+    }
     eprintln!(
         "l8s: {server} serves alone, so l8s upgrades twice to run it as several hosts: first with the registry on {server}, then with {server} a host of kind {kind}. Requests pause twice, while the first upgrade restarts its Lemonade, as every one-host upgrade does, and while its host's own Lemonade loads its models{rocm}. Hosts that join after that join with no pause.",
         server = grow.server,
