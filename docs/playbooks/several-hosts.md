@@ -233,6 +233,8 @@ l8s then upgrades twice: first running zot on the server, with Secret `l8s-regis
 
 To go back to one host, remove the host's `l8s-host-kind` label and run the same `l8s install --values hosts.yaml`. The server serves throughout.
 
+To grow later with no pause at all, install with `l8s install --several-hosts`: the host serves as the first of several from the start, so hosts that join later, and leave, pause nothing. It costs a second copy of the models, in the registry; the registry's memory; its port, 30500, open to the LAN; and a certificate that lasts 825 days, after which you sign a new one with the CA in `~/.config/l8s`, as step 1 does. On a host that already serves alone, `l8s install --several-hosts` switches it now, at a time you choose, with the two pauses above: it says so and asks first, or with `--yes`, doesn't.
+
 The chart refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' own registry password, since those Jobs run before the upgrade creates it. Uninstall that release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions, the models' volume, `lemonade-models`, and zot's, then install as above.
 
 The chart's policy refuses a host's static pod in its namespaces only as its kubelet creates the pod's mirror, so a mirror from before the policy stays, with the labels NetworkPolicy trusts. Helm then lists each to delete; once the policy is installed, the kubelet can't create it again, and the chart refuses an upgrade until it's gone.
