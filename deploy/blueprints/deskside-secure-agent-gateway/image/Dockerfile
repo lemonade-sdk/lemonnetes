@@ -13,11 +13,15 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN sed -i '/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}' /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot \
   && apt-get update \
-  && apt-get install -y --no-install-recommends g++ make python3 \
+  && apt-get install -y --no-install-recommends g++ make patch python3 \
   && rm -rf /var/lib/apt/lists/*
 ADD --keep-git-dir=false https://github.com/amd-enterprise-ai/solution-blueprints.git#bb233d0cc997c3da39fd8f5d1263103f2140c466 /src
 RUN mv /src/platform-blueprints/deskside-secure-agent-gateway/stack /opt/deskside && rm -rf /src /opt/deskside/artifacts
 COPY stack /opt/deskside/
+# AMD's setup notes say AUDIT_REQUIRED=1 refuses a call the audit can't record, but no code at the commit reads it: with
+# it, the connector refuses a command, and the proxy a model call, while the audit database isn't open.
+COPY audit-required.patch /tmp/
+RUN patch -d /opt/deskside -p1 < /tmp/audit-required.patch && rm /tmp/audit-required.patch
 # better-sqlite3 compiles against the image's own Node headers, instead of downloading a prebuilt binary or headers.
 ENV npm_config_build_from_source=true npm_config_nodedir=/usr/local npm_config_audit=false npm_config_fund=false \
   npm_config_update_notifier=false

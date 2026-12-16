@@ -45,6 +45,8 @@ spec:
               value: bob
             - name: AUDIT_DB
               value: /data/audit.db
+            - name: AUDIT_REQUIRED
+              value: "1"
             - name: AXIS_TRACE_STATE
               value: /data/trace.json
             - name: LEMON_UPSTREAM
@@ -79,6 +81,8 @@ spec:
               value: bob
             - name: AUDIT_DB
               value: /data/audit.db
+            - name: AUDIT_REQUIRED
+              value: "1"
             - name: AXIS_TRACE_STATE
               value: /data/trace.json
             - name: HOME

@@ -43,13 +43,13 @@ You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a 
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-deskside-secure-agent-gateway.tar,rewrite-timestamp=true,name=l8s-bp-deskside-secure-agent-gateway:3.0.3 deploy/blueprints/deskside-secure-agent-gateway/image
-   tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | jq -e '.manifests[0].digest == "sha256:1d67c46781a3b2b0fa47dfeebd790d8ce63634cb38bc8a989da332c5acb40250"'
+   tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | jq -e '.manifests[0].digest == "sha256:115bf5b1ffd2df40759bcf2a674a77689a61e533e1ecaa81eb2966baea9ac046"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-deskside-secure-agent-gateway.tar,rewrite-timestamp=true,name=l8s-bp-deskside-secure-agent-gateway:3.0.3 deploy/blueprints/deskside-secure-agent-gateway/image
-   if ((tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:1d67c46781a3b2b0fa47dfeebd790d8ce63634cb38bc8a989da332c5acb40250") { throw "l8s-bp-deskside-secure-agent-gateway.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:115bf5b1ffd2df40759bcf2a674a77689a61e533e1ecaa81eb2966baea9ac046") { throw "l8s-bp-deskside-secure-agent-gateway.tar isn't the image this playbook names" }
    ```
 
    A first build downloads the 305 MiB Rust image, the 80 MiB Node image, Claude Code's 183 MiB, about 100 MB of Debian packages, AXIS's Rust crates, and the npm packages. It writes a 493 MiB archive, and took 256 seconds here, with the two images already pulled.
@@ -66,7 +66,7 @@ You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a 
 
 [The blueprint's folder](../../../deploy/blueprints/deskside-secure-agent-gateway) sets:
 
-- **The image,** `l8s-bp-deskside-secure-agent-gateway:3.0.3`, which step 2 builds, with `imagePullPolicy: Never`. AMD publishes none. It holds AMD's proxy and connector from the blueprint's commit; their npm packages from its lockfiles, with the fixed versions of six that had high or critical vulnerabilities, within the blueprint's own version ranges; AXIS, built from the commit the blueprint pins; and Claude Code, checked by its SHA-256.
+- **The image,** `l8s-bp-deskside-secure-agent-gateway:3.0.3`, which step 2 builds, with `imagePullPolicy: Never`. AMD publishes none. It holds AMD's proxy and connector from the blueprint's commit, with a patch so that `AUDIT_REQUIRED=1`, which the folder sets, refuses a call the audit can't record, under [Check that the audit fails closed](#check-that-the-audit-fails-closed); their npm packages from its lockfiles, with the fixed versions of six that had high or critical vulnerabilities, within the blueprint's own version ranges; AXIS, built from the commit the blueprint pins; and Claude Code, checked by its SHA-256.
 - **Claude Code's tools:** managed settings, which the agent can't change, give it only the connector's tools, `run` and `session_info`, and deny every built-in one, such as Bash, Read, Write, and WebFetch. So every command it runs goes through AXIS, without AMD's command-line flags.
 - **AXIS's policy:** AMD's own for an unprivileged machine, [axis-policy-native.yaml](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/platforms/halo/axis-policy-native.yaml): a command reads the system's folders, writes only the workspace and its own temporary folder, and opens no network socket.
 - **The proxy's settings:** `LEMON_UPSTREAM` is the key sidecar; `LEMON_ROUTER=off`, so it consults no router; no frontier key; and `GPU_TELEMETRY=off`. The gateway serves `/v1/messages`, so the proxy forwards Claude Code's requests unchanged, without its translation to chat completions.
@@ -104,8 +104,8 @@ jq -c 'select(.event == "llm.request") | {user: .identity.user, model: .request.
 ```powershell
 kubectl -n $ns exec deploy/deskside -c agent -- node -e 'const db = new (require(`/opt/deskside/node_modules/better-sqlite3`))(`/data/audit.db`, {readonly: true}); for (const r of db.prepare(`SELECT data FROM events ORDER BY id`).all()) console.log(r.data)' > audit.ndjson
 $events = Get-Content audit.ndjson | ConvertFrom-Json
-$events | Where-Object event -eq "axis.toolcall" | ForEach-Object { [pscustomobject]@{ user = $_.identity.user; decision = $_.decision; command = $_.command.argv_redacted[2]; exit = $_.result.exit } }
-$events | Where-Object event -eq "llm.request" | ForEach-Object { [pscustomobject]@{ user = $_.identity.user; model = $_.request.model; tier = $_.routing.tier; upstream = $_.routing.upstream; status = $_.result.status } }
+$events | Where-Object event -eq "axis.toolcall" | ForEach-Object { [pscustomobject]@{ user = $_.identity.user; decision = $_.decision; command = $_.command.argv_redacted[2]; exit = $_.result.exit } } | Format-Table
+$events | Where-Object event -eq "llm.request" | ForEach-Object { [pscustomobject]@{ user = $_.identity.user; model = $_.request.model; tier = $_.routing.tier; upstream = $_.routing.upstream; status = $_.result.status } } | Format-Table
 ```
 
 ### Check the gateway's audit
@@ -119,7 +119,7 @@ l8s logs gateway | jq -c --arg uid "$uid" 'select(.target == "audit" and .fields
 
 ```powershell
 $uid = kubectl -n lemonade get l8suser bob -o jsonpath='{.metadata.uid}'
-l8s logs gateway | ConvertFrom-Json | Where-Object { $_.target -eq "audit" -and $_.fields.'user.id' -eq $uid } | ForEach-Object { [pscustomobject]@{ action = $_.fields.'l8s.action'; model = $_.fields.'gen_ai.request.model'; reason = $_.fields.'l8s.reason' } }
+l8s logs gateway | ConvertFrom-Json | Where-Object { $_.target -eq "audit" -and $_.fields.'user.id' -eq $uid } | ForEach-Object { [pscustomobject]@{ action = $_.fields.'l8s.action'; model = $_.fields.'gen_ai.request.model'; reason = $_.fields.'l8s.reason' } } | Format-Table
 ```
 
 ### See what the sandbox stops
@@ -158,10 +158,38 @@ node -e 'fetch("http://127.0.0.1:13398/v1/messages", {method: "POST", headers: {
 $escalate -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent -- bash -s
 ```
 
+### Check that the audit fails closed
+
+With `AUDIT_REQUIRED=1`, which the folder sets, the connector refuses a command, and the proxy a model call, while the audit database isn't open. AMD's setup notes say so, but no code at the blueprint's commit reads it, so the image patches both with [audit-required.patch](../../../deploy/blueprints/deskside-secure-agent-gateway/image/audit-required.patch). To see it, run a second connector and a second proxy with the database in a folder that doesn't exist. bash prints the refusal, then that `unrecorded.txt` doesn't exist, then `503`:
+
+```bash
+kubectl -n "$ns" exec -i deploy/deskside -c agent -- bash -s > failclosed.txt <<'EOF'
+cd /data/work
+AUDIT_DB=/nowhere/audit.db node /opt/deskside/mcp_probe.mjs /opt/deskside/axis_mcp_connector/src/server.js "touch unrecorded.txt" 2>/dev/null
+ls unrecorded.txt 2>&1
+AUDIT_DB=/nowhere/audit.db LEMON_UPSTREAM=http://127.0.0.1:13309 LEMON_PROXY_PORT=13397 timeout 30 node /opt/deskside/lemonade_proxy/src/server.js >/dev/null 2>&1 &
+sleep 2
+node -e 'fetch("http://127.0.0.1:13397/v1/messages", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({model: process.env.ANTHROPIC_MODEL, max_tokens: 8, messages: [{role: "user", content: "hi"}]})}).then(async r => console.log(r.status, await r.text()))'
+EOF
+cat failclosed.txt
+```
+
+```powershell
+$failclosed = @'
+cd /data/work
+AUDIT_DB=/nowhere/audit.db node /opt/deskside/mcp_probe.mjs /opt/deskside/axis_mcp_connector/src/server.js "touch unrecorded.txt" 2>/dev/null
+ls unrecorded.txt 2>&1
+AUDIT_DB=/nowhere/audit.db LEMON_UPSTREAM=http://127.0.0.1:13309 LEMON_PROXY_PORT=13397 timeout 30 node /opt/deskside/lemonade_proxy/src/server.js >/dev/null 2>&1 &
+sleep 2
+node -e 'fetch("http://127.0.0.1:13397/v1/messages", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({model: process.env.ANTHROPIC_MODEL, max_tokens: 8, messages: [{role: "user", content: "hi"}]})}).then(async r => console.log(r.status, await r.text()))'
+'@
+$failclosed -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent -- bash -s
+```
+
 ## What stays outside Lemonnetes
 
 - **Who it is:** the audit's user is asserted, not authenticated, as AMD's [own notes](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/README.md) say. On kind, `AXIS_USER=alice` before `claude` put `alice` on that run's command in the audit, while the proxy's model calls said bob, and the gateway recorded them under bob's ID. Anyone who can `kubectl exec` into the pod acts as bob, at his key's tags. Trust the gateway's audit for who.
-- **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. If the proxy or the connector can't open it, calls still run, unrecorded: on kind's image, with `AUDIT_DB` in a missing folder and `AUDIT_REQUIRED=1`, which AMD's setup notes call fail-closed, a command ran and printed its output. No code at the blueprint's commit reads `AUDIT_REQUIRED`.
+- **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. If the proxy or the connector can't open it as it starts, it refuses every call, as above. A write that fails once the database is open, such as on a full disk, is only logged, and the call goes on.
 - **Claude Code itself** isn't in AXIS's sandbox, only the commands it runs, as in AMD's design. It runs in the pod, under restricted Pod Security, with no key and no internet.
 - **A command in the sandbox** reads the system's folders, `/usr`, `/lib`, `/bin`, and `/etc`, and writes the workspace, as AMD's policy allows. It opens no network socket, so it reaches neither the key sidecar nor the proxy. It can still open Unix sockets, which AXIS allows; the pod has none.
 - **The pod's network:** `l8s connect`'s NetworkPolicy lets the pod reach only DNS, the gateway, and its own namespace. DNS lookups leave the cluster through its DNS server, a channel a NetworkPolicy doesn't close. The sandbox's commands can't make them; Claude Code and the proxy can.
