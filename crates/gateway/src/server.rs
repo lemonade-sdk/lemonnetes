@@ -2226,13 +2226,15 @@ mod tests {
     }
 
     /// `control()` with its one engine's endpoint not ready, and the writer of its
-    /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s.
+    /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s
+    /// and `Model`s.
     fn unready() -> (
         Control,
         Writer<EndpointSlice>,
         EndpointSlice,
         Writer<ModelDeployment>,
         std::net::TcpListener,
+        Writer<Model>,
     ) {
         let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         engine.set_nonblocking(true).unwrap();
@@ -2285,7 +2287,14 @@ mod tests {
             engine.local_addr().unwrap().to_string(),
             Some(BTreeSet::from(["engine-finance".to_owned()])),
         )]);
-        (control, slices_writer, ready, deployments_writer, engine)
+        (
+            control,
+            slices_writer,
+            ready,
+            deployments_writer,
+            engine,
+            models_writer,
+        )
     }
 
     /// Control before its watches have listed anything, so it can't decide.
@@ -4641,7 +4650,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_engine_isnt_ready_waits_until_it_is() {
-        let (control, mut slices, ready, _deployments, engine) = unready();
+        let (control, mut slices, ready, _deployments, engine, _models) = unready();
         let (gateway, engine) = gateway_and_engine(control.clone(), engine);
         let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -4659,7 +4668,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_engine_stays_unready_through_the_hold_is_refused_as_not_ready() {
-        let (control, _slices, _ready, _deployments, engine) = unready();
+        let (control, _slices, _ready, _deployments, engine, _models) = unready();
         let (gateway, _engine) = gateway_and_engine(control, engine);
         let gateway = Arc::new(
             Arc::into_inner(gateway)
@@ -4681,7 +4690,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_waiting_for_a_slot_on_an_engine_an_upgrade_replaces_goes_to_its_replacement()
     {
-        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let (control, mut slices, ready, mut deployments, engine, _models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
@@ -4743,7 +4752,7 @@ mod tests {
 
     /// A gateway whose one engine's one slot a stream holds, with a `hold` of 200 ms: the stream's
     /// engine socket, its collected body, the control, the engine's listener, its address, and the
-    /// writer of its deployments.
+    /// writers of its deployments and models.
     async fn held_by_a_stream() -> (
         Arc<Gateway>,
         tokio::net::TcpStream,
@@ -4751,9 +4760,9 @@ mod tests {
         Control,
         tokio::net::TcpListener,
         String,
-        Writer<ModelDeployment>,
+        (Writer<ModelDeployment>, Writer<Model>),
     ) {
-        let (control, mut slices, ready, deployments, engine) = unready();
+        let (control, mut slices, ready, deployments, engine, models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
@@ -4783,8 +4792,19 @@ mod tests {
             control,
             engine,
             address,
-            deployments,
+            (deployments, models),
         )
+    }
+
+    /// Returns once a request waits for a slot of `engine`, or fails after 5 s.
+    async fn waits_at(gateway: &Gateway, engine: &str) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(gateway, engine) < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no request waited for a slot of {engine}"));
     }
 
     /// The audit lines in `logged` that name `event`.
@@ -4806,11 +4826,11 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let (gateway, mut first, streaming, control, engine, address, mut deployments) =
+            let (gateway, mut first, streaming, control, engine, address, (mut deployments, mut models)) =
                 held_by_a_stream().await;
             let opened_before = audited(&logged, "request_opened");
             let mut padded =
-                br#"{"model":"Qwen3-0.6B","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#
+                br#"{"model":"Qwen3-0.6B","max_tokens":1,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}"#
                     .to_vec();
             padded.resize(1 << 20, b' ');
             let padded = Bytes::from(padded);
@@ -4821,13 +4841,7 @@ mod tests {
                 + NAME_ROOM
                 + THINKING_ROOM;
             let queued = tokio::spawn(gateway.clone().handle(sized(KEY, padded)));
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while waiting(&gateway, "engine-finance") < 1 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .expect("the request didn't wait for the slot");
+            waits_at(&gateway, "engine-finance").await;
             let held = || ROOMY as usize - gateway.body_budget.available_permits();
             assert_eq!(held(), charge, "it holds its compact body's allocation while it waits");
             let share = (ROOMY / WAITING_SHARE) as usize;
@@ -4849,6 +4863,17 @@ mod tests {
                     Arc::clone(&replacement),
                 ),
             );
+            // Meanwhile the operator makes the model's thinking optional, with sampling for each mode.
+            let (_, _, mut model, _, _, _) = objects(0);
+            model.spec.thinking = Some(Thinking::Optional);
+            model.spec.thinking_sampling = Some(Sampling {
+                temperature: Some(0.6),
+                top_p: None,
+                top_k: Some(20),
+                min_p: None,
+                presence_penalty: None,
+            });
+            models.apply_watcher_event(&watcher::Event::Apply(model));
 
             let (_, _, _, old, _, _) = objects(0);
             let mut new = old.clone();
@@ -4860,13 +4885,7 @@ mod tests {
                 Some(BTreeSet::from(["engine-finance-2".to_owned()])),
             )]);
             control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while waiting(&gateway, "engine-finance-2") < 1 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .expect("the request didn't wait at the replacement");
+            waits_at(&gateway, "engine-finance-2").await;
             assert_eq!(held(), charge, "charged once, at the replacement too");
             assert_eq!(room(), share - charge, "the same room, not taken again");
             replacement.add_permits(1);
@@ -4877,7 +4896,14 @@ mod tests {
                 .unwrap();
             assert!(held() <= charge, "charged once: {} of {charge}", held());
             let sent = received(&mut socket).await;
-            assert!(sent.contains(r#""model":"user.engine-finance-2""#), "{sent}");
+            for part in [
+                r#""model":"user.engine-finance-2""#,
+                r#""chat_template_kwargs":{"enable_thinking":true}"#,
+                r#""temperature":0.6"#,
+                r#""top_k":20"#,
+            ] {
+                assert!(sent.contains(part), "{part} in {sent}");
+            }
             answer(queued, socket).await;
             assert_eq!(
                 audited(&logged, "request_opened") - opened_before,
@@ -4904,7 +4930,7 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let (gateway, mut first, streaming, control, _engine, address, _deployments) =
+            let (gateway, mut first, streaming, control, _engine, address, _writers) =
                 held_by_a_stream().await;
             let mut at = logged.0.lock().unwrap().len();
             let queued = tokio::spawn(gateway.clone().handle(chat(
@@ -4912,13 +4938,7 @@ mod tests {
                 "/v1/chat/completions",
                 CHAT,
             )));
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while waiting(&gateway, "engine-finance") < 1 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .expect("the request didn't wait for the slot");
+            waits_at(&gateway, "engine-finance").await;
             // Lemonade no longer lists the engine, as after it restarted, and doesn't within the hold.
             control.registrations([(address, Some(BTreeSet::new()))]);
             let refused = tokio::time::timeout(Duration::from_secs(5), queued)
@@ -4940,7 +4960,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_goes_to_the_replacement()
      {
-        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let (control, mut slices, ready, mut deployments, engine, _models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
@@ -5008,7 +5028,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_waiting_for_a_slot_goes_to_its_engines_replacement_while_the_old_one_still_answers()
      {
-        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let (control, mut slices, ready, mut deployments, engine, _models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
