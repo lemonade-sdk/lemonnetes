@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install the chart through Argo CD's core install, from a git daemon in the cluster, then sync again with no
-# change. Each sync must end Synced and Healthy, with Lemonade serving, after one download and, on the CPU, no stop;
-# through the sync with no change, Lemonade's pod must stay, and stay ready.
+# change, then with an engine's context changed, with prune, as other-distributions.md says. Each sync must end Synced
+# and Healthy, with every engine Ready and Lemonade serving, after one download and, on the CPU, no stop; through the
+# syncs with no change and with the context changed, Lemonade's pod must stay, and stay ready.
 # Then deleting the Application, with its resources, must leave the models' volume and the models on it, and Argo CD
 # must take over a Helm install of the chart the same way.
 set -euo pipefail
@@ -84,7 +85,7 @@ sync() {
   local name=$1 since state pods before watcher=
   echo "== the sync: $name"
   since=$(date -u +%FT%TZ)
-  if [ "$name" = "no change" ]; then
+  if [ "$name" != install ]; then
     before=$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')
     : > "$work/ready"
     while true; do
@@ -93,7 +94,7 @@ sync() {
     done &
     watcher=$!
   fi
-  kubectl -n argocd patch app lemonade --type merge -p '{"operation": {"sync": {"revision": "main"}}}'
+  kubectl -n argocd patch app lemonade --type merge -p '{"operation": {"sync": {"revision": "main", "prune": true}}}'
   for _ in $(seq 300); do
     state=$(kubectl -n argocd get app lemonade -o json)
     if ! jq -e --arg since "$since" '.status.operationState.startedAt < $since' <<< "$state" >/dev/null &&
@@ -111,6 +112,7 @@ sync() {
     sleep 3
   done
   jq -e '.status.sync.status == "Synced" and .status.health.status == "Healthy"' <<< "$state"
+  kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=5m
   pods=$(kubectl -n lemonade get events -o json | jq -r --arg since "$since" '.items[] |
     select((.lastTimestamp // .eventTime) >= $since and .involvedObject.kind == "Job" and .reason == "SuccessfulCreate") | .involvedObject.name')
   echo "Jobs' pods: $(sort <<< "$pods" | uniq -c | paste -sd ' ')"
@@ -132,6 +134,15 @@ sync() {
 app
 sync install
 sync "no change"
+# The default engine, declared with another context: a new ModelDeployment, whose name carries a hash of its settings,
+# which prune puts in place of the old one's.
+engine=$(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[0].metadata.labels.l8s\.lemonade-server\.ai/engine}')
+[ -n "$engine" ]
+jq --arg engine "$engine" '.engines = [{name: $engine, model: .models[0].name, tags: [], ctxSize: 8192}]' "$work/values.json" > "$work/changed.json"
+mv "$work/changed.json" "$work/values.json"
+app
+sync context
+[ "$(kubectl -n lemonade get modeldeployments -o name | wc -l)" = 1 ]
 
 echo "== deleting the Application, with its resources"
 kubectl -n argocd delete application lemonade --timeout=5m
