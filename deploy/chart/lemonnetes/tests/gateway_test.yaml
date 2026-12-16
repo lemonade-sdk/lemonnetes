@@ -1460,6 +1460,25 @@ tests:
       - failedTemplate:
           errorPattern: "tls.source is cert-manager, but the cluster doesn't serve cert-manager.io/v1"
 
+  - it: names the gateway in its certificate as release.namespace.svc, the name apps reach it at, and never the full name, which at ndots 5 reaches a host's search domains first
+    template: tls.yaml
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    asserts:
+      - contains:
+          path: spec.dnsNames
+          content: lemonade.lemonade.svc
+        documentIndex: 3
+      - notContains:
+          path: spec.dnsNames
+          content: lemonade.lemonade.svc.cluster.local
+        documentIndex: 3
+      - notContains:
+          path: spec.dnsNames
+          content: lemonade.lemonade.svc.cluster.local.
+        documentIndex: 3
+
   - it: asks cert-manager for the certificate when it's installed
     template: tls.yaml
     capabilities:
