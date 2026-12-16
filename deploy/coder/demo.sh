@@ -224,10 +224,10 @@ engine=$(jq -b -c '.engines[0]' <<< "$values")
 gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$values")
 
 echo "== PostgreSQL, the agents namespace, and Coder"
-curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.tgz
-echo "6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2  .demo/coder-chart.tgz" | sha256sum -c -
+curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
+echo "bba93565fd7e55e64a258f61c419145fa07851853d19f5bf6d95bd4d7b2e20a2  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
-kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted --overwrite
+kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
 if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
   # Windows' openssl ends its line with CRLF, and a CR in the URL keeps Coder from starting.
@@ -245,9 +245,17 @@ esac
 kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
   jq -b --arg namespace "$namespace" --arg release "$release" '(.spec.egress[]?.to[] |
     select(.podSelector.matchLabels["app.kubernetes.io/component"] == "gateway")) |=
-    (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = $namespace | .podSelector.matchLabels["app.kubernetes.io/instance"] = $release)' |
+    (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = $namespace | .podSelector.matchLabels["app.kubernetes.io/instance"] = $release) |
+    if .metadata.name == "agents-hosts-gateway" then .spec.paramRef |= (.name = $release | .namespace = $namespace) else . end' |
   kubectl apply -f -
-helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml
+# Coder's DERP client looks up its access URL's IPv6 address alone, which cluster DNS's empty answer sends on to the
+# host's search domains, so its pod finds the name in /etc/hosts, from a Service made before the pod.
+if ! kubectl -n coder get service coder >/dev/null 2>&1; then
+  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0
+fi
+coder_ip=$(kubectl -n coder get service coder -o jsonpath='{.spec.clusterIP}')
+helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml \
+  --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
@@ -284,7 +292,7 @@ if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
 fi
 if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
-  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 30d --secret "agents/l8s-key-$alice_id"
+  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d --secret "agents/l8s-key-$alice_id"
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
@@ -313,6 +321,30 @@ fi
 
 echo "== demo's agent's answer through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
+echo "== The template's managed settings and the image's shell startup files in demo, each read-only"
+"$coder" ssh demo -- sh -s "$gateway_url" <<'EOF'
+set -eu
+refused() {
+  if "$@" 2>/dev/null; then
+    echo "demo: $* wasn't refused" >&2
+    exit 1
+  fi
+}
+settings=/etc/claude-code/managed-settings.d
+grep -qF "\"$1\"" "$settings/gateway.json" || { echo "demo: gateway.json doesn't pin $1" >&2; exit 1; }
+grep -qF "\"$1/mcp\"" /etc/claude-code/managed-mcp.json || { echo "demo: managed-mcp.json lacks $1/mcp" >&2; exit 1; }
+[ -f "$settings/ask.json" ] || [ -f "$settings/agentic.json" ] || { echo "demo: no mode's rules in $settings" >&2; exit 1; }
+refused touch "$settings/added.json"
+refused touch /etc/claude-code/managed-mcp.json
+for file in .bash_profile .profile .bashrc .bash_logout; do
+  cmp -s ~/"$file" "/etc/skel/$file" || { echo "demo: ~/$file isn't the image's" >&2; exit 1; }
+  refused mv ~/"$file" ~/"$file.moved"
+  refused sh -c "echo >> ~/$file"
+done
+# The host's own user namespace maps every ID to itself.
+awk '$1 == 0 && $2 == 0 && $3 == 4294967295 {host = 1} END {exit host || !NR}' /proc/self/uid_map ||
+  { echo "demo: runs in the host's user namespace: $(cat /proc/self/uid_map)" >&2; exit 1; }
+EOF
 gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/l8s/ca.crt -o /dev/null -w '%{http_code}' $gateway_url/readyz || true")
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
 direct=
@@ -321,6 +353,28 @@ for lemonade in $(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.
 done
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pods $direct, where 000 is no answer."
 [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ -n "$direct" ] && [ -z "$(tr -d ' ' <<< "${direct//000/}")" ] || exit 1
+lookup=$("$coder" ssh demo -- "getent hosts github.com || true")
+# Past the workspace's resolv.conf, straight to a cluster DNS pod: a query for github.com, whose answer starts with its ID, 12 34.
+dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
+probe=$(cat <<'EOF'
+set -e
+exec 3<>"/dev/udp/$1/53"
+printf '\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x06github\x03com\x00\x00\x01\x00\x01' >&3
+echo sent
+timeout 5 head -c 2 <&3 | od -An -tx1 || true
+EOF
+)
+answer=$("$coder" ssh demo -- bash -s "$dns" <<< "$probe" | tr -d '\r')
+reply=$(grep -vx sent <<< "$answer" | tr -d '\n' || true)
+echo "From the workspace, github.com resolves to ${lookup:-nothing}, and cluster DNS answers ${reply:-nothing}."
+grep -qx sent <<< "$answer" && [ -z "$lookup" ] && [ -z "$(tr -d ' ' <<< "$reply")" ] || exit 1
+if [ -n "$hosts" ]; then
+  id=$("$coder" list -o json | jq -b -r '.[] | select(.name == "demo") | .id')
+  placed=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$id" -o jsonpath='{.items[*].spec.nodeName}')
+  server=$(jq -b -r .node <<< "$values")
+  echo "demo's workspace runs on $placed, and the K3s server is $server."
+  [ "$placed" = "$server" ] || exit 1
+fi
 
 echo
 echo "The demo runs."

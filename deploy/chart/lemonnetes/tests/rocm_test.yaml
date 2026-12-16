@@ -52,6 +52,30 @@ tests:
           value: lemonade-build-rocm-gfx1151
         documentIndex: 1
 
+  - it: behind a proxy, fetches its build through it, and pushes to the registry around it
+    template: build.yaml
+    documentIndex: 0
+    set:
+      proxy.https: http://10.1.2.3:3128
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: {name: HTTPS_PROXY, value: "http://10.1.2.3:3128"}
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: {name: NO_PROXY, value: "localhost,127.0.0.1,::1,.svc,.cluster.local"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HTTPS_PROXY, value: "http://10.1.2.3:3128"}
+
+  - it: builds only on amd64 nodes, as Lemonade's image runs
+    template: build.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
   - it: requests the disk the build takes unpacked and packed, beside Lemonade's requests, and small, fixed resources for its push
     template: build.yaml
     documentIndex: 0

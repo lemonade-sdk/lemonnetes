@@ -9,18 +9,21 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 401 | `invalid_api_key` | Send the key as `Authorization: Bearer <key>` or `x-api-key: <key>`. Missing, closed, and expired keys, and deleted Users', get this. The gateway's log says which. Issue a new key |
 | 403 | `no_deployment_for_label`, `label_exceeds_clearance` | No engine serves that model for the key's exact tags, or the tags exceed the User's clearance. Add an engine, or issue a key with the right tags |
 | 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut` | The engine was deleted before the request started, as by an upgrade that changes `engines`; or during it, the engine was retagged, its Model created again, or its Node replaced, which withholds an answer not yet streamed. Retry |
-| 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, and arrays and objects nested at most 64 deep |
+| 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, arrays and objects nested at most 64 deep, and at most 10,000 tools, allowed tools, or system blocks |
 | 400 | `field_not_served`, `invalid_form` | On `/v1/embeddings`, `/v1/rerank`, `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations`, send only the fields the message lists. Send speech to text as `multipart/form-data`, with the audio as `file` |
 | 400 | `field_out_of_range` | Chat: one answer a request, with at most 20 alternatives per token. Images: one a request, at most 1024x1024 pixels, its sides multiples of 64, in 1 to 50 steps. Speech: at most 4,096 characters, at a speed from 0.25 to 4. Send each field as the number or text it is |
 | 400 | `prompt_control` | Take `sd_cpp_extra_args` out of the image's prompt. It would set stable-diffusion.cpp's settings past the gateway's bounds |
 | 400 | `system_role` | On `/v1/messages`, put system text in the top-level `system` field, not `messages`. Claude Code's retry does this itself |
+| 400 | none, and no body | The request isn't HTTP the gateway can read, such as a header line with a stray carriage return or a byte order mark. Fix how the client writes its headers. The gateway's log says why, at warn |
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
+| 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429 | `engine_busy` | The model's engine at the key's label has `engineParallel` requests running and 32 waiting, or this one waited `gateway.slotWaitSeconds`, 300 by default. Retry after `Retry-After: 1` |
-| 429 | `key_bodies_busy` | The key is sending 32 MiB of request bodies, a quarter of the gateway's budget, or 16 at once. Retry after `Retry-After: 1` |
-| 503 | `gateway_busy` | The gateway holds 128 MiB of request bodies, each counted twice: as read, and as sent on. Retry after `Retry-After: 1` |
-| 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung. `l8s logs` shows why. `engine_answer_truncated` also means an unstreamed JSON answer passed 8 MiB. Ask for less at once |
+| 429 | `engine_busy` | The model's engine at the key's label has `engineParallel` requests running and 32 waiting, this one waited `gateway.slotWaitSeconds`, 300 by default, or the requests waiting at the key's label hold 32 MiB, a quarter of the gateway's body budget. Retry after `Retry-After: 1` |
+| 429 | `user_bodies_busy` | The key's person is sending 32 MiB of request bodies across their keys, a quarter of the gateway's budget, or 16 at once. Retry after `Retry-After: 1` |
+| 503 | `gateway_busy` | The gateway holds 128 MiB of request bodies, each counted at twice its length while read, then at the size sent on. Retry after `Retry-After: 1` |
+| 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped or hung. `l8s logs` shows why. `engine_answer_truncated` also means an unstreamed JSON answer passed 8 MiB. Ask for less at once. `engine_answer_unreadable` means the engine answered JSON the gateway can't read, such as a field named twice |
+| Lemonade's status | `engine_error` | Lemonade answered a failure with no JSON body to say why, such as an empty one. The status is Lemonade's, and the audit records a failed request, not a refusal. `l8s logs` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway. See `l8s logs gateway` |
 | 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped; a `not_ready` request already waited `gateway.holdSeconds`, 120 by default. Retry after `Retry-After: 5`. `l8s status` shows each engine's readiness, and why |
 | 200 on `/mcp` | `unknown_tool`, `tool_serves_other_label`, `internet_tool_public_only` | A JSON-RPC error starting with the code. The Tool doesn't exist or is refused, isn't approved for one of the key's tags, or reaches the internet and the key has tags. `kubectl -n lemonade get tools` shows Tools' tags |
@@ -83,14 +86,25 @@ helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes -
 
 **`helm install` stops with "Set deviceGroups".** Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
-**`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time. For K3s, rerun its install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
+**`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`). Upgrade the cluster one minor version at a time, the K3s server first, then each other host to the server's version. K3s's install script writes K3s's service anew from what it's given, so give it each host's settings, or it drops them, the audit log and the rest of the [hardening](../security.md#the-clusters-own-hardening) among them:
+
+- Where `l8s install` installed K3s, run a newer release's `l8s install` again, with the options you installed with. It installs the K3s that release pins, with the same settings.
+- Where the several-hosts playbook installed it, rerun K3s's install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3). The config file keeps the settings.
+- On a host `l8s join` added, rerun the script with the agent's command line from its service, and its server and token from the service's environment file:
+
+  ```bash
+  version=v1.37.2+k3s1  # the K3s server's version
+  curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh
+  exec=$(systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
+  sudo sh -c 'set -a; . /etc/systemd/system/k3s-agent.service.env; INSTALL_K3S_VERSION=$1 INSTALL_K3S_EXEC=$2 sh k3s-install.sh' sh "$version" "$exec"
+  ```
 
 **`l8s join` stops with "K3s's agent hasn't joined, and keeps trying".** The message names the log that says why, such as a join token that expired, or port 6443 closed between the hosts. The agent keeps trying, so once the port opens, the host joins. For an expired token, remove K3s as `l8s join` says when run again, make a new token on the K3s server, and join again.
 
-**The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check:
+**The download Job fails with "Couldn't resolve host name".** Pods can't resolve names, even if the host can. Check, with a pod restricted Pod Security admits:
 
 ```bash
-kubectl run dns-check --restart=Never --image=docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec -- nslookup huggingface.co
+kubectl run dns-check --restart=Never --override-type=strategic --image=docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"dns-check","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' -- nslookup huggingface.co
 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.terminated}' pod/dns-check --timeout=2m
 kubectl logs dns-check
 kubectl delete pod dns-check

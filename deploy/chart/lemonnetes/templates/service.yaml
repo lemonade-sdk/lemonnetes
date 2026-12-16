@@ -49,7 +49,6 @@ metadata:
     app.kubernetes.io/name: engine
     app.kubernetes.io/instance: {{ $.Release.Name }}
     app.kubernetes.io/component: lemonade
-    app.kubernetes.io/part-of: l8s
     {{- include "l8s.chartLabels" $ | nindent 4 }}
 spec:
   selector:

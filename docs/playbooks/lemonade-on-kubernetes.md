@@ -12,13 +12,28 @@ This playbook picks up after the README's [Try it](../../README.md#try-it), or [
 
 ## Requirements
 
-- **Linux:** `curl`, Helm, WireGuard in the kernel, as in Linux 5.6 and later, and an AMD GPU with the kernel's amdgpu driver, which makes `/dev/kfd` and `/dev/dri`, or `--cpu`. `l8s install` installs K3s, with WireGuard between hosts and K3s's embedded registry, as the [several-hosts playbook](several-hosts.md) sets them, and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log.
+- **Linux on x86-64,** the one architecture Lemonade's image has, so `l8s install` refuses another, and the chart runs Lemonade only on x86-64 nodes. The CLI itself runs on Linux, macOS, and Windows, on x86-64 or Arm, to manage a cluster elsewhere with `l8s install --no-k3s` and its other commands. The host needs `curl`, Helm, WireGuard in the kernel, as in Linux 5.6 and later, and an AMD GPU with the kernel's amdgpu driver, which makes `/dev/kfd` and `/dev/dri`, or `--cpu`. `l8s install` installs K3s, with WireGuard between hosts and K3s's embedded registry, as the [several-hosts playbook](several-hosts.md) sets them, and AMD's GPU device plugin. The host's `kernel.yama.ptrace_scope` must be 1 or more, Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0. On a kernel without Yama, Lemonade starts with a warning in its log. Like any Kubernetes kubelet, K3s's sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts ([source](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/kubelet/cm/container_manager_linux.go#L478-L537)), so the host reboots about 10 s after a kernel panic, and a kernel oops, such as amdgpu has had, panics. `l8s install` and `l8s join` also keep them from boot, and the kubelet refuses to start if they're changed ([why](../security.md#the-clusters-own-hardening)). On a shared machine, pass `--no-panic-reboot` to both, and a panicked kernel hangs the host instead, until someone resets it.
 - **Windows:** an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which comes with Helm. Rancher Desktop needs Windows 11 or Windows Server 2025, with WSL installed first. WSL gives its VM half the computer's memory unless `%UserProfile%\.wslconfig` sets `memory` under `[wsl2]`. The README's install asks Kubernetes for 7,826 MiB: 7,698 for Lemonade, as [Size engines](models.md#size-engines) counts it, and 128 for the gateway. With 16 GB, the README gives WSL 10 GB for it.
   - Install WSL with `wsl --install` in a PowerShell opened as administrator, and restart. Then install Rancher Desktop, and open a new PowerShell to find its `rdctl`, `kubectl`, and `helm`.
   - Rancher Desktop runs on x64 only. On Arm, the Windows CLI, `l8s-windows-arm64.exe`, manages a cluster elsewhere: install with `--no-k3s` on the cluster its kubeconfig reaches.
   - Engines run on the CPU. WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods, and doesn't offer the NPU.
+- **Helm:** 3.14.0 or later, the first with `helm upgrade --reset-then-reuse-values`, or Helm 4. `l8s` stops at an older one. We recommend 3.22.2 or 4.3.3 and later, since older ones have [advisories](https://github.com/helm/helm/security/advisories) that matter only for charts, repositories, and plugins you don't trust. Helm 4's `--wait` also waits for each ModelDeployment to be Ready, and Helm 4 names Helm 3's `--atomic` `--rollback-on-failure`.
 - **Port 13308:** Lemonnetes uses it, so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it, and either can take memory the other needs.
 - **Other distributions:** see [Run it on other distributions and Windows](other-distributions.md).
+
+## Behind a corporate proxy
+
+Set the proxy in your shell first, as curl and Helm read it, and run `l8s install` or `l8s join` there. Every `l8s` command then reaches the Kubernetes API through the proxy, honoring `NO_PROXY`, but a cluster on this host directly. `l8s install` and `l8s join` read `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, or their lowercase names; `--dry-run` shows what they pass on, with any user, password, or token in the proxy's URL replaced by `***`:
+
+```bash
+export HTTPS_PROXY=http://proxy.example.lan:3128 NO_PROXY=.example.lan
+```
+
+- **K3s and its image pulls:** `l8s install` and `l8s join` write the proxy to `/etc/rancher/k3s/l8s-proxy.env`, which only root may read, for K3s's install script to [pass to K3s](https://docs.k3s.io/advanced#configuring-an-http-proxy) and its containerd. Its `NO_PROXY` always holds `localhost`, `127.0.0.0/8`, `::1`, the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16`, Lemonnetes's networks in `198.18.0.0/15`, `.svc`, and `.cluster.local`, then on a joined host the K3s server's name, then yours. Add a host's public addresses, if it has any, to `NO_PROXY`. Pods get none of this.
+- **Downloads:** `l8s install` sets the chart's `proxy` values from the same variables, with the addresses the proxy's name resolves to, with `--no-k3s` too, where a `--values` file of yours overrides them if the cluster's proxy differs. The download and ROCm build Jobs then fetch models and builds through the proxy, and their NetworkPolicy lets them reach the internet only through it. Installing the chart with Helm, set `proxy.https`, `proxy.noProxy`, and, for a proxy named by its host name, `proxy.cidrs`, its addresses. Lemonade and its engines never reach the internet, so they get none of this. The docs fetcher doesn't use the proxy.
+- **Windows:** `l8s install` doesn't pass the proxy to Rancher Desktop. Set it there, in **Preferences**, **WSL**, **Proxy**, an [experimental setting](https://docs.rancherdesktop.io/ui/preferences/wsl/proxy/) that forwards its VM's traffic to the proxy, before running `l8s install`.
+
+A user, password, or token in the proxy's URL, as in `http://alice:s3cret@proxy.example.lan:3128` or `http://TOKEN@proxy.example.lan:3128`, stays out of the chart's values, which refuse any in `proxy.https`. `l8s install` puts the URL in the Secret `l8s-proxy` in the release's namespace, under the key `url`, and sets `proxy.existingSecret` to it and `proxy.https` to the URL without them. With Helm, make such a Secret and set the two yourself. They're then in that Secret, which anyone who may read Secrets in the namespace reads, and on each host in K3s's root-only proxy file.
 
 ## Verify a release
 
@@ -40,7 +55,7 @@ gh attestation verify l8s-linux-amd64 --repo lemonade-sdk/lemonnetes --signer-wo
 
 `SHA256SUMS` lists every file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
 
-Verify the images, `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha` and `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, the same way. Each architecture's image has its own digest, with attested provenance and an attested SPDX SBOM. The SBOM lists the gateway's Rust crates or the docs fetcher's Python packages. [THIRD-PARTY.md](../../THIRD-PARTY.md) lists the rest of each image. Each CLI file has an attested SPDX SBOM of its Rust crates too. The images' and the chart's attestations are also on ghcr.io, beside what they attest, for tools that read them there. `gh attestation verify --bundle-from-oci` checks those copies.
+Verify the images, `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha` and `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, the same way. Each architecture's image has its own digest, with attested provenance and an attested SPDX SBOM. The SBOM lists the gateway's Rust crates or the docs fetcher's Python packages. [THIRD-PARTY.md](../../THIRD-PARTY.md) lists the rest of each image. Each CLI file has an attested SPDX SBOM of its Rust crates too, attached to the release as `<file>.sbom.spdx.json`. The images' and the chart's attestations are also on ghcr.io, beside what they attest, for tools that read them there. `gh attestation verify --bundle-from-oci` checks those copies.
 
 Only the Release workflow, run for a `v*` tag, makes these attestations. So a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 
@@ -156,13 +171,13 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
    ```bash
    export L8S_KEY=<the key>
    eval "$(l8s env)"
-   curl --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models"
+   printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
    ```
 
    ```powershell
    $env:L8S_KEY = '<the key>'
    l8s env | Invoke-Expression
-   curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+   curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
    ```
 
    `l8s env` sets `OPENAI_BASE_URL`, `L8S_MCP_URL`, the gateway's `/mcp`, `OPENAI_API_KEY` from `L8S_KEY`, and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide.
@@ -188,7 +203,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 [design.md](../design.md#the-gateway) says what the gateway does with each request. It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes. Its prompt cache is shared within the same tags, never across them ([a stated risk](../security.md#threats)). design.md also covers the [fields](../design.md#field-rules-per-route) it refuses, its [bounds](../design.md#bounds-before-and-after-the-key), and [revocation](../design.md#revocation). [Size engines](models.md#size-engines) says how many conversations the cache holds, and [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal. Five bounds are settings:
 
 - `gateway.connectionsPerSource`, 64 by default, caps one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it. Where your distribution supports it, `service: {externalTrafficPolicy: Local}` keeps them apart.
-- `gateway.idleTimeoutSeconds`, 60 by default, ends a silent stream as cut off.
+- `gateway.idleTimeoutSeconds`, 60 by default, ends a silent stream without its final event, so clients see it cut off, and closes the connection of a client that reads none of its answer for as long.
 - `gateway.slotWaitSeconds`, 300 by default, is how long a request waits for a slot behind others before 429 `engine_busy`. An agent's side request waits behind its own turn, for example.
 - `gateway.holdSeconds`, 120 by default, is how long a request waits for its engine to be ready, as while Lemonade restarts, before 503 `not_ready`.
 - `gateway.headersTimeoutSeconds`, 600 by default, is how long an answer that isn't streamed gets to load, prefill, and generate. It's also how long `/v1/messages` may be silent. Raise it on the CPU, where a long answer takes longer.
@@ -228,6 +243,49 @@ kubectl -n lemonade rollout restart deploy/lemonade
 ```
 
 The old keys stop working once the pod restarts. With the gateway, also run `kubectl -n lemonade rollout restart deploy/lemonade-gateway`. Until then, apps get `engine_misconfigured`. With your own Secret, replace its keys and run only the restarts. Helm's `sh.helm.release.v1.lemonade.*` Secrets keep the old keys for up to `--history-max` revisions, readable by anyone who reads the namespace's Secrets.
+
+## Back up and restore
+
+What to keep, by what losing it costs. On K3s's local-path storage, each volume is a directory under `/var/lib/rancher/k3s/storage` on its host.
+
+| What | Where | Lost without a backup |
+| --- | --- | --- |
+| K3s's datastore and token: Users, keys, engines, Tools, and every Secret, the gateway's certificate, Lemonade's keys, and workspaces' keys among them | `db` and `token` in `/var/lib/rancher/k3s/server` on the K3s server | Every key, User, and setting: people need new keys, and apps the new certificate |
+| Open WebUI's accounts and chats | Its volume | Every chat |
+| Coder's accounts and templates | Its PostgreSQL | Coder's users and templates |
+| Workspaces' files | Each workspace's volume | Work not pushed elsewhere |
+| zot's images, with several hosts | Its volume | The images it holds |
+| The models | Their volume | Only time: the next install downloads them again, checked against their pins |
+
+**K3s's datastore** is SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply. On the K3s server, stop K3s, keep its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive off the host and encrypted, since its token decrypts every Secret in it; `install` writes it readable only by you, even over an earlier one:
+
+```bash
+sudo systemctl stop k3s
+sudo tar -C /var/lib/rancher/k3s/server -czf - db token audit.yaml psa.yaml | install -m 600 /dev/stdin "k3s-server-$(date +%F).tgz"
+sudo systemctl start k3s
+```
+
+To restore, on a K3s server `l8s install` set up the same way, at the same K3s version, put the archive in place of the server's folder:
+
+```bash
+sudo systemctl stop k3s
+sudo mv /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server.before
+sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+sudo tar -C /var/lib/rancher/k3s/server -xzf k3s-server-2026-12-16.tgz
+sudo systemctl start k3s
+```
+
+K3s makes its certificates and the Secrets' key again from the datastore, with the token. Without the token, it stops with `bootstrap data already found and encrypted with different token`; over a folder a server already ran from, it stops, naming files "newer than datastore". In a K3s v1.37.2 container with `--secrets-encryption`, a Secret came back readable this way; the steps above, with systemd, are untested.
+
+Keys closed since the backup work again once it's restored. Before anyone uses the cluster, close them all, and issue new ones as [Give each person a key](#give-each-person-a-key) says. Then check that `l8s status` shows every engine ready, and that a new key gets its model list:
+
+```bash
+kubectl -n lemonade delete sessions.l8s.lemonade-server.ai --all
+```
+
+Between K3s's start and that line, the old keys work.
+
+**Volumes:** copy each volume's folder while its pods are stopped, such as with Open WebUI's StatefulSet scaled to 0, or dump Coder's database: `kubectl -n coder exec deploy/postgres -- pg_dump -U coder coder > coder.sql`. [Velero](https://velero.io/docs/main/file-system-backup/), with `velero install --use-node-agent` and `velero backup create l8s --default-volumes-to-fs-backup`, takes the cluster's objects and volumes, but its file-system backup skips `hostPath` volumes, which local-path makes unless its StorageClass's volume type is `local`. Velero is untested with Lemonnetes.
 
 ## Collect its metrics
 
@@ -303,4 +361,13 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 - **With the gateway, the custom resource definitions,** and the Users and keys made from them: `helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl delete -f -`.
 - **The certificate apps trust,** so apps keep working after a reinstall. With cert-manager, it's the install's CA: `kubectl -n lemonade delete secret lemonade-gateway-ca`. Without it, it's the chart's own certificate: `kubectl -n lemonade delete secret lemonade-gateway-tls`.
 
-K3s's [uninstall script](https://docs.k3s.io/installation/uninstall) also deletes every volume on K3s's default storage, the models' included.
+K3s's [uninstall script](https://docs.k3s.io/installation/uninstall) also deletes every volume on K3s's default storage, the models' included. It leaves two files that `l8s install`, `l8s join`, and the [several-hosts playbook](several-hosts.md) write on each Linux host: `/etc/sysctl.d/90-kubelet.conf`, which sets the kubelet's kernel settings at every boot, `kernel.panic=10` and `kernel.panic_on_oops=1` among them, so the host would still reboot on a kernel panic or oops; and, with `--no-panic-reboot`, the `l8s-no-panic-reboot` unit. After `sudo k3s-uninstall.sh`, or `sudo k3s-agent-uninstall.sh` on a joined host, remove both, set the three settings the kubelet changed back to the kernel's defaults, and apply the distribution's own settings again:
+
+```bash
+sudo rm -f /etc/sysctl.d/90-kubelet.conf
+[ ! -e /etc/systemd/system/l8s-no-panic-reboot.service ] || sudo systemctl disable --now l8s-no-panic-reboot.service
+sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
+sudo systemctl daemon-reload
+sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
+sudo sysctl --system
+```

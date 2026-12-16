@@ -156,17 +156,14 @@ spec:
       terminationGracePeriodSeconds: 0
       {{- with $sandbox.runtimeClassName }}
       runtimeClassName: {{ . }}
+      {{- else }}
+      # Its own user namespace, so a process escaping the container isn't root on the host. A RuntimeClass brings its
+      # own boundary, and gVisor's refuses hostUsers: false (google/gvisor issue 13303).
+      hostUsers: false
       {{- end }}
       {{- if .Values.hosts }}
       # On the server, beside the code runner, so model-written code never runs on a workstation.
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchFields:
-                  - key: metadata.name
-                    operator: In
-                    values: [{{ .Values.node | quote }}]
+      {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}
       securityContext:
         runAsNonRoot: true
@@ -183,25 +180,18 @@ spec:
             - name: HOME
               value: /tmp
           # A network plugin may apply NetworkPolicy to a new pod only after its network is up, so a
-          # sandbox is ready, and takes a program, once it reaches neither cluster DNS's Service, which
-          # leads to pods, nor the internet. Not the API server, nor a node-local DNS cache, which may
-          # run on the node: some plugins always admit a pod's traffic to its node. Each try waits 2 s, so
-          # a slow path doesn't read as cut off.
-          readinessProbe:
-            exec:
-              command:
-                - python3
-                - -c
-                - |
-                  import socket, sys
-                  for target in [({{ include "l8s.clusterDNSAddress" . | quote }}, 53), ("1.1.1.1", 443)]:
-                      try:
-                          socket.create_connection(target, timeout=2).close()
-                      except OSError:
-                          continue
-                      sys.exit(1)
+          # sandbox starts, and takes a program, once it reaches neither cluster DNS's Service, which
+          # leads to pods, nor the internet, checked each second; then each 30 s, dropping out of ready
+          # if it reaches either again. Not the API server, nor a node-local DNS cache, which may run on
+          # the node: some plugins always admit a pod's traffic to its node.
+          startupProbe:
+            {{- include "l8s.sandboxCutOff" . | nindent 12 }}
             periodSeconds: 1
-            timeoutSeconds: 6
+            failureThreshold: 120
+          readinessProbe:
+            {{- include "l8s.sandboxCutOff" . | nindent 12 }}
+            periodSeconds: 30
+            failureThreshold: 1
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- with $sandbox.resources }}
@@ -327,6 +317,179 @@ spec:
     namespaceSelector:
       matchLabels:
         l8s.lemonade-server.ai/gateway-ca: "true"
+---
+# A node creates no pod but the mirror of a static pod, so refusing those keeps a host's root from running
+# a pod here with the gateway's labels, which every host's Lemonade admits, or another component's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-no-node-pods
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  validations:
+    - expression: "!('system:nodes' in request.userInfo.groups)"
+      message: a node's static pods may not run in Lemonnetes's namespaces
+      reason: Forbidden
+{{- range $i, $selector := list (dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "In" "values" (list .Release.Namespace (include "l8s.sandboxNamespace" .))))) (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true")) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-no-node-pods-{{ $i }}
+  labels:
+    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-no-node-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      {{- toYaml $selector | nindent 6 }}
+{{- end }}
+{{- if .Values.hosts }}
+{{- with include "l8s.mirrorPods" . | trim }}
+{{- if lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" (printf "%s-no-node-pods" $name) }}
+{{- fail (printf "these pods are mirrors of hosts' static pods, which the no-node-pods policy refuses only as they're created, so they keep the labels NetworkPolicy trusts: %s. Delete each, such as with kubectl -n <namespace> delete pod <name>; the policy keeps its kubelet from creating it again, and its static pod, which runs on, has no Pod for NetworkPolicy to admit" (splitList "\n" . | join ", ")) }}
+{{- end }}
+{{- end }}
+---
+# With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its
+# workspaces' are, hold people's keys, and K3s's local-path provisioner a token that creates pods reading them,
+# so they run on the server, never on a workstation whose root reads them.
+# They're pinned by the Node's name: a kubelet may set its own kubernetes.io/hostname label to the server's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-on-server
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+{{- $term := "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
+{{- $pin := printf "%s.matchFields{key: \"metadata.name\", operator: \"In\", values: [%s]}" $term (.Values.node | quote) }}
+{{- $own := "object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
+{{- /* An empty term matches no Node, and stays so: the pin would make it match the server. */}}
+{{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, (has(t.matchExpressions) && size(t.matchExpressions) > 0) || (has(t.matchFields) && size(t.matchFields) > 0) ? %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]} : %s{})}" $own $term $pin $term }}
+{{- /* Its helper pods, unlabeled, stay on their volumes' nodes. */}}
+{{- $provisioner := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "objectSelector" (dict "matchLabels" (dict "app" "local-path-provisioner")) }}
+{{- $alone := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: [%s{matchFields: [%s]}]}" $term $pin }}
+  mutations:
+    # Required node affinity is one atomic struct, so these replace it, keeping the rest of the pod's affinity.
+    # Each of the pod's own required terms, which the scheduler ORs, gains the pin, which each term ANDs.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !has(object.spec.affinity)
+          ? [JSONPatch{op: "add", path: "/spec/affinity", value: Object.spec.affinity{nodeAffinity:
+              Object.spec.affinity.nodeAffinity{requiredDuringSchedulingIgnoredDuringExecution: {{ $alone }}}}}]
+          : !has(object.spec.affinity.nodeAffinity)
+          ? [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity", value:
+              Object.spec.affinity.nodeAffinity{requiredDuringSchedulingIgnoredDuringExecution: {{ $alone }}}}]
+          : !has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution)
+          ? [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution",
+              value: {{ $alone }}}]
+          : [JSONPatch{op: "replace", path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution",
+              value: {{ $required }}}]
+{{- range $i, $match := list (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/gateway-ca" "true"))) (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true"))) $provisioner }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-on-server-{{ $i }}
+  labels:
+    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-on-server
+  matchResources:
+    {{- toYaml $match | nindent 4 }}
+{{- end }}
+---
+# A binding's admission sees the Binding, not its pod's labels, so the provisioner's pods are bound to the
+# server as they're made, before anyone could bind one elsewhere.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-provisioner-on-server
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.nodeName) ? [] : [JSONPatch{op: "add", path: "/spec/nodeName", value: {{ .Values.node | quote }}}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-provisioner-on-server-0
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-provisioner-on-server
+  matchResources:
+    {{- toYaml $provisioner | nindent 4 }}
+---
+# A pod with its own nodeName skips the scheduler, and so the pin above, and a Node's kubelet reads the Secrets
+# of every pod bound to it, so a pod here may name no Node but the server, nor be bound to another.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-on-server-nodes
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods, pods/binding]
+  validations:
+    - expression: >-
+        has(request.subResource) && request.subResource == "binding"
+        ? object.target.name == {{ .Values.node | quote }}
+        : !has(object.spec.nodeName) || object.spec.nodeName == {{ .Values.node | quote }}
+      message: {{ printf "with several hosts, a pod here holds people's keys, so it runs on the K3s server, %s, and names or is bound to no other Node" .Values.node | quote }}
+      reason: Forbidden
+{{- range $i, $match := list (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/gateway-ca" "true"))) (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true"))) $provisioner }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-on-server-nodes-{{ $i }}
+  labels:
+    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-on-server-nodes
+  validationActions: [Deny]
+  matchResources:
+    {{- toYaml $match | nindent 4 }}
+{{- end }}
+{{- end }}
 ---
 # Control's rights on pods reach only Lemonade's: annotations naming its ConfigMap's version and the
 # memory its container runs with, and that container's memory request, resized in place. Kubernetes

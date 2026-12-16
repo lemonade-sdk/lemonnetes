@@ -25,7 +25,10 @@ tests:
                 "llamacpp": {
                   "backend": "auto"
                 },
-                "offline": true
+                "offline": true,
+                "telemetry": {
+                  "enabled": false
+                }
               }
         template: configmap.yaml
 
@@ -397,6 +400,44 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/models/0/checkpoints/main/files/Qwen3-0.6B-Q4_0.gguf': '33BCC570' does not match pattern"
+
+  - it: refuses a model named like an engine in Lemonade, whose drain control tells from a model's own registration by name
+    template: download.yaml
+    set:
+      models:
+        - name: lemonade-finance-37a08529
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorMessage: "models names lemonade-finance-37a08529, which has the shape of an engine's name in Lemonade, lemonade-<engine>-<8 hex digits>; give the model another name"
+
+  - it: takes a model whose name only starts as an engine's does
+    template: deployment.yaml
+    set:
+      models:
+        - name: lemonade-finance
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 1
 
   - it: refuses a model without a main checkpoint
     template: configmap.yaml

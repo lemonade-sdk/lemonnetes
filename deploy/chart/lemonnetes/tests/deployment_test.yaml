@@ -41,7 +41,7 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+              checksum/defaults: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
               checksum/builds: 5c68ba62c5bea583
 
   - it: with the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
@@ -65,7 +65,7 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+              checksum/defaults: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
               checksum/builds: 5c68ba62c5bea583
 
   - it: without the gateway, at chart version 0.1.0-alpha, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
@@ -89,7 +89,7 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 6cdacb233a996b7a9e22bf2b274b06c8bdf29ba8937ab627d063d88b07945c60
+              checksum/defaults: 9526eb2fa95ed280957c6048512da9ad8a980616daf37d1299a1985f3566bf9c
               checksum/builds: 5c68ba62c5bea583
 
   - it: without the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
@@ -113,7 +113,7 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 6cdacb233a996b7a9e22bf2b274b06c8bdf29ba8937ab627d063d88b07945c60
+              checksum/defaults: 9526eb2fa95ed280957c6048512da9ad8a980616daf37d1299a1985f3566bf9c
               checksum/builds: 5c68ba62c5bea583
 
   - it: requests every device it is given, such as a GPU and an NPU
@@ -343,6 +343,60 @@ tests:
       - failedTemplate:
           errorPattern: settings.port would move Lemonade off the port the pod serves
 
+  - it: turns Lemonade's telemetry off in the serving pod's defaults and the download and build Jobs'
+    set:
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"telemetry": \{\n    "enabled": false\n  \}'
+        template: configmap.yaml
+      - matchRegex:
+          path: data["download.json"]
+          pattern: '"telemetry": \{\n    "enabled": false\n  \}'
+        template: download.yaml
+        documentIndex: 0
+
+  - it: refuses settings.telemetry, whose export carries prompts and answers
+    template: deployment.yaml
+    set:
+      settings:
+        telemetry:
+          enabled: true
+          otlp:
+            endpoint: https://collector.example/v1/traces
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.telemetry is the chart's: Lemonade's telemetry exports each request's prompt and answer"
+
+  - it: refuses Lemonade's debug and trace log levels, at which it logs parts of requests and answers
+    template: deployment.yaml
+    set:
+      settings:
+        log_level: debug
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.log_level is debug, at which Lemonade logs parts of requests and answers"
+
+  - it: refuses Lemonade's trace log level
+    template: deployment.yaml
+    set:
+      settings:
+        log_level: trace
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.log_level is trace, at which Lemonade logs parts of requests and answers"
+
+  - it: takes Lemonade's warning log level
+    template: configmap.yaml
+    set:
+      settings:
+        log_level: warning
+    asserts:
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"log_level": "warning"'
+
   - it: refuses settings.offline, which the chart sets for Lemonade and the download Job
     template: deployment.yaml
     set:
@@ -467,6 +521,22 @@ tests:
                 name: team-keys
                 key: admin-api-key
 
+  - it: runs Lemonade only on amd64 nodes, the one architecture its image has, unless nodeSelector names another
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
+  - it: takes nodeSelector's own architecture, as for an image of your own
+    template: deployment.yaml
+    set:
+      nodeSelector: {kubernetes.io/arch: arm64}
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: arm64}
+
   - it: places the pod with a node selector, tolerations, and affinity
     template: deployment.yaml
     set:
@@ -487,6 +557,7 @@ tests:
       - equal:
           path: spec.template.spec.nodeSelector
           value:
+            kubernetes.io/arch: amd64
             kubernetes.io/hostname: node-a
       - equal:
           path: spec.template.spec.tolerations
@@ -514,6 +585,27 @@ tests:
                 - {key: kubernetes.io/arch, operator: In, values: [amd64]}
               matchFields:
                 - {key: metadata.name, operator: In, values: [node-a]}
+
+  - it: leaves an empty term of the affinity's own matching no Node, rather than pin it to Lemonade's
+    template: deployment.yaml
+    set:
+      node: node-a
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/os, operator: In, values: [windows]}
+              - {}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchExpressions:
+                - {key: kubernetes.io/os, operator: In, values: [windows]}
+              matchFields:
+                - {key: metadata.name, operator: In, values: [node-a]}
+            - {}
 
   - it: starts at 512 MiB for Lemonade and has control resize it to each engine's memory, so it isn't the first pod a node short of memory evicts and an engine change doesn't restart it
     template: deployment.yaml
@@ -1184,6 +1276,36 @@ tests:
       - failedTemplate:
           errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's --kv-unified, which shares one KV cache across its slots"
 
+  - it: refuses llama-server's verbose logs in Lemonade's settings for every llama.cpp model (-v)
+    template: deployment.yaml
+    set:
+      settings:
+        llamacpp:
+          cpu_args: -v
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's -v, which logs requests and answers"
+
+  - it: refuses llama-server's prompt log in Lemonade's settings for every llama-server model (--log-prompts-dir)
+    template: deployment.yaml
+    set:
+      settings:
+        hrx:
+          args: --log-prompts-dir /tmp/prompts
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.hrx.args, which Lemonade adds to every model's arguments, sets llama-server's --log-prompts-dir, which logs requests and answers"
+
+  - it: refuses llama-server's verbosity past trace in Lemonade's settings, as llama-server reads the number (--verbosity=5x)
+    template: deployment.yaml
+    set:
+      settings:
+        llamacpp:
+          vulkan_args: --verbosity=5x
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.vulkan_args, which Lemonade adds to every model's arguments, sets llama-server's --verbosity 5x, past trace \\(4\\)"
+
   - it: refuses Lemonade's eviction in its settings, which would unload engines the gateway counts as loaded
     template: download.yaml
     set:
@@ -1541,7 +1663,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/defaults"]
-          value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+          value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
 
   - it: with the gateway and no models, has the same settings checksum
     template: deployment.yaml
@@ -1551,7 +1673,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/defaults"]
-          value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+          value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
 
   - it: registers engines beside Lemonade with both keys, reading the volume and the whole ConfigMap, whose changes the kubelet delivers
     template: deployment.yaml
@@ -1728,7 +1850,7 @@ tests:
           count: 1
       - notEqual:
           path: spec.template.metadata.annotations["checksum/defaults"]
-          value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+          value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
 
   - it: has the registrar run a whole pass at once after a change to its ConfigMap, the download, or the pod's memory, every 2 s while one left work, and otherwise every 10 s
     template: deployment.yaml

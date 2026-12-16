@@ -22,6 +22,7 @@ use shuttle::{Config, Runner, thread};
 use tokio::runtime::Runtime;
 
 use super::{Control, STALE_AFTER, Stores};
+use crate::call::Answer;
 use crate::crd::{Model, ModelDeployment, Session, SessionSpec, User, UserSpec};
 use crate::wire::{KeyHash, Name};
 
@@ -201,11 +202,11 @@ fn client(control: &Control, key: &KeyHash, end: End) {
     let granted = control.dispatch(key, opened.request, &Name::new("engine").unwrap());
     match (end, granted) {
         (End::Stream, Ok(_)) => return,
-        (End::Complete, Ok(_)) => drop(control.complete_request(key, opened.request)),
+        (End::Complete, Ok(_)) => drop(control.complete_request(key, opened.request, Answer::Held)),
         _ => drop(control.fail_request(key, opened.request)),
     }
     for again in [
-        control.complete_request(key, opened.request),
+        control.complete_request(key, opened.request, Answer::Held),
         control.fail_request(key, opened.request),
     ] {
         assert_eq!(again.unwrap_err().denial, Some(Denial::UnknownRequest));

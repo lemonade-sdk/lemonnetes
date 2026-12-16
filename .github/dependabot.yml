@@ -60,6 +60,16 @@ updates:
       chart-images:
         patterns: ["*"]
 
+  # The zot subchart; the docker entry above bumps the chart's images.
+  - package-ecosystem: helm
+    directory: /deploy/chart/lemonnetes
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    allow:
+      - dependency-name: zot
+
   - package-ecosystem: docker
     directory: /crates
     multi-ecosystem-group: rust
@@ -72,6 +82,7 @@ updates:
       - /deploy/coder
       - /deploy/coder/claude-code
       - /deploy/docs-fetch
+      - /deploy/open-webui
       - /tests/e2e/workspace
     schedule:
       interval: weekly

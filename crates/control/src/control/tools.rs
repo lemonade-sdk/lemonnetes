@@ -94,13 +94,15 @@ impl Control {
     /// clearance, as for listing models. Returns the label.
     pub fn check_tools(&self, key: &KeyHash) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
-        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
+        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))
+            .inspect_err(|denial| Audit::of("tools_listed", &holder).write(Err(denial)))?;
         Ok(holder.label)
     }
 
-    /// Whether `key`'s session may call `tool` now, audited: its label within its person's
-    /// clearance, and the tool served and approved for each of its tags. Returns the label.
-    pub fn check_tool(&self, key: &KeyHash, tool: &Name) -> Result<Label, ErrorReply> {
+    /// Whether `key`'s session may call the Tool `tool`'s server's tool `name` now, audited: its
+    /// label within its person's clearance, and the Tool served, naming `name`, and approved for
+    /// each of its tags. Returns the label.
+    pub fn check_tool(&self, key: &KeyHash, tool: &Name, name: &str) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
         let audit = Audit {
             tool: Some(tool.as_str()),
@@ -111,7 +113,7 @@ impl Control {
                 .and_then(|()| {
                     let found = self
                         .get(&self.inner.stores.tools, tool.as_str())
-                        .filter(|t| served(t).is_ok())
+                        .filter(|t| served(t).is_ok() && t.spec.tools.iter().any(|n| n == name))
                         .ok_or(Denial::UnknownTool)?;
                     policy::tool_receives(
                         &holder.label,
@@ -135,7 +137,9 @@ impl Control {
     /// allowed by a rule on the session's tags in `TAGS_HEADER`, which also keeps it out of
     /// `tools/list` for sessions it doesn't serve. A tool server that doesn't answer is skipped,
     /// since by default one would fail every session's `initialize`.
-    pub fn tools_config(&self) -> Value {
+    /// Each tool server's name is absolute, under `cluster_domain`, so a Service that's gone is one
+    /// query in the cluster rather than a walk through the host's search domains.
+    pub fn tools_config(&self, cluster_domain: &str) -> Value {
         let mut tools: Vec<_> = self
             .inner
             .stores
@@ -155,7 +159,7 @@ impl Control {
             targets.push(json!({
                 "name": name,
                 "mcp": {"host": format!(
-                    "http://{}.{namespace}.svc:{}{}",
+                    "http://{}.{namespace}.svc.{cluster_domain}.:{}{}",
                     server.service.name, server.port, server.path
                 )},
             }));
@@ -171,9 +175,11 @@ impl Control {
                     json!(approved)
                 )
             };
-            rules.push(
-                json!({"allow": format!("mcp.tool.target == {} && {receives}", json!(name))}),
-            );
+            rules.push(json!({"allow": format!(
+                "mcp.tool.target == {} && mcp.tool.name in {} && {receives}",
+                json!(name),
+                json!(tool.spec.tools)
+            )}));
         }
         let routes = if tools.is_empty() {
             Vec::new()
@@ -184,33 +190,50 @@ impl Control {
                 "timeout".to_owned(),
                 json!({"backendRequestTimeout": format!("{}s", policy::TOOL_ANSWER_TIMEOUT.as_secs())}),
             );
-            // agentgateway lists tools by their prefixed names, as NAME_tool.
-            let described = tools.iter().flat_map(|tool| {
-                tool.spec
-                    .descriptions
-                    .iter()
-                    .map(move |(name, text)| (format!("{}_{name}", tool.name_any()), text))
-            });
-            let mut transform = "t".to_owned();
-            for (name, text) in described {
-                transform = format!(
-                    "t.name == {} ? t.merge({{\"description\": {}}}) : {transform}",
-                    json!(name),
-                    json!(text)
-                );
-            }
-            if transform != "t" {
-                policies.insert(
-                    "mcpGuardrails".to_owned(),
-                    json!({"processors": [{
+            // agentgateway lists tools by their prefixed names, as NAME_tool. Each goes out with only its name and
+            // the Tool's description and input schema, whatever else its server sends.
+            let stated: Vec<(String, Value)> = tools
+                .iter()
+                .flat_map(|tool| {
+                    tool.spec.tools.iter().filter_map(move |name| {
+                        let description = tool.spec.descriptions.get(name)?;
+                        let schema = tool.spec.input_schemas.get(name)?;
+                        let listed = format!("{}_{name}", tool.name_any());
+                        let entry = json!({"name": listed, "description": description, "inputSchema": schema});
+                        Some((listed, entry))
+                    })
+                })
+                .collect();
+            let names: Vec<&String> = stated.iter().map(|(name, _)| name).collect();
+            let mut entries = stated.iter().rev();
+            let listed = entries.next().map_or_else(
+                || "[]".to_owned(),
+                |(_, last)| {
+                    let entry = entries.fold(last.to_string(), |rest, (name, entry)| {
+                        format!("t.name == {} ? {entry} : {rest}", json!(name))
+                    });
+                    format!(
+                        "mcp.result.tools.filter(t, t.name in {}).map(t, {entry})",
+                        json!(names)
+                    )
+                },
+            );
+            // A server's instructions reach the model as its own, so none passes.
+            policies.insert(
+                "mcpGuardrails".to_owned(),
+                json!({"processors": [
+                    {
+                        "kind": "expression",
+                        "methods": {"initialize": "response"},
+                        "transform": r#"mcp.result.filterKeys(k, k != "instructions")"#,
+                    },
+                    {
                         "kind": "expression",
                         "methods": {"tools/list": "response"},
-                        "transform": format!(
-                            "mcp.result.merge({{\"tools\": mcp.result.tools.map(t, {transform})}})"
-                        ),
-                    }]}),
-                );
-            }
+                        "transform": format!("mcp.result.merge({{\"tools\": {listed}}})"),
+                    },
+                ]}),
+            );
             vec![json!({
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
@@ -317,9 +340,12 @@ mod tests {
             "metadata": meta(name),
             "spec": {
                 "server": {"service": {"name": name}, "port": 8080},
-                "capabilities": {"internet": internet, "credential": false, "sideEffects": false},
+                "capabilities": {"internet": internet},
                 "approvedFor": approved_for,
                 "isolation": "perCall",
+                "tools": ["run"],
+                "descriptions": {"run": "Runs code."},
+                "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
             },
         }))
         .unwrap()
@@ -327,7 +353,7 @@ mod tests {
 
     fn denial(control: &Control, key: u8, tool: &str) -> Option<Denial> {
         control
-            .check_tool(&KeyHash([key; 32]), &Name::new(tool).unwrap())
+            .check_tool(&KeyHash([key; 32]), &Name::new(tool).unwrap(), "run")
             .err()
             .map(|reply| reply.denial.unwrap())
     }
@@ -351,6 +377,24 @@ mod tests {
             denial(&world.control, 1, "absent"),
             Some(Denial::UnknownTool)
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_of_a_server_tool_its_tool_doesnt_name_is_refused() {
+        let mut world = world(&[&[]]);
+        world
+            .tools
+            .apply_watcher_event(&watcher::Event::Apply(tool("runner", &[], false)));
+        let call = |name: &str| {
+            world
+                .control
+                .check_tool(&KeyHash([0; 32]), &Name::new("runner").unwrap(), name)
+                .err()
+                .map(|reply| reply.denial.unwrap())
+        };
+        assert_eq!(call("run"), None);
+        assert_eq!(call("export"), Some(Denial::UnknownTool));
+        assert_eq!(call(""), Some(Denial::UnknownTool));
     }
 
     #[tokio::test]
@@ -392,46 +436,47 @@ mod tests {
             .apply_watcher_event(&watcher::Event::Apply(fetch));
         assert_eq!(denial(&world.control, 0, "fetch"), None);
         assert_eq!(
-            world.control.tools_config()["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["mcp"]
-                ["targets"][0]["name"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"][0]["backends"]
+                [0]["mcp"]["targets"][0]["name"],
             "fetch"
         );
     }
 
     #[tokio::test]
-    async fn a_tools_descriptions_replace_its_servers_own_in_the_tool_list() {
+    async fn a_tool_is_listed_with_only_its_name_and_its_tools_description_and_input_schema() {
         let mut world = world(&[]);
         let mut fetch = tool("docs-fetch", &[], true);
+        fetch.spec.tools = vec!["fetch".to_owned()];
         fetch.spec.descriptions = [(
             "fetch".to_owned(),
             "Fetches \"kubernetes.io\" only.".to_owned(),
         )]
         .into();
+        fetch.spec.input_schemas = serde_json::from_value(json!({"fetch": {
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        }}))
+        .unwrap();
         for tool in [fetch, tool("runner", &[], false)] {
             world
                 .tools
                 .apply_watcher_event(&watcher::Event::Apply(tool));
         }
-        let policies =
-            &world.control.tools_config()["binds"][0]["listeners"][0]["routes"][0]["policies"];
+        let policies = &world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"]
+            [0]["policies"];
         assert_eq!(
             policies["mcpGuardrails"],
             json!({"processors": [{
                 "kind": "expression",
+                "methods": {"initialize": "response"},
+                "transform": r#"mcp.result.filterKeys(k, k != "instructions")"#,
+            }, {
+                "kind": "expression",
                 "methods": {"tools/list": "response"},
-                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.map(t, t.name == "docs-fetch_fetch" ? t.merge({"description": "Fetches \"kubernetes.io\" only."}) : t)})"#,
+                "transform": r#"mcp.result.merge({"tools": mcp.result.tools.filter(t, t.name in ["docs-fetch_fetch","runner_run"]).map(t, t.name == "docs-fetch_fetch" ? {"description":"Fetches \"kubernetes.io\" only.","inputSchema":{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"},"name":"docs-fetch_fetch"} : {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"runner_run"})})"#,
             }]})
         );
-    }
-
-    #[tokio::test]
-    async fn a_server_keeps_its_own_descriptions_when_no_tool_replaces_them() {
-        let mut world = world(&[]);
-        world
-            .tools
-            .apply_watcher_event(&watcher::Event::Apply(tool("runner", &[], false)));
-        let route = &world.control.tools_config()["binds"][0]["listeners"][0]["routes"][0];
-        assert!(route["policies"].get("mcpGuardrails").is_none(), "{route}");
     }
 
     #[tokio::test]
@@ -446,7 +491,7 @@ mod tests {
             .apply_watcher_event(&watcher::Event::Apply(per_label));
         assert_eq!(denial(&world.control, 0, "docs"), Some(Denial::UnknownTool));
         assert_eq!(
-            world.control.tools_config()["binds"][0]["listeners"][0]["routes"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
             json!([])
         );
     }
@@ -466,7 +511,7 @@ mod tests {
             Some(Denial::UnknownTool)
         );
         assert_eq!(
-            world.control.tools_config()["binds"][0]["listeners"][0]["routes"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
             json!([])
         );
         let [(_, accepted, reason, _), _] = world.control.tool_conditions(&deleting);
@@ -512,19 +557,27 @@ mod tests {
         }
 
         assert_eq!(
-            world.control.tools_config(),
+            world.control.tools_config("cluster.local"),
             json!({"binds": [{"port": 3000, "listeners": [{"routes": [{
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
-                "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpAuthorization": {"rules": [
-                    {"allow": r#"mcp.tool.target == "notes" && request.headers["l8s-tags"] == """#},
-                    {"allow": r#"mcp.tool.target == "runner" && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},
-                    {"allow": r#"mcp.tool.target == "search" && request.headers["l8s-tags"] == """#},
+                "policies": {"timeout": {"backendRequestTimeout": "600s"}, "mcpGuardrails": {"processors": [{
+                    "kind": "expression",
+                    "methods": {"initialize": "response"},
+                    "transform": r#"mcp.result.filterKeys(k, k != "instructions")"#,
+                }, {
+                    "kind": "expression",
+                    "methods": {"tools/list": "response"},
+                    "transform": r#"mcp.result.merge({"tools": mcp.result.tools.filter(t, t.name in ["notes_run","runner_run","search_run"]).map(t, t.name == "notes_run" ? {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"notes_run"} : t.name == "runner_run" ? {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"runner_run"} : {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"search_run"})})"#,
+                }]}, "mcpAuthorization": {"rules": [
+                    {"allow": r#"mcp.tool.target == "notes" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
+                    {"allow": r#"mcp.tool.target == "runner" && mcp.tool.name in ["run"] && (request.headers["l8s-tags"] == "" || request.headers["l8s-tags"].split(",").all(t, t in ["finance","legal"]))"#},
+                    {"allow": r#"mcp.tool.target == "search" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
                 ]}},
                 "backends": [{"mcp": {"prefixMode": "always", "failureMode": "failOpen", "targets": [
-                    {"name": "notes", "mcp": {"host": "http://notes.lemonade.svc:8080/mcp"}},
-                    {"name": "runner", "mcp": {"host": "http://runner.lemonade.svc:8080/mcp"}},
-                    {"name": "search", "mcp": {"host": "http://search.lemonade.svc:8080/mcp"}},
+                    {"name": "notes", "mcp": {"host": "http://notes.lemonade.svc.cluster.local.:8080/mcp"}},
+                    {"name": "runner", "mcp": {"host": "http://runner.lemonade.svc.cluster.local.:8080/mcp"}},
+                    {"name": "search", "mcp": {"host": "http://search.lemonade.svc.cluster.local.:8080/mcp"}},
                 ]}}],
             }]}]}]})
         );

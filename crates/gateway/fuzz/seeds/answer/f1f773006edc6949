@@ -1,0 +1,4 @@
+data: {"choices":[{"index":0,"delta":{"content":"h"}}],"model":"user.engine","object":"chat.completion.chunk","timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7},"prompt_progress":{"total":2093,"cache":2092,"processed":2093,"time_ms":17}}
+
+data: [DONE]
+

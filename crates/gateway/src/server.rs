@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::{Candidate, Control, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
+use control::{Answer, Candidate, Control, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
 use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
     RETRY_AFTER,
@@ -27,7 +27,7 @@ use policy::Denial;
 use serde_json::{Value, json};
 #[cfg(all(test, feature = "shuttle"))]
 use shuttle_parking_lot::Mutex;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, Sleep};
 
 use crate::fields::{self, Route, Usage};
@@ -54,6 +54,16 @@ pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long an admitted request waits for one of its engine's slots, unless the chart sets another:
 /// long enough for a model's load and a long answer ahead of it.
 pub const SLOT_WAIT: Duration = Duration::from_secs(300);
+/// The most of an answer the gateway holds for a client reading slower than its engine writes, so
+/// the engine's slot frees once the engine is done though its client isn't, on top of hyper's
+/// buffer and the socket's.
+const TAIL: usize = 256 << 10;
+/// Room in a request's charge for what `fields::for_engine` adds once its engine is known:
+/// `chat_template_kwargs` and a model card's five sampling numbers, under 300 bytes.
+const THINKING_ROOM: usize = 512;
+/// Room in a request's charge for its engine's name in Lemonade, `user.` and a Kubernetes name of
+/// at most 253 bytes.
+const NAME_ROOM: usize = 258;
 /// How long a request waits for its engine to become ready, unless the chart sets another: through
 /// the kubelet's delivery of a changed engine list, up to its 60 s sync, its pins, and a load.
 pub const HOLD: Duration = Duration::from_secs(120);
@@ -64,24 +74,31 @@ const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 const ENGINE_WAITING: usize = 32;
 /// How far back an engine's longest wait for a slot reaches, as the dashboard's 5-minute lines do.
 const LONGEST_WAIT_WINDOW: Duration = Duration::from_secs(300);
-/// The most of the body budget one key holds: a quarter, so one key's stalled bodies leave the
-/// rest to everyone else.
-const KEY_SHARE: u32 = 4;
-/// Bodies one key may be reading at once.
-const KEY_READS: usize = 16;
+/// The most of the body budget one person holds, across all their keys: a quarter, so one
+/// person's stalled bodies leave the rest to everyone else.
+const USER_SHARE: u32 = 4;
+/// Bodies one person may be reading at once, across all their keys.
+const USER_READS: usize = 16;
+/// The most of the body budget one label's requests waiting for a slot hold: a quarter, so a
+/// queue behind one label's busy engines leaves the rest to the other labels.
+const WAITING_SHARE: u32 = 4;
 /// Sessions whose last engine the gateway keeps; past this, it forgets the least recently used.
 const STICKY_SESSIONS: usize = 1024;
 /// How long Lemonade gets to serve its metrics, within Prometheus's 10 s scrape timeout.
 const LEMONADE_METRICS_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What a path serves: an engine's route, which takes POST; the model list, which takes GET; or
-/// the tools, which take POST and DELETE.
+/// What a path serves: an engine's route, which takes POST; the model list, or one model in it,
+/// which take GET; or the tools, which take POST and DELETE.
 #[derive(Clone, Copy)]
 enum Served {
     Engine(Route),
     Models,
+    Model,
     Tools,
 }
+
+/// Where one model of the model list is, by its name: `/v1/models/{id}`.
+const MODEL_PATH: &str = "/v1/models/";
 
 /// The paths the gateway serves.
 const PATHS: [(&str, Served); 10] = [
@@ -108,13 +125,22 @@ const PATHS: [(&str, Served); 10] = [
 
 /// What `path` serves to `method`, or the refusal that says which methods or paths it takes.
 fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Response<Body>>> {
-    match PATHS.iter().find(|(served, _)| *served == path) {
-        Some((_, served @ Served::Models)) if method == Method::GET => Ok(*served),
-        Some((_, served @ Served::Engine(_))) if method == Method::POST => Ok(*served),
-        Some((_, served @ Served::Tools)) if [Method::POST, Method::DELETE].contains(method) => {
+    let found = PATHS
+        .iter()
+        .find(|(served, _)| *served == path)
+        .map(|(_, served)| served)
+        .or_else(|| {
+            path.strip_prefix(MODEL_PATH)
+                .filter(|id| !id.is_empty() && !id.contains('/'))
+                .map(|_| &Served::Model)
+        });
+    match found {
+        Some(served @ (Served::Models | Served::Model)) if method == Method::GET => Ok(*served),
+        Some(served @ Served::Engine(_)) if method == Method::POST => Ok(*served),
+        Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => {
             Ok(*served)
         }
-        Some((_, served)) => {
+        Some(served) => {
             let mut refusal = refused(
                 &Refusal::new(
                     StatusCode::METHOD_NOT_ALLOWED,
@@ -124,7 +150,7 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                 anthropic,
             );
             let allowed = match served {
-                Served::Models => "GET",
+                Served::Models | Served::Model => "GET",
                 Served::Engine(_) => "POST",
                 // GET would open MCP's stream for a server's own messages, which no tool sends yet.
                 Served::Tools => "POST, DELETE",
@@ -135,22 +161,15 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
             Err(Box::new(refusal))
         }
         None => {
-            let listed: Vec<String> = PATHS
-                .iter()
-                .enumerate()
-                .map(|(i, (served, _))| {
-                    if i + 1 == PATHS.len() {
-                        format!("and {served}")
-                    } else {
-                        (*served).to_owned()
-                    }
-                })
-                .collect();
+            let listed: Vec<&str> = PATHS.iter().map(|(served, _)| *served).collect();
             Err(Box::new(refused(
                 &Refusal::new(
                     StatusCode::NOT_FOUND,
                     "route_not_served",
-                    format!("the gateway serves {}", listed.join(", ")),
+                    format!(
+                        "the gateway serves {}, and {MODEL_PATH}{{id}}, each /v1 route but /v1/messages also under /api/v1",
+                        listed.join(", ")
+                    ),
                 ),
                 false,
             )))
@@ -202,10 +221,14 @@ pub struct Gateway {
     control: Control,
     lemonade_key: String,
     /// Bytes of request bodies held at once, from before one is read until it's sent on: each
-    /// takes twice its `Content-Length`, or `MAX_BODY`, for the body as read and as sent.
+    /// takes twice its `Content-Length`, or `MAX_BODY`, while it's read and checked, then the
+    /// size of the body sent on.
     body_budget: Arc<Semaphore>,
     body_budget_size: u32,
-    key_shares: Mutex<HashMap<KeyHash, KeyShare>>,
+    /// By `User` UID.
+    user_shares: Mutex<HashMap<String, UserShare>>,
+    /// By label: the bytes its requests waiting for a slot hold.
+    waiting_shares: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// How long a streamed answer may be silent before it ends as not whole.
     idle_timeout: Duration,
     /// How long an answer that isn't streamed gets until its headers, and a Messages API stream
@@ -382,20 +405,25 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// A key's share of the body budget, and its reads in flight.
-type KeyShare = (Arc<Semaphore>, Arc<Semaphore>);
+/// A person's share of the body budget, and their reads in flight.
+type UserShare = (Arc<Semaphore>, Arc<Semaphore>);
 
-/// Where `dispatched` left a request.
-enum Dispatched {
-    /// On an engine, as dispatch authorized it, with its place in the engine's admission and its
-    /// slot.
-    Running {
-        engine: Candidate,
-        place: OwnedSemaphorePermit,
-        slot: OwnedSemaphorePermit,
-    },
-    /// Nowhere, since every engine was full, and why.
-    Full(String),
+/// How a request's wait for an engine's slot ended.
+enum Waited {
+    Slot(OwnedSemaphorePermit),
+    /// The engine no longer serves the request's model at its key's label.
+    Gone,
+    /// The slot wait ran out.
+    Full,
+}
+
+/// A request admitted to its engine: control's request, the engine as dispatch authorized it, the
+/// request's place in the engine's admission, and its slot.
+struct Dispatched {
+    guard: Opened,
+    engine: Candidate,
+    place: OwnedSemaphorePermit,
+    slot: OwnedSemaphorePermit,
 }
 
 /// Where a request's candidates left it.
@@ -412,10 +440,9 @@ enum Placed {
     },
 }
 
-/// A request body as read, with the shares of the byte budget, its key's and the gateway's, it
+/// A request body as read, with the shares of the byte budget, its person's and the gateway's, it
 /// holds until it's sent.
 struct Received {
-    path: String,
     accept: Option<HeaderValue>,
     content_type: Option<HeaderValue>,
     budget: (OwnedSemaphorePermit, OwnedSemaphorePermit),
@@ -432,11 +459,24 @@ struct Opened {
 }
 
 impl Opened {
-    /// Ends the request, and refuses if its session may no longer use what it ran on.
-    fn complete(mut self) -> Result<(), Refusal> {
+    /// Ends the request as refused for `refusal`'s code, and gives back the refusal, audited.
+    fn refuse(mut self, refusal: Refusal) -> Refusal {
+        self.open = false;
+        if let Err(reply) = self
+            .control
+            .refuse_request(&self.key, self.request, refusal.code)
+        {
+            tracing::debug!(code = ?reply.code, "a refused request was already ended");
+        }
+        refusal.audited()
+    }
+
+    /// Ends the request, whose `answer` is sent or held, and refuses if its session may no longer
+    /// use what it ran on.
+    fn complete(mut self, answer: Answer) -> Result<(), Refusal> {
         self.open = false;
         self.control
-            .complete_request(&self.key, self.request)
+            .complete_request(&self.key, self.request, answer)
             .map_err(Refusal::from)
     }
 }
@@ -525,7 +565,8 @@ impl Gateway {
             lemonade_key,
             body_budget: Arc::new(Semaphore::new(body_budget as usize)),
             body_budget_size: body_budget,
-            key_shares: Mutex::default(),
+            user_shares: Mutex::default(),
+            waiting_shares: Mutex::default(),
             idle_timeout,
             headers_timeout: HEADERS_TIMEOUT,
             slot_wait: SLOT_WAIT,
@@ -663,6 +704,24 @@ impl Gateway {
             .remember(session, deployment, STICKY_SESSIONS);
     }
 
+    /// Room for `bytes` in the share of the byte budget that requests at `tags` waiting for a
+    /// slot hold, if it has that much left.
+    fn waiting_room(&self, tags: &str, bytes: usize) -> Option<OwnedSemaphorePermit> {
+        let size = (self.body_budget_size / WAITING_SHARE).max(1);
+        let share = {
+            let mut shares = self.waiting_shares.lock();
+            shares.retain(|_, share| Arc::strong_count(share) > 1);
+            Arc::clone(
+                shares
+                    .entry(tags.to_owned())
+                    .or_insert_with(|| Arc::new(Semaphore::new(size as usize))),
+            )
+        };
+        share
+            .try_acquire_many_owned(u32::try_from(bytes).unwrap_or(u32::MAX).min(size))
+            .ok()
+    }
+
     /// The answer on the metrics port, with no key: the gateway's own metrics at `GET /metrics`,
     /// with when its served certificate `certificate_expires`, Lemonade's at
     /// `GET /metrics/lemonade`, and nothing else.
@@ -794,8 +853,15 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let arrived = Instant::now();
-        let anthropic = request.uri().path() == "/v1/messages";
+        // Lemonade serves each of its /v1 routes under /api/v1 too, as its own clients call them,
+        // but for /v1/messages.
         let path = request.uri().path();
+        let path = path
+            .strip_prefix("/api")
+            .filter(|rest| rest.starts_with("/v1/") && *rest != "/v1/messages")
+            .unwrap_or(path)
+            .to_owned();
+        let anthropic = path == "/v1/messages";
         // Answered before any key is checked, so a client without one can't keep the connection.
         if request.method() == Method::GET && path == "/readyz" {
             let mut response = match self.control.current() {
@@ -807,7 +873,7 @@ impl Gateway {
                 .insert(CONNECTION, HeaderValue::from_static("close"));
             return Ok(response);
         }
-        let served = match served(request.method(), path, anthropic) {
+        let served = match served(request.method(), &path, anthropic) {
             Ok(served) => served,
             Err(mut refusal) => {
                 refusal
@@ -819,7 +885,7 @@ impl Gateway {
         let key = key(request.headers());
         let name = match served {
             Served::Engine(route) => route.as_str(),
-            Served::Models => MODELS,
+            Served::Models | Served::Model => MODELS,
             Served::Tools => TOOLS,
         };
         // A caller without a valid key gets its refusal and loses the connection.
@@ -834,20 +900,31 @@ impl Gateway {
         let Some(key) = key else {
             return Ok(unauthenticated(&Refusal::invalid_key()));
         };
-        let label = match self.control.check_key(&key) {
-            Ok(label) => label,
+        let (user, label) = match self.control.check_key(&key) {
+            Ok(holder) => (holder.user, holder.label),
             Err(reply) => return Ok(unauthenticated(&reply.into())),
         };
         let tags = label::tags(&label);
         let answered = match served {
             Served::Models => self
-                .models(&key)
+                .models(&key, None)
                 .inspect(|_| self.metrics.request(name, &tags, "ok")),
-            Served::Engine(route) => self.forward(route, key, &tags, arrived, request).await,
+            Served::Model => self
+                .models(&key, path.strip_prefix(MODEL_PATH))
+                .inspect(|_| self.metrics.request(name, &tags, "ok")),
+            Served::Engine(route) => {
+                self.forward(route, key, &user, &tags, arrived, request)
+                    .await
+            }
             Served::Tools => {
-                let response = self.call_tools(key, &label, request).await;
-                let outcome = match response.extensions().get::<mcp::Refused>() {
-                    Some(refused) => refused.0,
+                let response = self.call_tools(key, &user, &label, request).await;
+                let outcome = match response.extensions().get::<Refusal>() {
+                    Some(refusal) => {
+                        if !refusal.audited {
+                            self.control.refused_before_open(&key, refusal.code);
+                        }
+                        refusal.code
+                    }
                     None if response.status().is_success() => "ok",
                     None => "tools_error",
                 };
@@ -856,6 +933,9 @@ impl Gateway {
             }
         };
         let response = answered.unwrap_or_else(|refusal| {
+            if !refusal.audited {
+                self.control.refused_before_open(&key, refusal.code);
+            }
             self.metrics.request(name, &tags, refusal.code);
             refused(&refusal, anthropic)
         });
@@ -863,25 +943,36 @@ impl Gateway {
         Ok(labeled(response, &label))
     }
 
-    fn models(&self, key: &KeyHash) -> Result<Response<Body>, Refusal> {
+    /// The models `key` may use, or with `one`, the one of them it names, which a model `key`
+    /// may not use, or none at all, is refused the same as.
+    fn models(&self, key: &KeyHash, one: Option<&str>) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key)?;
-        let data: Vec<Value> = list
+        let mut data = list
             .models
             .iter()
+            .filter(|m| one.is_none_or(|name| m.name == name))
             .map(|m| {
                 let created = m.created.map_or(0, k8s_openapi::jiff::Timestamp::as_second);
                 json!({"id": m.name, "object": "model", "created": created, "owned_by": "l8s"})
-            })
-            .collect();
-        let body = json!({"object": "list", "data": data});
+            });
+        let body = match one {
+            None => json!({"object": "list", "data": data.collect::<Vec<Value>>()}),
+            Some(_) => data.next().ok_or_else(|| {
+                Refusal::new(
+                    StatusCode::NOT_FOUND,
+                    "model_not_found",
+                    "no model of that name serves this key: use one that /v1/models lists",
+                )
+            })?,
+        };
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
 
-    /// Reads the body, of at most `max` bytes, once `key`'s share of the byte budget and the
-    /// budget itself have room for it, and `key` reads fewer than `KEY_READS` bodies.
+    /// Reads the body, of at most `max` bytes, once the share of the byte budget of `user` and the
+    /// budget itself have room for it, and `user` reads fewer than `USER_READS` bodies.
     async fn read<B>(
         &self,
-        key: &KeyHash,
+        user: &str,
         request: Request<B>,
         max: usize,
     ) -> Result<Received, Refusal>
@@ -889,125 +980,169 @@ impl Gateway {
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
     {
-        let read = async {
-            let too_large = || {
-                Refusal::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "body_too_large",
-                    "the request body is too large or was cut off",
-                )
-            };
-            let length = body_limit(request.headers(), max).ok_or_else(too_large)?;
-            let share_size = (self.body_budget_size / KEY_SHARE).max(1);
-            let (share, reads) = {
-                let mut shares = self.key_shares.lock();
-                // A key's entry goes once nothing holds or awaits its permits.
-                shares.retain(|_, (share, reads)| {
-                    Arc::strong_count(share) > 1 || Arc::strong_count(reads) > 1
-                });
-                shares
-                    .entry(*key)
-                    .or_insert_with(|| {
-                        (
-                            Arc::new(Semaphore::new(share_size as usize)),
-                            Arc::new(Semaphore::new(KEY_READS)),
-                        )
-                    })
-                    .clone()
-            };
-            let wanted = u32::try_from(length.saturating_mul(2)).unwrap_or(u32::MAX);
-            let deadline = Instant::now() + BODY_TIMEOUT;
-            let key_busy = || {
-                Refusal::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "key_bodies_busy",
-                    "this key is sending too many request bodies at once; try again once one is read",
-                )
-            };
-            let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(key_busy)?;
-            let share =
-                tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .ok_or_else(key_busy)?;
-            let budget = tokio::time::timeout_at(
-                deadline,
-                self.body_budget
-                    .clone()
-                    .acquire_many_owned(wanted.min(self.body_budget_size)),
+        let too_large = || {
+            Refusal::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "body_too_large",
+                "the request body is too large or was cut off",
             )
+        };
+        let length = body_limit(request.headers(), max).ok_or_else(too_large)?;
+        let share_size = (self.body_budget_size / USER_SHARE).max(1);
+        let (share, reads) = {
+            let mut shares = self.user_shares.lock();
+            // A person's entry goes once nothing holds or awaits its permits: a request holds its
+            // share from before it waits for a read until its body is sent.
+            shares.retain(|_, (share, _)| Arc::strong_count(share) > 1);
+            shares
+                .entry(user.to_owned())
+                .or_insert_with(|| {
+                    (
+                        Arc::new(Semaphore::new(share_size as usize)),
+                        Arc::new(Semaphore::new(USER_READS)),
+                    )
+                })
+                .clone()
+        };
+        let wanted = u32::try_from(length.saturating_mul(2)).unwrap_or(u32::MAX);
+        let deadline = Instant::now() + BODY_TIMEOUT;
+        let user_busy = || {
+            Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "user_bodies_busy",
+                "this key's person is sending too many request bodies at once, across their keys; try again once one is read",
+            )
+        };
+        let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
             .await
             .ok()
             .and_then(Result::ok)
-            .ok_or_else(|| {
-                Refusal::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "gateway_busy",
-                    "the gateway is reading too many requests; try again shortly",
-                )
-            })?;
-            let path = request.uri().path().to_owned();
-            let accept = request.headers().get(ACCEPT).cloned();
-            let content_type = request.headers().get(CONTENT_TYPE).cloned();
-            let collected = tokio::time::timeout(
-                BODY_TIMEOUT,
-                Limited::new(request.into_body(), max).collect(),
+            .ok_or_else(user_busy)?;
+        let share =
+            tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or_else(user_busy)?;
+        let budget = tokio::time::timeout_at(
+            deadline,
+            self.body_budget
+                .clone()
+                .acquire_many_owned(wanted.min(self.body_budget_size)),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "gateway_busy",
+                "the gateway is reading too many requests; try again shortly",
             )
-            .await
-            .map_err(|_| {
-                Refusal::new(
-                    StatusCode::REQUEST_TIMEOUT,
-                    "body_timeout",
-                    "the request body didn't arrive in time",
-                )
-            })?
-            .map_err(|_| too_large())?;
-            drop(reading);
-            Ok(Received {
-                path,
-                accept,
-                content_type,
-                budget: (share, budget),
-                body: collected.to_bytes(),
-            })
-        };
-        // Written to the audit log, since the request never opens.
-        read.await
-            .inspect_err(|refusal: &Refusal| self.control.refused_before_open(key, refusal.code))
+        })?;
+        let accept = request.headers().get(ACCEPT).cloned();
+        let content_type = request.headers().get(CONTENT_TYPE).cloned();
+        let collected = tokio::time::timeout(
+            BODY_TIMEOUT,
+            Limited::new(request.into_body(), max).collect(),
+        )
+        .await
+        .map_err(|_| {
+            Refusal::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "body_timeout",
+                "the request body didn't arrive in time",
+            )
+        })?
+        .map_err(|_| too_large())?;
+        drop(reading);
+        Ok(Received {
+            accept,
+            content_type,
+            budget: (share, budget),
+            body: collected.to_bytes(),
+        })
     }
 
     /// Opens the request, once one of its model's engines at the key's label is ready, waiting
     /// up to `hold` while they're all unready.
     async fn open_held(&self, key: &KeyHash, model: &Name) -> Result<RequestOpened, ErrorReply> {
+        // The engines are read while it waits, and the request opened once, so a refusal writes one
+        // audit line.
+        let _ = self.ready_held(key, model).await;
+        self.control.open_request(key, Some(model))
+    }
+
+    /// One of `running`'s slots for a request to `deployment`, by `until`, or `Gone` once that
+    /// engine no longer serves `model` at the key's label, as `changes` from before the request
+    /// read its candidates show; it may have gone already.
+    async fn slot(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        deployment: &str,
+        running: Arc<Semaphore>,
+        until: Instant,
+        mut changes: watch::Receiver<u64>,
+    ) -> Waited {
+        let acquired = tokio::time::timeout_at(until, running.acquire_owned());
+        tokio::pin!(acquired);
+        if !self.control.still_ready(key, model, deployment) {
+            return Waited::Gone;
+        }
+        loop {
+            tokio::select! {
+                slot = &mut acquired => {
+                    let Ok(Ok(slot)) = slot else {
+                        tracing::warn!(
+                            deployment,
+                            seconds = self.slot_wait.as_secs(),
+                            "a request waited the slot wait for an engine that stayed full"
+                        );
+                        return Waited::Full;
+                    };
+                    return Waited::Slot(slot);
+                }
+                Ok(()) = changes.changed() => {
+                    if !self.control.still_ready(key, model, deployment) {
+                        return Waited::Gone;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The ready engines the key's session may use for `model`, read again for a request already
+    /// open, once one is ready, waiting up to `hold` while they're all unready.
+    async fn ready_held(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
         let held = Instant::now() + self.hold;
         let mut changes = self.control.updates();
         loop {
-            match self.control.open_request(key, Some(model)) {
+            match self.control.ready_now(key, model) {
                 Err(reply) if reply.code == ErrorCode::NotReady && Instant::now() < held => {
                     if let Ok(Err(_)) = tokio::time::timeout_at(held, changes.changed()).await {
                         return Err(reply);
                     }
                 }
-                opened => return opened,
+                ready => return ready,
             }
         }
     }
 
     /// Admits the opened request to one of its engines, waits for that engine's slot for at most
     /// the slot wait, and dispatches it there. An upgrade may replace the engine, or it may go
-    /// unready, while the request waits: the request then opens again, authorized afresh, among
-    /// the engines that stand, within the same slot wait.
+    /// unready, while the request waits: the same request then goes on among the engines that stand,
+    /// within the same slot wait. A request that has to wait holds room for its `bytes` in the share
+    /// the requests waiting at `tags` may hold, once, whichever engines it waits for. Every refusal
+    /// ends the request through `guard`, which audits it.
     async fn dispatched(
         &self,
         key: &KeyHash,
         model: &Name,
+        tags: &str,
+        bytes: usize,
         opened: &mut RequestOpened,
-        guard: &mut Opened,
+        guard: Opened,
     ) -> Result<Dispatched, Refusal> {
         let not_ready = || {
             Refusal::new(
@@ -1016,18 +1151,21 @@ impl Gateway {
                 "the model's engine for this key isn't ready; try again shortly",
             )
         };
+        let busy =
+            |message: String| Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message);
         let until = Instant::now() + self.slot_wait;
+        let mut room = None;
         loop {
-            // Before the candidates are read, so no change after the request opened goes unseen.
-            let mut changes = self.control.updates();
+            // Before the candidates are read, so no change after they are goes unseen.
+            let changes = self.control.updates();
             let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
             {
-                Placed::Nowhere => return Err(not_ready()),
+                Placed::Nowhere => return Err(guard.refuse(not_ready())),
                 Placed::Busy => {
-                    return Ok(Dispatched::Full(format!(
+                    return Err(guard.refuse(busy(format!(
                         "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
                         self.engine_parallel
-                    )));
+                    ))));
                 }
                 Placed::Admitted {
                     candidate,
@@ -1036,54 +1174,45 @@ impl Gateway {
                 } => (candidate, place, running),
             };
             let waiting = Waiting::begin(self, &candidate.deployment);
-            // While it waits, the engine may go, as an upgrade replaces it, or go unready: the request then opens again
-            // among the engines that stand, rather than wait on one that won't take it. It may have gone already.
-            let acquired = tokio::time::timeout_at(until, running.acquire_owned());
-            tokio::pin!(acquired);
-            let slot = if self.control.still_ready(key, model, &candidate.deployment) {
-                loop {
-                    tokio::select! {
-                        slot = &mut acquired => break Some(slot),
-                        Ok(()) = changes.changed() => {
-                            if !self.control.still_ready(key, model, &candidate.deployment) {
-                                break None;
-                            }
-                        }
+            let waited = if let Ok(slot) = Arc::clone(&running).try_acquire_owned() {
+                Waited::Slot(slot)
+            } else {
+                if room.is_none() {
+                    room = self.waiting_room(tags, bytes);
+                    if room.is_none() {
+                        return Err(guard.refuse(busy("the requests waiting for engines at this key's label hold all the memory they may; try again shortly".to_owned())));
                     }
                 }
-            } else {
-                None
-            };
-            let Some(slot) = slot else {
-                drop((waiting, place));
-                *opened = self.open_held(key, model).await?;
-                *guard = Opened {
-                    control: self.control.clone(),
-                    key: *key,
-                    request: opened.request,
-                    open: true,
-                };
-                continue;
-            };
-            let Ok(Ok(slot)) = slot else {
-                drop(waiting);
-                tracing::warn!(
-                    deployment = candidate.deployment,
-                    seconds = self.slot_wait.as_secs(),
-                    "a request waited the slot wait for an engine that stayed full"
-                );
-                return Ok(Dispatched::Full(format!(
-                    "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
-                    self.slot_wait.as_secs(),
-                    self.engine_parallel
-                )));
+                self.slot(key, model, &candidate.deployment, running, until, changes)
+                    .await
             };
             drop(waiting);
-            let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
+            let slot = match waited {
+                Waited::Slot(slot) => slot,
+                Waited::Gone => {
+                    drop(place);
+                    opened.candidates = match self.ready_held(key, model).await {
+                        Ok(ready) => ready,
+                        Err(reply) => return Err(guard.refuse(reply.into())),
+                    };
+                    continue;
+                }
+                Waited::Full => {
+                    return Err(guard.refuse(busy(format!(
+                        "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                        self.slot_wait.as_secs(),
+                        self.engine_parallel
+                    ))));
+                }
+            };
+            let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
+                return Err(guard.refuse(not_ready()));
+            };
             // The engine as dispatch authorized it, which may have changed since the request opened.
             match self.control.dispatch(key, guard.request, &deployment) {
                 Ok(engine) => {
-                    return Ok(Dispatched::Running {
+                    return Ok(Dispatched {
+                        guard,
                         engine,
                         place,
                         slot,
@@ -1099,12 +1228,9 @@ impl Gateway {
                     ..
                 }) => {
                     drop((place, slot));
-                    *opened = self.open_held(key, model).await?;
-                    *guard = Opened {
-                        control: self.control.clone(),
-                        key: *key,
-                        request: opened.request,
-                        open: true,
+                    opened.candidates = match self.ready_held(key, model).await {
+                        Ok(ready) => ready,
+                        Err(reply) => return Err(guard.refuse(reply.into())),
                     };
                 }
                 Err(reply) => return Err(reply.into()),
@@ -1118,6 +1244,7 @@ impl Gateway {
         &self,
         route: Route,
         key: KeyHash,
+        user: &str,
         tags: &str,
         arrived: Instant,
         request: Request<B>,
@@ -1127,37 +1254,52 @@ impl Gateway {
         B::Error: Into<BoxError>,
     {
         let Received {
-            path,
             accept,
             content_type,
-            budget,
+            mut budget,
             body,
-        } = self.read(&key, request, MAX_BODY).await?;
-        let audited = |refusal: &Refusal| self.control.refused_before_open(&key, refusal.code);
-        // A form moves in, so only its parts stay held; a JSON body is checked in place.
-        let json;
-        let checked = if route == Route::Transcriptions {
-            json = Bytes::new();
+        } = self.read(user, request, MAX_BODY).await?;
+        let thinks = matches!(route, Route::ChatCompletions | Route::Responses);
+        // A form moves in, so only its parts stay held, and its body is built once its engine is
+        // known. A JSON body is checked in place, then built now, so one padded with whitespace
+        // holds only what goes on while it waits; its engine's name and sampling go in once the
+        // engine is known, which may not be the one it first waits for.
+        let (requested, agent, sent_type, form, compact) = if route == Route::Transcriptions {
             let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
-            fields::check_form(route, content_type, body).await
+            let checked = fields::check_form(route, content_type, body).await?;
+            let found = (checked.model.clone(), checked.tools, checked.content_type());
+            (found.0, found.1, found.2, Some(checked), Vec::new())
         } else {
-            json = body;
-            fields::check(route, &json)
+            let json = body;
+            let checked = fields::check(route, &json)?;
+            let compact = checked.body_for("");
+            (
+                checked.model.clone(),
+                checked.tools,
+                checked.content_type(),
+                None,
+                compact,
+            )
+        };
+        // What it holds is its allocation, which may be more than its length, with room for a
+        // name and a model card's sampling, as a charge can't grow while it waits.
+        let held = if form.is_some() {
+            budget.0.num_permits()
+        } else {
+            compact.capacity() + NAME_ROOM + if thinks { THINKING_ROOM } else { 0 }
+        };
+        for permit in [&mut budget.0, &mut budget.1] {
+            drop(permit.split(permit.num_permits().saturating_sub(held)));
         }
-        .inspect_err(audited)?;
-        let requested = checked.model.clone();
-        let agent = checked.tools;
-        let model = Name::new(requested.as_str())
-            .map_err(|_| {
-                Refusal::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_model",
-                    "the model name isn't valid",
-                )
-            })
-            .inspect_err(audited)?;
+        let model = Name::new(requested.as_str()).map_err(|_| {
+            Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_model",
+                "the model name isn't valid",
+            )
+        })?;
         let mut opened = self.open_held(&key, &model).await?;
-        let mut guard = Opened {
+        let guard = Opened {
             control: self.control.clone(),
             key,
             request: opened.request,
@@ -1170,33 +1312,43 @@ impl Gateway {
                 "the model's engine for this key isn't ready; try again shortly",
             )
         };
-        // Only engines of the key's own label are candidates, so this names nothing beyond them.
-        let busy = |message: String| {
-            self.metrics.request(route.as_str(), tags, "engine_busy");
-            refused(
-                &Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message),
-                route == Route::Messages,
-            )
-        };
-        let (engine, admitted, running) = match self
-            .dispatched(&key, &model, &mut opened, &mut guard)
-            .await?
-        {
-            Dispatched::Running {
-                engine,
-                place,
-                slot,
-            } => (engine, place, slot),
-            Dispatched::Full(message) => return Ok(busy(message)),
-        };
+        let Dispatched {
+            guard,
+            engine,
+            place: admitted,
+            slot: running,
+        } = self
+            .dispatched(&key, &model, tags, held, &mut opened, guard)
+            .await?;
         self.remember(opened.session, engine.deployment.clone());
-        let sent = Bytes::from(checked.body_for(
-            &format!("user.{}", engine.deployment),
-            engine.thinking.as_ref(),
-        ));
-        let sent_type = checked.content_type();
-        drop(checked);
-        drop(json);
+        let named = format!("user.{}", engine.deployment);
+        let sent = match form {
+            Some(checked) => checked.body_for(&named),
+            None => fields::for_engine(
+                route,
+                &compact,
+                &named,
+                engine.thinking.as_ref().filter(|_| thinks),
+            )
+            .ok_or_else(|| {
+                Refusal::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "the gateway couldn't read the body it built",
+                )
+                .audited()
+            })?,
+        };
+        drop(compact);
+        for permit in [&mut budget.0, &mut budget.1] {
+            drop(permit.split(permit.num_permits().saturating_sub(sent.capacity())));
+        }
+        let sent = Bytes::from(sent);
+        // The route's own path, however the client reached it.
+        let path = PATHS
+            .iter()
+            .find(|(_, served)| matches!(served, Served::Engine(r) if *r == route))
+            .map_or("", |(path, _)| *path);
         let upstream = Request::post(format!("http://{}{path}", engine.endpoint))
             .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
             .header(CONTENT_TYPE, sent_type)
@@ -1210,14 +1362,14 @@ impl Gateway {
                     })
                     .boxed(),
             )
-            .map_err(|_| not_ready())?;
+            .map_err(|_| not_ready().audited())?;
         let unreachable = |code, message: &str| {
             tracing::warn!(
                 deployment = engine.deployment,
                 code,
                 "an engine didn't answer"
             );
-            Refusal::new(StatusCode::BAD_GATEWAY, code, message)
+            Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
         let cold = !self.loaded.lock().engines.contains(&engine.deployment);
         let response =
@@ -1246,7 +1398,8 @@ impl Gateway {
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
                 "the model's engine refused the gateway; an operator needs to check it",
-            ));
+            )
+            .audited());
         }
         let succeeded = parts.status.is_success();
         if succeeded {
@@ -1259,14 +1412,28 @@ impl Gateway {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let streamed = media.starts_with("text/event-stream");
+        // A failure whose body says nothing a client can show, as an empty one, gets the gateway's own.
+        if !succeeded && !streamed && !media.starts_with("application/json") {
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "Lemonade answered a failure with no JSON body");
+            // An engine's failure, not a decision: the request ends as failed.
+            return Err(Refusal::new(
+                parts.status,
+                "engine_error",
+                format!(
+                    "the model's engine answered {} with no JSON body to say why; l8s logs shows Lemonade's",
+                    parts.status.as_u16()
+                ),
+            )
+            .audited());
+        }
         // Only JSON names a model and reports usage, so only JSON is read whole: audio, or a
         // plain-text transcript, goes on byte for byte as it comes, however long.
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
             let tags = tags.to_owned();
             let deployment = engine.deployment.clone();
+            let held = (admitted, running);
             let end = move |ended: Ended| {
-                let _held = (admitted, running);
                 metrics.duration(route.as_str(), arrived.elapsed());
                 metrics.tokens(&deployment, ended.usage);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
@@ -1275,7 +1442,7 @@ impl Gateway {
                 let (outcome, passed) = match (succeeded, ended.whole) {
                     (false, _) => ("engine_error", Ok(())),
                     (true, false) => ("cut", Ok(())),
-                    (true, true) => match guard.complete() {
+                    (true, true) => match guard.complete(Answer::Sent) {
                         Ok(()) => ("ok", Ok(())),
                         Err(refusal) => {
                             tracing::debug!(
@@ -1296,7 +1463,10 @@ impl Gateway {
                     (self.idle_timeout, false)
                 };
                 let end: End = Box::new(move |ended| _ = end(ended));
-                Response::new(Tracked::new(incoming, end, silence, pings, requested).boxed())
+                Response::new(pumped(
+                    Tracked::new(incoming, end, silence, pings, requested),
+                    held,
+                ))
             } else {
                 let settle: Settle = Box::new(move |whole| {
                     end(Ended {
@@ -1306,7 +1476,10 @@ impl Gateway {
                     })
                     .map_err(BoxError::from)
                 });
-                Response::new(Passed::new(incoming, self.idle_timeout, None, Some(settle)).boxed())
+                Response::new(pumped(
+                    Passed::new(incoming, self.idle_timeout, None, Some(settle)),
+                    held,
+                ))
             }
         } else {
             let answer = Limited::new(
@@ -1326,11 +1499,19 @@ impl Gateway {
                 &engine.deployment,
                 fields::usage(&answer).unwrap_or_default(),
             );
-            let answer = fields::with_model(&answer, &requested).map_or(answer, Bytes::from);
+            let answer = match fields::for_client(&answer, &requested) {
+                Ok(given) => given.map_or(answer, Bytes::from),
+                Err(fields::Unreadable) => {
+                    return Err(unreachable(
+                        "engine_answer_unreadable",
+                        "the model's engine answered with JSON the gateway can't read",
+                    ));
+                }
+            };
             drop((admitted, running));
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
-                guard.complete()?;
+                guard.complete(Answer::Held)?;
             }
             let outcome = if succeeded { "ok" } else { "engine_error" };
             self.metrics.request(route.as_str(), tags, outcome);
@@ -1349,6 +1530,69 @@ impl Gateway {
         );
         Ok(out)
     }
+}
+
+/// `answer`, read in a task of its own up to `TAIL` bytes ahead of its client, so it ends, and
+/// gives back `held`, its engine's slot, when its engine is done rather than when its client is.
+/// Each piece goes on in copies of at most `TAIL`, so no more than that, in memory too, waits for
+/// the client once the slot is back. Its client leaving ends it at once.
+fn pumped<B, H>(mut answer: B, held: H) -> Body
+where
+    B: http_body::Body<Data = Bytes, Error = BoxError> + Send + Unpin + 'static,
+    H: Send + 'static,
+{
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let room = Arc::new(Semaphore::new(TAIL));
+    tokio::spawn(async move {
+        let _held = held;
+        loop {
+            let frame = tokio::select! {
+                frame = answer.frame() => frame,
+                () = sender.closed() => return,
+            };
+            let Some(frame) = frame else {
+                return;
+            };
+            let failed = frame.is_err();
+            // Copied one at a time, as each finds room: a slice would keep its whole allocation,
+            // which can be far longer than the slice once an event's rewrite has shrunk it.
+            let pieces: Box<dyn Iterator<Item = Result<Frame<Bytes>, BoxError>> + Send> =
+                match frame.map(Frame::into_data) {
+                    Ok(Ok(data)) => Box::new((0..data.len()).step_by(TAIL).map(move |at| {
+                        let piece = data.slice(at..data.len().min(at + TAIL));
+                        Ok(Frame::data(Bytes::copy_from_slice(&piece)))
+                    })),
+                    Ok(Err(frame)) => Box::new(std::iter::once(Ok(frame))),
+                    Err(error) => Box::new(std::iter::once(Err(error))),
+                };
+            for piece in pieces {
+                let size = piece
+                    .as_ref()
+                    .ok()
+                    .and_then(Frame::data_ref)
+                    .map_or(0, Bytes::len);
+                let taken = tokio::select! {
+                    taken = Arc::clone(&room).acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX)) => taken,
+                    () = sender.closed() => return,
+                };
+                let Ok(taken) = taken else {
+                    return;
+                };
+                if sender.send((piece, taken)).is_err() {
+                    return;
+                }
+            }
+            if failed {
+                return;
+            }
+        }
+    });
+    http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| {
+        receiver
+            .poll_recv(cx)
+            .map(|taken| taken.map(|(frame, _room)| frame))
+    }))
+    .boxed()
 }
 
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
@@ -1385,10 +1629,10 @@ impl Events {
         }
     }
 
-    /// Reads `bytes`, and gives back the lines they end, as they go on; `None` once a line is
-    /// longer than any answer read whole. A line ends at a carriage return, a line feed, or both,
-    /// as the event stream format says.
-    pub fn read(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+    /// Reads `bytes`, and gives back the lines they end, as they go on; why not, once a line is
+    /// longer than any answer read whole, or its data can't be read to give the client. A line ends
+    /// at a carriage return, a line feed, or both, as the event stream format says.
+    pub fn read(&mut self, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
         let mut out = Vec::with_capacity(self.line.len() + bytes.len());
         for piece in bytes.split_inclusive(|byte| matches!(byte, b'\n' | b'\r')) {
             if std::mem::take(&mut self.after_cr) && piece == b"\n" {
@@ -1397,28 +1641,31 @@ impl Events {
             }
             self.line.extend_from_slice(piece);
             if self.line.len() > MAX_ANSWER {
-                return None;
+                return Err("an engine's line was too long");
             }
             if let Some(&end @ (b'\n' | b'\r')) = piece.last() {
                 self.after_cr = end == b'\r';
-                self.take(&mut out, true);
+                self.take(&mut out, true).map_err(
+                    |fields::Unreadable| "an engine's event wasn't JSON the gateway reads",
+                )?;
             }
         }
-        Some(out)
+        Ok(out)
     }
 
-    /// The line a stream's end left open, as it goes on.
+    /// The line a stream's end left open, as it goes on; withheld if it can't be read, as clients
+    /// discard a line left open.
     pub fn rest(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         if !self.line.is_empty() {
-            self.take(&mut out, false);
+            _ = self.take(&mut out, false);
         }
         out
     }
 
-    /// Puts the line being read in `out`, its `data` with each `model` it names set to the
-    /// client's. A `closed` line, one its line ending ended, also counts toward its event.
-    fn take(&mut self, out: &mut Vec<u8>, closed: bool) {
+    /// Puts the line being read in `out`, its `data` as `fields::for_client` gives it, unless
+    /// that can't read it. A `closed` line, one its line ending ended, also counts toward its event.
+    fn take(&mut self, out: &mut Vec<u8>, closed: bool) -> Result<(), fields::Unreadable> {
         let line = std::mem::take(&mut self.line);
         let text = line
             .strip_suffix(b"\n")
@@ -1443,10 +1690,12 @@ impl Events {
                 self.usage.update(usage);
             }
         }
-        match (field == b"data")
-            .then(|| fields::with_model(value, &self.model))
-            .flatten()
-        {
+        let given = if field == b"data" && value != b"[DONE]" {
+            fields::for_client(value, &self.model)?
+        } else {
+            None
+        };
+        match given {
             Some(data) => {
                 let (head, _) = text.split_at(text.len() - value.len());
                 let (_, ending) = line.split_at(text.len());
@@ -1456,6 +1705,7 @@ impl Events {
             }
             None => out.extend_from_slice(&line),
         }
+        Ok(())
     }
 }
 
@@ -1522,9 +1772,12 @@ where
                         Ok(data) => data,
                         Err(frame) => return Poll::Ready(Some(Ok(frame))),
                     };
-                    let Some(mut out) = self.events.read(&data) else {
-                        self.finish(false);
-                        return Poll::Ready(Some(Err("an engine's line was too long".into())));
+                    let mut out = match self.events.read(&data) {
+                        Ok(out) => out,
+                        Err(why) => {
+                            self.finish(false);
+                            return Poll::Ready(Some(Err(why.into())));
+                        }
                     };
                     // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                     if self.inner.is_end_stream() {
@@ -1676,14 +1929,14 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use control::crd::{
-        Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
-        SessionSpec, Tool, User, UserSpec,
+        Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Sampling, ServiceRef,
+        Session, SessionSpec, Thinking, Tool, User, UserSpec,
     };
     use control::{DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, Stores};
     use futures::stream::{self, StreamExt};
     use http::header::SET_COOKIE;
     use http_body_util::{Empty, StreamBody};
-    use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeStatus};
+    use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeSpec, NodeStatus};
     use k8s_openapi::api::discovery::v1::{
         Endpoint, EndpointConditions, EndpointPort, EndpointSlice,
     };
@@ -1693,6 +1946,7 @@ mod tests {
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
     use policy::Denial;
+    use rustls::pki_types::pem::PemObject;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -1719,7 +1973,7 @@ mod tests {
 
     /// What a log writer has written so far.
     #[derive(Clone, Default)]
-    struct Captured(Arc<StdMutex<Vec<u8>>>);
+    pub(super) struct Captured(Arc<StdMutex<Vec<u8>>>);
 
     impl io::Write for Captured {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -1735,7 +1989,7 @@ mod tests {
     /// A JSON log of this thread's events to `writer`, while the guards live. Tracing caches each
     /// callsite's interest from whichever thread hits it first, as other tests' threads do with no
     /// subscriber: a second dispatcher keeps it per event, and the rebuild drops what's cached.
-    fn log_json<W>(writer: W) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard)
+    pub(super) fn log_json<W>(writer: W) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard)
     where
         W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
     {
@@ -1768,14 +2022,22 @@ mod tests {
     /// session under `KEY`, and engine-finance serves model Qwen3-0.6B to finance, ready behind
     /// Service lemonade-lemonade on node-a, at the returned listener's address.
     fn control() -> (Control, Writer<Session>, std::net::TcpListener) {
-        let (control, sessions, mut engines) = hosts(1);
+        let (control, sessions, _models, mut engines) = hosts(1);
         (control, sessions, engines.remove(0))
     }
 
     /// `control()` over `count` hosts: from the second on, engine-finance-1 and onward serve the
     /// same model to finance on node-1 and onward, each behind a Service of its own at its own
-    /// listener, and alice holds a second finance session, under `OTHER_KEY`.
-    fn hosts(count: usize) -> (Control, Writer<Session>, Vec<std::net::TcpListener>) {
+    /// listener, and alice holds a second finance session, under `OTHER_KEY`; with the writers of
+    /// its sessions and models.
+    fn hosts(
+        count: usize,
+    ) -> (
+        Control,
+        Writer<Session>,
+        Writer<Model>,
+        Vec<std::net::TcpListener>,
+    ) {
         let engines: Vec<std::net::TcpListener> = (0..count)
             .map(|_| {
                 let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1856,17 +2118,123 @@ mod tests {
                 Some(BTreeSet::from([deployment])),
             )
         }));
-        (control, sessions_writer, engines)
+        (control, sessions_writer, models_writer, engines)
+    }
+
+    /// Control with an engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a,
+    /// cordoned if `cordoned`, behind a Service of its own at the returned listener, and `people`:
+    /// each a name, the one label they're cleared for, and their keys there.
+    fn world(
+        labels: &[&str],
+        people: &[(&str, &str, &[&str])],
+        cordoned: bool,
+    ) -> (Control, Vec<tokio::net::TcpListener>) {
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let (models, mut models_writer) = reflector::store();
+        let (deployments, mut deployments_writer) = reflector::store();
+        let (nodes, mut nodes_writer) = reflector::store();
+        let (endpoint_slices, mut endpoint_slices_writer) = reflector::store();
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+                tools: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        );
+        let mut engines = Vec::new();
+        for (i, label) in labels.iter().enumerate() {
+            let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            engine.set_nonblocking(true).unwrap();
+            let (_, _, mut model, mut deployment, mut node, mut slice) =
+                objects(engine.local_addr().unwrap().port());
+            node.spec = Some(NodeSpec {
+                unschedulable: Some(cordoned),
+                ..NodeSpec::default()
+            });
+            engines.push(tokio::net::TcpListener::from_std(engine).unwrap());
+            if i == 0 {
+                model.spec.approved_for = labels.iter().map(|l| (*l).to_owned()).collect();
+                put(&mut models_writer, model);
+                put(&mut nodes_writer, node);
+            }
+            let service = format!("lemonade-{label}");
+            deployment.metadata = meta(&format!("engine-{label}"));
+            deployment.spec.trusted_for = vec![(*label).to_owned()];
+            deployment.spec.engine_service = Some(ServiceRef {
+                name: service.clone(),
+            });
+            slice.metadata = ObjectMeta {
+                labels: Some(BTreeMap::from([(
+                    "kubernetes.io/service-name".to_owned(),
+                    service.clone(),
+                )])),
+                ..meta(&format!("{service}-abcde"))
+            };
+            put(&mut deployments_writer, deployment);
+            put(&mut endpoint_slices_writer, slice);
+        }
+        for (name, label, keys) in people {
+            let user = User {
+                metadata: meta(name),
+                spec: UserSpec {
+                    clearance: vec![(*label).to_owned()],
+                },
+            };
+            for key in *keys {
+                put(
+                    &mut sessions_writer,
+                    Session {
+                        metadata: ObjectMeta {
+                            owner_references: user.owner_ref(&()).map(|owner| vec![owner]),
+                            ..meta(&String::from(KeyHash::of(key)))
+                        },
+                        spec: SessionSpec {
+                            label: vec![(*label).to_owned()],
+                            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+                        },
+                    },
+                );
+            }
+            put(&mut users_writer, user);
+        }
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        // Each Lemonade has registered its engine, which takes work only then.
+        control.registrations(labels.iter().zip(&engines).map(|(label, engine)| {
+            (
+                engine.local_addr().unwrap().to_string(),
+                Some(BTreeSet::from([format!("engine-{label}")])),
+            )
+        }));
+        (control, engines)
     }
 
     /// `control()` with its one engine's endpoint not ready, and the writer of its
-    /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s.
+    /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s
+    /// and `Model`s.
     fn unready() -> (
         Control,
         Writer<EndpointSlice>,
         EndpointSlice,
         Writer<ModelDeployment>,
         std::net::TcpListener,
+        Writer<Model>,
     ) {
         let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         engine.set_nonblocking(true).unwrap();
@@ -1919,7 +2287,14 @@ mod tests {
             engine.local_addr().unwrap().to_string(),
             Some(BTreeSet::from(["engine-finance".to_owned()])),
         )]);
-        (control, slices_writer, ready, deployments_writer, engine)
+        (
+            control,
+            slices_writer,
+            ready,
+            deployments_writer,
+            engine,
+            models_writer,
+        )
     }
 
     /// Control before its watches have listed anything, so it can't decide.
@@ -2093,6 +2468,75 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_request_that_waited_for_a_slot_goes_on_with_its_models_sampling_as_it_is_then() {
+        let (control, _sessions, mut models, mut engines) = hosts(1);
+        let engine = tokio::net::TcpListener::from_std(engines.remove(0)).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let chat = |body: &'static str| {
+            tokio::spawn(
+                gateway.clone().handle(
+                    Request::post("/v1/chat/completions")
+                        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                        .body(Full::new(Bytes::from_static(body.as_bytes())))
+                        .unwrap(),
+                ),
+            )
+        };
+        let first = chat(r#"{"model": "Qwen3-0.6B", "messages": []}"#);
+        let (mut running, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the request reached the engine")
+            .unwrap();
+        received(&mut running).await;
+        let waiting =
+            chat(r#"{"model": "Qwen3-0.6B", "messages": [], "reasoning_effort": "high"}"#);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // While it waits, the operator makes the model's thinking optional, with sampling for each mode.
+        let (_, _, mut model, _, _, _) = objects(0);
+        model.spec.thinking = Some(Thinking::Optional);
+        model.spec.thinking_sampling = Some(Sampling {
+            temperature: Some(0.6),
+            top_p: None,
+            top_k: Some(20),
+            min_p: None,
+            presence_penalty: None,
+        });
+        put(&mut models, model);
+        let answer = r#"{"model": "x", "choices": []}"#;
+        running
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let response = first.await.unwrap().unwrap();
+        response.into_body().collect().await.unwrap();
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the request reached the engine")
+            .unwrap();
+        let sent = received(&mut socket).await;
+        assert!(
+            sent.contains(r#""chat_template_kwargs":{"enable_thinking":true}"#)
+                && sent.contains(r#""temperature":0.6"#)
+                && sent.contains(r#""top_k":20"#),
+            "{sent}"
+        );
+        drop(socket);
+        waiting.abort();
+    }
+
     /// Sends a chat request under `key` and returns the call, and on `engines`, which engine took
     /// it and its open socket.
     async fn chat_on(
@@ -2144,7 +2588,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_label_on_two_hosts_takes_the_idler_engine_and_keeps_each_session_on_its_own() {
-        let (control, _sessions, engines) = hosts(2);
+        let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
@@ -2174,7 +2618,7 @@ mod tests {
 
     #[tokio::test]
     async fn admission_moves_on_when_the_chosen_engine_has_no_place_left() {
-        let (control, _sessions, _engines) = hosts(2);
+        let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
         let candidates = gateway
             .control
@@ -2242,7 +2686,7 @@ mod tests {
 
     #[tokio::test]
     async fn sessions_that_start_one_at_a_time_while_both_engines_are_idle_take_one_each() {
-        let (control, _sessions, engines) = hosts(2);
+        let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
@@ -2402,19 +2846,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_session_takes_the_idler_engine_and_a_loaded_one_only_among_equals() {
-        let (control, _sessions, _engines) = hosts(2);
-        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let (control, _sessions, _models, engines) = hosts(2);
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let engines: Vec<tokio::net::TcpListener> = engines
+            .into_iter()
+            .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
+            .collect();
         let candidates = gateway
             .control
             .open_request(&KeyHash::of(KEY), None)
             .unwrap()
             .candidates;
-        let room = |running, waiting| {
-            (
-                Arc::new(Semaphore::new(running + waiting)),
-                Arc::new(Semaphore::new(running)),
-            )
-        };
         let chosen = |gateway: &Gateway, session: &str| {
             gateway.choose(session, &candidates).unwrap().deployment
         };
@@ -2428,20 +2876,16 @@ mod tests {
             "engine-finance-1",
             "both idle: the loaded one, over the first by name"
         );
-        gateway.engines.lock().insert(
-            "engine-finance-1".to_owned(),
-            room(PARALLEL - 1, ENGINE_WAITING),
-        );
+        // Another session's request, on the loaded engine, holds one of its slots.
+        let (call, on, socket) = chat_on(&gateway, &engines, OTHER_KEY).await;
+        assert_eq!(on, 1);
         assert_eq!(
             chosen(&gateway, "uid-new"),
             "engine-finance",
             "the idler engine, though it must load, over sharing a loaded one's host"
         );
         gateway.remember("uid-stuck".to_owned(), "engine-finance".to_owned());
-        gateway.engines.lock().insert(
-            "engine-finance-1".to_owned(),
-            room(PARALLEL, ENGINE_WAITING),
-        );
+        answer(call, socket).await;
         assert_eq!(
             chosen(&gateway, "uid-stuck"),
             "engine-finance",
@@ -2451,7 +2895,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_leaves_its_engine_for_a_free_slot_elsewhere_or_when_it_admits_no_more() {
-        let (control, _sessions, _engines) = hosts(2);
+        let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
         let candidates = gateway
             .control
@@ -2633,6 +3077,424 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(!String::from_utf8_lossy(&body).contains("42"), "{body:?}");
+    }
+
+    #[test]
+    fn the_audit_says_whether_an_answer_ending_after_its_keys_close_was_delivered_or_withheld() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for streamed in [true, false] {
+                let (control, mut sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let body: &'static [u8] = if streamed {
+                    br#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#
+                } else {
+                    br#"{"model": "Qwen3-0.6B", "messages": []}"#
+                };
+                let call = tokio::spawn(
+                    gateway.handle(
+                        Request::post("/v1/chat/completions")
+                            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                            .body(Full::new(Bytes::from_static(body)))
+                            .unwrap(),
+                    ),
+                );
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                sessions.apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+                let (media, answer) = if streamed {
+                    (
+                        "text/event-stream",
+                        "data: {\"choices\": [{\"delta\": {\"content\": \"lighthouse\"}}]}\n\ndata: [DONE]\n\n",
+                    )
+                } else {
+                    (
+                        "application/json",
+                        r#"{"model": "x", "choices": [{"message": {"content": "lighthouse"}}]}"#,
+                    )
+                };
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                            answer.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let response = call.await.unwrap().unwrap();
+                let read = response.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    String::from_utf8_lossy(&read).contains("lighthouse"),
+                    streamed,
+                    "{read:?}"
+                );
+            }
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let completed: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["fields"]["l8s.action"] == "request_completed")
+            .collect();
+        assert_eq!(completed.len(), 2, "{text}");
+        for (line, answer) in completed.iter().zip(["delivered", "withheld"]) {
+            let fields = &line["fields"];
+            assert_eq!(fields["l8s.decision"], "forbid", "{line}");
+            assert_eq!(fields["l8s.reason"], "session_closed", "{line}");
+            assert_eq!(fields["l8s.answer"], answer, "{line}");
+        }
+        assert!(!text.contains("lighthouse"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_the_gateway_cant_read_to_strip_ends_as_an_engine_failure_never_relayed() {
+        let timings = r#""timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0}"#;
+        for streamed in [false, true] {
+            let (control, _sessions, engine) = control();
+            let (gateway, engine) = gateway_and_engine(control, engine);
+            let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            let duplicated = format!(r#"{{"model":"x","model":"y","choices":[],{timings}}}"#);
+            let (media, answer) = if streamed {
+                (
+                    "text/event-stream",
+                    format!(
+                        "data: {{\"model\":\"x\",\"choices\":[]}}\n\ndata: {duplicated}\n\ndata: [DONE]\n\n"
+                    ),
+                )
+            } else {
+                ("application/json", duplicated)
+            };
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            let mut body = response.into_body();
+            let (mut given, mut failed) = (Vec::new(), false);
+            while let Some(frame) = body.frame().await {
+                match frame {
+                    Ok(frame) => given.extend_from_slice(&frame.into_data().unwrap_or_default()),
+                    Err(_) => failed = true,
+                }
+            }
+            let given = String::from_utf8(given).unwrap();
+            assert!(!given.contains("cache_n"), "streamed {streamed}: {given}");
+            if streamed {
+                assert!(failed, "the stream ends as cut: {given}");
+            } else {
+                let refusal: Value = serde_json::from_str(&given).unwrap();
+                assert_eq!(refusal["error"]["code"], "engine_answer_unreadable");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn no_route_tells_its_client_how_much_of_the_prompt_was_cached_streamed_or_not() {
+        let timings = r#""timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"predicted_n":3,"predicted_ms":30.1}"#;
+        let progress =
+            r#""prompt_progress":{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
+        let chat_usage = r#""usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}}"#;
+        let responses_usage = r#""usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}"#;
+        let messages_usage =
+            r#""usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3}"#;
+        let answers = [
+            (
+                "/v1/chat/completions",
+                false,
+                format!(
+                    r#"{{"model":"x","choices":[{{"message":{{"content":"hi"}}}}],{chat_usage},{timings}}}"#
+                ),
+            ),
+            (
+                "/v1/chat/completions",
+                true,
+                format!(
+                    "data: {{\"model\":\"x\",\"choices\":[],{progress}}}\n\ndata: {{\"model\":\"x\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}],{timings}}}\n\ndata: {{\"model\":\"x\",\"choices\":[],{chat_usage},{timings}}}\n\ndata: [DONE]\n\n"
+                ),
+            ),
+            (
+                "/v1/responses",
+                false,
+                format!(
+                    r#"{{"id":"resp_1","object":"response","model":"x","output":[],{responses_usage}}}"#
+                ),
+            ),
+            (
+                "/v1/responses",
+                true,
+                format!(
+                    "event: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_1\",\"model\":\"x\",\"output\":[],{responses_usage}}},{timings}}}\n\n"
+                ),
+            ),
+            (
+                "/v1/messages",
+                false,
+                format!(
+                    r#"{{"id":"msg_1","type":"message","content":[],"model":"x",{messages_usage},{timings}}}"#
+                ),
+            ),
+            (
+                "/v1/messages",
+                true,
+                format!(
+                    "event: message_start\ndata: {{\"type\":\"message_start\",\"message\":{{\"id\":\"msg_1\",\"model\":\"x\",{messages_usage}}}}}\n\nevent: message_delta\ndata: {{\"type\":\"message_delta\",\"usage\":{{\"output_tokens\":3}},{timings}}}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
+                ),
+            ),
+        ];
+        for (path, streamed, answer) in answers {
+            let (control, _sessions, engine) = control();
+            let (gateway, engine) = gateway_and_engine(control, engine);
+            let body: &'static str = if path == "/v1/responses" {
+                r#"{"model": "Qwen3-0.6B", "input": "hi"}"#
+            } else {
+                CHAT
+            };
+            let call = tokio::spawn(gateway.handle(chat(KEY, path, body)));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            let media = if streamed {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let given = response.into_body().collect().await.unwrap().to_bytes();
+            let given = String::from_utf8(given.to_vec()).unwrap();
+            for told in [
+                "cached_tokens",
+                "cache_read_input_tokens",
+                "timings",
+                "cache_n",
+                "prompt_progress",
+                "2092",
+            ] {
+                assert!(
+                    !given.contains(told),
+                    "{path}, streamed {streamed}: {given}"
+                );
+            }
+            assert!(given.contains("Qwen3-0.6B"), "{given}");
+            if path == "/v1/messages" {
+                assert!(given.contains(r#""input_tokens":2093"#), "{given}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_engine_failure_with_no_json_body_gets_the_gateways_own_with_its_status_and_ends_as_failed()
+     {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut at = 0;
+        runtime.block_on(async {
+            for (answer, status) in [
+                (
+                    "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                ),
+                (
+                    "HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\ncontent-length: 7\r\n\r\nloading",
+                    StatusCode::SERVICE_UNAVAILABLE,
+                ),
+            ] {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let call =
+                    tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                socket.write_all(answer.as_bytes()).await.unwrap();
+                let response = call.await.unwrap().unwrap();
+                assert_eq!(response.status(), status);
+                assert_eq!(
+                    response.headers()[CONTENT_TYPE],
+                    "application/json",
+                    "{status}"
+                );
+                assert_eq!(
+                    response.headers().contains_key(RETRY_AFTER),
+                    status == StatusCode::SERVICE_UNAVAILABLE,
+                    "{status}"
+                );
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                let refusal: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(refusal["error"]["code"], "engine_error", "{refusal}");
+                assert!(
+                    refusal["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&status.as_u16().to_string()),
+                    "{refusal}"
+                );
+                let text = logged.0.lock().unwrap().clone();
+                let lines: Vec<Value> = String::from_utf8_lossy(&text[at..])
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|line| line["target"] == "audit")
+                    .collect();
+                at = text.len();
+                let actions: Vec<&Value> = lines.iter().map(|l| &l["fields"]["l8s.action"]).collect();
+                assert_eq!(
+                    actions,
+                    ["request_opened", "granted", "request_failed"],
+                    "{status}: {lines:?}"
+                );
+                assert!(
+                    lines.iter().all(|l| l["fields"]["l8s.decision"] != "forbid"),
+                    "{lines:?}"
+                );
+            }
+            // A success that isn't JSON, as audio is, still goes on as it came.
+            let (control, _sessions, engine) = control();
+            let (gateway, engine) = gateway_and_engine(control, engine);
+            let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/audio/speech", r#"{"model": "Qwen3-0.6B", "input": "hi"}"#)));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\ncontent-length: 4\r\n\r\nRIFF")
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, Bytes::from_static(b"RIFF"));
+        });
+    }
+
+    #[test]
+    fn no_prompt_or_answer_reaches_the_gateways_log_at_any_level() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .json()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || seen.clone())
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
+        let canary = format!("canary-{}", std::process::id());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let json_answer = format!(
+                r#"{{"model":"x","choices":[{{"message":{{"role":"assistant","content":"{canary}"}}}}]}}"#
+            );
+            let answers = [
+                ("application/json", json_answer),
+                (
+                    "text/event-stream",
+                    format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{canary}\"}}}}]}}\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                ("text/plain", canary.clone()),
+                (
+                    "application/json",
+                    format!(r#"{{"model":"x","model":"y","choices":[],"note":"{canary}"}}"#),
+                ),
+            ];
+            let statuses = ["200 OK", "200 OK", "500 Internal Server Error", "200 OK"];
+            for ((media, answer), status) in answers.into_iter().zip(statuses) {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let body = format!(
+                    r#"{{"model": "Qwen3-0.6B", "messages": [{{"role": "user", "content": "{canary}"}}]}}"#
+                );
+                let call = tokio::spawn(gateway.handle(sized(KEY, body)));
+                let (mut socket, _) =
+                    tokio::time::timeout(Duration::from_secs(5), engine.accept())
+                        .await
+                        .expect("the request reached the engine")
+                        .unwrap();
+                received(&mut socket).await;
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                );
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                let response = call.await.unwrap().unwrap();
+                _ = response.into_body().collect().await;
+            }
+            // Refused before the engine: a field the operator sets, and a message or a Responses
+            // tool llama-server would log whole.
+            let (control, _sessions, engine) = control();
+            let (gateway, _engine) = gateway_and_engine(control, engine);
+            let chat = "/v1/chat/completions";
+            for (path, body, code) in [
+                (
+                    chat,
+                    format!(r#"{{"model": "Qwen3-0.6B", "messages": [], "id_slot": "{canary}"}}"#),
+                    "operator_field",
+                ),
+                (
+                    chat,
+                    format!(r#"{{"model": "Qwen3-0.6B", "messages": [{{"content": "{canary}"}}]}}"#),
+                    "invalid_body",
+                ),
+                (
+                    "/v1/responses",
+                    format!(
+                        r#"{{"model": "Qwen3-0.6B", "input": "hi", "tools": [{{"type": "function", "name": 1, "description": "{canary}"}}]}}"#
+                    ),
+                    "invalid_body",
+                ),
+            ] {
+                let request = Request::post(path)
+                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                    .body(Full::new(Bytes::from(body)))
+                    .unwrap();
+                let response =
+                    tokio::time::timeout(Duration::from_secs(5), gateway.clone().handle(request))
+                        .await
+                        .unwrap_or_else(|_| panic!("{code}: the gateway didn't refuse at once"))
+                        .unwrap();
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{code}");
+                assert_eq!(refusal_code(response).await, code);
+            }
+        });
+        drop(guard);
+        drop(second);
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("request_completed"), "{text}");
+        assert!(text.contains("request_refused"), "{text}");
+        let leaked: Vec<&str> = text.lines().filter(|l| l.contains(&canary)).collect();
+        assert!(leaked.is_empty(), "{leaked:?}");
     }
 
     #[tokio::test]
@@ -2858,8 +3720,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_other_engines_routes_reach_the_engine_and_answer_as_it_does() {
-        let (control, _sessions, engine) = control();
-        let (gateway, engine) = gateway_and_engine(control, engine);
+        let (control, _sessions, mut models, mut engines) = hosts(1);
+        // A model whose thinking is optional, whose sampling only chat and Responses bodies take.
+        let (_, _, mut model, _, _, _) = objects(0);
+        model.spec.thinking = Some(Thinking::Optional);
+        put(&mut models, model);
+        let (gateway, engine) = gateway_and_engine(control, engines.remove(0));
         let form = "--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nQwen3-0.6B\r\n--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\r\nRIFF\r\n--b0--\r\n";
         let audio: &[u8] = b"\x00\x01\xff{\"model\"";
         for (path, content_type, body, sent, answer_type, answer, given) in [
@@ -2909,7 +3775,7 @@ mod tests {
                         .unwrap(),
                 ),
             );
-            let (mut socket, _) = engine.accept().await.unwrap();
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept()).await.expect("the request reached the engine").unwrap();
             let text = received(&mut socket).await;
             assert!(text.starts_with(&format!("POST {path} HTTP/1.1")), "{text}");
             assert!(
@@ -3016,8 +3882,130 @@ mod tests {
                     PATHS.iter().all(|(served, _)| message.contains(served)),
                     "{message}"
                 );
-                assert!(message.ends_with(", and /v1/models"), "{message}");
+                assert!(
+                    message.ends_with(
+                        ", and /v1/models/{id}, each /v1 route but /v1/messages also under /api/v1"
+                    ),
+                    "{message}"
+                );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let send = |method: Method, path: &str, body: &'static str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap();
+            gateway.clone().handle(request)
+        };
+        // Each refusal under /api/v1 is its /v1 twin's, in status, code, and allowed methods.
+        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "input": "hi", "id_slot": 0}"#;
+        for (method, route, body) in [
+            (Method::POST, "/v1/chat/completions", operator),
+            (Method::POST, "/v1/responses", operator),
+            (Method::POST, "/v1/embeddings", operator),
+            (Method::POST, "/v1/rerank", operator),
+            (Method::POST, "/v1/audio/speech", operator),
+            (Method::POST, "/v1/images/generations", operator),
+            (Method::POST, "/v1/audio/transcriptions", ""),
+            (Method::GET, "/v1/chat/completions", ""),
+            (Method::DELETE, "/v1/models", ""),
+            (Method::POST, "/v1/models/Qwen3-0.6B", ""),
+            (Method::GET, "/v1/models/Other", ""),
+        ] {
+            let mut answers = Vec::new();
+            for path in [route.to_owned(), format!("/api{route}")] {
+                let response = send(method.clone(), &path, body).await.unwrap();
+                let status = response.status();
+                let allowed = response.headers().get(ALLOW).cloned();
+                let code = refusal_code(response).await;
+                answers.push((status, allowed, code));
+            }
+            assert_eq!(answers[0], answers[1], "{method} {route}");
+        }
+        // What Lemonade itself serves only under /v1, and what the gateway doesn't serve at all,
+        // isn't served under any other prefix.
+        for path in [
+            "/api/v1/messages",
+            "/api/v1/pull",
+            "/api/v1/load",
+            "/api/v1/mcp",
+            "/api/mcp",
+            "/api/v0/chat/completions",
+            "/v0/chat/completions",
+            "/api/api/v1/chat/completions",
+            "/api/v1/models/Qwen3-0.6B/files",
+            "/v1/models/",
+        ] {
+            let response = send(Method::POST, path, "{}").await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(refusal_code(response).await, "route_not_served", "{path}");
+        }
+        // An alias reaches the engine at the route's /v1 path.
+        let call = tokio::spawn(send(Method::POST, "/api/v1/chat/completions", CHAT));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let request = received(&mut socket).await;
+        assert!(
+            request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
+            "{request}"
+        );
+        answer(call, socket).await;
+    }
+
+    #[tokio::test]
+    async fn one_model_is_answered_only_to_a_key_whose_label_may_use_it() {
+        let (control, _engines) = world(
+            &["finance"],
+            &[
+                ("alice", "finance", &["l8s-a"]),
+                ("bob", "legal", &["l8s-b"]),
+            ],
+            false,
+        );
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let get = |key: &str, path: &str| {
+            gateway.clone().handle(
+                Request::get(path)
+                    .header(AUTHORIZATION, format!("Bearer {key}"))
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            )
+        };
+        for path in ["/v1/models/Qwen3-0.6B", "/api/v1/models/Qwen3-0.6B"] {
+            let response = get("l8s-a", path).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let model: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(model["id"], "Qwen3-0.6B");
+            assert_eq!(model["object"], "model");
+            assert_eq!(model["owned_by"], "l8s");
+        }
+        // Another label's model, and one that doesn't exist, are refused alike.
+        for (key, path) in [
+            ("l8s-b", "/v1/models/Qwen3-0.6B"),
+            ("l8s-a", "/v1/models/Qwen3-4B"),
+            ("l8s-a", "/api/v1/models/qwen3"),
+        ] {
+            let response = get(key, path).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{key} {path}");
+            assert_eq!(
+                refusal_code(response).await,
+                "model_not_found",
+                "{key} {path}"
+            );
         }
     }
 
@@ -3181,7 +4169,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer() {
         let (control, _sessions, engine) = control();
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
@@ -3215,7 +4203,7 @@ mod tests {
             let answered = if held_past_the_wait {
                 let refused = second.await.unwrap().unwrap();
                 let waited = started.elapsed();
-                assert!(waited >= wait && waited < wait * 2, "{waited:?}");
+                assert_eq!(waited, wait);
                 assert_eq!(refused.headers()[RETRY_AFTER], "1");
                 first.write_all(end).await.unwrap();
                 let (parts, body) = refused.into_parts();
@@ -3278,7 +4266,7 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        assert!((1.5..3.0).contains(&longest), "{longest}\n{text}");
+        assert!((longest - 1.5).abs() < f64::EPSILON, "{longest}\n{text}");
     }
 
     #[test]
@@ -3662,7 +4650,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_engine_isnt_ready_waits_until_it_is() {
-        let (control, mut slices, ready, _deployments, engine) = unready();
+        let (control, mut slices, ready, _deployments, engine, _models) = unready();
         let (gateway, engine) = gateway_and_engine(control.clone(), engine);
         let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -3680,7 +4668,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_engine_stays_unready_through_the_hold_is_refused_as_not_ready() {
-        let (control, _slices, _ready, _deployments, engine) = unready();
+        let (control, _slices, _ready, _deployments, engine, _models) = unready();
         let (gateway, _engine) = gateway_and_engine(control, engine);
         let gateway = Arc::new(
             Arc::into_inner(gateway)
@@ -3702,7 +4690,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_waiting_for_a_slot_on_an_engine_an_upgrade_replaces_goes_to_its_replacement()
     {
-        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let (control, mut slices, ready, mut deployments, engine, _models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
@@ -3762,10 +4750,217 @@ mod tests {
         answer(queued, socket).await;
     }
 
+    /// A gateway whose one engine's one slot a stream holds, with a `hold` of 200 ms: the stream's
+    /// engine socket, its collected body, the control, the engine's listener, its address, and the
+    /// writers of its deployments and models.
+    async fn held_by_a_stream() -> (
+        Arc<Gateway>,
+        tokio::net::TcpStream,
+        tokio::task::JoinHandle<Result<http_body_util::Collected<Bytes>, BoxError>>,
+        Control,
+        tokio::net::TcpListener,
+        String,
+        (Writer<ModelDeployment>, Writer<Model>),
+    ) {
+        let (control, mut slices, ready, deployments, engine, models) = unready();
+        let address = engine.local_addr().unwrap().to_string();
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(
+            Gateway::new(control.clone(), "lemonade-key".to_owned(), ROOMY, IDLE, 1)
+                .with_hold(Duration::from_millis(200)),
+        );
+        let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        let holder = tokio::spawn(gateway.clone().handle(chat(
+            KEY,
+            "/v1/chat/completions",
+            streamed,
+        )));
+        let (mut first, _) = engine.accept().await.unwrap();
+        received(&mut first).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        let holder = holder.await.unwrap().unwrap();
+        let streaming = tokio::spawn(holder.into_body().collect());
+        (
+            gateway,
+            first,
+            streaming,
+            control,
+            engine,
+            address,
+            (deployments, models),
+        )
+    }
+
+    /// Returns once a request waits for a slot of `engine`, or fails after 5 s.
+    async fn waits_at(gateway: &Gateway, engine: &str) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(gateway, engine) < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no request waited for a slot of {engine}"));
+    }
+
+    /// The audit lines in `logged` that name `event`.
+    fn audited(logged: &Captured, event: &str) -> usize {
+        String::from_utf8_lossy(&logged.0.lock().unwrap())
+            .lines()
+            .filter(|line| line.contains(&format!(r#""{event}""#)))
+            .count()
+    }
+
+    #[test]
+    fn a_padded_request_switched_to_its_engines_replacement_while_it_waits_is_charged_once_opens_once_and_names_it()
+     {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (gateway, mut first, streaming, control, engine, address, (mut deployments, mut models)) =
+                held_by_a_stream().await;
+            let opened_before = audited(&logged, "request_opened");
+            let mut padded =
+                br#"{"model":"Qwen3-0.6B","max_tokens":1,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}"#
+                    .to_vec();
+            padded.resize(1 << 20, b' ');
+            let padded = Bytes::from(padded);
+            let charge = fields::check(Route::ChatCompletions, &padded)
+                .unwrap()
+                .body_for("")
+                .capacity()
+                + NAME_ROOM
+                + THINKING_ROOM;
+            let queued = tokio::spawn(gateway.clone().handle(sized(KEY, padded)));
+            waits_at(&gateway, "engine-finance").await;
+            let held = || ROOMY as usize - gateway.body_budget.available_permits();
+            assert_eq!(held(), charge, "it holds its compact body's allocation while it waits");
+            let share = (ROOMY / WAITING_SHARE) as usize;
+            let room = || {
+                gateway
+                    .waiting_shares
+                    .lock()
+                    .values()
+                    .map(|share| share.available_permits())
+                    .sum::<usize>()
+            };
+            assert_eq!(room(), share - charge, "it holds room in its label's share");
+            // The replacement is full too, so the request waits there as well.
+            let replacement = Arc::new(Semaphore::new(0));
+            gateway.engines.lock().insert(
+                "engine-finance-2".to_owned(),
+                (
+                    Arc::new(Semaphore::new(1 + ENGINE_WAITING)),
+                    Arc::clone(&replacement),
+                ),
+            );
+            // Meanwhile the operator makes the model's thinking optional, with sampling for each mode.
+            let (_, _, mut model, _, _, _) = objects(0);
+            model.spec.thinking = Some(Thinking::Optional);
+            model.spec.thinking_sampling = Some(Sampling {
+                temperature: Some(0.6),
+                top_p: None,
+                top_k: Some(20),
+                min_p: None,
+                presence_penalty: None,
+            });
+            models.apply_watcher_event(&watcher::Event::Apply(model));
+
+            let (_, _, _, old, _, _) = objects(0);
+            let mut new = old.clone();
+            new.metadata = meta("engine-finance-2");
+            deployments.apply_watcher_event(&watcher::Event::Apply(new.clone()));
+            deployments.apply_watcher_event(&watcher::Event::Delete(old));
+            control.registrations([(
+                address,
+                Some(BTreeSet::from(["engine-finance-2".to_owned()])),
+            )]);
+            control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+            waits_at(&gateway, "engine-finance-2").await;
+            assert_eq!(held(), charge, "charged once, at the replacement too");
+            assert_eq!(room(), share - charge, "the same room, not taken again");
+            replacement.add_permits(1);
+
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+                .await
+                .expect("the request reaches the replacement")
+                .unwrap();
+            assert!(held() <= charge, "charged once: {} of {charge}", held());
+            let sent = received(&mut socket).await;
+            for part in [
+                r#""model":"user.engine-finance-2""#,
+                r#""chat_template_kwargs":{"enable_thinking":true}"#,
+                r#""temperature":0.6"#,
+                r#""top_k":20"#,
+            ] {
+                assert!(sent.contains(part), "{part} in {sent}");
+            }
+            answer(queued, socket).await;
+            assert_eq!(
+                audited(&logged, "request_opened") - opened_before,
+                1,
+                "the request opened once"
+            );
+            assert_eq!(audited(&logged, "request_failed"), 0, "and didn't fail");
+            first
+                .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+                .await
+                .unwrap();
+            streaming.await.unwrap().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_request_whose_engine_turns_unready_while_it_waits_and_stays_so_is_refused_with_one_audit_line()
+     {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (gateway, mut first, streaming, control, _engine, address, _writers) =
+                held_by_a_stream().await;
+            let mut at = logged.0.lock().unwrap().len();
+            let queued = tokio::spawn(gateway.clone().handle(chat(
+                KEY,
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            waits_at(&gateway, "engine-finance").await;
+            // Lemonade no longer lists the engine, as after it restarted, and doesn't within the hold.
+            control.registrations([(address, Some(BTreeSet::new()))]);
+            let refused = tokio::time::timeout(Duration::from_secs(5), queued)
+                .await
+                .expect("refused once its hold ran out")
+                .unwrap()
+                .unwrap();
+            assert_eq!(refusal_code(refused).await, "not_ready");
+            forbade_once(&logged, &mut at, "not_ready");
+            assert_eq!(audited(&logged, "request_failed"), 0);
+            first
+                .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+                .await
+                .unwrap();
+            streaming.await.unwrap().unwrap();
+        });
+    }
+
     #[tokio::test]
     async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_goes_to_the_replacement()
      {
-        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let (control, mut slices, ready, mut deployments, engine, _models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
@@ -3796,7 +4991,7 @@ mod tests {
         let key = KeyHash::of(KEY);
         let model = Name::new("Qwen3-0.6B").unwrap();
         let mut opened = gateway.open_held(&key, &model).await.unwrap();
-        let mut guard = Opened {
+        let guard = Opened {
             control: control.clone(),
             key,
             request: opened.request,
@@ -3816,16 +5011,13 @@ mod tests {
 
         let dispatched = tokio::time::timeout(
             Duration::from_secs(5),
-            gateway.dispatched(&key, &model, &mut opened, &mut guard),
+            gateway.dispatched(&key, &model, "finance", 1, &mut opened, guard),
         )
         .await
         .expect("the request waited on the replaced engine's slot")
         .unwrap();
-        let Dispatched::Running { engine, .. } = dispatched else {
-            panic!("the request found no engine");
-        };
-        assert_eq!(engine.deployment, "engine-finance-2");
-        drop(guard);
+        assert_eq!(dispatched.engine.deployment, "engine-finance-2");
+        drop(dispatched);
         first
             .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
             .await
@@ -3836,7 +5028,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_waiting_for_a_slot_goes_to_its_engines_replacement_while_the_old_one_still_answers()
      {
-        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let (control, mut slices, ready, mut deployments, engine, _models) = unready();
         let address = engine.local_addr().unwrap().to_string();
         slices.apply_watcher_event(&watcher::Event::Apply(ready));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
@@ -4020,7 +5212,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read_and_is_counted_while_held()
     {
-        // A body takes twice its length, as read and as sent: 64 bytes fill 128.
+        // A body takes twice its length while it's read: 64 bytes fill 128.
         let gateway = Arc::new(Gateway::new(
             control().0,
             "lemonade-key".to_owned(),
@@ -4077,9 +5269,92 @@ mod tests {
         assert_eq!(held().await.as_deref(), Some("0"));
     }
 
+    /// A chat request under `key` with `body`, and its `Content-Length`.
+    fn sized(key: &str, body: impl Into<Bytes>) -> Request<Full<Bytes>> {
+        let body = body.into();
+        Request::post("/v1/chat/completions")
+            .header(AUTHORIZATION, format!("Bearer {key}"))
+            .header(CONTENT_LENGTH, body.len())
+            .body(Full::new(body))
+            .unwrap()
+    }
+
+    /// Fills `engine`'s slots with requests under `key` that it takes and never answers, and
+    /// returns them with their sockets.
+    async fn fill(
+        gateway: &Arc<Gateway>,
+        engine: &tokio::net::TcpListener,
+        key: &str,
+    ) -> Vec<(
+        tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
+        tokio::net::TcpStream,
+    )> {
+        let mut held = Vec::new();
+        for _ in 0..gateway.engine_parallel {
+            let call = tokio::spawn(gateway.clone().handle(chat(
+                key,
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            held.push((call, socket));
+        }
+        held
+    }
+
+    /// Sends `requests` to the engine-finance that `fill` filled, and returns them once all wait for
+    /// its slots.
+    async fn queue(
+        gateway: &Arc<Gateway>,
+        requests: impl IntoIterator<Item = Request<Full<Bytes>>>,
+    ) -> Vec<tokio::task::JoinHandle<Result<Response<Body>, Infallible>>> {
+        let calls: Vec<_> = requests
+            .into_iter()
+            .map(|request| tokio::spawn(gateway.clone().handle(request)))
+            .collect();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(gateway, "engine-finance") < calls.len() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the requests didn't wait for a slot");
+        calls
+    }
+
+    /// The requests waiting for a slot of `engine`.
+    fn waiting(gateway: &Gateway, engine: &str) -> usize {
+        gateway
+            .waits
+            .lock()
+            .get(engine)
+            .map_or(0, |w| w.waiting.values().sum())
+    }
+
+    /// Answers a request `engine` takes, and returns its client's status.
+    async fn answered(
+        call: tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
+        engine: &tokio::net::TcpListener,
+    ) -> StatusCode {
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the request never reached its engine")
+            .unwrap();
+        received(&mut socket).await;
+        let response = tokio::spawn(answer(call, socket));
+        response.await.unwrap();
+        StatusCode::OK
+    }
+
     #[tokio::test]
-    async fn one_keys_stalled_bodies_hold_at_most_its_share_and_another_keys_request_goes_on() {
-        let (control, _sessions, engines) = hosts(2);
+    async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
+        let alice: &[&str] = &["l8s-a1", "l8s-a2", "l8s-a3", "l8s-a4"];
+        let (control, engines) = world(
+            &["finance", "legal"],
+            &[("alice", "finance", alice), ("bob", "legal", &["l8s-b"])],
+            false,
+        );
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
@@ -4087,18 +5362,16 @@ mod tests {
             IDLE,
             PARALLEL,
         ));
-        let engines: Vec<tokio::net::TcpListener> = engines
-            .into_iter()
-            .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
-            .collect();
-        // Eight bodies that say 16 MiB and never arrive: 256 MiB, twice the budget.
-        let stalled: Vec<_> = (0..8)
-            .map(|_| {
+        // Two bodies per key that say 16 MiB and never arrive: 256 MiB, twice the budget.
+        let stalled: Vec<_> = alice
+            .iter()
+            .chain(alice)
+            .map(|key| {
                 let body = StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
                 tokio::spawn(
                     gateway.clone().handle(
                         Request::post("/v1/chat/completions")
-                            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                            .header(AUTHORIZATION, format!("Bearer {key}"))
                             .header(CONTENT_LENGTH, 16 << 20)
                             .body(body)
                             .unwrap(),
@@ -4110,17 +5383,176 @@ mod tests {
         assert_eq!(
             gateway.body_budget.available_permits(),
             (128 << 20) - (32 << 20),
-            "one key holds a quarter"
+            "alice holds a quarter, whichever keys she sends with"
         );
-        let (call, _, socket) = tokio::time::timeout(
-            Duration::from_secs(5),
-            chat_on(&gateway, &engines, OTHER_KEY),
-        )
-        .await
-        .expect("another key's request waited");
-        answer(call, socket).await;
+        let victim = tokio::spawn(gateway.clone().handle(chat(
+            "l8s-b",
+            "/v1/chat/completions",
+            CHAT,
+        )));
+        assert_eq!(answered(victim, &engines[1]).await, StatusCode::OK);
         for request in stalled {
             request.abort();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_leave_other_labels_alone()
+     {
+        let keys: &[&str] = &["l8s-c1", "l8s-c2", "l8s-c3", "l8s-c4"];
+        // A short chat request padded with spaces to 16 MiB: it reads as 32 MiB, but sends only its own bytes.
+        let mut padded =
+            br#"{"model":"Qwen3-0.6B","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#
+                .to_vec();
+        padded.resize(16 << 20, b' ');
+        let padded = Bytes::from(padded);
+        // From one person's four keys, whose share lets one read at a time; and from four people.
+        let one: Vec<(&str, &str, &[&str])> = vec![("carol", "finance", keys)];
+        let four: Vec<(&str, &str, &[&str])> = ["carol", "erin", "frank", "grace"]
+            .into_iter()
+            .zip(keys)
+            .map(|(name, key)| (name, "finance", std::slice::from_ref(key)))
+            .collect();
+        for (holders, waiters) in [(one, 1), (four, keys.len())] {
+            let mut people = holders;
+            people.push(("dave", "finance", &["l8s-d"]));
+            people.push(("bob", "legal", &["l8s-b"]));
+            let (control, engines) = world(&["finance", "legal"], &people, false);
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                128 << 20,
+                IDLE,
+                PARALLEL,
+            ));
+            let _fillers = fill(&gateway, &engines[0], "l8s-d").await;
+            let holders: Vec<_> = keys
+                .iter()
+                .map(|key| tokio::spawn(gateway.clone().handle(sized(key, padded.clone()))))
+                .collect();
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while waiting(&gateway, "engine-finance") < waiters {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the padded requests didn't wait for a slot");
+            let held = (128 << 20) - gateway.body_budget.available_permits();
+            assert!(held < 4 << 10, "{waiters} waiting hold {held} bytes");
+            let sent = fields::check(Route::ChatCompletions, &padded)
+                .unwrap()
+                .body_for("");
+            assert!(sent.capacity() > sent.len());
+            assert_eq!(
+                held,
+                waiters * (sent.capacity() + NAME_ROOM + THINKING_ROOM),
+                "{waiters} waiting hold their bodies' allocations"
+            );
+            let victim = tokio::spawn(gateway.clone().handle(chat(
+                "l8s-b",
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            let started = Instant::now();
+            assert_eq!(answered(victim, &engines[1]).await, StatusCode::OK);
+            assert!(started.elapsed() < Duration::from_secs(1));
+            for holder in holders {
+                holder.abort();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_waiting_at_one_label_hold_at_most_a_quarter_and_the_next_is_told_to_retry() {
+        let people: Vec<(String, String)> = (0..6)
+            .map(|n| (format!("person-{n}"), format!("l8s-p{n}")))
+            .collect();
+        let keys: Vec<[&str; 1]> = people.iter().map(|(_, key)| [key.as_str()]).collect();
+        let mut world_people: Vec<(&str, &str, &[&str])> = people
+            .iter()
+            .zip(&keys)
+            .map(|((name, _), key)| (name.as_str(), "finance", key.as_slice()))
+            .collect();
+        world_people.push(("dave", "finance", &["l8s-d"]));
+        world_people.push(("bob", "legal", &["l8s-b"]));
+        let (control, engines) = world(&["finance", "legal"], &world_people, false);
+        // Each person's real 200 KiB prompt: six would hold more than the whole budget.
+        let budget: u32 = 1 << 20;
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            budget,
+            IDLE,
+            PARALLEL,
+        ));
+        let _fillers = fill(&gateway, &engines[0], "l8s-d").await;
+        let prompt = format!(
+            r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
+            "a".repeat(200 << 10)
+        );
+        let first = tokio::spawn(gateway.clone().handle(sized(&people[0].1, prompt.clone())));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(&gateway, "engine-finance") < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        for (_, key) in &people[1..] {
+            let refused = tokio::time::timeout(
+                Duration::from_secs(5),
+                gateway.clone().handle(sized(key, prompt.clone())),
+            )
+            .await
+            .expect("told at once")
+            .unwrap();
+            assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(refused.headers()[RETRY_AFTER], "1");
+            let body = refused.into_body().collect().await.unwrap().to_bytes();
+            let refusal: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(refusal["error"]["code"], "engine_busy");
+        }
+        assert_eq!(waiting(&gateway, "engine-finance"), 1);
+        let held = budget as usize - gateway.body_budget.available_permits();
+        assert!(held <= budget as usize / 4, "{held}");
+        let victim = tokio::spawn(gateway.clone().handle(sized("l8s-b", prompt.clone())));
+        assert_eq!(answered(victim, &engines[1]).await, StatusCode::OK);
+        first.abort();
+    }
+
+    #[tokio::test]
+    async fn an_upload_past_the_largest_body_is_refused_before_its_parts_are_read() {
+        let (control, _sessions, engine) = control();
+        let (gateway, _engine) = gateway_and_engine(control, engine);
+        let upload = |length: Option<usize>, body: Bytes| {
+            let mut request = Request::post("/v1/audio/transcriptions")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(CONTENT_TYPE, "multipart/form-data; boundary=b0");
+            if let Some(length) = length {
+                request = request.header(CONTENT_LENGTH, length);
+            }
+            request.body(Full::new(body)).unwrap()
+        };
+        let mut past =
+            b"--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\n"
+                .to_vec();
+        past.resize(MAX_BODY + 1, b'a');
+        let past = Bytes::from(past);
+        // Said up front, refused unread; sent without a length, refused once it passes the bound.
+        for length in [Some(past.len()), None] {
+            let response = gateway
+                .clone()
+                .handle(upload(length, past.clone()))
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "{length:?}"
+            );
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let refusal: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(refusal["error"]["code"], "body_too_large");
         }
     }
 
@@ -4164,6 +5596,306 @@ mod tests {
         assert!(line.contains("gen_ai.conversation.id"), "{line}");
     }
 
+    /// Asserts that what `logged` holds past its first `at` bytes has one audit line that
+    /// forbids, for `code`, and moves `at` past it.
+    pub(super) fn forbade_once(logged: &Captured, at: &mut usize, code: &str) {
+        let text = logged.0.lock().unwrap().clone();
+        let lines: Vec<Value> = String::from_utf8_lossy(&text[*at..])
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["fields"]["l8s.decision"] == "forbid")
+            .collect();
+        *at = text.len();
+        assert_eq!(lines.len(), 1, "{code}: {lines:?}");
+        assert_eq!(lines[0]["fields"]["l8s.reason"], code, "{lines:?}");
+    }
+
+    /// The code a refusal names, in the shape `OpenAI` clients parse or as a JSON-RPC error's message.
+    pub(super) async fn refusal_code(response: Response<Body>) -> String {
+        assert!(!response.status().is_success(), "{}", response.status());
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        refusal["error"]["code"].as_str().map_or_else(
+            || {
+                refusal["error"]["message"]
+                    .as_str()
+                    .and_then(|m| m.split(':').next())
+                    .unwrap()
+                    .to_owned()
+            },
+            str::to_owned,
+        )
+    }
+
+    #[test]
+    fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let mut walked = Vec::new();
+        let mut at = 0;
+        let mut check = |code: String, expected: &str| {
+            assert_eq!(code, expected);
+            forbade_once(&logged, &mut at, expected);
+            walked.push(expected.to_owned());
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (control, _sessions, engine) = control();
+            let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+            let gateway = Arc::new(Gateway::new(
+                control.clone(),
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            let send = |request| gateway.clone().handle(request);
+            let path = "/v1/chat/completions";
+            for (body, code) in [
+                (
+                    r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#,
+                    "operator_field",
+                ),
+                (r#"{"model": "#, "invalid_json"),
+                (r#"{"messages": []}"#, "missing_model"),
+                (r#"{"model": "Qwen 3", "messages": []}"#, "invalid_model"),
+                (
+                    r#"{"model": "Other", "messages": []}"#,
+                    "no_deployment_for_label",
+                ),
+            ] {
+                check(
+                    refusal_code(send(chat(KEY, path, body)).await.unwrap()).await,
+                    code,
+                );
+            }
+            let past = Request::post(path)
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(CONTENT_LENGTH, MAX_BODY + 1)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            check(
+                refusal_code(send(past).await.unwrap()).await,
+                "body_too_large",
+            );
+            let tools = Request::post("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Full::new(Bytes::from_static(b"{}")))
+                .unwrap();
+            check(
+                refusal_code(send(tools).await.unwrap()).await,
+                "tools_not_enabled",
+            );
+
+            // After the request opens, behind an engine whose one slot a request holds that it
+            // never answers: admission full, the slot wait, and the waiting share.
+            let one_slot = |control, budget, wait| {
+                Arc::new(
+                    Gateway::new(control, "lemonade-key".to_owned(), budget, IDLE, 1)
+                        .with_waits(HEADERS_TIMEOUT, wait),
+                )
+            };
+            let admitting = one_slot(control.clone(), ROOMY, SLOT_WAIT);
+            let _running = fill(&admitting, &engine, KEY).await;
+            let _waiting = queue(&admitting, (0..ENGINE_WAITING).map(|_| sized(KEY, CHAT))).await;
+            let at_once = |gateway: &Arc<Gateway>, key: &str| {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    gateway.clone().handle(sized(key, CHAT)),
+                )
+            };
+            let refused = at_once(&admitting, KEY).await.expect("refused at once");
+            check(refusal_code(refused.unwrap()).await, "engine_busy");
+            let waited = one_slot(control, ROOMY, Duration::from_millis(100));
+            let _running = fill(&waited, &engine, KEY).await;
+            check(
+                refusal_code(waited.clone().handle(sized(KEY, CHAT)).await.unwrap()).await,
+                "engine_busy",
+            );
+            // A label's waiting requests may hold a quarter of the budget: 1 KiB, which one of
+            // alice's longer prompts fills, so bob's waits for no slot.
+            let (shared, engines) = world(
+                &["finance"],
+                &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])],
+                false,
+            );
+            let shared = one_slot(shared, 4 << 10, SLOT_WAIT);
+            let _running = fill(&shared, &engines[0], KEY).await;
+            let prompt = format!(
+                r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
+                "a".repeat(1 << 10)
+            );
+            let _holder = queue(&shared, [sized(KEY, prompt)]).await;
+            let refused = at_once(&shared, "l8s-b").await.expect("refused at once");
+            check(refusal_code(refused.unwrap()).await, "engine_busy");
+        });
+        assert_eq!(walked.len(), 10, "{walked:?}");
+    }
+
+    #[test]
+    fn every_refusal_of_a_session_beyond_its_clearance_or_at_an_unready_engine_writes_one_audit_line()
+     {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let mut at = 0;
+        let mut check = |code: String, expected: &str| {
+            assert_eq!(code, expected);
+            forbade_once(&logged, &mut at, expected);
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (control, mut sessions, _engine) = control();
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            let send = |request| gateway.clone().handle(request);
+            let path = "/v1/chat/completions";
+            // A session beyond its person's clearance.
+            let (_, mut beyond, ..) = objects(0);
+            beyond.metadata.name = Some(String::from(KeyHash::of(OTHER_KEY)));
+            beyond.metadata.uid = Some("uid-beyond".to_owned());
+            beyond.spec.label = vec!["finance".to_owned(), "legal".to_owned()];
+            sessions.apply_watcher_event(&watcher::Event::Apply(beyond));
+            check(
+                refusal_code(send(chat(OTHER_KEY, path, CHAT)).await.unwrap()).await,
+                "label_exceeds_clearance",
+            );
+            let models = Request::get("/v1/models")
+                .header(AUTHORIZATION, format!("Bearer {OTHER_KEY}"))
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            check(
+                refusal_code(send(models).await.unwrap()).await,
+                "label_exceeds_clearance",
+            );
+
+            // An engine on a cordoned node.
+            let (cordoned, _engines) = world(&["finance"], &[("bob", "finance", &[KEY])], true);
+            let gateway = Arc::new(
+                Gateway::new(cordoned, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
+                    .with_hold(Duration::from_millis(100)),
+            );
+            check(
+                refusal_code(gateway.handle(chat(KEY, path, CHAT)).await.unwrap()).await,
+                "not_ready",
+            );
+        });
+    }
+
+    #[test]
+    fn a_request_whose_session_closes_while_it_waits_for_a_slot_is_refused_in_the_audit() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut at = 0;
+        runtime.block_on(async {
+            let (control, mut sessions, engine) = control();
+            let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                1,
+            ));
+            // Another of alice's sessions holds the engine's one slot.
+            let (_, mut other, ..) = objects(0);
+            other.metadata.name = Some(String::from(KeyHash::of(OTHER_KEY)));
+            other.metadata.uid = Some("uid-other-session".to_owned());
+            sessions.apply_watcher_event(&watcher::Event::Apply(other));
+            let (holder, socket) = fill(&gateway, &engine, OTHER_KEY).await.remove(0);
+            let call = queue(&gateway, [sized(KEY, CHAT)]).await.remove(0);
+            sessions.apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+            answer(holder, socket).await;
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(refusal_code(response).await, "invalid_api_key");
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let refused: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["fields"]["l8s.reason"] == "session_closed")
+            .collect();
+        assert_eq!(refused.len(), 1, "{text}");
+        assert_eq!(
+            refused[0]["fields"]["l8s.deployment"], "engine-finance",
+            "it names the engine it waited for: {text}"
+        );
+        forbade_once(&logged, &mut at, "session_closed");
+    }
+
+    #[test]
+    fn every_refusal_after_a_wait_for_a_body_or_the_budget_writes_one_audit_line_naming_its_code() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let mut at = 0;
+        let mut check = |code: String, expected: &str| {
+            assert_eq!(code, expected);
+            forbade_once(&logged, &mut at, expected);
+        };
+        let paused = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        paused.block_on(async {
+            let (control, engines) = world(
+                &["finance"],
+                &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])],
+                false,
+            );
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                128,
+                IDLE,
+                1,
+            ));
+            let stalled = |key: &str| {
+                Request::post("/v1/chat/completions")
+                    .header(AUTHORIZATION, format!("Bearer {key}"))
+                    .header(CONTENT_LENGTH, 10)
+                    .body(StreamBody::new(stream::pending::<
+                        Result<Frame<Bytes>, Infallible>,
+                    >()))
+                    .unwrap()
+            };
+            check(
+                refusal_code(gateway.clone().handle(stalled(KEY)).await.unwrap()).await,
+                "body_timeout",
+            );
+            // Waiting for the engine's one slot, a request of 64 bytes or more holds alice's
+            // share, a quarter, and the whole budget, which it took to read.
+            let _running = fill(&gateway, &engines[0], "l8s-b").await;
+            let _holder = queue(&gateway, [sized(KEY, LONG_CHAT)]).await;
+            check(
+                refusal_code(gateway.clone().handle(stalled(KEY)).await.unwrap()).await,
+                "user_bodies_busy",
+            );
+            check(
+                refusal_code(gateway.clone().handle(stalled("l8s-b")).await.unwrap()).await,
+                "gateway_busy",
+            );
+        });
+    }
+
     fn chat(key: &str, path: &str, body: &'static str) -> Request<Full<Bytes>> {
         Request::post(path)
             .header(AUTHORIZATION, format!("Bearer {key}"))
@@ -4172,6 +5904,9 @@ mod tests {
     }
 
     const CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
+    /// A chat request of at least 64 bytes, which takes a budget of 128 whole while it's read.
+    const LONG_CHAT: &str =
+        r#"{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "hello"}]}"#;
 
     async fn retry_after(
         gateway: &Arc<Gateway>,
@@ -4185,20 +5920,12 @@ mod tests {
         (response.status(), after)
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_busy_engine_says_to_retry_in_1_second_in_both_shapes() {
-        let (control, _sessions, _engines) = control();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
-        gateway.engines.lock().insert(
-            "engine-finance".to_owned(),
-            (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0))),
-        );
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let _running = fill(&gateway, &engine, KEY).await;
+        let _waiting = queue(&gateway, (0..ENGINE_WAITING).map(|_| sized(KEY, CHAT))).await;
         for path in ["/v1/chat/completions", "/v1/messages"] {
             let (status, after) = retry_after(&gateway, chat(KEY, path, CHAT)).await;
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
@@ -4220,21 +5947,23 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_gateway_holding_its_byte_budget_says_to_retry_in_1_second() {
+        let (control, engines) = world(
+            &["finance"],
+            &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])],
+            false,
+        );
         let gateway = Arc::new(Gateway::new(
-            control().0,
+            control,
             "lemonade-key".to_owned(),
             128,
             IDLE,
-            PARALLEL,
+            1,
         ));
-        let _held = gateway
-            .body_budget
-            .clone()
-            .acquire_many_owned(128)
-            .await
-            .unwrap();
+        // Waiting for the engine's one slot, alice's request holds the whole budget it took to read.
+        let _running = fill(&gateway, &engines[0], KEY).await;
+        let _holder = queue(&gateway, [sized(KEY, LONG_CHAT)]).await;
         let waiting = Request::post("/v1/chat/completions")
-            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(AUTHORIZATION, "Bearer l8s-b")
             .header(CONTENT_LENGTH, 10)
             .body(Full::new(Bytes::from_static(b"0123456789")))
             .unwrap();
@@ -4326,7 +6055,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_that_ends_without_saying_so_ahead_is_whole_at_its_end() {
         let frames = stream::iter(
-            [&b"data: 1\n\n"[..], b"data: [DONE]\n\n"]
+            [&b"data: {\"n\": 1}\n\n"[..], b"data: [DONE]\n\n"]
                 .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from_static(text)))),
         );
         let (mut body, ends) = tracked(StreamBody::new(frames));
@@ -4402,7 +6131,7 @@ data: {"type":"message_start","message":{"content":[]}}
             ),
             (
                 vec!["data:{\"model\":\"user.engine-finance\"}\n\ndata:{\"choi"],
-                vec!["data:{\"model\":\"Qwen3-0.6B\"}\n\n", "data:{\"choi"],
+                vec!["data:{\"model\":\"Qwen3-0.6B\"}\n\n"],
                 false,
             ),
             (
@@ -4467,13 +6196,616 @@ data: {"type":"message_start","message":{"content":[]}}
 
     #[tokio::test]
     async fn an_answer_the_client_leaves_before_its_end_is_not_whole() {
-        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: 1\n\n")));
+        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: {\"n\": 1}\n\n")));
         let frames = stream::iter([first]).chain(stream::pending());
         let (mut body, ends) = tracked(StreamBody::new(frames));
         assert!(matches!(body.frame().await, Some(Ok(_))));
         assert!(ends.lock().unwrap().is_empty());
         drop(body);
         assert_eq!(*ends.lock().unwrap(), [false]);
+    }
+
+    /// Waits until `ends` holds an end, for at most 5 s.
+    async fn ended(ends: &Arc<StdMutex<Vec<bool>>>) -> Vec<bool> {
+        for _ in 0..500 {
+            if !ends.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        ends.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn a_pumped_answer_ends_with_its_engine_though_its_client_has_read_none_of_it() {
+        let (body, ends) = tracked(Full::new(Bytes::from_static(
+            b"data: {\"n\": 1}\n\ndata: [DONE]\n\n",
+        )));
+        let unread = pumped(body, ());
+        assert_eq!(ended(&ends).await, [true], "ended, with nothing read");
+        let read = unread.collect().await.unwrap().to_bytes();
+        assert_eq!(
+            read,
+            Bytes::from_static(b"data: {\"n\": 1}\n\ndata: [DONE]\n\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pumped_piece_holds_no_more_memory_than_its_length_though_its_event_shrank() {
+        let mut event = br#"data: {"choices": [], "timings": {"x": ""#.to_vec();
+        event.resize(event.len() + (4 << 20), b'a');
+        event.extend_from_slice(b"\"}}\n\n");
+        let (body, _ends) = tracked(Full::new(Bytes::from(event)));
+        let mut unread = pumped(body, ());
+        let data = unread.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(data, Bytes::from_static(b"data: {\"choices\":[]}\n\n"));
+        let held = data.try_into_mut().unwrap().capacity();
+        assert_eq!(held, 22, "a piece of 22 bytes holds {held}");
+    }
+
+    #[tokio::test]
+    async fn a_pumped_answer_longer_than_the_tail_ends_only_as_its_client_reads_it() {
+        let line = |fill: u8| {
+            let mut event = b"data: {\"x\": \"".to_vec();
+            event.resize(TAIL, fill);
+            event.extend_from_slice(b"\"}\n\n");
+            Ok::<_, Infallible>(Frame::data(Bytes::from(event)))
+        };
+        let done = Ok(Frame::data(Bytes::from_static(b"data: [DONE]\n\n")));
+        let (body, ends) = tracked(StreamBody::new(stream::iter([
+            line(b'a'),
+            line(b'b'),
+            done,
+        ])));
+        let mut unread = pumped(body, ());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(ends.lock().unwrap().is_empty(), "the rest waits for room");
+        let mut read = Vec::new();
+        while let Some(frame) = unread.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            assert!(data.len() <= TAIL, "{}", data.len());
+            read.extend_from_slice(&data);
+        }
+        assert_eq!(ended(&ends).await, [true]);
+        assert!(read.ends_with(b"data: [DONE]\n\n"));
+    }
+
+    #[tokio::test]
+    async fn an_engines_slot_comes_back_only_once_at_most_the_tail_of_its_answer_waits_unread() {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let request = Request::post("/v1/responses")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "input": "hi", "stream": true}"#,
+            )))
+            .unwrap();
+        let call = tokio::spawn(gateway.clone().handle(request));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        // A Responses stream's last event repeats the whole answer, on one line.
+        let mut completed =
+            br#"data: {"type":"response.completed","response":{"output_text":""#.to_vec();
+        completed.resize(4 * TAIL, b'a');
+        completed.extend_from_slice(b"\"}}\n\ndata: [DONE]\n\n");
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            completed.len()
+        );
+        socket.write_all(head.as_bytes()).await.unwrap();
+        socket.write_all(&completed).await.unwrap();
+        drop(socket);
+        let mut unread = call.await.unwrap().unwrap().into_body();
+        let running = gateway.engines.lock()["engine-finance"].1.clone();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            running.available_permits(),
+            PARALLEL - 1,
+            "the slot came back with {} bytes unread",
+            completed.len()
+        );
+        let mut read = 0;
+        while let Some(frame) = unread.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            assert!(data.len() <= TAIL, "a piece of {} bytes", data.len());
+            read += data.len();
+        }
+        assert!(read >= completed.len() - 64, "{read}");
+        for _ in 0..500 {
+            if running.available_permits() == PARALLEL {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(running.available_permits(), PARALLEL);
+    }
+
+    #[tokio::test]
+    async fn a_pumped_answer_whose_client_leaves_ends_at_once_as_not_whole() {
+        let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: {\"n\": 1}\n\n")));
+        let frames = stream::iter([first]).chain(stream::pending());
+        let (body, ends) = tracked(StreamBody::new(frames));
+        let mut unread = pumped(body, ());
+        assert!(unread.frame().await.is_some());
+        drop(unread);
+        assert_eq!(ended(&ends).await, [false]);
+    }
+
+    /// The gateway behind `serve_tls` on a free port of 127.0.0.1, with the CLI's test
+    /// certificate and `stall` as its write timeout, a client that trusts it, and the shutdown its
+    /// connection watches.
+    async fn front_door(
+        gateway: &Arc<Gateway>,
+        stall: Duration,
+    ) -> (
+        std::net::SocketAddr,
+        tokio_rustls::TlsConnector,
+        hyper_util::server::graceful::GracefulShutdown,
+    ) {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
+        let certificate =
+            crate::tls::Reloading::new(fixtures.join("gateway.pem"), fixtures.join("gateway.key"))
+                .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
+        let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = front.local_addr().unwrap();
+        let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+        let watcher = graceful.watcher();
+        let serving = Arc::clone(gateway);
+        tokio::spawn(async move {
+            let (stream, _) = front.accept().await.unwrap();
+            crate::serve_tls(stream, stall, &acceptor, serving, watcher).await;
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(
+                rustls::pki_types::CertificateDer::from_pem_file(fixtures.join("gateway.pem"))
+                    .unwrap(),
+            )
+            .unwrap();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+        ));
+        (address, connector, graceful)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() {
+        let (control, _sessions, engine) = control();
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
+        let mut client = connector
+            .connect(
+                rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                tokio::net::TcpStream::connect(address).await.unwrap(),
+            )
+            .await
+            .unwrap();
+        // As Windows PowerShell's Set-Content writes hello.json, with CRLF, and curl.exe sends it.
+        let body = "{\"model\": \"Qwen3-0.6B\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}\r\n";
+        client
+            .write_all(
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:13308\r\nUser-Agent: curl/8.13.0\r\nAccept: */*\r\nAuthorization: Bearer {KEY}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        // Lemonade loads the model before it answers, then sends its answer a few bytes at a time.
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        let answer = r#"{"model":"x","object":"chat.completion","choices":[{"message":{"role":"assistant","content":"Hello!"}}],"timings":{"cache_n":0}}"#;
+        let whole = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+            answer.len()
+        );
+        for piece in whole.as_bytes().chunks(7) {
+            socket.write_all(piece).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut given = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let n = client.read(&mut buffer).await.unwrap();
+            given.extend_from_slice(&buffer[..n]);
+            if n == 0 || given.ends_with(b"}") {
+                break;
+            }
+        }
+        let given = String::from_utf8(given).unwrap();
+        assert!(given.starts_with("HTTP/1.1 200 OK\r\n"), "{given}");
+        assert!(given.contains(r#""object":"chat.completion""#), "{given}");
+        assert!(!given.contains("cache_n"), "{given}");
+    }
+
+    #[test]
+    fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn_with_why() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // A carriage return left at the key's end, and a UTF-8 byte order mark before the line.
+            for header in [
+                format!("Authorization: Bearer {KEY}\r\r\n"),
+                format!("\u{feff}Authorization: Bearer {KEY}\r\n"),
+            ] {
+                let (control, _sessions, _engine) = control();
+                let gateway = Arc::new(Gateway::new(
+                    control,
+                    "lemonade-key".to_owned(),
+                    ROOMY,
+                    IDLE,
+                    PARALLEL,
+                ));
+                let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
+                let mut client = connector
+                    .connect(
+                        rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                        tokio::net::TcpStream::connect(address).await.unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let body = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
+                client
+                    .write_all(
+                        format!(
+                            "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:13308\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let mut given = Vec::new();
+                client.read_to_end(&mut given).await.unwrap();
+                let given = String::from_utf8(given).unwrap();
+                assert!(
+                    given.starts_with("HTTP/1.1 400 Bad Request\r\n")
+                        && given.contains("\r\nconnection: close\r\n")
+                        && given.contains("\r\ncontent-length: 0\r\n")
+                        && given.ends_with("\r\n\r\n"),
+                    "{given}"
+                );
+            }
+            for _ in 0..100 {
+                let lines = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+                if lines.lines().count() >= 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let lines = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        assert!(!lines.contains(KEY), "{lines}");
+        let warned: Vec<Value> = lines
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|line: &Value| line["level"] == "WARN")
+            .collect();
+        assert_eq!(warned.len(), 2, "{lines}");
+        for line in warned {
+            assert_eq!(
+                line["fields"]["error"], "invalid HTTP header parsed",
+                "{line}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engines_slot() {
+        let (control, _sessions, engine) = control();
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let stall = Duration::from_secs(1);
+        let (address, connector, graceful) = front_door(&gateway, stall).await;
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut client = connector
+            .connect(
+                rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                socket.connect(address).await.unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        client
+            .write_all(
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nhost: gateway\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        // The engine streams without end, far past every buffer; the client reads none of it.
+        let (mut streaming, _) = engine.accept().await.unwrap();
+        received(&mut streaming).await;
+        let engine_wrote = tokio::spawn(async move {
+            let event = format!(
+                "data: {{\"choices\": [{{\"delta\": {{\"content\": \"{}\"}}}}]}}\n\n",
+                "x".repeat(200)
+            );
+            let mut written = streaming
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+                .await
+                .map(|()| 0usize);
+            while let Ok(bytes) = written {
+                written = streaming
+                    .write_all(event.as_bytes())
+                    .await
+                    .map(|()| bytes + event.len());
+            }
+            written.unwrap_err()
+        });
+        let started = Instant::now();
+        let next = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(10), engine.accept())
+            .await
+            .expect("the engine's one slot never freed")
+            .unwrap();
+        let waited = started.elapsed();
+        assert!(waited >= stall && waited < stall * 5, "{waited:?}");
+        received(&mut socket).await;
+        answer(next, socket).await;
+        let mut rest = Vec::new();
+        let read =
+            tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut rest)).await;
+        assert!(read.is_ok(), "the gateway closed the connection");
+        engine_wrote.await.unwrap();
+        drop(graceful);
+    }
+
+    #[tokio::test]
+    async fn a_streamed_answer_gives_back_its_slot_when_its_engine_ends_though_its_client_reads_none()
+     {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let request = Request::post("/v1/chat/completions")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#,
+            )))
+            .unwrap();
+        let call = tokio::spawn(gateway.clone().handle(request));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        let answer = "data: {\"choices\": [{\"delta\": {\"content\": \"4\"}}]}\n\ndata: [DONE]\n\n";
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let _unread = call.await.unwrap().unwrap();
+        let running = gateway.engines.lock()["engine-finance"].1.clone();
+        for _ in 0..500 {
+            if running.available_permits() == PARALLEL {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(running.available_permits(), PARALLEL, "the slot is held");
+    }
+
+    #[test]
+    fn an_engine_that_fails_a_request_ends_it_as_failed_with_no_refusal_line() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for (answer, code) in [
+                (
+                    Some("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"),
+                    "engine_misconfigured",
+                ),
+                (None, "engine_unreachable"),
+            ] {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                match answer {
+                    Some(answer) => socket.write_all(answer.as_bytes()).await.unwrap(),
+                    None => drop(socket),
+                }
+                let response = call.await.unwrap().unwrap();
+                assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+                assert_eq!(refusal_code(response).await, code);
+            }
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let count = |action: &str| {
+            lines
+                .iter()
+                .filter(|l| l["fields"]["l8s.action"] == action)
+                .count()
+        };
+        assert_eq!(count("request_failed"), 2, "{text}");
+        assert_eq!(count("request_refused"), 0, "{text}");
+        assert!(
+            lines
+                .iter()
+                .all(|l| l["fields"]["l8s.decision"] != "forbid"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys() {
+        let (control, _sessions, _models, _engines) = hosts(2);
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let stalled = |key: &str| {
+            Request::post("/v1/chat/completions")
+                .header(AUTHORIZATION, format!("Bearer {key}"))
+                .header(CONTENT_LENGTH, 10)
+                .body(StreamBody::new(stream::pending::<
+                    Result<Frame<Bytes>, Infallible>,
+                >()))
+                .unwrap()
+        };
+        let reading: Vec<_> = (0..16)
+            .map(|n| {
+                let key = if n % 2 == 0 { KEY } else { OTHER_KEY };
+                tokio::spawn(gateway.clone().handle(stalled(key)))
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        let past = gateway.clone().handle(stalled(KEY)).await.unwrap();
+        assert_eq!(refusal_code(past).await, "user_bodies_busy");
+        for read in reading {
+            let timed_out = read.await.unwrap().unwrap();
+            assert_eq!(refusal_code(timed_out).await, "body_timeout");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_persons_share_stays_while_their_bodies_are_read_and_goes_once_none_is() {
+        let (control, _engines) = world(
+            &["finance"],
+            &[
+                ("alice", "finance", &["l8s-a"]),
+                ("bob", "finance", &["l8s-b"]),
+            ],
+            false,
+        );
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let stalled = |key: &str| {
+            Request::post("/v1/chat/completions")
+                .header(AUTHORIZATION, format!("Bearer {key}"))
+                .header(CONTENT_LENGTH, 10)
+                .body(StreamBody::new(stream::pending::<
+                    Result<Frame<Bytes>, Infallible>,
+                >()))
+                .unwrap()
+        };
+        let alice = tokio::spawn(gateway.clone().handle(stalled("l8s-a")));
+        tokio::task::yield_now().await;
+        let bob = tokio::spawn(gateway.clone().handle(stalled("l8s-b")));
+        tokio::task::yield_now().await;
+        assert_eq!(
+            gateway.user_shares.lock().len(),
+            2,
+            "alice's read holds hers"
+        );
+        for read in [alice, bob] {
+            let timed_out = read.await.unwrap().unwrap();
+            assert_eq!(refusal_code(timed_out).await, "body_timeout");
+        }
+        let again = tokio::spawn(gateway.clone().handle(stalled("l8s-b")));
+        tokio::task::yield_now().await;
+        assert_eq!(
+            gateway.user_shares.lock().len(),
+            1,
+            "alice's share went once nothing held it"
+        );
+        again.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_labels_waiting_requests_hold_their_own_share_whatever_another_label_holds() {
+        let (control, engines) = world(
+            &["finance", "legal"],
+            &[
+                ("alice", "finance", &["l8s-a"]),
+                ("dave", "finance", &["l8s-d"]),
+                ("bob", "legal", &["l8s-b"]),
+            ],
+            false,
+        );
+        let gateway = Arc::new(
+            Gateway::new(control, "lemonade-key".to_owned(), 1 << 20, IDLE, 1)
+                .with_waits(HEADERS_TIMEOUT, Duration::from_millis(200)),
+        );
+        let _finance = fill(&gateway, &engines[0], "l8s-d").await;
+        let _legal = fill(&gateway, &engines[1], "l8s-b").await;
+        // Alice's 300 KiB prompt, waiting, holds all of finance's quarter of the budget.
+        let prompt = format!(
+            r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
+            "a".repeat(300 << 10)
+        );
+        let alice = queue(&gateway, [sized("l8s-a", prompt)]).await;
+        let full = gateway.clone().handle(sized("l8s-d", CHAT)).await.unwrap();
+        let body = full.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            refusal["error"]["message"],
+            "the requests waiting for engines at this key's label hold all the memory they may; try again shortly"
+        );
+        let response = gateway.clone().handle(sized("l8s-b", CHAT)).await.unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(refusal["error"]["code"], "engine_busy");
+        assert!(
+            refusal["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("stayed full"),
+            "it waited for a slot, in its own label's share: {refusal}"
+        );
+        // Once nothing waits at finance, its share goes as the next request waits.
+        for call in alice {
+            let waited = call.await.unwrap().unwrap();
+            assert_eq!(refusal_code(waited).await, "engine_busy");
+        }
+        gateway.clone().handle(sized("l8s-b", CHAT)).await.unwrap();
+        assert_eq!(gateway.waiting_shares.lock().len(), 1);
     }
 
     #[tokio::test]

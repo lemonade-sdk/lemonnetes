@@ -7,6 +7,7 @@ templates:
   - scale.yaml
   - download.yaml
   - gateway.yaml
+  - cluster.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -163,6 +164,9 @@ tests:
               "offline": true,
               "sdcpp": {
                 "backend": "cpu"
+              },
+              "telemetry": {
+                "enabled": false
               },
               "whispercpp": {
                 "backend": "cpu"
@@ -388,6 +392,335 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
+
+  - it: puts pods that hold people's keys on the server by its Node's name, in a namespace l8s connect labels or one labeled on-server, and K3s's local-path provisioner, whose token creates pods anywhere
+    template: cluster.yaml
+    asserts:
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: 'matchFields\{key: "metadata.name", operator: "In", values: \["server-a"\]\}'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      # A pod's own empty term, which matches no Node, stays empty rather than gain the pin.
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '\.map\(t, \(has\(t\.matchExpressions\) && size\(t\.matchExpressions\) > 0\) \|\| \(has\(t\.matchFields\) && size\(t\.matchFields\) > 0\) \?'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '"server-a"\]\}\]\} : Object\.spec\.affinity\.nodeAffinity\.requiredDuringSchedulingIgnoredDuringExecution\.nodeSelectorTerms\{\}\)'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - notMatchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '/spec/nodeSelector|kubernetes\.io/hostname'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      # Admission refuses a pod the policy can't pin, rather than let it run anywhere.
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector:
+          path: kind
+          value: ValidatingAdmissionPolicyBinding
+          matchMany: true
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/gateway-ca: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-1
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            objectSelector: {matchLabels: {app: local-path-provisioner}}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-2
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            objectSelector: {matchLabels: {app: local-path-provisioner}}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes-2
+
+  - it: binds the local-path provisioner's pods to the server as they're made, since a binding's admission sees none of its pod's labels
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.mutations[0].jsonPatch.expression
+          value: 'has(object.spec.nodeName) ? [] : [JSONPatch{op: "add", path: "/spec/nodeName", value: "server-a"}]'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-provisioner-on-server
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-provisioner-on-server
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            objectSelector: {matchLabels: {app: local-path-provisioner}}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-provisioner-on-server-0
+
+  - it: refuses a pod there that names a Node but the server, or is bound to one, since the kubelet of a pod's Node reads its Secrets
+    template: cluster.yaml
+    asserts:
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: 'request\.subResource == "binding"\s+\? object\.target\.name == "server-a"\s+:'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: ':\s+!has\(object\.spec\.nodeName\) \|\| object\.spec\.nodeName == "server-a"$'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].resources
+          value: [pods, pods/binding]
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/gateway-ca: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes-1
+
+  - it: refuses every pod a node creates, a static pod's mirror, in the release's namespace, its sandboxes', and those labeled on-server
+    template: cluster.yaml
+    asserts:
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "^!\\('system:nodes' in request\\.userInfo\\.groups\\)$"
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-0
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-1
+      - equal:
+          path: spec.policyName
+          value: l8s-lemonade-lemonade-no-node-pods
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-1
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchExpressions
+          value:
+            - {key: kubernetes.io/metadata.name, operator: In, values: [lemonade, lemonade-sandboxes]}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-0
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value: {l8s.lemonade-server.ai/on-server: "true"}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods-1
+
+  - it: refuses a node's pods in the release's own namespace and its sandboxes', whatever they're named
+    template: cluster.yaml
+    release:
+      name: team
+      namespace: team-a
+    set:
+      tools.sandboxNamespace: team-a-boxes
+    asserts:
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchExpressions
+          value:
+            - {key: kubernetes.io/metadata.name, operator: In, values: [team-a, team-a-boxes]}
+        documentSelector:
+          path: metadata.name
+          value: l8s-team-a-team-no-node-pods-0
+      - equal:
+          path: spec.policyName
+          value: l8s-team-a-team-no-node-pods
+        documentSelector:
+          path: metadata.name
+          value: l8s-team-a-team-no-node-pods-0
+
+  - it: refuses an upgrade while mirrors of hosts' static pods, from before their namespace's policy, remain there, naming each
+    template: cluster.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy":
+          gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}
+          namespaced: false
+      objects:
+        # A list of a kind registers only once the provider holds one of it.
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: coredns, namespace: kube-system}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: lemonade}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: l8s-lemonade-lemonade-no-node-pods}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: coder, labels: {l8s.lemonade-server.ai/on-server: "true"}}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: l8s-probe-host-b
+            namespace: lemonade
+            annotations: {kubernetes.io/config.mirror: abc}
+          spec: {nodeName: host-b}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: probe-host-a
+            namespace: coder
+            annotations: {kubernetes.io/config.mirror: def}
+          spec: {nodeName: host-a}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: lemonade-gateway-x, namespace: lemonade}
+          spec: {nodeName: server-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "these pods are mirrors of hosts' static pods, .*: lemonade/l8s-probe-host-b on host-b, coder/probe-host-a on host-a\\. Delete each"
+
+  - it: installs the policy beside mirrors from before it, and says to delete them once it's there
+    template: cluster.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy":
+          gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}
+          namespaced: false
+      objects:
+        # A list of a kind registers only once the provider holds one of it.
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: coredns, namespace: kube-system}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: lemonade}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: l8s-probe-host-b
+            namespace: lemonade
+            annotations: {kubernetes.io/config.mirror: abc}
+          spec: {nodeName: host-b}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: pins no namespace's pods to a node on one host, and still refuses a node's pods there
+    template: cluster.yaml
+    set:
+      hosts: []
+      node: node-a
+      deviceGroups: [992]
+      engines: []
+    asserts:
+      - hasDocuments:
+          count: 0
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+          skipEmptyTemplates: true
+      - exists:
+          path: spec.validations
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
 
   - it: downloads after an install's resources, since the Job pushes to the registry the install makes
     template: download.yaml

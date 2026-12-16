@@ -26,8 +26,8 @@ defaults:
     shell: bash
 
 env:
-  HELM_VERSION: v4.3.2
-  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
 
 jobs:
   images:
@@ -38,6 +38,7 @@ jobs:
       contents: read
     outputs:
       images: ${{ steps.rendered.outputs.images }}
+      release: ${{ steps.rendered.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +75,7 @@ jobs:
           images=$(docker run --rm -i "$yq" \
             -N '.. | select(has("containers")) | (.containers[], .initContainers[]?) | .image' < "$RUNNER_TEMP/rendered.yaml" |
             grep -vE '/l8s-(gateway|docs-fetch):|^example\.(com|org|net)/' | sort -u)
+          main=$images
           latest=
           [ "$EVENT" = pull_request ] || latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           if [ -n "$latest" ]; then
@@ -87,6 +89,9 @@ jobs:
           fi
           echo "$images"
           echo "images=$(jq -Rnc '[inputs]' <<< "$images")" >> "$GITHUB_OUTPUT"
+          # The latest release's images that main no longer runs, which the Security tab keeps apart from main's.
+          release=$(comm -13 <(printf '%s\n' "$main") <(printf '%s\n' "$images"))
+          echo "release=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$release")" >> "$GITHUB_OUTPUT"
 
   scan:
     name: Scan ${{ matrix.image }}
@@ -109,12 +114,16 @@ jobs:
         id: trivy
         env:
           IMAGE: ${{ matrix.image }}
+          RELEASE_ONLY: ${{ contains(fromJSON(needs.images.outputs.release), matrix.image) }}
         run: |
           docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
-          # One category per image, so each image's results replace only its own.
+          # One category per repository, and another for an older one of it that only the latest release runs, so main's
+          # and the release's images each replace only their own results, and a bump replaces its image's.
           repository=${IMAGE%%:*}
-          echo "category=image-${repository##*/}" >> "$GITHUB_OUTPUT"
+          prefix=image
+          [ "$RELEASE_ONLY" != true ] || prefix=release-image
+          echo "category=$prefix-${repository##*/}" >> "$GITHUB_OUTPUT"
 
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

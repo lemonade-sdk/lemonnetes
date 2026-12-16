@@ -134,8 +134,8 @@ To configure Lemonade:
 - **`settings`:** Lemonade's settings, by their `config.json` names, such as `ctx_size` or `llamacpp.vulkan_args`.
 - **`recipeOptions`:** a model's own options, such as `ctx_size` or `llamacpp_args`.
 - **What the chart sets:**
-  - It refuses `settings.offline`, always on, and `settings.port`. Use `service.port`.
-  - At each start, Lemonade's pod drops a saved `model_catalogs`, `telemetry`, or `cloud_providers`, since they'd reach the network. It turns every model's `auto_update` off.
+  - It refuses `settings.offline`, always on, `settings.telemetry`, always off in every pod, since Lemonade's telemetry exports each request's prompt and answer, and `settings.port`. Use `service.port`.
+  - Lemonade saves settings only in its pod's own `emptyDir`, so each new pod starts from the chart's, with no `model_catalogs`, `telemetry`, `cloud_providers`, or `log_level` saved before. It turns every model's `auto_update` off.
   - An engine's `ctx_size` is its `ctxSize` times `engineParallel`. With engines, `max_loaded_models` defaults to their count.
   - Every `llamacpp` and `llamacpp-hrx` model runs with `--cache-ram 0` after its own arguments, with or without the gateway ([why](../design.md#llamacpps-host-memory-cache-off)).
   - Every `llamacpp` and `llamacpp-hrx` engine also gets `-fa on`, unless the model sets flash attention itself ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)).
@@ -157,7 +157,7 @@ The catalog marks `thinking: optional` on a model whose chat template takes `ena
 | `/v1/responses` | `reasoning.effort` | The same |
 | `/v1/messages` | `thinking` | Stays off |
 
-The gateway takes the mode the engine will use: off for an effort of `none` or `off`, which llama-server holds over `enable_thinking`, and on chat completions for Lemonade's own `enable_thinking` or `thinking` of false; else `enable_thinking`; else the effort. It fills the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out. Without the gateway, llama-server turns thinking off for a `reasoning_effort` of `none` or `off`, and turns it on for none ([source](https://github.com/ggml-org/llama.cpp/blob/b12973/tools/server/server-common.cpp#L1653-L1671)). On `/v1/messages`, Lemonade drops both, so an engine for clients such as Claude Code sets `thinking: true`, which the chart takes only on a `thinking: optional` model. For a model you declare, set `thinking: optional` to start its engines without thinking.
+The gateway takes the mode the engine will use: off for an effort of `none` or `off`, which llama-server holds over `enable_thinking`, and on chat completions for Lemonade's own `enable_thinking` or `thinking` of false; else `enable_thinking`; else the effort. It fills the card's sampling for that mode, `thinkingSampling` or `sampling`, as the Model gives it when the request leaves the queue for its engine, in each field the request leaves out. Without the gateway, llama-server turns thinking off for a `reasoning_effort` of `none` or `off`, and turns it on for none ([source](https://github.com/ggml-org/llama.cpp/blob/b12973/tools/server/server-common.cpp#L1653-L1671)). On `/v1/messages`, Lemonade drops both, so an engine for clients such as Claude Code sets `thinking: true`, which the chart takes only on a `thinking: optional` model. For a model you declare, set `thinking: optional` to start its engines without thinking.
 
 Thinking counts in `max_tokens`: at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 

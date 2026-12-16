@@ -1,11 +1,13 @@
 """Fixtures for the end-to-end tests, which run against a live Lemonnetes install."""
 
+import contextlib
 import dataclasses
 import email.message
 import http.client
 import json
 import os
 import pathlib
+import queue
 import re
 import ssl
 import subprocess
@@ -14,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from typing import Self
 
 import pytest
@@ -321,6 +324,88 @@ def kubectl(*args: str) -> str:
     ).stdout
 
 
+def gateway_metrics(path: str = "/metrics") -> str:
+    """The gateway's metrics, or Lemonade's it relays, read through a port-forward to its metrics port.
+
+    Args:
+        path: `/metrics` for the gateway's own, or `/metrics/lemonade` for Lemonade's.
+
+    Returns:
+        The metrics' text.
+    """
+    with (
+        forwarded("deploy/lemonade-gateway", 13310) as port,
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{port}{path}", timeout=30
+        ) as response,
+    ):
+        return response.read().decode()
+
+
+@contextlib.contextmanager
+def forwarded(target: str, port: int) -> Iterator[int]:
+    """A kubectl port-forward to a target in the install's namespace, open while the block runs.
+
+    Args:
+        target: Such as `deploy/lemonade-gateway` or `svc/lemonade-code-runner`.
+        port: The target's port.
+
+    Yields:
+        The local port on 127.0.0.1.
+    """
+    with subprocess.Popen(
+        ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+    ) as forward:
+        try:
+            first: queue.Queue[str] = queue.Queue()
+            threading.Thread(
+                target=lambda: first.put(forward.stdout.readline()), daemon=True
+            ).start()
+            try:
+                line = first.get(timeout=60)
+            except queue.Empty:
+                line = ""
+            # kubectl prints "Forwarding from 127.0.0.1:<port> -> <target's port>" once it listens,
+            # or its IPv6 line first, with the same port.
+            listening = re.search(
+                r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
+            )
+            if listening is None:
+                forward.terminate()
+                forward.wait(timeout=10)
+                pytest.fail(
+                    f"kubectl port-forward didn't come up: {line.strip()!r}, "
+                    f"{forward.stderr.read().strip()!r}"
+                )
+            yield int(listening[1])
+        finally:
+            forward.terminate()
+
+
+def engine_cache(deployment: str) -> tuple[int, int]:
+    """The prompt tokens of an engine's latest request, and how many its prompt cache served, as
+    Lemonade counts them.
+
+    Args:
+        deployment: The engine's ModelDeployment.
+
+    Returns:
+        The prompt's tokens, and its cached tokens.
+    """
+    counts = {}
+    for line in gateway_metrics("/metrics/lemonade").splitlines():
+        name, _, rest = line.partition("{")
+        if name in ("lemonade_model_prompt_tokens", "lemonade_model_cache_tokens") and (
+            f'model_name="{deployment}"' in rest
+        ):
+            counts[name] = int(float(rest.rsplit(" ", 1)[1]))
+    assert len(counts) == 2, f"Lemonade reports no prompt for {deployment}"
+    return counts["lemonade_model_prompt_tokens"], counts["lemonade_model_cache_tokens"]
+
+
 def pinned(image: str) -> str:
     """Reads an image's tag and digest from the pins file, where Dependabot keeps them up to date.
 
@@ -460,10 +545,10 @@ def pytest_collection_modifyitems(
 
 
 ANNOTATIONS = {"left": 10}
-# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: any
-# run of 8 hex digits, and whatever follows l8s-.
+# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: a key, l8s- and
+# 64 hex digits, and any run of 8 hex digits. Names such as l8s-ca stay.
 KEYLIKE = re.compile(
-    r"l8s[-_][^\s'\"]*|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
+    r"l8s[-_][0-9a-fA-F]{8,}|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
     r"|(?i:api[-_]?key)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+"
 )
 # The arguments pytest prints for a failing frame, one name = value per line, such as the keys.

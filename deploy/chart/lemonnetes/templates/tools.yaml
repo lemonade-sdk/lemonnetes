@@ -49,6 +49,10 @@ spec:
       labels:
         {{- include "l8s.agentgatewaySelectorLabels" . | nindent 8 }}
     spec:
+      {{- if .Values.hosts }}
+      # On the server: it carries every label's tool arguments and results, which a workstation's root could read.
+      {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -57,11 +61,6 @@ spec:
         runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      # A name the cluster doesn't serve is tried once as given: the host's search domains can each take seconds.
-      dnsConfig:
-        options:
-          - name: ndots
-            value: "1"
       containers:
         - name: agentgateway
           image: {{ .Values.tools.agentgateway.image }}
@@ -171,14 +170,7 @@ spec:
       enableServiceLinks: false
       {{- if .Values.hosts }}
       # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchFields:
-                  - key: metadata.name
-                    operator: In
-                    values: [{{ .Values.node | quote }}]
+      {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}
       securityContext:
         runAsNonRoot: true
@@ -196,7 +188,7 @@ spec:
             - name: L8S_SANDBOX_POOL
               value: code-runner
             - name: L8S_RUNNER_HOSTS
-              value: {{ printf "%s.%s.svc" $runner .Release.Namespace }}
+              value: {{ printf "%s.%s.svc.%s.,%s.%s.svc.%s,%s.%s.svc" $runner .Release.Namespace .Values.clusterDNS.domain $runner .Release.Namespace .Values.clusterDNS.domain $runner .Release.Namespace }}
             - name: L8S_RUN_SECONDS
               value: {{ .Values.tools.codeRunner.runSeconds | quote }}
             - name: L8S_RUNS
@@ -271,8 +263,17 @@ spec:
     port: 8080
   capabilities:
     internet: false
-    credential: false
-    sideEffects: false
   approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
   isolation: perCall
+  tools: [run]
+  descriptions:
+    run: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}
+  inputSchemas:
+    run:
+      type: object
+      properties:
+        language: {type: string, enum: [python, shell]}
+        code: {type: string, maxLength: 262144}
+      required: [language, code]
+      additionalProperties: false
 {{- end }}

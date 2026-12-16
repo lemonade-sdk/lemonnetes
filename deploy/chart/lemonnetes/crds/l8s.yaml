@@ -724,23 +724,13 @@
                   "capabilities": {
                     "description": "What the tool can do beyond its answer.",
                     "properties": {
-                      "credential": {
-                        "description": "It holds a credential of its own, such as an API key.",
-                        "type": "boolean"
-                      },
                       "internet": {
                         "description": "It reaches the internet.",
-                        "type": "boolean"
-                      },
-                      "sideEffects": {
-                        "description": "It changes something outside its answer, such as a file or a ticket.",
                         "type": "boolean"
                       }
                     },
                     "required": [
-                      "credential",
-                      "internet",
-                      "sideEffects"
+                      "internet"
                     ],
                     "type": "object"
                   },
@@ -749,7 +739,7 @@
                       "maxLength": 4096,
                       "type": "string"
                     },
-                    "description": "Descriptions that replace the server's own, by the server's name for each tool, such as\n`fetch`, so a model reads what this install lets the tool do.",
+                    "description": "Descriptions for each tool in `tools`, by the server's name, which a model reads in place\nof the server's own, so a server can't change what an approved tool says.",
                     "maxProperties": 32,
                     "type": "object",
                     "x-kubernetes-validations": [
@@ -760,6 +750,21 @@
                       {
                         "message": "a Tool's descriptions hold at most 8,192 characters together",
                         "rule": "self.map(tool, self[tool].size()).sum() <= 8192"
+                      }
+                    ]
+                  },
+                  "inputSchemas": {
+                    "additionalProperties": {
+                      "type": "object",
+                      "x-kubernetes-preserve-unknown-fields": true
+                    },
+                    "description": "The JSON Schema of each tool's arguments, by the server's name, which a model reads in place\nof the server's own, so a server can't change what an approved tool's arguments say.",
+                    "maxProperties": 32,
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
+                        "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))"
                       }
                     ]
                   },
@@ -809,19 +814,42 @@
                       "service"
                     ],
                     "type": "object"
+                  },
+                  "tools": {
+                    "description": "The server's tools this Tool approves, by the server's names, such as `fetch`. agentgateway\nlists and calls no other, so a tool the server adds later needs a new Tool.",
+                    "items": {
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   }
                 },
                 "required": [
                   "approvedFor",
                   "capabilities",
+                  "descriptions",
+                  "inputSchemas",
                   "isolation",
-                  "server"
+                  "server",
+                  "tools"
                 ],
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "only descriptions change: create a new Tool",
-                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation"
+                    "message": "only descriptions and inputSchemas change, and tools only on a Tool without them: create a new Tool",
+                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools == oldSelf.tools)"
+                  },
+                  {
+                    "message": "descriptions needs one for each tool in tools",
+                    "rule": "self.tools.all(t, t in self.descriptions)"
+                  },
+                  {
+                    "message": "inputSchemas needs one for each tool in tools",
+                    "rule": "self.tools.all(t, t in self.inputSchemas)"
                   }
                 ]
               },

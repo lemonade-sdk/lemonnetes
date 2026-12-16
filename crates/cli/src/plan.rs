@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::crd::ModelDeployment;
+use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
@@ -21,8 +22,8 @@ use kube::{Api, Client};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    self, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_k3s_networks,
-    check_rancher_desktop, k3s_network, rancher_desktop_settings,
+    self, HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm,
+    check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 use crate::status::condition;
 
@@ -319,6 +320,13 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// A Secret in `namespace` whose key `url` holds the proxy's URL with its password, which the
+    /// download and build Jobs read, so the password stays out of Helm's values.
+    ProxySecret {
+        namespace: String,
+        name: String,
+        url: Input,
+    },
     /// Every engine's `ModelDeployment` the release has, Ready once its Lemonade has registered it,
     /// as the gateway sees it; none without the gateway.
     Engines {
@@ -334,6 +342,12 @@ impl fmt::Display for Kube {
                 f,
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
+            ),
+            Kube::ProxySecret {
+                namespace, name, ..
+            } => write!(
+                f,
+                "apply Secret {namespace}/{name}, holding the proxy's URL with its password, for the download and build Jobs"
             ),
             Kube::Namespace(name) => write!(
                 f,
@@ -390,12 +404,21 @@ pub enum Step {
         path: PathBuf,
         file: Box<File>,
     },
+    /// Writes `text` to `path`, a file only you may read, which the plan prints as `shown`.
+    Private {
+        path: PathBuf,
+        text: String,
+        shown: String,
+    },
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
-    /// Stops if a cluster answers at the kubeconfig the plan installs for, on networks other than
-    /// those l8s install gives K3s.
-    K3sNetworks,
+    /// Stops if the K3s server already here, read at `kubeconfig`, a copy of its own, would change
+    /// past what it can take under K3s's installer with `flags`.
+    K3sHere {
+        kubeconfig: PathBuf,
+        flags: Vec<String>,
+    },
     /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
     /// lets it.
     Removes(Removals),
@@ -407,10 +430,10 @@ impl Step {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
-            Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks | Step::Removes(_) => {
+            Step::Check { .. } | Step::RancherDesktop | Step::K3sHere { .. } | Step::Removes(_) => {
                 "check"
             }
-            Step::Write { .. } => "write",
+            Step::Write { .. } | Step::Private { .. } => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -435,14 +458,16 @@ impl fmt::Display for Step {
                 path.display(),
                 serde_json::to_string(file).map_err(|_| fmt::Error)?
             ),
+            Step::Private { path, shown, .. } => write!(f, "{}: {shown}", path.display()),
             Step::Kube(kube) => write!(f, "{kube}"),
             Step::RancherDesktop => write!(
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
             ),
-            Step::K3sNetworks => write!(
+            Step::K3sHere { kubeconfig, .. } => write!(
                 f,
-                "stop if a cluster already answers at the kubeconfig with pods outside {} or Services outside {}",
+                "stop if the K3s here, read through {}, which this step then deletes, has pods outside {} or Services outside {}, or would go back a version or on more than one minor",
+                kubeconfig.display(),
                 k3s_network("--cluster-cidr"),
                 k3s_network("--service-cidr")
             ),
@@ -472,6 +497,14 @@ impl fmt::Display for Plan {
             writeln!(f, "  {step}")?;
         }
         writeln!(f, "\nPlan:")?;
+        if let Some(helm) = self.helm() {
+            let (major, minor, patch) = HELM_MINIMUM;
+            writeln!(
+                f,
+                "  [check] {} version --short is v{major}.{minor}.{patch} or later",
+                helm.display()
+            )?;
+        }
         for step in &self.0 {
             if let Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) = step
                 && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
@@ -489,6 +522,14 @@ impl fmt::Display for Plan {
 }
 
 impl Plan {
+    /// The Helm the plan's first Helm step runs, which the plan checks before any step.
+    fn helm(&self) -> Option<&Path> {
+        self.0.iter().find_map(|step| match step {
+            Step::Helm(run) | Step::HelmUpgrade(run) => run.argv.first().map(Path::new),
+            _ => None,
+        })
+    }
+
     /// The plan's upgrade of an existing release with values files, if it has exactly one.
     pub fn upgrade(&self) -> Option<&Run> {
         let mut upgrades = self.0.iter().filter_map(|step| match step {
@@ -501,6 +542,9 @@ impl Plan {
 
     /// Runs each step in turn, saying which on standard error, and stops at the first that fails.
     pub async fn run(&self, settings: &Settings) -> Result<(), String> {
+        if let Some(helm) = self.helm() {
+            check_helm(helm)?;
+        }
         let mut client: Option<Client> = None;
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
@@ -523,10 +567,13 @@ impl Plan {
                 }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
+                Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
-                Step::K3sNetworks => check_k3s_networks(settings).await?,
+                Step::K3sHere { kubeconfig, flags } => {
+                    check_k3s_here(settings, kubeconfig, flags).await?;
+                }
                 Step::Removes(_) => {}
                 Step::Kube(kube) => {
                     if client.is_none() {
@@ -538,6 +585,62 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+/// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
+async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
+    let namespace = Namespace {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            labels: Some(
+                [(
+                    "pod-security.kubernetes.io/enforce".to_owned(),
+                    "restricted".to_owned(),
+                )]
+                .into(),
+            ),
+            ..ObjectMeta::default()
+        },
+        ..Namespace::default()
+    };
+    Api::<Namespace>::all(client)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER),
+            &Patch::Apply(&namespace),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Namespace {name}: {e}"))
+}
+
+/// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
+async fn apply_proxy_secret(
+    client: Client,
+    namespace: &str,
+    name: &str,
+    url: &Input,
+) -> Result<(), String> {
+    let Input::Bytes { bytes, .. } = url else {
+        return Err("the proxy's Secret takes the URL l8s holds, not a file".to_owned());
+    };
+    let secret = Secret {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            ..ObjectMeta::default()
+        },
+        data: Some([("url".to_owned(), ByteString(bytes.clone()))].into()),
+        ..Secret::default()
+    };
+    Api::<Secret>::namespaced(client, namespace)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER).force(),
+            &Patch::Apply(&secret),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Secret {namespace}/{name}: {e}"))
 }
 
 impl Kube {
@@ -559,31 +662,12 @@ impl Kube {
                     .await
                     .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
             }
-            Kube::Namespace(name) => {
-                let namespace = Namespace {
-                    metadata: ObjectMeta {
-                        name: Some(name.clone()),
-                        labels: Some(
-                            [(
-                                "pod-security.kubernetes.io/enforce".to_owned(),
-                                "restricted".to_owned(),
-                            )]
-                            .into(),
-                        ),
-                        ..ObjectMeta::default()
-                    },
-                    ..Namespace::default()
-                };
-                Api::<Namespace>::all(client)
-                    .patch(
-                        name,
-                        &PatchParams::apply(FIELD_MANAGER),
-                        &Patch::Apply(&namespace),
-                    )
-                    .await
-                    .map(drop)
-                    .map_err(|e| format!("applying Namespace {name}: {e}"))
-            }
+            Kube::Namespace(name) => apply_namespace(client, name).await,
+            Kube::ProxySecret {
+                namespace,
+                name,
+                url,
+            } => apply_proxy_secret(client, namespace, name, url).await,
             Kube::Rollout {
                 namespace,
                 deployment,
