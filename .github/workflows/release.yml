@@ -840,6 +840,7 @@ jobs:
           COSIGN_PASSWORD: ""
           DIGEST: ${{ steps.package.outputs.digest }}
           FETCH_DIGEST: ${{ steps.package.outputs.fetch-digest }}
+          LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
@@ -848,6 +849,8 @@ jobs:
             "oci-archive:$RUNNER_TEMP/image/gateway.tar" docker://localhost:5000/l8s-gateway:dry-run
           skopeo copy --all --preserve-digests --dest-tls-verify=false \
             "oci-archive:$RUNNER_TEMP/docs-fetch-image/docs-fetch.tar" docker://localhost:5000/l8s-docs-fetch:dry-run
+          skopeo copy --all --preserve-digests --dest-tls-verify=false \
+            "oci-archive:$RUNNER_TEMP/lemonade-image/lemonade.tar" docker://localhost:5000/l8s-lemonade:dry-run
           helm push "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" oci://localhost:5000/charts --plain-http 2>&1 | tee "$RUNNER_TEMP/dry-run-push.log"
           chart=$(sed -n 's/^Digest: //p' "$RUNNER_TEMP/dry-run-push.log")
           helm push "$RUNNER_TEMP/release/lemonnetes-crds-$VERSION.tgz" oci://localhost:5000/charts --plain-http 2>&1 | tee "$RUNNER_TEMP/dry-run-push.log"
@@ -857,8 +860,8 @@ jobs:
           cosign generate-key-pair --output-key-prefix stranger
           # No Fulcio, Rekor, or timestamp authority, so the dry run publishes nothing.
           cosign signing-config create --out offline.json
-          for ref in "localhost:5000/l8s-gateway@$DIGEST" "localhost:5000/l8s-docs-fetch@$FETCH_DIGEST" "localhost:5000/charts/lemonnetes@$chart" \
-            "localhost:5000/charts/lemonnetes-crds@$crds"; do
+          for ref in "localhost:5000/l8s-gateway@$DIGEST" "localhost:5000/l8s-docs-fetch@$FETCH_DIGEST" "localhost:5000/l8s-lemonade@$LEMONADE_DIGEST" \
+            "localhost:5000/charts/lemonnetes@$chart" "localhost:5000/charts/lemonnetes-crds@$crds"; do
             cosign sign --yes --recursive --key dry-run.key --signing-config offline.json --allow-http-registry "$ref"
             cosign verify --key dry-run.pub --insecure-ignore-tlog --allow-http-registry "$ref" > /dev/null
             if cosign verify --key stranger.pub --insecure-ignore-tlog --allow-http-registry "$ref" > /dev/null 2>&1; then
@@ -909,7 +912,7 @@ jobs:
             --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v$VERSION
           \`\`\`
 
-          The images and the charts are also signed with cosign, keylessly, by this workflow at this tag: \`cosign verify $IMAGE:$VERSION --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v$VERSION\`, and the same for \`$FETCH_IMAGE:$VERSION\`, \`ghcr.io/lemonade-sdk/charts/lemonnetes:$VERSION\`, and \`ghcr.io/lemonade-sdk/charts/lemonnetes-crds:$VERSION\`.
+          The images and the charts are also signed with cosign, keylessly, by this workflow at this tag: \`cosign verify $IMAGE:$VERSION --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v$VERSION\`, and the same for \`$FETCH_IMAGE:$VERSION\`, \`$LEMONADE_IMAGE:$VERSION\`, \`ghcr.io/lemonade-sdk/charts/lemonnetes:$VERSION\`, and \`ghcr.io/lemonade-sdk/charts/lemonnetes-crds:$VERSION\`.
 
           Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/README.md#try-it) steps, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
 
@@ -1460,14 +1463,6 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
-      - name: Attest the slim Lemonade image for amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ env.LEMONADE_IMAGE }}
-          subject-digest: ${{ steps.lemonade.outputs.amd64 }}
-          push-to-registry: true
-          create-storage-record: false
-
       - name: Attest the slim Lemonade image's SBOM for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -1485,9 +1480,10 @@ jobs:
           CRDS_DIGEST: ${{ steps.push.outputs.lemonnetes-crds }}
           DIGEST: ${{ needs.package.outputs.digest }}
           FETCH_DIGEST: ${{ needs.package.outputs.fetch-digest }}
+          LEMONADE_DIGEST: ${{ needs.package.outputs.lemonade-digest }}
         run: |
-          for ref in "$IMAGE@$DIGEST" "$FETCH_IMAGE@$FETCH_DIGEST" "ghcr.io/lemonade-sdk/charts/lemonnetes@$CHART_DIGEST" \
-            "ghcr.io/lemonade-sdk/charts/lemonnetes-crds@$CRDS_DIGEST"; do
+          for ref in "$IMAGE@$DIGEST" "$FETCH_IMAGE@$FETCH_DIGEST" "$LEMONADE_IMAGE@$LEMONADE_DIGEST" \
+            "ghcr.io/lemonade-sdk/charts/lemonnetes@$CHART_DIGEST" "ghcr.io/lemonade-sdk/charts/lemonnetes-crds@$CRDS_DIGEST"; do
             cosign sign --yes --recursive "$ref"
             cosign verify "$ref" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" > /dev/null
