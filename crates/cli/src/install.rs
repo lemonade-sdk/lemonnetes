@@ -3307,6 +3307,7 @@ mod tests {
         assert_eq!(found(Ok("STATUS: deployed".to_owned()), false), Ok(true));
     }
 
+    #[cfg(unix)]
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
         let options = Options {
