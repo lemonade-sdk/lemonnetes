@@ -109,7 +109,7 @@ To configure Lemonade:
 - **`recipeOptions`:** a model's own options, such as `ctx_size` or `llamacpp_args`.
 - **What the chart sets:**
   - It refuses `settings.offline`, always on, `settings.telemetry`, always off in every pod, since Lemonade's telemetry exports each request's prompt and answer, and `settings.port`. Use `service.port`.
-  - At each start, Lemonade's pod drops a saved `model_catalogs`, `telemetry`, or `cloud_providers`, since they'd reach the network. It turns every model's `auto_update` off.
+  - At each start, Lemonade's pod drops a saved `model_catalogs`, `telemetry`, or `cloud_providers`, since they'd reach the network, and a saved `log_level`, so the chart's applies. It turns every model's `auto_update` off.
   - An engine's `ctx_size` is its `ctxSize` times `engineParallel`. With engines, `max_loaded_models` defaults to their count.
   - Every `llamacpp` and `llamacpp-hrx` model runs with `--cache-ram 0` after its own arguments, with or without the gateway ([why](../design.md#llamacpps-host-memory-cache-off)).
   - Every `llamacpp` and `llamacpp-hrx` engine also gets `-fa on`, unless the model sets flash attention itself ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)).

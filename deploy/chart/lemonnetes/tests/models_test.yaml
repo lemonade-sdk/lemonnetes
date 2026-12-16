@@ -121,7 +121,7 @@ tests:
               mountPath: /tmp
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete @\$c\{qw\(offline model_catalogs telemetry cloud_providers\)\};[^\n]*\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n'
+          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete @\$c\{qw\(offline model_catalogs telemetry cloud_providers log_level\)\};[^\n]*\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\n$'

@@ -280,6 +280,13 @@ tests:
       - failedTemplate:
           errorPattern: "settings.log_level is trace, at which Lemonade logs parts of requests and answers"
 
+  - it: drops a saved log_level before Lemonade starts, so one saved at debug doesn't outlast the chart's
+    template: deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'perl [^\n]*delete @\$c\{qw\([^)]* log_level\)\};[^\n]*\nexec lemond '
+
   - it: takes Lemonade's warning log level
     template: configmap.yaml
     set:

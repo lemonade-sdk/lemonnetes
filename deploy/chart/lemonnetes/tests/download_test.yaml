@@ -756,7 +756,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete @\$c\{qw\(offline model_catalogs telemetry cloud_providers\)\};[^\n]*\nlemond --host 127\.0\.0\.1 '
+          pattern: 'do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete @\$c\{qw\(offline model_catalogs telemetry cloud_providers log_level\)\};[^\n]*\nlemond --host 127\.0\.0\.1 '
       - equal:
           path: spec.template.spec.containers[0].command
           value:
@@ -773,7 +773,7 @@ tests:
                 exit 1
               fi
               config=$HOME/.config/lemonade/config.json
-              [ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
+              [ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers log_level)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
               exec lemond --host 0.0.0.0 --no-broadcast
 
   - it: sets the settings Lemonade's pod saved aside while the download Job's Lemonade runs, and puts them back at its end

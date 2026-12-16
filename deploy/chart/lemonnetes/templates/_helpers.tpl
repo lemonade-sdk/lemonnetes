@@ -974,11 +974,12 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 
 {{- /* Lemonade's saved settings override its defaults, so before Lemonade's pod starts it, a saved
 offline goes, leaving the one its defaults file sets, and so do the catalog URLs, telemetry, and
-cloud providers, which reach the network whatever offline says. A file that isn't a JSON object
+cloud providers, which reach the network whatever offline says, and the log level, so a saved debug
+can't outlast the chart's. A file that isn't a JSON object
 stays for Lemonade, which sets it aside and starts from its defaults. */}}
 {{- define "l8s.offline" -}}
 config=$HOME/.config/lemonade/config.json
-[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
+[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers log_level)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
 {{- end }}
 
 {{- /* Checks each pinned role's files, as the Lemonade on 127.0.0.1:13305 resolves them, against
