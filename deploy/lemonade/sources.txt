@@ -2,7 +2,8 @@
 # each file's SHA-256 and URL. The Release workflow, which also runs on each pull request, fails while these differ from
 # the sources, at their versions, of the image's Debian packages with such code.
 # The Debian source packages, at the image's versions, of its packages with code under the GPL, the LGPL, the MPL, or
-# Sleepycat's license, from snapshot.debian.org: /mr/package/<source>/<version>/srcfiles?fileinfo=1 names each file.
+# Sleepycat's license, and Mesa's, which the Dockerfile builds RADV from, from snapshot.debian.org:
+# /mr/package/<source>/<version>/srcfiles?fileinfo=1 names each file.
 1f42130ccb5442fe2db2aee1dcc03c51a31512dd2519a38e8fc9270c5abbc807  https://snapshot.debian.org/archive/debian/20240503T023658Z/pool/main/a/acl/acl_2.3.2-2.dsc
 97203a72cae99ab89a067fe2210c1cbf052bc492b479eca7d226d9830883b0bd  https://snapshot.debian.org/archive/debian/20240125T090531Z/pool/main/a/acl/acl_2.3.2.orig.tar.xz
 184c6a903490885a096095db67b433a04542c6569f167cbe8115268c0f227273  https://snapshot.debian.org/archive/debian/20240125T090531Z/pool/main/a/acl/acl_2.3.2.orig.tar.xz.asc
@@ -109,32 +110,13 @@ c1ba650436b6a9fc5fac5ea494ab20caf7adb29a3713067e8b665d2f2f325cb1  https://snapsh
 f245786c831d25150f3dfb4317cda1acc5e3f79a5da4ad073ddca58886569527  https://snapshot.debian.org/archive/debian/20241204T204112Z/pool/main/libu/libunistring/libunistring_1.3.orig.tar.xz
 62201b5b7ce9c0b033c50cefa5d7769dff4b7cee8205572e0cf917653cae9e33  https://snapshot.debian.org/archive/debian/20241204T204112Z/pool/main/libu/libunistring/libunistring_1.3.orig.tar.xz.asc
 feaf9761d365430178ea46feefeb602b435c21acf5924918e2257238e0378fc9  https://snapshot.debian.org/archive/debian/20250323T084929Z/pool/main/libu/libunistring/libunistring_1.3-2.debian.tar.xz
-745fb04a4b0f8942183f6ac84ebd9e2dae1416c37f90abeaacabb57dc11286f5  https://snapshot.debian.org/archive/debian/20250321T094620Z/pool/main/libx/libx11/libx11_1.8.12-1.dsc
-220fbcf54b6e4d8dc40076ff4ab87954358019982490b33c7802190b62d89ce1  https://snapshot.debian.org/archive/debian/20250321T094620Z/pool/main/libx/libx11/libx11_1.8.12.orig.tar.gz
-c3d177c8efcef9d3a1963956de0edc56ef2dd63d13dc39d3d7473dc9011fca65  https://snapshot.debian.org/archive/debian/20250321T094620Z/pool/main/libx/libx11/libx11_1.8.12.orig.tar.gz.asc
-2231b0ec8ce2eb380256b67eb30c05d90b0e92d75dd583c24e0bf640b3078977  https://snapshot.debian.org/archive/debian/20250321T094620Z/pool/main/libx/libx11/libx11_1.8.12-1.diff.gz
-6058ab58b243ae2b175eee067b868f37b74cd4e8cc40b90607ce6d9ee99c50f9  https://snapshot.debian.org/archive/debian/20241101T210520Z/pool/main/libx/libxau/libxau_1.0.11-1.dsc
-3a321aaceb803577a4776a5efe78836eb095a9e44bbc7a465d29463e1a14f189  https://snapshot.debian.org/archive/debian/20241101T210520Z/pool/main/libx/libxau/libxau_1.0.11.orig.tar.gz
-72320a0c036cc2d36bebdd7d279c402620e2f3553f639581dfb23736803ce258  https://snapshot.debian.org/archive/debian/20241101T210520Z/pool/main/libx/libxau/libxau_1.0.11.orig.tar.gz.asc
-0af3f94102f73c585c48a6b17f54c92e154f6b560a061871d437bd720edd5314  https://snapshot.debian.org/archive/debian/20241101T210520Z/pool/main/libx/libxau/libxau_1.0.11-1.diff.gz
-b2728d156f79d2e757e7378cfcefca52bd570739d2efffa87e1aaeaf4f21de3a  https://snapshot.debian.org/archive/debian/20240521T144222Z/pool/main/libx/libxcb/libxcb_1.17.0-2.dsc
-2c69287424c9e2128cb47ffe92171e10417041ec2963bceafb65cb3fcf8f0b85  https://snapshot.debian.org/archive/debian/20240419T144141Z/pool/main/libx/libxcb/libxcb_1.17.0.orig.tar.gz
-c5b33b67a61d0d1c1b624bf88a8150f4be1ba9b46e855e38f03a8f73858af558  https://snapshot.debian.org/archive/debian/20240521T144222Z/pool/main/libx/libxcb/libxcb_1.17.0-2.diff.gz
 feba1874a84616791c1c17f9a290c9e97562b2904b3b0200edc82a2db54f3f07  https://snapshot.debian.org/archive/debian/20250117T031715Z/pool/main/libx/libxcrypt/libxcrypt_4.4.38-1.dsc
 6a275a356622c64ba9f693892215dbb399c003a7a4afeed9c4c74070eaab20f4  https://snapshot.debian.org/archive/debian/20250117T031715Z/pool/main/libx/libxcrypt/libxcrypt_4.4.38.orig.tar.xz
 6b87bcb5325e417ab3f4c01c364233444b4c9008a69ec1d6fababb3f6e693a5e  https://snapshot.debian.org/archive/debian/20250117T031715Z/pool/main/libx/libxcrypt/libxcrypt_4.4.38-1.debian.tar.xz
-d4a124405528eba3cf8794cc4fb8c4339ad74e79dd916fc0565b3a30c9fc1fe3  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5-1.dsc
-31a7abc4f129dcf6f27ae912c3eedcb94d25ad2e8f317f69df6eda0bc4e4f2f3  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5.orig.tar.gz
-0c7666da02d66ab785584cd16a6f9324f0d949555734e70b3b1385e525c7860b  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5.orig.tar.gz.asc
-7ec2e7da28c38723aa115ce2bd18389f7d73e716b0f50bec9e6e0d1b24f19954  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5-1.diff.gz
-a0a5c9fb10a27f84ef2280bfa5885e01e1dbe8f68ff9236bb6f22c7abb2c4ad0  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3-1.dsc
-6233ccd9fa80198835efc3039cdf8086ab2b218b17e77ebdb0a19913fcee58d3  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3.orig.tar.gz
-38d8dea031c58aee780117d8c1ab17569580b7ee4de2876ce3753dc7526da67d  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3.orig.tar.gz.asc
-e84dfe14637642e84a5a6523f771d7b55b271cac5cb0532aaf36acf776c8e4a5  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3-1.diff.gz
-c3605bc68cd140db19523c1b80ecd4aa1d77d5b528f15902995ef9ddbbc8f07e  https://snapshot.debian.org/archive/debian/20260627T205430Z/pool/main/m/mesa/mesa_25.0.7-2+deb13u1.dsc
-592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6  https://snapshot.debian.org/archive/debian/20250612T145057Z/pool/main/m/mesa/mesa_25.0.7.orig.tar.xz
-e997b2207447a4a92167941696c1ff2818161a8ad9df373ec0f1e5407a308df0  https://snapshot.debian.org/archive/debian/20250612T145057Z/pool/main/m/mesa/mesa_25.0.7.orig.tar.xz.asc
-7ea51db6f4c6a39d28269975b7f652e37333a283819557c5901cbd3eccee446a  https://snapshot.debian.org/archive/debian/20260627T205430Z/pool/main/m/mesa/mesa_25.0.7-2+deb13u1.debian.tar.xz
+91fee469af69e03bf7130605d798e015302cb8cde9aa12d7dc20e82b8e412e20  https://snapshot.debian.org/archive/debian/20251204T203157Z/pool/main/m/mesa/mesa_25.2.8-2.dsc
+097842f3e49d996868b38688db87b006f7d4541e93ce86d2f341d8b3e7be7c93  https://snapshot.debian.org/archive/debian/20251204T203157Z/pool/main/m/mesa/mesa_25.2.8.orig.tar.xz
+dd9135ba5282d345eb029f99e7e089886eec26fa34d1471dfcd13a77f43fe33e  https://snapshot.debian.org/archive/debian/20251204T203157Z/pool/main/m/mesa/mesa_25.2.8.orig.tar.xz.asc
+99b6f5c0fa7da266335e42290b14ced2084cc5b3302011eb5cf465baa4b58869  https://snapshot.debian.org/archive/debian/20251204T203157Z/pool/main/m/mesa/mesa_25.2.8-2.debian.tar.xz
 7b440850ce04b341363f3f5e23dfb9f96ebf7d52e0ef7ba2d07120c90ca61b3c  https://snapshot.debian.org/archive/debian/20250216T150356Z/pool/main/n/nettle/nettle_3.10.1-1.dsc
 b0fcdd7fc0cdea6e80dcf1dd85ba794af0d5b4a57e26397eee3bc193272d9132  https://snapshot.debian.org/archive/debian/20250216T150356Z/pool/main/n/nettle/nettle_3.10.1.orig.tar.gz
 2d40d02ddac5985d8833532a17a0ef96cb685ee0547ee9617ec13793b22e34c6  https://snapshot.debian.org/archive/debian/20250216T150356Z/pool/main/n/nettle/nettle_3.10.1-1.debian.tar.xz
@@ -174,6 +156,3 @@ f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728  https://snapsh
 0f0c958cf579c47b6c8da0332bb37d8dbc86320561e1ce1275238f004f0a1063  https://snapshot.debian.org/archive/debian/20250318T204703Z/pool/main/v/vulkan-loader/vulkan-loader_1.4.309.0-1.dsc
 6e37284e5c8ef5f06cef273cc207f0b31cb3b63c1ea2875639e843b01da4e6d7  https://snapshot.debian.org/archive/debian/20250318T204703Z/pool/main/v/vulkan-loader/vulkan-loader_1.4.309.0.orig.tar.xz
 16cf72cbf5318a60403303d5ec5c234fd70d8f5333cdd780775192e6711b051d  https://snapshot.debian.org/archive/debian/20250318T204703Z/pool/main/v/vulkan-loader/vulkan-loader_1.4.309.0-1.debian.tar.xz
-03b4da461e507338731b86183e989e0e9c3fa28f34d8739f0b30d8dd9b88bce8  https://snapshot.debian.org/archive/debian/20250220T025137Z/pool/main/w/wayland/wayland_1.23.1-3.dsc
-158ec49af498f2558c7fbf7e8b070d010d4e270cc6076003a18a6c813f87e244  https://snapshot.debian.org/archive/debian/20250128T025224Z/pool/main/w/wayland/wayland_1.23.1.orig.tar.gz
-f48a224e6d744d33ab00378b7a7f2b3ab6461706e30b722e320d047d880e70c8  https://snapshot.debian.org/archive/debian/20250220T025137Z/pool/main/w/wayland/wayland_1.23.1-3.diff.gz

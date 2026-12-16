@@ -293,7 +293,10 @@ jobs:
               -e 's/^pkg:deb\/debian\/([^@]+)@([^?]+).*/\1 \2/' -e 's/ [0-9]+:/ /' |
             sort -u | while read -r source version; do
               [[ $permissive == *" $source "* ]] || echo "$source $version"
-            done > "$RUNNER_TEMP/image-sources"
+            done > "$RUNNER_TEMP/packaged-sources"
+          # With the Debian sources the Dockerfile builds into the image itself, such as Mesa's, which no package names.
+          sed -nE 's|.*/([^/_]+)_([^/]+)\.dsc /src/$|\1 \2|p' deploy/lemonade/Dockerfile |
+            sort -u - "$RUNNER_TEMP/packaged-sources" > "$RUNNER_TEMP/image-sources"
           if ! diff <(sed -nE 's/.*\/([^/_]+)_([^/]+)\.dsc$/\1 \2/p' "$list" | sort) "$RUNNER_TEMP/image-sources"; then
             echo "::error::$list must list the Debian source packages of the image's packages above, after >, in place of those after <"
             exit 1
