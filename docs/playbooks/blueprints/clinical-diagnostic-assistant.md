@@ -20,42 +20,7 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 
 [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml) names Gemma-3-4b-it-GGUF, from the catalog, in `pipeline.llmModel`: it needs no Hugging Face token, runs on the CPU, and is what CI runs. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
 
-The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`, and it needs a Strix Halo-class host: its 27.4 billion 16-bit weights take about 55 GB of GPU memory, more than a 32 GB Radeon AI PRO R9700 holds. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so Lemonnetes serves it with the `vllm` recipe, on a GPU, from a token of yours:
-
-1. Accept Google's terms on [the model's page](https://huggingface.co/google/medgemma-27b-it), with your Hugging Face account.
-2. Create a read token in your Hugging Face account's settings, under Access Tokens, and put it in a Secret in Lemonnetes's namespace for the download Job, as [Gated models](../models.md#gated-models) says. Never put the token in a values file: Helm keeps a release's values, and `helm get values` prints them.
-3. Pin the model. Its revision is `main`'s commit, which Hugging Face's API gives anyone; on December 16, 2026, `2d3e00ea38b50018bf5dd3aa1009457cd2d5a48f`. Its files' pins need your token: on Linux, this prints each file's line for `files`, taking a large file's pin from Hugging Face and hashing a small one's download:
-
-   ```bash
-   rev=$(curl -s https://huggingface.co/api/models/google/medgemma-27b-it | jq -r .sha)
-   auth="Authorization: Bearer $(cat ~/.cache/huggingface/token)"
-   curl -s -H "$auth" "https://huggingface.co/api/models/google/medgemma-27b-it/tree/$rev?recursive=true" | jq -r '.[] | select(.type == "file") | [.path, (.lfs.oid // "")] | @tsv' | while IFS=$'\t' read -r path sha; do [ -n "$sha" ] || sha=$(curl -sfL -H "$auth" "https://huggingface.co/google/medgemma-27b-it/resolve/$rev/$path" | sha256sum | cut -d' ' -f1); printf '          %s: "%s"\n' "$path" "$sha"; done
-   ```
-
-   The repository holds 25 files. Lemonade may download fewer of them into the snapshot: if the pins name a file it didn't download, or miss one it did, the download fails with both lists, and you keep the files it found.
-4. Declare the model in your values file, with the revision and the lines from step 3:
-
-   ```yaml
-   huggingFace:
-     existingSecret: hf-token
-   models:
-     - name: MedGemma-27B-it-vLLM
-       recipe: vllm
-       labels: [chat]
-       checkpoints:
-         main:
-           checkpoint: google/medgemma-27b-it
-           revision: "2d3e00ea38b50018bf5dd3aa1009457cd2d5a48f"
-           files:
-             config.json: "<its pin, from step 3>"
-             # ...each file's line from step 3
-   ```
-
-5. Name it in `pipeline.llmModel` in [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml).
-
-- **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice, pinned the same way. The files' pins aren't in this playbook, since reading them needs a token.
-- **Without a token,** Hugging Face answers 401, and the download fails on its first file, after 11 tries: `Download failed after 11 attempts. Last error: HTTP error 401 for URL: https://huggingface.co/google/medgemma-27b-it/resolve/...`, as Lemonade v2026.50.10 said when asked to pull it.
-- **When Google moves `main`,** the pinned model fails its next download, naming both commits, until you repeat step 3 with the new revision, as [Pins](../models.md#declare-models) says.
+The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so it needs the `vllm` recipe, on a GPU with about 55 GB for its weights, more than a 32 GB Radeon AI PRO R9700 holds, and a Hugging Face token for its download, which Lemonnetes's chart doesn't give its download Job yet. MedGemma hasn't run this blueprint.
 
 ## Install it
 
