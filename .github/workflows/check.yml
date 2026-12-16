@@ -1669,10 +1669,25 @@ jobs:
           grep -qx "l8s node add $host --trust finance" "$RUNNER_TEMP/add/1.sh"
           # Only the first host added switches one host to several, with its pauses; a host joining after that pauses nothing.
           if [ "$CASE" = grow ]; then from=switch to=switched; else from=join to=joined; fi
+          # On the K3s server, k3d's, as the playbook runs it: l8s node add makes the token with K3s's own command,
+          # from the registries.yaml and registry CA k3d put there, and upgrades with this chart and l8s's settings.
+          server=k3d-l8s-server-0
+          docker cp "$RUNNER_TEMP/bin/l8s" "$server:/bin/l8s"
+          docker cp "$(command -v helm)" "$server:/bin/helm"
+          docker exec "$server" mkdir -p "$PWD/deploy/chart" /root/.config
+          docker cp deploy/chart/lemonnetes "$server:$PWD/deploy/chart/"
+          docker cp "$HOME/.config/l8s" "$server:/root/.config/l8s"
+          docker cp "$RUNNER_TEMP/add/1.sh" "$server:/root/add.sh"
           echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          bash -euo pipefail "$RUNNER_TEMP/add/1.sh" > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
+          docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
           add=$!
-          timeout 120 bash -c "until grep -q 'l8s join --name $host' '$RUNNER_TEMP/add.out'; do sleep 1; done"
+          # Until it prints l8s join's command, or ends without it.
+          for _ in $(seq 120); do
+            if grep -q "l8s join --name $host" "$RUNNER_TEMP/add.out" || ! kill -0 "$add" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          grep -q "l8s join --name $host" "$RUNNER_TEMP/add.out" ||
+            { echo "::error::l8s node add printed no l8s join command; its standard error:"; cat "$RUNNER_TEMP/add.err"; exit 1; }
           token=$(sed -n "s/^printf '%s\\\\n' '\(.*\)' | l8s join --name $host\$/\1/p" "$RUNNER_TEMP/add.out")
           id=$(jq -r .joinId <<< "$token")
           [ "$(jq -r .name <<< "$token")" = "$host" ]
@@ -1908,7 +1923,12 @@ jobs:
           add() { docker exec -u alice -w /home/alice -e KUBECONFIG=/home/alice/.config/l8s/kubeconfig l8s-join-server l8s node add "$@"; }
           add host-5 --trust finance > "$RUNNER_TEMP/add-5.out" 2> "$RUNNER_TEMP/add-5.err" &
           added=$!
-          timeout 120 bash -c "until grep -q 'l8s join --name host-5' '$RUNNER_TEMP/add-5.out'; do sleep 1; done"
+          for _ in $(seq 120); do
+            if grep -q 'l8s join --name host-5' "$RUNNER_TEMP/add-5.out" || ! kill -0 "$added" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          grep -q 'l8s join --name host-5' "$RUNNER_TEMP/add-5.out" ||
+            { echo "::error::l8s node add printed no l8s join command; its standard error:"; cat "$RUNNER_TEMP/add-5.err"; exit 1; }
           # Nothing is trusted while nothing has registered.
           [ -z "$(k get node host-5 --ignore-not-found -o name)" ]
           docker cp "$RUNNER_TEMP/add-5.out" l8s-join-host-5:/home/alice/join.sh
@@ -1925,7 +1945,12 @@ jobs:
           # host-6's token, used as another name, joins nothing, and node add, still waiting for host-6, trusts nothing.
           add host-6 --trust finance > "$RUNNER_TEMP/add-6.out" 2> "$RUNNER_TEMP/add-6.err" &
           waiting=$!
-          timeout 120 bash -c "until grep -q 'l8s join --name host-6' '$RUNNER_TEMP/add-6.out'; do sleep 1; done"
+          for _ in $(seq 120); do
+            if grep -q 'l8s join --name host-6' "$RUNNER_TEMP/add-6.out" || ! kill -0 "$waiting" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          grep -q 'l8s join --name host-6' "$RUNNER_TEMP/add-6.out" ||
+            { echo "::error::l8s node add printed no l8s join command; its standard error:"; cat "$RUNNER_TEMP/add-6.err"; exit 1; }
           sed 's/l8s join --name host-6$/l8s join --name host-7/' "$RUNNER_TEMP/add-6.out" > "$RUNNER_TEMP/join-7.sh"
           docker cp "$RUNNER_TEMP/join-7.sh" l8s-join-host-6:/home/alice/join.sh
           docker exec l8s-join-host-6 chown alice: /home/alice/join.sh
