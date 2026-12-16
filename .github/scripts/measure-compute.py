@@ -173,10 +173,25 @@ def flags(tokens: list[str]) -> dict[str, list[str]]:
     for token in tokens:
         if token.startswith("-") and not NUMBER.fullmatch(token):
             flag, equals, value = token.partition("=")
+            # llama.cpp reads a long option's underscores as dashes.
+            if flag.startswith("--"):
+                flag = flag.replace("_", "-")
             given[flag] = [value] if equals else []
         elif flag:
             given[flag].append(token)
     return given
+
+
+def launched(tokens: list[str]) -> list[str]:
+    # llama-server reads no flag=value, so a flag's value goes apart, as Lemonade writes merged arguments.
+    split = []
+    for token in tokens:
+        flag, equals, value = token.partition("=")
+        if token.startswith("-") and not NUMBER.fullmatch(token) and equals:
+            split += [flag, value]
+        else:
+            split.append(token)
+    return split
 
 
 def speculative(model: dict) -> str | None:
@@ -348,7 +363,7 @@ def main() -> None:
                 command += ["-b", str(context), "-ub", str(context)]
             elif not batch_set and model.get("moe"):
                 command += ["-b", "2048", "-ub", "2048"]
-            command += extra
+            command += launched(extra)
             if args.no_repack:
                 command.append("--no-repack")
             runs.append(

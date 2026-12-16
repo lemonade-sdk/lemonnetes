@@ -111,16 +111,16 @@ Qwen3-0.6B-GGUF              yes       1 of 1 ready
 Ask the new one, with alice's key loaded:
 
 ```bash
-echo '{"model": "Qwen3-0.6B-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
+echo '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
 printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello-small.json
 ```
 
 ```powershell
-Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
+Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}'
 "Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "@-" -H "Content-Type: application/json" --data-binary "@hello-small.json"
 ```
 
-Its answer also has `reasoning_content`: Qwen3-0.6B-GGUF thinks aloud before it replies.
+Its answer also has `reasoning_content`: asked with a `reasoning_effort`, Qwen3-0.6B-GGUF thinks aloud before it replies. Without one, it answers at once ([why](models.md#thinking-and-sampling)).
 
 ## 4. Chat in your browser
 

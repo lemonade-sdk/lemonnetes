@@ -10,6 +10,7 @@ use std::fmt;
 use std::path::Path;
 
 use bytes::Bytes;
+use control::ThinkingSwitch;
 use http::StatusCode;
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -615,6 +616,20 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         }
         within_bounds(route, checked)?;
     }
+    // Other template arguments change the prompt the engine renders, which is the operator's.
+    if raw("chat_template_kwargs").is_some_and(|kwargs| {
+        !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
+            kwargs
+                .iter()
+                .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+        })
+    }) {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "template_argument",
+            "chat_template_kwargs takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
+        ));
+    }
     if let Some(served) = route.served()
         && let Some((field, _)) = fields.iter().find(|(k, _)| !served.contains(&k.as_str()))
     {
@@ -775,10 +790,25 @@ fn object(fields: &[(String, &RawValue)], set: &[(&str, Option<String>)]) -> Str
     out
 }
 
+/// A request's `chat_template_kwargs`, of which `check` lets through only `enable_thinking`.
+#[derive(Deserialize)]
+struct TemplateArguments {
+    enable_thinking: Option<bool>,
+}
+
+/// A Responses API request's `reasoning`, of which only the effort turns thinking on or off.
+#[derive(Deserialize)]
+struct Reasoning {
+    effort: String,
+}
+
 impl Checked<'_> {
     /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
-    /// Responses API nothing stored.
-    pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
+    /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a chat or
+    /// Responses request gets its card's sampling, in the fields it leaves out, for the mode its
+    /// engine will use; a reasoning effort that picks it also sets `enable_thinking`, as
+    /// llama-server turns thinking off for an effort but never on.
+    pub fn body_for(&self, engine_model: &str, thinking: Option<&ThinkingSwitch>) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
                 let mut set = vec![(
@@ -787,6 +817,66 @@ impl Checked<'_> {
                 )];
                 if self.route == Route::Responses {
                     set.push(("store", Some("false".to_owned())));
+                }
+                let raw = |name: &str| {
+                    fields
+                        .iter()
+                        .find(|(key, _)| key == name)
+                        .map(|(_, value)| value.get())
+                };
+                let effort = match self.route {
+                    Route::ChatCompletions => raw("reasoning_effort")
+                        .and_then(|value| serde_json::from_str::<String>(value).ok()),
+                    Route::Responses => raw("reasoning")
+                        .and_then(|value| serde_json::from_str::<Reasoning>(value).ok())
+                        .map(|reasoning| reasoning.effort),
+                    _ => None,
+                };
+                // Lemonade drops a Messages request's chat template arguments, so they pick no mode there.
+                let asked = raw("chat_template_kwargs")
+                    .filter(|_| self.route != Route::Messages)
+                    .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
+                    .and_then(|kwargs| kwargs.enable_thinking);
+                // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
+                // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
+                // none or off, over the template switch (server-common.cpp).
+                let flag = |name: &str| {
+                    raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok())
+                };
+                let lemonade_off = self.route == Route::ChatCompletions
+                    && match (flag("enable_thinking"), flag("thinking")) {
+                        (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
+                        (None, Some(Value::Object(thinking))) => {
+                            thinking.get("type").and_then(Value::as_str) == Some("disabled")
+                        }
+                        _ => false,
+                    };
+                let effort_off = effort
+                    .as_deref()
+                    .is_some_and(|effort| matches!(effort, "none" | "off"));
+                let from_effort =
+                    effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
+                let on = if lemonade_off || effort_off {
+                    Some(false)
+                } else {
+                    asked.or(from_effort)
+                };
+                if let Some(switch) = thinking
+                    && let Some(on) = on
+                {
+                    if asked.is_none() {
+                        set.push((
+                            "chat_template_kwargs",
+                            format!(r#"{{"enable_thinking":{on}}}"#),
+                        ));
+                    }
+                    let sampling = if on { &switch.on } else { &switch.off };
+                    set.extend(
+                        sampling
+                            .iter()
+                            .filter(|(field, _)| raw(field).is_none())
+                            .map(|(field, value)| (field.as_str(), value.to_string())),
+                    );
                 }
                 object(fields, &set).into_bytes()
             }
@@ -982,7 +1072,147 @@ mod tests {
     fn sent(route: Route, body: &Value) -> Value {
         let bytes = body.to_string();
         let checked = check(route, bytes.as_bytes()).unwrap();
-        serde_json::from_slice(&checked.body_for("user.engine")).unwrap()
+        serde_json::from_slice(&checked.body_for("user.engine", None)).unwrap()
+    }
+
+    /// What reaches an engine of a model whose thinking is optional, with Qwen3.6's card's sampling.
+    fn sent_switching(route: Route, body: &Value) -> Value {
+        let switch = ThinkingSwitch {
+            off: json!({"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5})
+                .as_object()
+                .unwrap()
+                .clone(),
+            on: json!({"temperature": 1.0, "top_p": 0.95, "presence_penalty": 1.5})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let bytes = body.to_string();
+        let checked = check(route, bytes.as_bytes()).unwrap();
+        serde_json::from_slice(&checked.body_for("user.engine", Some(&switch))).unwrap()
+    }
+
+    #[test]
+    fn a_reasoning_effort_turns_an_optional_models_thinking_on_with_its_cards_sampling() {
+        let chat = json!({"model": "m", "messages": [], "reasoning_effort": "high", "top_p": 0.9});
+        assert_eq!(
+            sent_switching(Route::ChatCompletions, &chat),
+            json!({
+                "model": "user.engine",
+                "messages": [],
+                "reasoning_effort": "high",
+                "top_p": 0.9,
+                "chat_template_kwargs": {"enable_thinking": true},
+                "temperature": 1.0,
+                "presence_penalty": 1.5,
+            })
+        );
+        let responses = json!({"model": "m", "input": "hi", "reasoning": {"effort": "low"}});
+        let sent = sent_switching(Route::Responses, &responses);
+        assert_eq!(
+            sent["chat_template_kwargs"],
+            json!({"enable_thinking": true})
+        );
+        assert_eq!(sent["temperature"], json!(1.0));
+    }
+
+    #[test]
+    fn an_effort_of_none_or_minimal_turns_thinking_off_with_the_cards_other_sampling() {
+        for effort in ["none", "minimal"] {
+            let chat = json!({"model": "m", "messages": [], "reasoning_effort": effort});
+            let sent = sent_switching(Route::ChatCompletions, &chat);
+            assert_eq!(
+                sent["chat_template_kwargs"],
+                json!({"enable_thinking": false})
+            );
+            assert_eq!(sent["temperature"], json!(0.7));
+            assert_eq!(sent["top_p"], json!(0.8));
+            let responses = json!({"model": "m", "input": "hi", "reasoning": {"effort": effort}});
+            let sent = sent_switching(Route::Responses, &responses);
+            assert_eq!(
+                sent["chat_template_kwargs"],
+                json!({"enable_thinking": false})
+            );
+        }
+    }
+
+    #[test]
+    fn a_requests_own_enable_thinking_picks_the_mode_over_its_effort_and_gets_that_modes_sampling()
+    {
+        let own = json!({
+            "model": "m",
+            "messages": [],
+            "reasoning_effort": "high",
+            "chat_template_kwargs": {"enable_thinking": false},
+        });
+        let mut want = own.clone();
+        want["model"] = json!("user.engine");
+        want["temperature"] = json!(0.7);
+        want["top_p"] = json!(0.8);
+        want["presence_penalty"] = json!(1.5);
+        assert_eq!(sent_switching(Route::ChatCompletions, &own), want);
+        let on = json!({
+            "model": "m",
+            "messages": [],
+            "top_p": 0.9,
+            "chat_template_kwargs": {"enable_thinking": true},
+        });
+        let mut want = on.clone();
+        want["model"] = json!("user.engine");
+        want["temperature"] = json!(1.0);
+        want["presence_penalty"] = json!(1.5);
+        assert_eq!(sent_switching(Route::ChatCompletions, &on), want);
+    }
+
+    #[test]
+    fn the_mode_is_the_one_lemonade_and_llama_server_will_use_and_gets_that_modes_sampling() {
+        let off = |route: Route, body: &Value| {
+            let sent = sent_switching(route, body);
+            assert_eq!(sent["temperature"], json!(0.7), "{body}: {sent}");
+            assert_eq!(sent["top_p"], json!(0.8), "{body}: {sent}");
+        };
+        // Lemonade turns thinking off for a chat request's own enable_thinking or thinking of false,
+        // whatever its effort, and llama-server for an effort of none or off, whatever its template switch.
+        for chat in [
+            json!({"model": "m", "messages": [], "enable_thinking": false, "reasoning_effort": "high"}),
+            json!({"model": "m", "messages": [], "thinking": false, "reasoning_effort": "high"}),
+            json!({"model": "m", "messages": [], "thinking": {"type": "disabled"}, "reasoning_effort": "high"}),
+            json!({"model": "m", "messages": [], "reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": true}}),
+            json!({"model": "m", "messages": [], "reasoning_effort": "off"}),
+        ] {
+            off(Route::ChatCompletions, &chat);
+        }
+        off(
+            Route::Responses,
+            &json!({"model": "m", "input": "hi", "reasoning": {"effort": "none"}, "chat_template_kwargs": {"enable_thinking": true}}),
+        );
+        // Lemonade takes enable_thinking over thinking, and turns nothing on for either.
+        let on = json!({"model": "m", "messages": [], "enable_thinking": true, "thinking": false, "reasoning_effort": "high"});
+        assert_eq!(
+            sent_switching(Route::ChatCompletions, &on)["temperature"],
+            json!(1.0)
+        );
+    }
+
+    #[test]
+    fn requests_that_ask_for_no_mode_and_other_models_go_on_as_they_came() {
+        let plain = json!({"model": "m", "messages": [], "reasoning_effort": "high"});
+        let mut want = plain.clone();
+        want["model"] = json!("user.engine");
+        assert_eq!(sent(Route::ChatCompletions, &plain), want);
+        let unasked = json!({"model": "m", "messages": []});
+        let mut want = unasked.clone();
+        want["model"] = json!("user.engine");
+        assert_eq!(sent_switching(Route::ChatCompletions, &unasked), want);
+        let messages = json!({"model": "m", "messages": [], "max_tokens": 8, "thinking": {"type": "enabled", "budget_tokens": 1024}});
+        let mut want = messages.clone();
+        want["model"] = json!("user.engine");
+        assert_eq!(sent_switching(Route::Messages, &messages), want);
+        // Lemonade drops a Messages request's chat template arguments, so its engine's own mode stands.
+        let kwargs = json!({"model": "m", "messages": [], "max_tokens": 8, "chat_template_kwargs": {"enable_thinking": true}});
+        let mut want = kwargs.clone();
+        want["model"] = json!("user.engine");
+        assert_eq!(sent_switching(Route::Messages, &kwargs), want);
     }
 
     fn refused(route: Route, body: &str) -> &'static str {
@@ -1025,6 +1255,28 @@ mod tests {
             sent,
             json!({"model": "user.engine", "input": "hi", "store": false})
         );
+    }
+
+    #[test]
+    fn a_requests_chat_template_arguments_take_only_enable_thinking() {
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            for kwargs in [
+                r#"{"preserve_thinking": true}"#,
+                r#"{"enable_thinking": true, "preserve_thinking": true}"#,
+                r#"{"enable_thinking": "true"}"#,
+                r#""enable_thinking""#,
+            ] {
+                let body = format!(r#"{{"model": "m", "chat_template_kwargs": {kwargs}}}"#);
+                assert_eq!(refused(route, &body), "template_argument", "{kwargs}");
+            }
+            for kwargs in [
+                r#"{"enable_thinking": true}"#,
+                r#"{"enable_thinking": false}"#,
+            ] {
+                let body = format!(r#"{{"model": "m", "chat_template_kwargs": {kwargs}}}"#);
+                assert_eq!(refused(route, &body), "", "{kwargs}");
+            }
+        }
     }
 
     #[test]
@@ -1428,7 +1680,7 @@ mod tests {
             .unwrap();
         assert_eq!(checked.model, "Whisper-Tiny");
         assert_eq!(checked.content_type(), content_type);
-        let sent = checked.body_for("user.engine");
+        let sent = checked.body_for("user.engine", None);
         let mut read = multer::Multipart::new(
             futures::stream::once(
                 async move { Ok::<_, std::convert::Infallible>(Bytes::from(sent)) },
@@ -1581,7 +1833,7 @@ mod tests {
         );
         let checked = check(Route::ChatCompletions, numbers.as_bytes()).unwrap();
         assert!(matches!(&checked.body, Body::Json(fields) if fields.len() == 2));
-        assert!(checked.body_for("user.engine").len() < numbers.len() + 64);
+        assert!(checked.body_for("user.engine", None).len() < numbers.len() + 64);
         let items = format!(
             r#"{{"model": "m", "input": [{}{{"role": "user"}}]}}"#,
             r#"{"role": "user"},"#.repeat(1 << 18)
@@ -1757,7 +2009,7 @@ mod tests {
     fn a_field_the_gateway_doesnt_read_goes_on_raw_even_past_f64s_range() {
         let checked = check(Route::ChatCompletions, br#"{"model":"m","store":[5e2207]}"#).unwrap();
         assert_eq!(
-            checked.body_for("user.engine"),
+            checked.body_for("user.engine", None),
             br#"{"model":"user.engine","store":[5e2207]}"#
         );
     }

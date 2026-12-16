@@ -1137,7 +1137,10 @@ impl Gateway {
             } => (candidate, place, running),
         };
         // Built before the wait, so a body padded with whitespace holds only what goes on.
-        let sent = Bytes::from(checked.body_for(&format!("user.{}", candidate.deployment)));
+        let sent = Bytes::from(checked.body_for(
+            &format!("user.{}", candidate.deployment),
+            candidate.thinking.as_ref(),
+        ));
         let sent_type = checked.content_type();
         drop(checked);
         drop(json);
@@ -2052,6 +2055,9 @@ mod tests {
                     },
                 )]),
                 approved_for: vec!["finance".to_owned()],
+                thinking: None,
+                sampling: None,
+                thinking_sampling: None,
             },
             status: None,
         };

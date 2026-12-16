@@ -157,6 +157,8 @@ devices:
 l8s install --values gpu.yaml
 ```
 
+**An install or upgrade fails with "the engines on host … take … MiB of GPU memory, more than its gpuMemoryMiB".** The release is unchanged; [On a GPU](models.md#on-a-gpu) shows how each engine is counted, and how to fit them.
+
 **After a reboot, a Lemonade pod shows `UnexpectedAdmissionError`.** The kubelet admitted it before AMD's device plugin offered the GPU again. A replacement pod runs. Remove the failed one:
 
 ```bash
