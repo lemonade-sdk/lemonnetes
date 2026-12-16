@@ -60,6 +60,21 @@ The gateway serves the models the install declares, to the engines for each key'
 - **Each further engine of Qwen3.6-35B-A3B** takes about 25 to 28 GiB of GPU memory, by its `ctxSize` and slots. [Size engines](../models.md#size-engines) has the rest.
 - **An engine runs 4 requests at once,** `engineParallel`, and holds 32 more waiting. A request that waits 300 seconds for a slot, `gateway.slotWaitSeconds`, gets 429 `engine_busy`. A blueprint that sends many at once waits its turn behind the others at its tags, and they behind it.
 
+## Build a blueprint's image
+
+Some blueprints run an image you build: AMD's, or the Python image its chart names, with what the chart installs at every start installed ahead, pinned by hash, and fixes for the vulnerabilities a scan finds. Lemonnetes doesn't publish these images, since they hold Debian's packages, under the GPL among others, whose sources a published image would have to offer. Such a playbook builds its image from the Dockerfile in the blueprint's folder, with each base image named by digest, and checks that the build made the same image, byte for byte, as the one the playbook was checked with.
+
+- **You need** Docker with Buildx and its containerd image store, which the build's `type=oci` output needs. Docker 29.1.3 built the checked images. In PowerShell, `$env:SOURCE_DATE_EPOCH = "0"` comes before the same build line.
+- **The build** writes `l8s-bp-<name>.tar` in the clone. Delete it once it's loaded. Docker keeps the base images and its build cache, which `docker builder prune` frees.
+- **A digest that differs** means a different Dockerfile, lock, or BuildKit. Don't load it.
+- **The images are for amd64,** as AMD's are.
+
+Then load the archive into the cluster. The blueprint names its image by tag, with `imagePullPolicy: Never`, so Kubernetes never pulls it, and a node without it shows `ErrImageNeverPull`. On kind:
+
+```bash
+kind load image-archive l8s-bp-<name>.tar --name <cluster>
+```
+
 ## The blueprints
 
 Preventative healthcare, AI report generator, MRI analysis, financial stock intelligence, and agentic RAG run every night in CI, on kind on the CPU. Preventative healthcare, AI report generator, MRI analysis, and financial stock intelligence also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The others' status comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
@@ -95,7 +110,7 @@ Lemonnetes is a prototype, not meant for real patient data yet. The table maps w
 | --- | --- | --- |
 | Access control, (a) | A key per person, and a label that keeps a tag's data on its own engines; Secrets encrypted in K3s's datastore (`--secrets-encryption`), with the key on the same disk | The blueprints' apps have no sign-in, so install one per person, reached through a port-forward on that person's Kubernetes credentials. Encrypt the disk that holds `/var/lib/rancher/k3s/storage` with LUKS, since local-path volumes aren't encrypted. In Open WebUI, shorten `JWT_EXPIRES_IN` from its 4 weeks |
 | Audit controls, (b) | A content-free audit line per gateway decision; the API server's audit log, kept 30 days in at most 10 files of 100 MB | Ship both off the host, and keep them as long as your policy says. Treat pod logs as patient data: the clinical orchestrator logs what it finds in each note |
-| Integrity, (c) | Charts checked by SHA-256 and images pinned by digest; restricted Pod Security through admission policies | Back up volumes off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local` |
+| Integrity, (c) | Charts checked by SHA-256, and images pinned by digest, or built from the repository and checked by digest; restricted Pod Security through admission policies | Back up volumes off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local` |
 | Person or entity authentication, (d) | Keys stored only as SHA-256 hashes, and issued only by `l8s:operators` | The apps authenticate no one, as under (a) |
 | Transmission security, (e) | TLS to the gateway, from the key sidecar too; WireGuard between hosts; NetworkPolicies that let a blueprint's pods reach only DNS, the gateway, and each other; no `--internet` once a namespace is set up | TLS in front of an app's page for anyone not on the host |
 

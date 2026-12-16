@@ -5,3 +5,4 @@ __pycache__/
 .terraform/
 deploy/blueprints/*/chart/charts/
 /blueprint.yaml
+/l8s-bp-*.tar
