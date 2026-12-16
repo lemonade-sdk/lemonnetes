@@ -1548,12 +1548,19 @@ jobs:
         run: bash .github/scripts/cluster-state.sh k3d
 
   e2e-grow:
-    name: Grow one host to two with l8s install, and back, on k3d, with requests flowing throughout
+    name: Run one host, then two, then one, with l8s install, on k3d, with requests flowing throughout (${{ matrix.case }})
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # grow: one host, switched to several by the first values with hostKinds, with its pauses;
+        # prep: one host, switched by l8s install --several-hosts, with its pauses, then a host joins
+        # with none; fresh: l8s install --several-hosts from the start, then a host joins with none.
+        case: [grow, prep, fresh]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1570,8 +1577,10 @@ jobs:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
 
-      - name: One host, the server, with l8s install on the CPU, a key for alice, and a request every half second through the gateway
-        timeout-minutes: 25
+      - name: The server serving alone, with l8s install on the CPU, a key for alice, and a request every half second through the gateway
+        timeout-minutes: 30
+        env:
+          CASE: ${{ matrix.case }}
         run: |
           source .github/scripts/annotate-failures.sh 'one host'
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
@@ -1590,8 +1599,28 @@ jobs:
             - {name: public, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
           service: {type: LoadBalancer}
           EOF
-          l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --values "$RUNNER_TEMP/one.yaml"
-          [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade ]
+          # On a cluster l8s didn't install, values name the registry, as on k3d, where cluster.sh wrote registries.yaml.
+          cat > "$RUNNER_TEMP/registry.yaml" <<'EOF'
+          registry:
+            address: k3d-l8s-server-0:30500
+            clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
+          zot:
+            pvc: {storage: 5Gi}
+          EOF
+          { cat "$RUNNER_TEMP/registry.yaml"; printf 'hostKinds:\n  cpu: {}\n'; } > "$RUNNER_TEMP/hosts.yaml"
+          several=()
+          values=(--values "$RUNNER_TEMP/one.yaml")
+          if [ "$CASE" = fresh ]; then
+            several=(--several-hosts --yes)
+            values+=(--values "$RUNNER_TEMP/registry.yaml")
+          fi
+          l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci "${several[@]}" "${values[@]}"
+          if [ "$CASE" = fresh ]; then
+            [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade-k3d-l8s-server-0 ]
+            [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
+          else
+            [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade ]
+          fi
           l8s user add alice
           (umask 077 && l8s key create --user alice --expires 3h > "$RUNNER_TEMP/key")
           eval "$(l8s env --shell sh --gateway-url "https://$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'):13308/v1")"
@@ -1611,30 +1640,36 @@ jobs:
           EOF
           nohup bash "$RUNNER_TEMP/requests.sh" > "$RUNNER_TEMP/requests.out" 2>&1 &
           sleep 30
-          echo "steady $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           grep -c ' 200$' "$RUNNER_TEMP/requests.log"
 
-      - name: Grow, with agent-0 joined as a host, labeled by a cluster admin, and one l8s install with hostKinds
+      - name: Switch the one host to several, with l8s install --several-hosts, when it's time
+        if: matrix.case == 'prep'
         timeout-minutes: 30
         run: |
-          source .github/scripts/annotate-failures.sh 'grow'
-          cat > "$RUNNER_TEMP/hosts.yaml" <<'EOF'
-          hostKinds:
-            cpu: {}
-          registry:
-            address: k3d-l8s-server-0:30500
-            clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
-          zot:
-            pvc: {storage: 5Gi}
-          EOF
+          source .github/scripts/annotate-failures.sh 'switch'
+          echo "switch $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
+          l8s install --no-k3s --several-hosts --yes --values "$RUNNER_TEMP/registry.yaml"
+          echo "switched $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
+          [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
+          if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
+          sleep 30
+
+      - name: A host joins, agent-0, labeled by a cluster admin, with the several-hosts playbook's l8s install
+        timeout-minutes: 30
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          source .github/scripts/annotate-failures.sh 'join'
           kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind=cpu
-          # The several-hosts playbook's command, on the cluster the kubeconfig reaches.
+          # The playbook's command, on the cluster the kubeconfig reaches.
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or grow from one host" "$RUNNER_TEMP/grow" --language bash --containing 'l8s install --values' --count 1 \
             --replace 'l8s install --values' 'l8s install --no-k3s --values'
           grep -qx 'l8s install --no-k3s --values hosts.yaml' "$RUNNER_TEMP/grow/1.sh"
-          echo "grow $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
+          # Only the first values with hostKinds switch the one host, with its pauses; a host joining after that pauses nothing.
+          if [ "$CASE" = grow ]; then from=switch to=switched; else from=join to=joined; fi
+          echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           (cd "$RUNNER_TEMP" && bash -euo pipefail grow/1.sh)
-          echo "grown $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
+          echo "$to $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u | paste -sd' ')
           echo "The public engine runs on: $nodes"
           [ "$nodes" = "k3d-l8s-agent-0 k3d-l8s-server-0" ]
@@ -1648,14 +1683,14 @@ jobs:
           source .github/scripts/annotate-failures.sh 'shrink'
           kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind-
           echo "shrink $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          l8s install --no-k3s --values "$RUNNER_TEMP/hosts.yaml"
+          (cd "$RUNNER_TEMP" && bash -euo pipefail grow/1.sh)
           echo "shrunk $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
           sleep 30
           touch "$RUNNER_TEMP/stop"
           sleep 5
 
-      - name: Every request outside the grow succeeded, with alice's one key, and the grow's pauses are measured
+      - name: Every request outside the switch to several hosts succeeded, with alice's one key, and the switch's pauses are measured
         if: ${{ !cancelled() }}
         run: python3 .github/scripts/grow-requests.py "$RUNNER_TEMP/requests.log" "$RUNNER_TEMP/marks" | tee -a "$GITHUB_STEP_SUMMARY"
 
