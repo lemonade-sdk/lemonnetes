@@ -608,6 +608,13 @@ struct ChosenTool {
     function: Option<Named>,
 }
 
+/// A chat request's `response_format`, as far as llama-server reads it.
+#[derive(Deserialize)]
+struct ResponseFormat {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
 /// A function as a tool or a tool choice names it.
 #[derive(Deserialize)]
 struct Named {
@@ -664,6 +671,19 @@ fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Re
     }) {
         return Err(shape(
             "tools is an array of tools of type function, each with a function named by text, its description text, and defer_loading true or false",
+        ));
+    }
+    // llama-server names a response format's type in its error unless it knows it.
+    if raw("response_format").is_some_and(|format| {
+        format != "null"
+            && !serde_json::from_str::<ResponseFormat>(format).is_ok_and(|format| {
+                format.kind.is_none_or(|kind| {
+                    matches!(kind.as_str(), "text" | "json_object" | "json_schema")
+                })
+            })
+    }) {
+        return Err(shape(
+            "response_format is an object of type text, json_object, or json_schema",
         ));
     }
     if let Some(choice) = raw("tool_choice") {
@@ -794,12 +814,13 @@ fn within_responses_shapes<'a>(
             "tools is an array of tools, each of type function with a name of text, its description text, and defer_loading true or false, or of another type, as llama-server reads them",
         ));
     }
-    let choice: Vec<(String, &RawValue)> = fields
+    // The tool choice and response format go on as they came.
+    let copied: Vec<(String, &RawValue)> = fields
         .iter()
-        .filter(|(k, _)| k == "tool_choice")
+        .filter(|(k, _)| matches!(k.as_str(), "tool_choice" | "response_format"))
         .cloned()
         .collect();
-    within_chat_shapes(&choice, &supplied)
+    within_chat_shapes(&copied, &supplied)
 }
 
 /// What a chat request asks beyond one answer with a few alternatives per token, if anything.
@@ -2271,6 +2292,52 @@ mod tests {
         assert_eq!(sent.as_object().unwrap().len(), MAX_FIELDS + 5);
         assert_eq!(sent["store"], json!(false));
         assert_eq!(sent["temperature"], json!(1.0));
+    }
+
+    #[test]
+    fn a_response_format_of_a_type_llama_server_would_name_in_its_error_is_refused() {
+        for format in [
+            json!(null),
+            json!({"type": "text"}),
+            json!({"type": "json_object"}),
+            json!({"type": "json_schema", "json_schema": {"name": "a", "schema": {"type": "object"}}}),
+        ] {
+            let chat = json!({"model": "m", "messages": [], "response_format": format});
+            assert_eq!(
+                refused(Route::ChatCompletions, &chat.to_string()),
+                "",
+                "{chat}"
+            );
+            let responses = json!({"model": "m", "input": "hi", "response_format": format, "extra_params": {"response_format": format}});
+            assert_eq!(
+                refused(Route::Responses, &responses.to_string()),
+                "",
+                "{responses}"
+            );
+        }
+        for format in [
+            json!({"type": "secret"}),
+            json!("secret"),
+            json!({"type": 7}),
+        ] {
+            let chat = json!({"model": "m", "messages": [], "response_format": format});
+            assert_eq!(
+                refused(Route::ChatCompletions, &chat.to_string()),
+                "invalid_body",
+                "{chat}"
+            );
+            // llama-server copies a Responses request's response_format on, and extra_params' over it.
+            for responses in [
+                json!({"model": "m", "input": "hi", "response_format": format}),
+                json!({"model": "m", "input": "hi", "extra_params": {"response_format": format}}),
+            ] {
+                assert_eq!(
+                    refused(Route::Responses, &responses.to_string()),
+                    "invalid_body",
+                    "{responses}"
+                );
+            }
+        }
     }
 
     #[test]

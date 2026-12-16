@@ -840,6 +840,7 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
                 "tool_choice": chosen,
             },
         ),
+        ("/v1/chat/completions", {**chat, "response_format": {"type": nonce}}),
         (
             "/v1/messages",
             {
