@@ -183,16 +183,25 @@ pub fn free_disk(path: &Path) -> Result<u64, String> {
         })
 }
 
-/// Storage that keeps a volume's files on a Node's disk, past the size the volume asks for.
-const UNENFORCED: [&str; 3] = [
-    "rancher.io/local-path",
-    "k8s.io/minikube-hostpath",
-    "kubernetes.io/host-path",
+/// Provisioners whose volumes are block devices or images of the size asked for, so files can't
+/// outgrow it; others, such as local-path and hostPath storage, keep files on a Node's disk past it.
+const ENFORCED: [&str; 11] = [
+    "ebs.csi.aws.com",
+    "kubernetes.io/aws-ebs",
+    "pd.csi.storage.gke.io",
+    "kubernetes.io/gce-pd",
+    "disk.csi.azure.com",
+    "kubernetes.io/azure-disk",
+    "driver.longhorn.io",
+    "topolvm.io",
+    "topolvm.cybozu.com",
+    "rbd.csi.ceph.com",
+    "kubernetes.io/rbd",
 ];
 
 /// What `total` bytes of models mean for a models' volume of `volume` bytes, whose storage class's
-/// provisioner is `provisioner`, where l8s could read it: a refusal where the class holds a volume
-/// to its size, else a note where they outgrow it.
+/// provisioner is `provisioner`, where l8s could read it: a refusal where the provisioner holds a
+/// volume to its size, else a note where they outgrow it.
 pub fn volume_verdict(
     total: u64,
     volume: f64,
@@ -204,12 +213,12 @@ pub fn volume_verdict(
     }
     let (total, volume) = (progress::bytes(total), shown(volume));
     match provisioner {
-        Some(p) if UNENFORCED.contains(&p) => Ok(Some(format!(
-            "the models take {total}, more than the models' volume asks for, {volume}, which {p} doesn't hold it to, so the disk under it decides"
-        ))),
-        Some(p) => Err(format!(
+        Some(p) if ENFORCED.contains(&p) => Err(format!(
             "the models take {total}, more than the models' volume, {volume}, which {p} holds it to: declare fewer models, or give the volume more, where its storage class lets it grow"
         )),
+        Some(p) => Ok(Some(format!(
+            "the models take {total}, more than the models' volume asks for, {volume}; {p} isn't one l8s knows holds a volume to its size, as local-path and hostPath storage don't, so the disk under it decides"
+        ))),
         None => Ok(Some(format!(
             "the models take {total}, more than the models' volume asks for, {volume}; l8s can't read whether its storage class holds it to that"
         ))),
@@ -617,11 +626,20 @@ mod tests {
             volume_verdict(gib(135), volume, Some("ebs.csi.aws.com")),
             Err("the models take 135.0 GiB, more than the models' volume, 100.0 GiB, which ebs.csi.aws.com holds it to: declare fewer models, or give the volume more, where its storage class lets it grow".to_owned())
         );
-        // K3s's local-path, l8s install's, keeps files past a volume's size.
-        assert_eq!(
-            volume_verdict(gib(135), volume, Some("rancher.io/local-path")),
-            Ok(Some("the models take 135.0 GiB, more than the models' volume asks for, 100.0 GiB, which rancher.io/local-path doesn't hold it to, so the disk under it decides".to_owned()))
-        );
+        // K3s's local-path, l8s install's, and the like keep files past a volume's size.
+        for p in [
+            "rancher.io/local-path",
+            "microk8s.io/hostpath",
+            "openebs.io/local",
+            "docker.io/hostpath",
+        ] {
+            assert_eq!(
+                volume_verdict(gib(135), volume, Some(p)),
+                Ok(Some(format!(
+                    "the models take 135.0 GiB, more than the models' volume asks for, 100.0 GiB; {p} isn't one l8s knows holds a volume to its size, as local-path and hostPath storage don't, so the disk under it decides"
+                )))
+            );
+        }
         assert!(
             volume_verdict(gib(135), volume, None)
                 .unwrap()
