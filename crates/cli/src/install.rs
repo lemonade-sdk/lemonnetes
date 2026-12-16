@@ -839,6 +839,8 @@ pub enum Recovery {
     NoRevision,
     /// The revision Helm made isn't failed, so it's no failure of this upgrade's to undo.
     NotFailed { made: i64, status: String },
+    /// Another operation made a newer revision, which a rollback would undo or cut short.
+    Superseded { made: i64, newer: i64 },
     /// The revision failed, and no revision ever deployed.
     NoneDeployed,
     /// The revision failed: roll back to the last that deployed.
@@ -851,6 +853,14 @@ pub fn recovery(made: Option<i64>, history: &[Value]) -> Recovery {
     let Some(made) = made else {
         return Recovery::NoRevision;
     };
+    if let Some(newer) = history
+        .iter()
+        .filter_map(|r| r["revision"].as_i64())
+        .filter(|&revision| revision > made)
+        .max()
+    {
+        return Recovery::Superseded { made, newer };
+    }
     let status = history
         .iter()
         .find(|r| r["revision"].as_i64() == Some(made))
@@ -921,12 +931,27 @@ pub async fn recover(settings: &Settings, failed: String, attempt: &str) -> Stri
                 settings.namespace
             );
         }
+        Recovery::Superseded { made, newer } => {
+            return format!(
+                "{message}\nHelm's revision {made} failed, but another operation has since made revision {newer}, so l8s rolls nothing back; helm -n {} history {release} shows them.",
+                settings.namespace
+            );
+        }
         Recovery::NoneDeployed => {
             message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
             return message;
         }
         Recovery::RollBack { to } => to,
     };
+    // helm rollback acts on the release's latest revision, so the history is read again just before
+    // it: another operation that began since then is still caught by Helm, which refuses a rollback
+    // while a revision is pending, but one that finished in between isn't.
+    if recovery(made, &revisions(settings)) != (Recovery::RollBack { to: revision }) {
+        return format!(
+            "{message}\nThe release changed after l8s read its history, so l8s rolls nothing back; helm -n {} history {release} shows what changed.",
+            settings.namespace
+        );
+    }
     eprintln!("l8s: rolling {release} back to revision {revision}, the last that deployed");
     let rolled = match helm_output(
         settings,
@@ -1145,6 +1170,25 @@ mod tests {
             (4, "failed"),
         ]);
         assert_eq!(recovery(Some(4), &several), Recovery::RollBack { to: 2 });
+        // Another operator's revision after this attempt's failed one, pending or done: a rollback
+        // would act on that newest one.
+        assert!(!matches!(
+            recovery(
+                Some(3),
+                &history(&[(2, "deployed"), (3, "failed"), (4, "pending-upgrade")])
+            ),
+            Recovery::RollBack { .. }
+        ));
+        for status in ["pending-upgrade", "deployed", "failed"] {
+            assert_eq!(
+                recovery(
+                    Some(3),
+                    &history(&[(2, "superseded"), (3, "failed"), (4, status)])
+                ),
+                Recovery::Superseded { made: 3, newer: 4 },
+                "{status}"
+            );
+        }
         assert_eq!(
             recovery(Some(1), &history(&[(1, "failed")])),
             Recovery::NoneDeployed

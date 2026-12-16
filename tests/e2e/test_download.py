@@ -649,6 +649,62 @@ exec {real} "$@"
 
 
 @pytest.mark.download_upgrade
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the table test covers the decision there",
+)
+def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_failed_one(
+    tmp_path, declared
+):
+    # helm, as l8s finds it on PATH, has another operator roll the release back as l8s first reads its
+    # history after its own upgrade failed, so a newer revision follows the failed one.
+    revision = release()["version"]
+    real = shutil.which("helm")
+    assert real, "helm isn't on PATH"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "helm"
+    shim.write_text(
+        f"""#!/usr/bin/env bash
+case " $* " in
+  *" history "*)
+    if [ ! -e {tmp_path}/raced ]; then
+      touch {tmp_path}/raced
+      {real} -n lemonade rollback lemonade {revision} --timeout=10m > {tmp_path}/other.log 2>&1 ||
+        {{ cat {tmp_path}/other.log >&2; exit 1; }}
+    fi
+    ;;
+esac
+exec {real} "$@"
+"""
+    )
+    shim.chmod(0o755)
+    pinned = declared[0]["checkpoints"]["main"]["files"]
+    wrong = copy.deepcopy(declared)
+    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
+    path = tmp_path / "l8s-values.json"
+    path.write_text(json.dumps({"models": wrong}))
+    installed = subprocess.run(
+        ["l8s", "install", "--no-k3s", "--chart", str(CHART), "--values", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert (tmp_path / "raced").exists(), installed.stderr
+    assert installed.returncode != 0, installed.stderr
+    assert (
+        f"Helm's revision {revision + 1} failed, but another operation has since made revision {revision + 2}"
+        in installed.stderr
+    ), installed.stderr
+    assert "rolling lemonade back" not in installed.stderr, installed.stderr
+    after = release()
+    assert after["version"] == revision + 2, (revision, after["version"])
+    assert after["info"]["status"] == "deployed", after["info"]
+    serving()
+
+
+@pytest.mark.download_upgrade
 def test_lemonade_can_change_nothing_on_its_volume():
     # Lemonade's one pod, so the files below are the ones it runs.
     lemonade_pod()
