@@ -504,7 +504,7 @@ impl fmt::Display for Kube {
                 models,
             } => write!(
                 f,
-                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use, zot's volume, the Secrets l8s-registry-tls and l8s-proxy, and the NetworkPolicy {release}-metrics{}",
+                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume, the Secrets l8s-registry-tls and l8s-proxy, and the NetworkPolicy {release}-metrics{}",
                 if *models {
                     format!(", and the models' volume, {release}-models")
                 } else {

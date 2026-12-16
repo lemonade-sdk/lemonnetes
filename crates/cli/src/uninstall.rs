@@ -2,18 +2,22 @@
 //! this host, the files it wrote here and K3s itself. Each step finds its work done, or does it, so
 //! a run that stopped partway finishes when run again.
 
+use std::fmt::Debug;
 use std::io::IsTerminal;
 use std::path::Path;
+use std::time::Duration;
 
+use k8s_openapi::NamespaceResourceScope;
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{
-    ConfigMap, Namespace, Node, PersistentVolumeClaim, Secret, ServiceAccount,
+    ConfigMap, Namespace, Node, PersistentVolumeClaim, Pod, Secret, ServiceAccount,
 };
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{DeleteParams, ListParams};
-use kube::{Api, Client};
+use kube::{Api, Client, Resource};
+use serde::de::DeserializeOwned;
 
 use crate::config::Settings;
 use crate::install::{
@@ -31,6 +35,8 @@ const GROUP: &str = "l8s.lemonade-server.ai";
 const HOOK_COMPONENTS: &str = "download,scale,registry-status";
 /// The namespace of the sandboxes' controller, which the tools playbook installs, not l8s.
 const AGENT_SANDBOX: &str = "agent-sandbox-system";
+const POLL: Duration = Duration::from_secs(2);
+const PODS_END: Duration = Duration::from_mins(5);
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
@@ -90,6 +96,8 @@ pub fn plan(here: ThisHost, options: Options, settings: &Settings) -> Plan {
                 "uninstall",
                 release,
                 "--wait",
+                "--cascade",
+                "foreground",
                 "--timeout",
                 "10m",
                 "--ignore-not-found",
@@ -284,31 +292,28 @@ pub async fn delete_leftovers(
         "app.kubernetes.io/name=l8s,app.kubernetes.io/instance={release},app.kubernetes.io/component in ({HOOK_COMPONENTS})"
     ));
     let background = DeleteParams::background();
-    let deleted = |kind: &str, e: kube::Error| format!("deleting {kind} in {namespace}: {e}");
-    Api::<Job>::namespaced(client.clone(), namespace)
-        .delete_collection(&background, &hooks)
+    delete_labeled::<Job>(&client, namespace, &hooks).await?;
+    delete_labeled::<ConfigMap>(&client, namespace, &hooks).await?;
+    delete_labeled::<NetworkPolicy>(&client, namespace, &hooks).await?;
+    delete_labeled::<ServiceAccount>(&client, namespace, &hooks).await?;
+    delete_labeled::<Role>(&client, namespace, &hooks).await?;
+    delete_labeled::<RoleBinding>(&client, namespace, &hooks).await?;
+    // Helm's --wait can return while the release's pods still end, as the hook Jobs' do once deleted, and a volume
+    // stays while a pod uses it.
+    let pods = Api::<Pod>::namespaced(client.clone(), namespace);
+    let ours = ListParams::default().labels(&format!("app.kubernetes.io/instance={release}"));
+    let ended = async {
+        loop {
+            match pods.list(&ours).await {
+                Ok(listed) if listed.items.is_empty() => return Ok(()),
+                Ok(_) => tokio::time::sleep(POLL).await,
+                Err(e) => return Err(format!("listing {release}'s pods in {namespace}: {e}")),
+            }
+        }
+    };
+    tokio::time::timeout(PODS_END, ended)
         .await
-        .map_err(|e| deleted("the hook Jobs", e))?;
-    Api::<ConfigMap>::namespaced(client.clone(), namespace)
-        .delete_collection(&background, &hooks)
-        .await
-        .map_err(|e| deleted("the hook ConfigMaps", e))?;
-    Api::<NetworkPolicy>::namespaced(client.clone(), namespace)
-        .delete_collection(&background, &hooks)
-        .await
-        .map_err(|e| deleted("the hook NetworkPolicies", e))?;
-    Api::<ServiceAccount>::namespaced(client.clone(), namespace)
-        .delete_collection(&background, &hooks)
-        .await
-        .map_err(|e| deleted("the hook ServiceAccounts", e))?;
-    Api::<Role>::namespaced(client.clone(), namespace)
-        .delete_collection(&background, &hooks)
-        .await
-        .map_err(|e| deleted("the hook Roles", e))?;
-    Api::<RoleBinding>::namespaced(client.clone(), namespace)
-        .delete_collection(&background, &hooks)
-        .await
-        .map_err(|e| deleted("the hook RoleBindings", e))?;
+        .map_err(|_| format!("{release}'s pods in {namespace} were still there after 5 min; kubectl -n {namespace} get pods says which"))??;
     let claims = Api::<PersistentVolumeClaim>::namespaced(client.clone(), namespace);
     let mut volumes = vec![format!("{release}-pvc-l8s-registry-0")];
     if models {
@@ -338,6 +343,28 @@ pub async fn delete_leftovers(
         "NetworkPolicy",
         &metrics,
     )
+}
+
+/// Deletes every `K` in `namespace` that `labeled` selects, Jobs with their pods.
+async fn delete_labeled<K>(
+    client: &Client,
+    namespace: &str,
+    labeled: &ListParams,
+) -> Result<(), String>
+where
+    K: Resource<Scope = NamespaceResourceScope> + Clone + DeserializeOwned + Debug,
+    K::DynamicType: Default,
+{
+    Api::<K>::namespaced(client.clone(), namespace)
+        .delete_collection(&DeleteParams::background(), labeled)
+        .await
+        .map(drop)
+        .map_err(|e| {
+            format!(
+                "deleting the hook {}s in {namespace}: {e}",
+                K::kind(&K::DynamicType::default())
+            )
+        })
 }
 
 /// Deletes the gateway's certificate in `namespace`, and Lemonnetes's custom resource definitions,
