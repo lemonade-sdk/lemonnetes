@@ -1641,6 +1641,26 @@ tests:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: lemonade
         documentSelector: {path: spec.policyName, value: l8s-lemonade-lemonade-lemonade-pods}
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector: {path: spec.policyName, value: l8s-lemonade-lemonade-lemonade-pods}
+      - equal:
+          path: spec.validations[0].expression
+          value: "has(oldObject.metadata.labels) && ['app.kubernetes.io/name', 'app.kubernetes.io/instance', 'app.kubernetes.io/component'].all(k, k in oldObject.metadata.labels) && oldObject.metadata.labels['app.kubernetes.io/name'] == 'l8s' && oldObject.metadata.labels['app.kubernetes.io/instance'] == 'lemonade' && oldObject.metadata.labels['app.kubernetes.io/component'] == 'lemonade'"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.validations[1].expression
+          value: "(has(request.subResource) && request.subResource != '') || (object.spec == oldObject.spec && object.metadata.labels == oldObject.metadata.labels && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) && (!has(object.metadata.annotations) || object.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(oldObject.metadata.annotations) && k in oldObject.metadata.annotations && oldObject.metadata.annotations[k] == object.metadata.annotations[k]))) && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(object.metadata.annotations) && k in object.metadata.annotations))))"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+      - equal:
+          path: spec.validations[2].expression
+          value: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name && (c.name != 'lemonade' ? o == c : (has(c.resources.limits) == has(o.resources.limits) && (!has(c.resources.limits) || c.resources.limits == o.resources.limits) && c.resources.requests.all(k, k == 'memory' || (k in o.resources.requests && o.resources.requests[k] == c.resources.requests[k])) && o.resources.requests.all(k, k == 'memory' || k in c.resources.requests) && quantity(c.resources.requests['memory']).compareTo(quantity('4Gi')) >= 0))))"
+        documentSelector: {path: "spec.matchConditions[0].name", value: control}
 
   - it: labels each version of an engine with the engine's name, so control tells a retag from a removal
     template: engines.yaml

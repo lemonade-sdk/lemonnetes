@@ -969,6 +969,14 @@ tests:
           path: spec.policyName
           value: l8s-lemonade-lemonade-volume
         documentIndex: 2
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentIndex: 2
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 1
 
   - it: sets aside, before its Lemonade starts, the settings an older chart's Lemonade saved on the volume, which would override its own
     template: download.yaml

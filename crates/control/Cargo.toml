@@ -24,6 +24,7 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
+serde-saphyr = "3.0"
 shuttle = "0.9.10"
 shuttle-parking_lot = { version = "0.12.5", features = ["shuttle"] }
 tokio = { version = "1", features = ["io-util", "net", "test-util"] }

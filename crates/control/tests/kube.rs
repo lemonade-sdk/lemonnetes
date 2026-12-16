@@ -48,14 +48,24 @@ const FAIL_CLOSED_WITHIN: Duration = Duration::from_secs(80);
 /// Once it answers again: kube's watch backoff, at most 30 s and up to twice that with its
 /// jitter, then a list.
 const RECOVER_WITHIN: Duration = Duration::from_secs(90);
-const RBAC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rbac.json");
-const ADMISSION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/admission.json");
-/// The namespace `rbac.json` and `admission.json` name, wherever an install's namespace goes, at
-/// the end of each value naming it: the API group has it inside.
-const INSTALL_NAMESPACE: &str = "lemonade";
-/// Control's `ServiceAccount` in `rbac.json`.
-const CONTROL_ACCOUNT: &str = "l8s-control";
-/// The group `rbac.json` and `admission.json` let create sessions, and no one else.
+const CHART: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/chart/lemonnetes");
+/// The chart's objects that grant rights, as `helm template` renders them for a release named
+/// `l8s` with the gateway and tools.
+const RBAC: &[&str] = &[
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+];
+/// The chart's admission policies, which limit what those rights allow.
+const ADMISSION: &[&str] = &[
+    "ValidatingAdmissionPolicy",
+    "ValidatingAdmissionPolicyBinding",
+];
+/// Control's `ServiceAccount`, the gateway's, in a release named `l8s`.
+const CONTROL_ACCOUNT: &str = "l8s-gateway";
+/// The group the chart lets create sessions, and no one else.
 const OPERATORS: &str = "l8s:operators";
 const READY_GATE: &str = "l8s.lemonade-server.ai/test-ready";
 const HOLD: &str = "l8s.lemonade-server.ai/test-hold";
@@ -218,17 +228,41 @@ impl Cluster {
         (control, running)
     }
 
-    /// Applies the `List` at `path` for an install in this namespace. Returns the cluster-scoped
-    /// objects named for it, for `delete`.
-    async fn apply(&self, path: &str) -> Vec<(Api<DynamicObject>, String)> {
-        let list = std::fs::read_to_string(path).unwrap().replace(
-            &format!("{INSTALL_NAMESPACE}\""),
-            &format!("{}\"", self.namespace),
+    /// Applies the chart's objects of `kinds` in this namespace, as `helm template` renders them
+    /// for a release named `l8s` here, so these tests check the chart's own. Returns the
+    /// cluster-scoped objects named for it, for `delete`.
+    async fn apply(&self, kinds: &[&str]) -> Vec<(Api<DynamicObject>, String)> {
+        let rendered = std::process::Command::new("helm")
+            .args(["template", "l8s", CHART, "--namespace", &self.namespace])
+            .args(["--show-only", "templates/gateway.yaml"])
+            .args(["--show-only", "templates/cluster.yaml"])
+            .args(["--show-only", "templates/operator.yaml"])
+            .args(["--set", "gateway.image=example.com/l8s-gateway:test"])
+            .args(["--set", "node=node-a", "--set", "tools.enabled=true"])
+            .args(["--set", "devices=null", "--set", "backend=cpu"])
+            .args(["--set", "clusterDNS.serviceIP=10.96.0.10"])
+            .args(["--set", "gateway.apiServer.cidrs={192.0.2.1/32}"])
+            .args(["--set", "gateway.apiServer.ports={6443}"])
+            .output()
+            .expect("helm, which renders the chart");
+        assert!(
+            rendered.status.success(),
+            "{}",
+            String::from_utf8_lossy(&rendered.stderr)
         );
-        let list: Value = serde_json::from_str(&list).unwrap();
+        let objects: Vec<Value> =
+            serde_saphyr::from_multiple(&String::from_utf8(rendered.stdout).unwrap()).unwrap();
         let mut named = Vec::new();
-        for item in list["items"].as_array().unwrap() {
-            let object: DynamicObject = serde_json::from_value(item.clone()).unwrap();
+        for item in objects {
+            // Leaves out what the tests don't install, and the sandboxes' namespace's objects.
+            if !kinds.contains(&item["kind"].as_str().unwrap_or_default())
+                || item["metadata"]["namespace"]
+                    .as_str()
+                    .is_some_and(|n| n != self.namespace)
+            {
+                continue;
+            }
+            let object: DynamicObject = serde_json::from_value(item).unwrap();
             let kind = GroupVersionKind::try_from(object.types.as_ref().unwrap()).unwrap();
             let (resource, capabilities) =
                 discovery::pinned_kind(&self.client, &kind).await.unwrap();
@@ -367,7 +401,7 @@ impl Cluster {
             .unwrap();
     }
 
-    /// Waits until agentgateway's configuration in `ConfigMap` `l8s-tools` has a route for each of
+    /// Waits until agentgateway's configuration in `ConfigMap` `l8s-agentgateway` has a route for each of
     /// `routes`' target lists.
     async fn until_tools_configured(&self, routes: Value) {
         let configured = |config: Option<&ConfigMap>| {
@@ -386,7 +420,7 @@ impl Cluster {
         };
         tokio::time::timeout(
             SYNC_TIMEOUT,
-            await_condition(self.api(), "l8s-tools", configured),
+            await_condition(self.api(), "l8s-agentgateway", configured),
         )
         .await
         .unwrap_or_else(|_| panic!("agentgateway's configuration never had {routes}"))
@@ -1343,7 +1377,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         .api::<ConfigMap>()
         .create(
             &PostParams::default(),
-            &serde_json::from_value(json!({"metadata": {"name": "l8s-tools"}})).unwrap(),
+            &serde_json::from_value(json!({"metadata": {"name": "l8s-agentgateway"}})).unwrap(),
         )
         .await
         .unwrap();
@@ -1365,7 +1399,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         impersonating(cluster.config.clone(), &account, &[]),
         &cluster.namespace,
         DEFAULT_MAX_SESSION_LIFETIME,
-        Some("l8s-tools".to_owned()),
+        Some("l8s-agentgateway".to_owned()),
     )
     .unwrap();
     tokio::time::timeout(SYNC_TIMEOUT, control.synced())
