@@ -236,6 +236,32 @@ tests:
       - failedTemplate:
           errorPattern: settings.port would move Lemonade off the port the pod serves
 
+  - it: turns Lemonade's telemetry off in the serving pod's defaults and the download and build Jobs'
+    set:
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"telemetry": \{\n    "enabled": false\n  \}'
+        template: configmap.yaml
+      - matchRegex:
+          path: data["download.json"]
+          pattern: '"telemetry": \{\n    "enabled": false\n  \}'
+        template: download.yaml
+        documentIndex: 0
+
+  - it: refuses settings.telemetry, whose export carries prompts and answers
+    template: deployment.yaml
+    set:
+      settings:
+        telemetry:
+          enabled: true
+          otlp:
+            endpoint: https://collector.example/v1/traces
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.telemetry is the chart's: Lemonade's telemetry exports each request's prompt and answer"
+
   - it: refuses settings.offline, which the chart sets for Lemonade and the download Job
     template: deployment.yaml
     set:

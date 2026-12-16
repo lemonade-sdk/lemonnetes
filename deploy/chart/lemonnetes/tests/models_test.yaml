@@ -25,7 +25,10 @@ tests:
                 "llamacpp": {
                   "backend": "auto"
                 },
-                "offline": true
+                "offline": true,
+                "telemetry": {
+                  "enabled": false
+                }
               }
         template: configmap.yaml
 

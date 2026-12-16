@@ -348,7 +348,10 @@ tests:
                 "backend": "auto"
               },
               "max_loaded_models": 1,
-              "offline": false
+              "offline": false,
+              "telemetry": {
+                "enabled": false
+              }
             }
       - equal:
           path: data["models.txt"]
@@ -609,7 +612,10 @@ tests:
                 "backend": "auto"
               },
               "max_loaded_models": 1,
-              "offline": true
+              "offline": true,
+              "telemetry": {
+                "enabled": false
+              }
             }
       - equal:
           path: data["models.txt"]
