@@ -4827,6 +4827,49 @@ mod tests {
     }
 
     #[test]
+    fn a_request_whose_session_closes_while_it_waits_for_a_slot_is_refused_in_the_audit() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut at = 0;
+        runtime.block_on(async {
+            let (control, mut sessions, _engine) = control();
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            let running = Arc::new(Semaphore::new(0));
+            gateway.engines.lock().insert(
+                "engine-finance".to_owned(),
+                (
+                    Arc::new(Semaphore::new(PARALLEL + ENGINE_WAITING)),
+                    Arc::clone(&running),
+                ),
+            );
+            let call = tokio::spawn(gateway.clone().handle(chat(
+                KEY,
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            while waiting(&gateway, "engine-finance") == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            sessions.apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+            running.add_permits(1);
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(refusal_code(response).await, "invalid_api_key");
+        });
+        forbade_once(&logged, &mut at, "session_closed");
+    }
+
+    #[test]
     fn every_refusal_after_a_wait_for_a_body_or_the_budget_writes_one_audit_line_naming_its_code() {
         let logged = Captured::default();
         let seen = logged.clone();
