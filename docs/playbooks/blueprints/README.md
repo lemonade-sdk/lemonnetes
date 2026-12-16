@@ -2,7 +2,7 @@
 
 [AMD's solution blueprints](https://github.com/amd-enterprise-ai/solution-blueprints) are Helm charts of AI apps, such as agents that draft patient emails or write reports. Each starts its own model server, unless you point it at an existing one. Pointed at Lemonnetes, a blueprint's app calls models through the gateway, with a person's key. The playbooks here were checked at the repository's commit `e2126f78c665c4fe9715a153b92ff795023e2c76`, or `bb233d0cc997c3da39fd8f5d1263103f2140c466` where a playbook says so, with the charts and images AMD published from it.
 
-Each blueprint is AMD's own Helm chart, outside this repository. Its folder in [deploy/blueprints](../../../deploy/blueprints) renders that chart with kustomize, with Lemonnetes's values and patches, so `kubectl` installs it, and installs it again after a change, with nothing to undo by hand. `l8s` sets up only what Lemonnetes owns: the namespace's key, certificate, and network rules. None of this is part of a Lemonnetes install: a cluster gets it only when someone follows a blueprint's playbook. Each playbook checks the chart's SHA-256 before it unpacks it. That check is the chart's only pin: kustomize doesn't compare a `helmCharts` entry's version with the chart it finds.
+Each blueprint but one is AMD's own Helm chart, outside this repository. Its folder in [deploy/blueprints](../../../deploy/blueprints) renders that chart with kustomize, with Lemonnetes's values and patches, so `kubectl` installs it, and installs it again after a change, with nothing to undo by hand. The deskside secure agent gateway, which AMD ships without a chart, has a folder of its own manifests. `l8s` sets up only what Lemonnetes owns: the namespace's key, certificate, and network rules. None of this is part of a Lemonnetes install: a cluster gets it only when someone follows a blueprint's playbook. Each playbook checks the chart's SHA-256 before it unpacks it. That check is the chart's only pin: kustomize doesn't compare a `helmCharts` entry's version with the chart it finds.
 
 ## What Lemonnetes hosts, and what it doesn't
 
@@ -77,7 +77,7 @@ kind load image-archive l8s-bp-<name>.tar --name <cluster>
 
 ## The blueprints
 
-Preventative healthcare, AI report generator, MRI analysis, financial stock intelligence, agentic RAG, agentic testing, agentic translation, and AutoGen Studio run every night in CI, on kind on the CPU. The first four also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The status of blueprints without a playbook comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
+Preventative healthcare, AI report generator, MRI analysis, financial stock intelligence, agentic RAG, agentic testing, agentic translation, AutoGen Studio, and the deskside secure agent gateway run every night in CI, on kind on the CPU. The first four also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The status of blueprints without a playbook comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
 
 | Blueprint | Status | Why | Playbook |
 | --- | --- | --- | --- |
@@ -88,6 +88,7 @@ Preventative healthcare, AI report generator, MRI analysis, financial stock inte
 | autogen-studio | Works, with its folder and an image you build | No sign-in, so one install per person, and code the model writes runs in its pod, contained but not sandboxed | [AutoGen Studio](autogen-studio.md) |
 | clinical-diagnostic-assistant | In progress | MedGemma isn't in the catalog, so declare it, and its NER and SapBERT pods download models from Hugging Face | — |
 | continuedev-assistant | In progress | Autocomplete needs `/v1/completions`, which the gateway doesn't serve | — |
+| deskside-secure-agent-gateway | Works, with its folder and an image you build | Local tier only: its router and cloud escalation stay off. Claude Code runs in the pod, and its commands in AXIS's sandbox. Its audit's user is asserted, not authenticated | [Deskside secure agent gateway](deskside-secure-agent-gateway.md) |
 | financial-stock-intelligence | Works, with its folder and an image you build | Reads Yahoo Finance, so its pod needs the internet, at the empty label | [Financial stock intelligence](financial-stock-intelligence.md) |
 | fintech-fraud-detection | In progress | Graph and XGBoost models on GPUs of its own, with no LLM | — |
 | fintech-kyc-onboarding | Out of scope as packaged | Its back end always requests a GPU and runs `rocminfo` | — |

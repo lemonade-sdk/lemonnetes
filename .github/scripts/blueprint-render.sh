@@ -19,21 +19,24 @@ for folder in deploy/blueprints/*/; do
   [ -f "$folder/kustomization.yaml" ] && [ "$(yq '.kind' "$folder/kustomization.yaml")" != Component ] || continue
   playbook=docs/playbooks/blueprints/$name.md
   namespace=$(yq '.namespace' "$folder/kustomization.yaml")
-  download=
-  for step in 1 2 3 4 5 6 7 8 9; do
-    block=$(bash "$(dirname "$0")/playbook-step.sh" "$playbook" "## Install it" "$step")
-    if grep -q '^helm pull ' <<< "$block"; then
-      download=$block
-      break
-    fi
-  done
-  [ -n "$download" ] || { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
-  # Docker Hub and ghcr.io refuse a pull now and then.
-  for attempt in 1 2 3; do
-    bash -euo pipefail -c "$download" && break
-    [ "$attempt" -lt 3 ] || { echo "::error::$playbook's download step failed 3 times"; exit 1; }
-    sleep 10
-  done
+  # A folder of its own manifests, with no Helm chart, has nothing to download.
+  if grep -rqx 'helmCharts:' --include=kustomization.yaml "$folder"; then
+    download=
+    for step in 1 2 3 4 5 6 7 8 9; do
+      block=$(bash "$(dirname "$0")/playbook-step.sh" "$playbook" "## Install it" "$step")
+      if grep -q '^helm pull ' <<< "$block"; then
+        download=$block
+        break
+      fi
+    done
+    [ -n "$download" ] || { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
+    # Docker Hub and ghcr.io refuse a pull now and then.
+    for attempt in 1 2 3; do
+      bash -euo pipefail -c "$download" && break
+      [ "$attempt" -lt 3 ] || { echo "::error::$playbook's download step failed 3 times"; exit 1; }
+      sleep 10
+    done
+  fi
   out=$(kubectl kustomize --enable-helm "$folder")
   others=$(yq ea -N "select((.metadata.namespace != null and .metadata.namespace != \"$namespace\") or (.kind as \$k | $cluster_wide | any_c(. == \$k))) | .kind + \"/\" + .metadata.name" <<< "$out")
   if [ -n "$others" ]; then

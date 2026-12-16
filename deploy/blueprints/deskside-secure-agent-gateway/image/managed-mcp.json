@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "axis": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/opt/deskside/axis_mcp_connector/src/server.js"]
+    }
+  }
+}
