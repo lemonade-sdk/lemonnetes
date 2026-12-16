@@ -1683,6 +1683,25 @@ mod tests {
     }
 
     #[test]
+    fn pod_security_restricts_every_namespace_but_kube_system() {
+        let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
+        let config = &admission["plugins"][0]["configuration"];
+        assert_eq!(admission["plugins"][0]["name"], "PodSecurity");
+        assert_eq!(
+            config["defaults"],
+            json!({
+                "enforce": "restricted",
+                "enforce-version": "latest",
+                "audit": "restricted",
+                "audit-version": "latest",
+                "warn": "restricted",
+                "warn-version": "latest",
+            })
+        );
+        assert_eq!(config["exemptions"], json!({"namespaces": ["kube-system"]}));
+    }
+
+    #[test]
     fn the_api_server_reads_the_files_the_install_writes_before_k3s_starts() {
         let steps = plan(
             &linux(),
