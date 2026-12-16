@@ -559,9 +559,14 @@ pub fn plan(
             settings,
             K3S_VERSION,
             before_k3s(host, options, settings)?,
-            &[format!(
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
-            )],
+            // A K3s of the same version restarts only when forced, and its containerd reads
+            // registries.yaml only as it starts.
+            &[
+                format!(
+                    "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
+                ),
+                "INSTALL_K3S_FORCE_RESTART=true".to_owned(),
+            ],
             None,
         ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
