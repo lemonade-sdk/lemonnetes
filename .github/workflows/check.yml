@@ -179,12 +179,12 @@ jobs:
       - name: The health blueprints' playbooks leave their namespaces off the internet once set up
         run: |
           dir=docs/playbooks/blueprints
-          # The clinical playbook's step 4, its code only: it connects again without --internet, and never applies warm.
-          sealed=$(awk '/^4\. Close the internet/{on = 1} on && /^## /{on = 0} on && /^   ```$/{code = 0} on && code{print} on && /^   ```bash$/{code = 1}' "$dir/clinical-diagnostic-assistant.md")
+          # The clinical playbook's step 5, its code only: it connects again without --internet, and never applies warm.
+          sealed=$(awk '/^5\. Close the internet/{on = 1} on && /^## /{on = 0} on && /^   ```$/{code = 0} on && code{print} on && /^   ```bash$/{code = 1}' "$dir/clinical-diagnostic-assistant.md")
           # shellcheck disable=SC2016 # the playbook's own $ns, as written
           grep -qF 'l8s connect "$ns" --user' <<< "$sealed"
           if grep -qE -e '--internet|/warm' <<< "$sealed"; then
-            echo "::error::the clinical playbook's step 4 must connect without --internet, and not apply warm"; exit 1
+            echo "::error::the clinical playbook's step 5 must connect without --internet, and not apply warm"; exit 1
           fi
           # Its NER and embedding services load their models offline, as rendered; the render step downloaded its chart.
           offline=$(kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant | yq ea -o=json -I=0 'select(.kind == "Deployment")' |
@@ -3155,7 +3155,9 @@ jobs:
           l8s user add bob
 
       - name: BuildKit, for a playbook that builds its blueprint's image
-        if: ${{ hashFiles(format('deploy/blueprints/{0}/image/Dockerfile', matrix.playbook)) != '' }}
+        if: >-
+          ${{ hashFiles(format('deploy/blueprints/{0}/image/Dockerfile', matrix.playbook)) != ''
+          || hashFiles(format('deploy/blueprints/{0}/image/*/Dockerfile', matrix.playbook)) != '' }}
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - name: The playbook's steps as written, with this job's model, and what the blueprint makes through the gateway
@@ -3170,11 +3172,13 @@ jobs:
             for n in 2 3 4 5 6 7 8 9; do
               block=$(step "$PLAYBOOK" "## Install it" "$n")
               printf '%s\n' "$block"
-              # A step that builds the blueprint's image loads it as the README says, into this job's cluster.
+              # A step that builds a blueprint's images loads each archive as the README says, into this job's cluster.
               if grep -q 'docker buildx build' <<< "$block"; then
-                step docs/playbooks/blueprints/README.md "## Build a blueprint's image" flat |
-                  sed "s/<name>/$(basename "$PLAYBOOK" .md)/; s/<cluster>/l8s/" | grep -x 'kind load image-archive .*' ||
-                  { echo "::error::The README's Build a blueprint's image section has no kind load line, as this job expects"; exit 1; }
+                while read -r tar; do
+                  step docs/playbooks/blueprints/README.md "## Build a blueprint's image" flat |
+                    sed "s/l8s-bp-<name>.tar/$tar/; s/<cluster>/l8s/" | grep -x 'kind load image-archive .*' ||
+                    { echo "::error::The README's Build a blueprint's image section has no kind load line, as this job expects"; exit 1; }
+                done < <(grep -o 'dest=[^,]*' <<< "$block" | cut -d= -f2)
               fi
             done
             step "$PLAYBOOK" "## $RUN" flat

@@ -5,6 +5,13 @@ helmCharts:
     releaseName: clinical
     namespace: bp-clinical
     valuesFile: values.yaml
+images:
+  - name: registry-1.docker.io/amdenterpriseai/image-aimsb-clinical-diagnostic-assistant-ner
+    newName: l8s-bp-clinical-diagnostic-assistant-ner
+    newTag: "0.2.3"
+  - name: registry-1.docker.io/amdenterpriseai/image-aimsb-clinical-diagnostic-assistant-embedding
+    newName: l8s-bp-clinical-diagnostic-assistant-embedding
+    newTag: "0.2.3"
 patches:
   - path: ui-nginx.yaml
     target: {kind: ConfigMap, name: aimsb-cda-clinical-ui-nginx}
@@ -14,6 +21,7 @@ patches:
         path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
         value: "true"
   # Both download public models, so they need no token; HF_HUB_OFFLINE keeps them from reaching Hugging Face once warm.
+  # HF_MODEL_REVISION pins each model to a commit. GLiNER-BioMed's is Hugging Face's safetensors conversion of main.
   - target: {kind: Deployment, name: aimsb-cda-clinical-ner}
     patch: |-
       apiVersion: apps/v1
@@ -25,11 +33,14 @@ patches:
           spec:
             containers:
               - name: ner
+                imagePullPolicy: Never
                 env:
                   - name: HUGGING_FACE_HUB_TOKEN
                     $patch: delete
                   - name: HF_HUB_OFFLINE
                     value: "1"
+                  - name: HF_MODEL_REVISION
+                    value: b4344d38e7acc73bfd88fb48c661582177e7ceb5
   - target: {kind: Deployment, name: aimsb-cda-clinical-embedding}
     patch: |-
       apiVersion: apps/v1
@@ -41,11 +52,14 @@ patches:
           spec:
             containers:
               - name: embedding
+                imagePullPolicy: Never
                 env:
                   - name: HUGGING_FACE_HUB_TOKEN
                     $patch: delete
                   - name: HF_HUB_OFFLINE
                     value: "1"
+                  - name: HF_MODEL_REVISION
+                    value: 090663c3ae57bf35ffe4d0d468a2a88d03051a4d
   - target: {kind: Deployment, name: aimsb-cda-clinical-ui}
     patch: |-
       apiVersion: apps/v1

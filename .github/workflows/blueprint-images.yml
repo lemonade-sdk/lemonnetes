@@ -15,7 +15,7 @@ jobs:
   # blueprint's playbook builds its image on the operator's machine and checks it makes this digest. Nothing is
   # published: the images hold Debian's GPL packages, whose sources a published image would have to offer.
   image:
-    name: Build the ${{ matrix.blueprint }} blueprint's image${{ matrix.again && ', again on another runner' || '' }}
+    name: Build the ${{ matrix.blueprint }} blueprint's ${{ matrix.image && format('{0} ', matrix.image) || '' }}image${{ matrix.again && ', again on another runner' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -25,8 +25,15 @@ jobs:
       matrix:
         blueprint: [agentic-testing, agentic-translation, autogen-studio, deskside-secure-agent-gateway, financial-stock-intelligence, pdf-to-podcast]
         again: [false, true]
+        # A blueprint with several images keeps each in a folder of its own under image/.
+        include:
+          - {blueprint: clinical-diagnostic-assistant, image: ner, again: false}
+          - {blueprint: clinical-diagnostic-assistant, image: ner, again: true}
+          - {blueprint: clinical-diagnostic-assistant, image: embedding, again: false}
+          - {blueprint: clinical-diagnostic-assistant, image: embedding, again: true}
     env:
       BLUEPRINT: ${{ matrix.blueprint }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,15 +47,15 @@ jobs:
           mkdir "$RUNNER_TEMP/image"
           # A fixed time, not the commit's, so the digest moves only when what's in the image does.
           SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
-            --output "type=oci,dest=$RUNNER_TEMP/image/$BLUEPRINT.tar,rewrite-timestamp=true" "deploy/blueprints/$BLUEPRINT/image"
-          tar -xOf "$RUNNER_TEMP/image/$BLUEPRINT.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
-          echo "The $BLUEPRINT blueprint's image is $(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
+            --output "type=oci,dest=$RUNNER_TEMP/image/image.tar,rewrite-timestamp=true" "deploy/blueprints/$BLUEPRINT/image${IMAGE:+/$IMAGE}"
+          tar -xOf "$RUNNER_TEMP/image/image.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
+          echo "The $BLUEPRINT blueprint's ${IMAGE:+$IMAGE }image is $(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, skipping what trivyignore.yaml lists until it expires
         if: ${{ !matrix.again }}
         run: |
           mkdir "$RUNNER_TEMP/oci"
-          tar -xf "$RUNNER_TEMP/image/$BLUEPRINT.tar" -C "$RUNNER_TEMP/oci"
+          tar -xf "$RUNNER_TEMP/image/image.tar" -C "$RUNNER_TEMP/oci"
           # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
           docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
             "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
@@ -56,11 +63,11 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.again && 'again-' || '' }}${{ matrix.blueprint }}-digest
+          name: ${{ matrix.again && 'again-' || '' }}${{ matrix.blueprint }}${{ matrix.image && format('-{0}', matrix.image) || '' }}-digest
           path: ${{ runner.temp }}/image/digest
 
   pinned:
-    name: The ${{ matrix.blueprint }} blueprint's playbook checks for the image both runners built
+    name: The ${{ matrix.blueprint }} blueprint's playbook checks for the ${{ matrix.image && format('{0} ', matrix.image) || '' }}image both runners built
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -70,8 +77,12 @@ jobs:
       fail-fast: false
       matrix:
         blueprint: [agentic-testing, agentic-translation, autogen-studio, deskside-secure-agent-gateway, financial-stock-intelligence, pdf-to-podcast]
+        include:
+          - {blueprint: clinical-diagnostic-assistant, image: ner}
+          - {blueprint: clinical-diagnostic-assistant, image: embedding}
     env:
       BLUEPRINT: ${{ matrix.blueprint }}
+      NAME: ${{ matrix.blueprint }}${{ matrix.image && format('-{0}', matrix.image) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,15 +90,15 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "*${{ matrix.blueprint }}-digest"
+          pattern: "*${{ matrix.blueprint }}${{ matrix.image && format('-{0}', matrix.image) || '' }}-digest"
           path: ${{ runner.temp }}/digests
 
       - name: Both digests, and the one the playbook's build step checks for, in bash and PowerShell
         run: |
-          built=$(cat "$RUNNER_TEMP/digests/$BLUEPRINT-digest/digest")
-          cmp "$RUNNER_TEMP/digests/again-$BLUEPRINT-digest/digest" "$RUNNER_TEMP/digests/$BLUEPRINT-digest/digest"
+          built=$(cat "$RUNNER_TEMP/digests/$NAME-digest/digest")
+          cmp "$RUNNER_TEMP/digests/again-$NAME-digest/digest" "$RUNNER_TEMP/digests/$NAME-digest/digest"
           playbook=docs/playbooks/blueprints/$BLUEPRINT.md
-          named=$(grep -F "l8s-bp-$BLUEPRINT.tar index.json" "$playbook" | grep -o 'sha256:[0-9a-f]\{64\}' | sort -u)
+          named=$(grep -F "l8s-bp-$NAME.tar index.json" "$playbook" | grep -o 'sha256:[0-9a-f]\{64\}' | sort -u)
           if [ "$named" != "$built" ]; then
             echo "::error file=$playbook::The image's digest is $built, so set the digest its build step checks for to it"
             exit 1
