@@ -554,6 +554,11 @@ jobs:
           source .github/scripts/annotate-failures.sh "K3s"
           bash .github/scripts/cluster.sh k3s
 
+      - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
+        run: |
+          source .github/scripts/annotate-failures.sh "CoreDNS's query log"
+          python3 .github/scripts/dns-leaks.py log
+
       - name: Base chart, the latest release's
         id: base
         env:
@@ -811,6 +816,11 @@ jobs:
           helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
+
+      - name: No cluster-internal name left the cluster, by CoreDNS's query log
+        run: |
+          source .github/scripts/annotate-failures.sh "DNS leaks"
+          python3 .github/scripts/dns-leaks.py check --image "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)"
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -1649,6 +1659,11 @@ jobs:
           source .github/scripts/annotate-failures.sh "k3d, a server and two agents"
           REGISTRIES_YAML="$RUNNER_TEMP/registry/registries.yaml" REGISTRY_CA="$RUNNER_TEMP/registry/ca.crt" bash .github/scripts/cluster.sh k3d
 
+      - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
+        run: |
+          source .github/scripts/annotate-failures.sh "CoreDNS's query log"
+          python3 .github/scripts/dns-leaks.py log
+
       - *download-build
 
       - name: Install Lemonnetes across the agents and run the end-to-end tests
@@ -1679,6 +1694,11 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "demo"
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+
+      - name: No cluster-internal name left the cluster, by CoreDNS's query log
+        run: |
+          source .github/scripts/annotate-failures.sh "DNS leaks"
+          python3 .github/scripts/dns-leaks.py check --image "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)"
 
       - name: Cluster state
         if: ${{ !success() }}

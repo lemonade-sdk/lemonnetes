@@ -132,7 +132,7 @@ tests:
           value:
             - --transport=streamable-http
             - --no-readability-js
-            - --proxy-url=http://lemonade-docs-fetch-proxy.lemonade.svc:3128
+            - --proxy-url=http://lemonade-docs-fetch-proxy:3128
             - --allowed-hosts
             - "*.kubernetes.io"
             - helm.sh
