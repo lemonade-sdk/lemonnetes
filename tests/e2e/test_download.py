@@ -1372,6 +1372,67 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
 
 
 @pytest.mark.download_change
+def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
+    tmp_path, gateway, finance_key, settled
+):
+    installed = values()
+    revision = release()["version"]
+    model = installed["models"][0]["name"]
+    before = lemonade_pod()["metadata"]["uid"]
+    old = {
+        item["metadata"]["name"]
+        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+            "items"
+        ]
+    }
+    changed = [
+        {**e, "ctxSize": e["ctxSize"] // 2} if e["model"] == model else e
+        for e in installed["engines"]
+    ]
+    upgraded = upgrade_models(tmp_path, installed["models"], changed)
+    assert upgraded.returncode == 0, upgraded.stderr
+    until_ready({e["name"]: ("True", "EngineReady") for e in changed})
+    now = {
+        item["metadata"]["name"]
+        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+            "items"
+        ]
+    }
+    new = now - old
+    retired = old - now
+    assert new and retired, (old, new)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            answers = [
+                pool.submit(long_answer, gateway, finance_key, model, True)
+                for _ in range(2)
+            ]
+            deadline = time.monotonic() + 120
+            while not any(loaded(name) for name in new):
+                assert time.monotonic() < deadline, "no changed engine loaded"
+                time.sleep(1)
+            # Lemonade kept the old engines' registrations, so the rollback lists them again while the
+            # changed ones still answer.
+            roll_back(revision)
+            deadline = time.monotonic() + 900
+            while any(loaded(name) for name in new):
+                assert not any(loaded(name) for name in retired), (
+                    "an old engine loaded beside a changed one still answering"
+                )
+                assert time.monotonic() < deadline, "a changed engine never unloaded"
+                time.sleep(1)
+            for answer in answers:
+                streamed = answer.result()
+                assert streamed["status"] == 200 and streamed["whole"], streamed
+        until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
+        asked(gateway, finance_key, model)
+        assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
+    finally:
+        if release()["version"] == revision + 1:
+            roll_back(revision)
+
+
+@pytest.mark.download_change
 def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]

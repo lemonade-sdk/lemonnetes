@@ -129,25 +129,18 @@ fn endpoint(pod: &Pod) -> Option<String> {
     })
 }
 
-/// Whether `loaded` has an engine that `config_map`'s `engines.txt`, the list its memory request
-/// is sized to, doesn't name; or may, while what Lemonade holds is unknown, as after the gateway
-/// restarts.
-fn holds_unlisted(config_map: &ConfigMap, loaded: Option<&BTreeSet<String>>) -> bool {
-    let Some(loaded) = loaded else {
-        return true;
-    };
-    let listed: BTreeSet<&str> = config_map
+/// The engines `config_map`'s `engines.txt` lists, the ones its memory request is sized to, by
+/// name without Lemonade's `user.`.
+fn listed(config_map: &ConfigMap) -> BTreeSet<String> {
+    config_map
         .data
         .as_ref()
         .and_then(|data| data.get("engines.txt"))
         .into_iter()
         .flat_map(|engines| engines.lines())
         .filter_map(|line| line.split_whitespace().next())
-        .map(|engine| engine.strip_prefix("user.").unwrap_or(engine))
-        .collect();
-    loaded
-        .iter()
-        .any(|engine| !listed.contains(engine.as_str()))
+        .map(|engine| engine.strip_prefix("user.").unwrap_or(engine).to_owned())
+        .collect()
 }
 
 /// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
@@ -202,7 +195,7 @@ async fn step(
     let mut draining = false;
     if let Some(address) = pod.status.as_ref().and_then(|s| s.pod_ip.as_ref()) {
         let short = wanted_mib.is_some_and(|w| allocated_mib.unwrap_or(0) < w);
-        draining = holds_unlisted(&config_map, control.memory_short(address, short).as_ref());
+        draining = control.memory_short(address, short, &listed(&config_map));
     }
     if wanted.is_some()
         && let Some(allocated) = allocated
@@ -266,36 +259,21 @@ mod tests {
 
     use k8s_openapi::api::core::v1::ConfigMap;
 
-    use super::{holds_unlisted, mib, quantity};
+    use super::{listed, mib, quantity};
 
     #[test]
-    fn the_request_holds_while_lemonade_has_loaded_an_engine_its_config_map_no_longer_lists() {
+    fn the_engines_a_config_map_lists_are_its_engines_txt_s_first_words_without_user() {
         let config_map = |engines: Option<&str>| ConfigMap {
             data: engines.map(|e| BTreeMap::from([("engines.txt".to_owned(), e.to_owned())])),
             ..ConfigMap::default()
         };
-        let loaded =
-            |names: &[&str]| -> BTreeSet<String> { names.iter().map(|&n| n.to_owned()).collect() };
-        // The new list arrives before the retired engine's ModelDeployment goes, while its answers run.
-        let listed = config_map(Some(
-            "user.lemonade-finance-2 engine-0.json user.Qwen3-0.6B model-0.json
-",
-        ));
-        assert!(holds_unlisted(
-            &listed,
-            Some(&loaded(&["lemonade-finance-1", "lemonade-finance-2"]))
-        ));
-        assert!(!holds_unlisted(
-            &listed,
-            Some(&loaded(&["lemonade-finance-2"]))
-        ));
-        assert!(!holds_unlisted(&listed, Some(&loaded(&[]))));
-        assert!(holds_unlisted(
-            &config_map(None),
-            Some(&loaded(&["lemonade-finance-1"]))
-        ));
-        // A new gateway hasn't yet asked Lemonade what it holds.
-        assert!(holds_unlisted(&listed, None));
+        assert_eq!(
+            listed(&config_map(Some(
+                "user.lemonade-finance-2 engine-0.json user.Qwen3-0.6B model-0.json\n"
+            ))),
+            BTreeSet::from(["lemonade-finance-2".to_owned()])
+        );
+        assert_eq!(listed(&config_map(None)), BTreeSet::new());
     }
 
     #[test]

@@ -625,7 +625,7 @@ impl Control {
                 false,
                 "WaitingForMemory",
                 format!(
-                    "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to"
+                    "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to, or still holds an engine its list dropped, whose answers end first"
                 ),
             ),
             Err(Unready::NotRegistered { endpoint }) => (
@@ -1060,13 +1060,28 @@ impl Control {
         Some(endpoints)
     }
 
-    /// Records whether the Lemonade pod at `address` has less memory than its engines need, and
-    /// returns the engines, by name, each endpoint of that address has loaded, or `None` while no
-    /// endpoint there has said, as after the gateway starts.
-    pub fn memory_short(&self, address: &str, short: bool) -> Option<BTreeSet<String>> {
+    /// Records whether the Lemonade pod at `address` has less memory than the engines `listed` in
+    /// its `ConfigMap` need, or may still hold one the list dropped, whose answers run on its memory:
+    /// either keeps each engine it hasn't loaded from work, as a rollback lists again one Lemonade
+    /// kept registered. Returns whether it may hold one the list dropped, as it may until the
+    /// gateway has read what it holds, as after the gateway starts.
+    pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
+        let draining = {
+            let loaded = self.inner.loaded.borrow();
+            let mut at = loaded
+                .iter()
+                .filter(|(endpoint, _)| {
+                    endpoint
+                        .rsplit_once(':')
+                        .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
+                })
+                .peekable();
+            at.peek().is_none()
+                || at.any(|(_, names)| names.iter().any(|name| !listed.contains(name)))
+        };
         let changed = {
             self.inner.short.send_if_modified(|held| {
-                if short {
+                if short || draining {
                     held.insert(address.to_owned())
                 } else {
                     held.remove(address)
@@ -1077,17 +1092,7 @@ impl Control {
             self.inner.registered.send_modify(|_| {});
             self.inner.updates.send_modify(|count| *count += 1);
         }
-        let loaded = self.inner.loaded.borrow();
-        let mut at = loaded
-            .iter()
-            .filter(|(endpoint, _)| {
-                endpoint
-                    .rsplit_once(':')
-                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
-            })
-            .peekable();
-        at.peek()?;
-        Some(at.flat_map(|(_, names)| names.iter().cloned()).collect())
+        draining
     }
 
     /// Changes each time the engines Lemonade has registered change.

@@ -1037,44 +1037,75 @@ async fn nothing_is_decided_before_every_cache_has_listed() {
     assert_eq!((control.users(), control.sessions()), (None, None));
 }
 
+/// The engines key-a may use for `MODEL`: those that take work, and those held back.
+fn engines_for(world: &World) -> (Vec<String>, Vec<String>) {
+    let opened = world
+        .control
+        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .unwrap();
+    let mut candidates: Vec<String> = opened
+        .candidates
+        .iter()
+        .map(|c| c.deployment.clone())
+        .collect();
+    candidates.sort();
+    (candidates, opened.unready)
+}
+
 #[tokio::test]
 async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_memory() {
     let world = World::new();
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
-    let ready = |world: &World| -> (Vec<String>, Vec<String>) {
-        let opened = world
-            .control
-            .open_request(&key_hash("key-a"), Some(&name(MODEL)))
-            .unwrap();
-        (
-            opened
-                .candidates
-                .iter()
-                .map(|c| c.deployment.clone())
-                .collect(),
-            opened.unready,
-        )
-    };
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
     // A rollback adds back an engine whose registration Lemonade kept, while the pod is short.
     world.control.loads([(
         ENDPOINT.to_owned(),
         Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])),
     )]);
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, true, &listed));
     assert_eq!(
-        world.control.memory_short(ENDPOINT_ADDRESS, true),
-        Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()]))
-    );
-    assert_eq!(
-        ready(&world),
+        engines_for(&world),
         (
             vec![OTHER_DEPLOYMENT.to_owned()],
             vec![DEPLOYMENT.to_owned()]
         ),
         "only the engine already loaded takes work"
     );
-    world.control.memory_short(ENDPOINT_ADDRESS, false);
-    let (mut candidates, unready) = ready(&world);
-    candidates.sort();
+    world.control.memory_short(ENDPOINT_ADDRESS, false, &listed);
+    let (candidates, unready) = engines_for(&world);
+    assert_eq!(candidates, [OTHER_DEPLOYMENT, DEPLOYMENT]);
+    assert_eq!(unready, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_engine_a_rollback_lists_again_waits_while_lemonade_holds_one_the_list_dropped() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    // The rollback lists both again, whose registrations Lemonade kept, while the engine that
+    // replaced one still answers, though the pod has the memory the list needs.
+    world.control.loads([(
+        ENDPOINT.to_owned(),
+        Some(BTreeSet::from([
+            OTHER_DEPLOYMENT.to_owned(),
+            "engine-replacement".to_owned(),
+        ])),
+    )]);
+    assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned()],
+            vec![DEPLOYMENT.to_owned()]
+        ),
+        "the engine not loaded waits for the dropped one to unload"
+    );
+    world.control.loads([(
+        ENDPOINT.to_owned(),
+        Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])),
+    )]);
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    let (candidates, unready) = engines_for(&world);
     assert_eq!(candidates, [OTHER_DEPLOYMENT, DEPLOYMENT]);
     assert_eq!(unready, Vec::<String>::new());
 }
@@ -1084,6 +1115,8 @@ async fn a_running_lemonade_s_loads_stand_through_an_unanswered_query_and_after_
  {
     let mut world = World::new();
     let both = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    // The upgrade's new list drops both.
+    let listed = BTreeSet::new();
     world
         .control
         .lemonade_pods(BTreeSet::from([ENDPOINT.to_owned()]));
@@ -1091,9 +1124,8 @@ async fn a_running_lemonade_s_loads_stand_through_an_unanswered_query_and_after_
         .control
         .loads([(ENDPOINT.to_owned(), Some(both.clone()))]);
     world.control.loads([(ENDPOINT.to_owned(), None)]);
-    assert_eq!(
-        world.control.memory_short(ENDPOINT_ADDRESS, false),
-        Some(both.clone()),
+    assert!(
+        world.control.memory_short(ENDPOINT_ADDRESS, false, &listed),
         "a health query that failed forgets nothing"
     );
 
@@ -1114,18 +1146,15 @@ async fn a_running_lemonade_s_loads_stand_through_an_unanswered_query_and_after_
     world
         .control
         .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
-    assert_eq!(
-        world.control.memory_short(ENDPOINT_ADDRESS, false),
-        Some(BTreeSet::new())
-    );
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
 
-    // Once its pod is gone, an unanswered query forgets it, and its loads are unknown.
+    // Once its pod is gone, an unanswered query forgets it, and what it holds is unknown again.
     world
         .control
         .loads([(ENDPOINT.to_owned(), Some(both.clone()))]);
     world.control.lemonade_pods(BTreeSet::new());
     world.control.loads([(ENDPOINT.to_owned(), None)]);
-    assert_eq!(world.control.memory_short(ENDPOINT_ADDRESS, false), None);
+    assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &both));
 }
 
 #[tokio::test]
@@ -1147,21 +1176,18 @@ async fn a_restarted_gateway_asks_each_lemonade_pod_though_no_deployment_names_i
         world.control.lemonade_endpoints(),
         Some(BTreeSet::from([ENDPOINT.to_owned()]))
     );
-    assert_eq!(
-        world.control.memory_short(ENDPOINT_ADDRESS, false),
-        None,
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned()]);
+    assert!(
+        world.control.memory_short(ENDPOINT_ADDRESS, false, &listed),
         "what it holds is unknown until it answers"
     );
     world.control.loads([(ENDPOINT.to_owned(), None)]);
-    assert_eq!(world.control.memory_short(ENDPOINT_ADDRESS, false), None);
+    assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
     world.control.loads([(
         ENDPOINT.to_owned(),
         Some(BTreeSet::from([DEPLOYMENT.to_owned()])),
     )]);
-    assert_eq!(
-        world.control.memory_short(ENDPOINT_ADDRESS, false),
-        Some(BTreeSet::from([DEPLOYMENT.to_owned()]))
-    );
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
 }
 
 #[tokio::test]
