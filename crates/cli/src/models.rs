@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use control::crd::{Model, ModelDeployment};
+use control::crd::{Model, ModelDeployment, Sampling, Thinking};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{AttachParams, ListParams};
 use kube::{Api, Client};
@@ -42,6 +42,9 @@ pub struct Entry {
     pub weights: u64,
     #[serde(rename = "kvCacheKiBPerToken")]
     pub kv_cache: Option<u64>,
+    /// Each slot's context on a device, where the chart's default differs.
+    #[serde(rename = "ctxSize")]
+    pub ctx_size: Option<u64>,
     #[serde(rename = "kvCacheMiBPerSlot")]
     pub kv_cache_slot: Option<u64>,
     #[serde(rename = "computeKiBPerToken")]
@@ -50,6 +53,10 @@ pub struct Entry {
     pub compute: Option<u64>,
     #[serde(default)]
     pub moe: bool,
+    pub thinking: Option<Thinking>,
+    pub sampling: Option<Sampling>,
+    #[serde(rename = "thinkingSampling")]
+    pub thinking_sampling: Option<Sampling>,
     pub checkpoints: BTreeMap<String, Checkpoint>,
 }
 
@@ -65,6 +72,8 @@ pub struct Catalog {
     pub models: Vec<Entry>,
     /// `engineParallel`: an engine's slots.
     pub parallel: u64,
+    /// `engineOverheadMiB`: what an engine takes of the GPU's memory beyond its weights and KV cache.
+    pub overhead: u64,
 }
 
 #[derive(Deserialize)]
@@ -76,9 +85,44 @@ struct CatalogFile {
 struct Values {
     #[serde(rename = "engineParallel")]
     parallel: u64,
+    #[serde(rename = "engineOverheadMiB")]
+    overhead: u64,
 }
 
 impl Entry {
+    /// How its engines think and sample, as l8s models show gives them: a line each.
+    fn thinking_lines(&self) -> String {
+        let mut text = String::new();
+        match self.thinking {
+            Some(Thinking::Optional) => {
+                let _ = writeln!(
+                    text,
+                    "  Thinks only for a request that asks, by chat_template_kwargs or a reasoning effort: its engines start with llama-server's --reasoning off"
+                );
+            }
+            Some(Thinking::Always) => {
+                let _ = writeln!(
+                    text,
+                    "  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off"
+                );
+            }
+            None => {}
+        }
+        if let Some(sampling) = &self.sampling {
+            let _ = writeln!(
+                text,
+                "  Sampling its engines start with, from its card, which a request's own fields override: {sampling}"
+            );
+        }
+        if let Some(sampling) = &self.thinking_sampling {
+            let _ = writeln!(
+                text,
+                "  Its card's sampling for a request that turns thinking on: {sampling}"
+            );
+        }
+        text
+    }
+
     /// The KV cache of one engine of `parallel` slots of `context` tokens, in MiB, rounded up as
     /// templates/deployment.yaml's memory request rounds it; `None` where the catalog has no
     /// size for it.
@@ -88,6 +132,14 @@ impl Entry {
         }
         self.kv_cache
             .map(|kib| (kib * context * parallel).div_ceil(1024))
+    }
+
+    /// What one engine of `parallel` slots of `context` tokens takes of the GPU's memory, as
+    /// templates/deployment.yaml counts it against `gpuMemoryMiB`: its weights, its KV cache, and
+    /// `overhead`, in MiB; `None` where the catalog has no size for its KV cache.
+    pub fn gpu_mib(&self, context: u64, parallel: u64, overhead: u64) -> Option<[u64; 3]> {
+        let kv = self.kv_cache_mib(context, parallel)? + self.kv_cache_slot.unwrap_or(0) * parallel;
+        Some([self.weights, kv, overhead])
     }
 
     /// What one engine of `parallel` slots of `context` tokens adds on the CPU to Lemonade's memory
@@ -181,6 +233,7 @@ pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
     Ok(Catalog {
         models: models.models,
         parallel: values.parallel,
+        overhead: values.overhead,
     })
 }
 
@@ -251,10 +304,16 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
             || "not measured".to_owned(),
             |parts| gib(model.weights + parts.iter().sum::<u64>()),
         );
-        let gpu = match model.kv_cache_mib(DEVICE_CONTEXT, catalog.parallel) {
-            Some(kv) if CONTEXT_RECIPES.contains(&model.recipe.as_str()) => gib(model.weights + kv),
-            _ => format!("over {}", gib(model.weights)),
-        };
+        let gpu = model
+            .gpu_mib(
+                model.ctx_size.unwrap_or(DEVICE_CONTEXT),
+                catalog.parallel,
+                catalog.overhead,
+            )
+            .map_or_else(
+                || format!("over {}", gib(model.weights + catalog.overhead)),
+                |parts| gib(parts.iter().sum()),
+            );
         rows.push([
             model.name.clone(),
             model.recipe.clone(),
@@ -267,7 +326,7 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
     let mut text = table(&rows);
     let _ = writeln!(
         text,
-        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens, and its model's files; not measured: the chart serves it only on a GPU. On a GPU: the GPU memory an engine of {} slots of {} tokens takes. l8s models show <name> gives each part.",
+        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens, and its model's files; not measured: the chart serves it only on a GPU. On a GPU: the GPU memory an engine of {} slots takes at its default context, the model's own or {} tokens, as the chart counts it against gpuMemoryMiB. l8s models show <name> gives each part.",
         catalog.parallel,
         thousands(CPU_CONTEXT),
         catalog.parallel,
@@ -295,6 +354,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             "  A mixture of experts, whose engines take a batch of 2,048"
         );
     }
+    text.push_str(&model.thinking_lines());
     let _ = writeln!(text, "  Files, each pinned by its SHA-256:");
     let roles = model.checkpoints.iter().filter(|(role, _)| *role == "main");
     for (role, checkpoint) in
@@ -344,26 +404,31 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             "  On the CPU, not measured, so the chart serves it only on a GPU, or once you measure it, as docs/playbooks/models.md shows"
         ),
     };
-    if !context {
-        let _ = writeln!(
-            text,
-            "  On a GPU, an engine takes its weights, and working memory the catalog doesn't size"
-        );
-        return Ok(text);
-    }
-    let kv = |context: u64| {
-        model.kv_cache_mib(context, parallel).map_or_else(
-            || ("at least ", "KV cache of an unknown size".to_owned(), 0),
-            |kv| ("", format!("{} MiB of KV cache", thousands(kv)), kv),
-        )
+    let overhead = catalog.overhead;
+    let tokens = model.ctx_size.unwrap_or(DEVICE_CONTEXT);
+    let (least, cache, size) = match model.gpu_mib(tokens, parallel, overhead) {
+        Some([_, kv, _]) => (
+            "",
+            format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv)),
+            kv,
+        ),
+        None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
     };
-    let (least, cache, size) = kv(DEVICE_CONTEXT);
     let _ = writeln!(
         text,
-        "  On a GPU, an engine of {parallel} slots of {} tokens takes {least}{} MiB of the GPU's memory: {} MiB of weights, a copy per engine, and {cache}",
-        thousands(DEVICE_CONTEXT),
-        thousands(weights + size),
+        "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB",
+        if context {
+            format!(
+                "an engine of {parallel} slots of {} tokens, its default,",
+                thousands(tokens)
+            )
+        } else {
+            "an engine".to_owned()
+        },
+        thousands(weights + size + overhead),
         thousands(weights),
+        if context { cache } else { String::new() },
+        thousands(overhead),
     );
     Ok(text)
 }
@@ -688,10 +753,9 @@ async fn serving(
 /// `lemonade load` options that take llama-server's arguments.
 const LLAMA_SERVER_ARGS: [&str; 3] = ["--llamacpp-args", "--hrx-args", "--rocmfpx-args"];
 
-/// llama-server's arguments in `text` as Lemonade v2026.50.10's `custom_args.h` reads them, as the
-/// chart's l8s.llamaArgs does: split on spaces, with quotes grouping and dropping out, then each flag,
-/// without an `=value`, to its last occurrence's values.
-pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
+/// llama-server's arguments in `text` split as Lemonade v2026.50.10's `custom_args.h` splits them, as
+/// the chart's l8s.llamaArgs does: on spaces, with quotes grouping and dropping out.
+pub fn llama_server_tokens(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut quote = None;
@@ -710,13 +774,43 @@ pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
     if !current.is_empty() {
         tokens.push(current);
     }
+    tokens
+}
+
+/// The slots llama-server's arguments `text` set: the last of either spelling, as llama-server takes
+/// it, where Lemonade lists merged arguments --parallel first, then -np.
+pub fn llama_server_slots(text: &str) -> Option<u64> {
+    let tokens = llama_server_tokens(text);
+    let mut slots = None;
+    for (i, token) in tokens.iter().enumerate() {
+        let value = match token.split_once('=') {
+            Some((flag, value)) if ["--parallel", "-np"].contains(&flag) => Some(value),
+            None if ["--parallel", "-np"].contains(&token.as_str()) => {
+                tokens.get(i + 1).map(String::as_str)
+            }
+            _ => continue,
+        };
+        slots = value.and_then(|n| n.parse().ok());
+    }
+    slots
+}
+
+/// The flags in llama-server's arguments `text`, as `llama_server_tokens` splits them: each, without an
+/// `=value`, to its last occurrence's values.
+pub fn llama_server_flags(text: &str) -> BTreeMap<String, Vec<String>> {
     let mut flags: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut last = None;
-    for token in tokens {
+    for token in llama_server_tokens(text) {
         if token.starts_with('-') && !negative_number(&token) {
             let (flag, values) = match token.split_once('=') {
                 Some((flag, value)) => (flag.to_owned(), vec![value.to_owned()]),
                 None => (token, Vec::new()),
+            };
+            // llama.cpp reads a long option's underscores as dashes.
+            let flag = if flag.starts_with("--") {
+                flag.replace('_', "-")
+            } else {
+                flag
             };
             flags.insert(flag.clone(), values);
             last = Some(flag);
@@ -772,6 +866,19 @@ pub fn check_load(model: &str, options: &[String]) -> Result<(), String> {
         {
             return Err(format!(
                 "l8s models load {model} sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)"
+            ));
+        }
+        if let Some(flag) = [
+            "-kvu",
+            "--kv-unified",
+            "--kv-unified-per-slot",
+            "--slot-save-path",
+        ]
+        .iter()
+        .find(|f| flags.contains_key(**f))
+        {
+            return Err(format!(
+                "l8s models load {model} sets llama-server's {flag}, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules"
             ));
         }
     }
@@ -959,6 +1066,52 @@ mod tests {
                 cache: PathBuf::from("/home/alice/.cache/l8s"),
             },
         )
+    }
+
+    /// The chart's values.yaml and catalog.yaml, which the chart's authors and catalog.py write: a
+    /// quoted number or boolean in a field l8s reads as one is refused, naming its line, as the
+    /// chart's schema and catalog checks refuse it too.
+    #[test]
+    fn a_quoted_number_or_boolean_in_the_chart_s_files_is_refused_with_its_line() {
+        let refused =
+            serde_saphyr::from_str::<Values>("engineParallel: \"4\"\nengineOverheadMiB: 1536\n")
+                .err()
+                .unwrap()
+                .to_string();
+        assert!(
+            refused.contains("line 1") && refused.contains("invalid u64"),
+            "{refused}"
+        );
+        assert_eq!(
+            serde_saphyr::from_str::<Values>("engineParallel: 4\nengineOverheadMiB: 1536\n")
+                .unwrap()
+                .parallel,
+            4
+        );
+        let entry = |field: &str| {
+            format!(
+                "models:\n  - name: m\n    recipe: llamacpp\n    {field}\n    checkpoints: {{}}\n"
+            )
+        };
+        for (field, refusal) in [
+            ("weightsMiB: \"365\"", "invalid u64"),
+            ("moe: \"true\"", "invalid boolean"),
+        ] {
+            let refused = serde_saphyr::from_str::<CatalogFile>(&entry(field))
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                refused.contains("line 4") && refused.contains(refusal),
+                "{refused}"
+            );
+        }
+        assert!(
+            serde_saphyr::from_str::<CatalogFile>(&entry("moe: true"))
+                .unwrap()
+                .models[0]
+                .moe
+        );
     }
 
     fn repository_s() -> Catalog {
@@ -1207,10 +1360,37 @@ mod tests {
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
             "an engine of 4 slots of 4,096 tokens adds 7,186 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,308 MiB of KV cache and per-slot buffers, and 114 MiB of compute buffer and working memory\n",
-            "an engine of 4 slots of 16,384 tokens takes 11,598 MiB of the GPU's memory: 2,382 MiB of weights, a copy per engine, and 9,216 MiB of KV cache\n",
+            "  On a GPU, an engine of 4 slots of 16,384 tokens, its default, takes 13,138 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,220 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB\n",
         ] {
             assert!(text.contains(part), "{text}");
         }
+        // Each engine at 16,384 tokens a slot, with gpt-oss-20b's and Qwen3.6's per-slot buffers.
+        let catalog = repository_s();
+        let gpu = |name: &str| {
+            let model = catalog.models.iter().find(|m| m.name == name).unwrap();
+            model
+                .gpu_mib(16384, catalog.parallel, catalog.overhead)
+                .map(|parts| parts.iter().sum::<u64>())
+        };
+        assert_eq!(gpu("Qwen3.6-35B-A3B-GGUF"), Some(25255));
+        assert_eq!(gpu("gpt-oss-20b-mxfp4-GGUF"), Some(14841));
+        assert_eq!(gpu("Whisper-Large-v3-Turbo"), Some(3086));
+        let thinking = show(&repository_s(), "Qwen3.6-35B-A3B-GGUF").unwrap();
+        for part in [
+            "  On a GPU, an engine of 4 slots of 65,536 tokens, its default, takes 29,095 MiB of the GPU's memory, as the chart counts it: 22,183 MiB of weights, a copy per engine, 5,376 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB\n",
+            "  Thinks only for a request that asks, by chat_template_kwargs or a reasoning effort: its engines start with llama-server's --reasoning off\n",
+            "  Sampling its engines start with, from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5\n",
+            "  Its card's sampling for a request that turns thinking on: temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 1.5\n",
+        ] {
+            assert!(thinking.contains(part), "{thinking}");
+        }
+        assert!(
+            show(&repository_s(), "gpt-oss-20b-mxfp4-GGUF")
+                .unwrap()
+                .contains("  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off\n")
+        );
+        assert!(!text.contains("Thinks"), "{text}");
+        assert!(text.contains("from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0\n"), "{text}");
         assert_eq!(
             show(&repository_s(), "Qwen3-5B").unwrap_err(),
             "Qwen3-5B isn't in the chart's catalog; l8s models catalog lists its models"
@@ -1238,11 +1418,18 @@ mod tests {
                 "whispercpp",
                 "1.6 GiB",
                 "3.5 GiB",
-                "over 1.6 GiB",
+                "3.1 GiB",
                 "transcription, realtime-transcription, hot"
             ]],
             "{text}"
         );
+        // A GPU engine at the model's own ctxSize, 65,536 for Qwen3.6, as engine_fit_test.yaml counts it: 29,095 MiB.
+        let chat = catalog_table(&catalog, Some("llamacpp"), &[]);
+        let qwen = chat
+            .lines()
+            .find(|l| l.starts_with("Qwen3.6-35B-A3B-GGUF "))
+            .unwrap();
+        assert!(qwen.contains("  28.5 GiB  "), "{qwen}");
         let all = catalog_table(&catalog, None, &[]);
         assert_eq!(
             all.lines().take_while(|l| !l.is_empty()).count(),
@@ -1324,6 +1511,21 @@ mod tests {
             check(&["--hrx-args", "-fa on -cram=1024"]),
             Err(cache.into())
         );
+        for (args, flag) in [
+            ("--kv-unified", "--kv-unified"),
+            ("'-kvu'", "-kvu"),
+            ("--kv-unified-per-slot 8192", "--kv-unified-per-slot"),
+            ("\"--slot-save-path=/tmp\"", "--slot-save-path"),
+        ] {
+            assert_eq!(
+                check(&["--llamacpp-args", args]),
+                Err(format!(
+                    "l8s models load Qwen3-0.6B-GGUF sets llama-server's {flag}, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules"
+                )),
+                "{args}"
+            );
+        }
+        assert_eq!(check(&["--llamacpp-args", "--no-kv-unified"]), Ok(()));
         assert_eq!(
             check(&["--ctx-size", "8192", "--llamacpp-args=--cache-idle-slots"]),
             Err(cache.into())
@@ -1339,6 +1541,10 @@ mod tests {
         assert_eq!(
             check(&["--llamacpp-args", "--override-kv 'x=str:--parallel 2'"]),
             Ok(())
+        );
+        assert_eq!(
+            check(&["--llamacpp-args", "--cache_ram 1024"]),
+            Err(cache.into())
         );
     }
 
@@ -1373,6 +1579,10 @@ mod tests {
             ]
         );
         assert_eq!(flags("-ub 256 -ub 1024"), [pair("-ub", &["1024"])]);
+        assert_eq!(
+            flags("--ubatch_size 1024 -cram 0"),
+            [pair("--ubatch-size", &["1024"]), pair("-cram", &["0"])]
+        );
     }
 
     #[test]

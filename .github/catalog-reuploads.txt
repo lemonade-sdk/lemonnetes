@@ -1,0 +1,3 @@
+# Files the catalog may pin anew under the name it already pins them by, one a line: the repository and
+# path as repo:path, the new SHA-256, and why, such as the uploader's note on the change.
+# catalog-pins.py refuses any other new SHA-256 for a pinned file. Only a maintainer adds a line here.
