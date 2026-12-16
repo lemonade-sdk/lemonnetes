@@ -364,7 +364,7 @@ On a cluster l8s didn't install, and with `--keep-k3s` on one it did, it keeps:
 
 - **The models' volume,** so a reinstall downloads nothing again. `--remove-models` deletes it.
 - **The Users and keys, and the gateway's certificate.** A reinstall serves them again, so every key that's still open keeps working, and apps keep trusting the gateway. Close keys with `l8s key close`. `--remove-keys` deletes the certificate and the custom resource definitions, with every User and key on the cluster, every install's; it asks first, unless you pass `--yes`.
-- **K3s,** with `--keep-k3s`, and the files l8s wrote for it, the registry's CA among them, since K3s reads them. It removes AMD's device plugin, and the load balancer's label on the server's Node, which [several hosts](several-hosts.md) adds.
+- **K3s,** with `--keep-k3s`, and the files l8s wrote for it. It removes AMD's device plugin, and the load balancer's label on the server's Node, which [several hosts](several-hosts.md) adds. It takes l8s's entries out of K3s's `registries.yaml`, with the registry's CA they name, putting back the file as l8s found it if nothing else changed since. K3s reads that file as it starts: `--restart-k3s` restarts it now.
 - **On Windows, Rancher Desktop.** Reset Kubernetes, on its Troubleshooting page, removes the rest.
 - **With tools, agent-sandbox,** and its namespace, `agent-sandbox-system`: `kubectl delete -f agent-sandbox.yaml`.
 

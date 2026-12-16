@@ -365,6 +365,9 @@ struct Uninstall {
     /// else runs on it.
     #[arg(long)]
     keep_k3s: bool,
+    /// With --keep-k3s, restart K3s, so it reads registries.yaml without l8s's entries now.
+    #[arg(long, requires = "keep_k3s")]
+    restart_k3s: bool,
     /// Remove the K3s server l8s install installed even while hosts are joined to it as agents.
     #[arg(long)]
     force_agents: bool,
@@ -594,7 +597,11 @@ impl Uninstall {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         uninstall::Options {
             remove_models: self.removed.remove_models,
-            keep_k3s: self.keep_k3s,
+            keep_k3s: match (self.keep_k3s, self.restart_k3s) {
+                (false, _) => uninstall::KeepK3s::No,
+                (true, false) => uninstall::KeepK3s::Yes,
+                (true, true) => uninstall::KeepK3s::Restarted,
+            },
             force_agents: self.force_agents,
             keys: match (self.removed.remove_keys, self.removed.yes) {
                 (false, _) => uninstall::Keys::Keep,

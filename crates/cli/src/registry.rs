@@ -320,6 +320,89 @@ pub fn certificate(dir: &Path, host: &str, namespace: &str) -> Result<(String, S
     Ok((cert.pem(), pair.serialize_pem()))
 }
 
+/// registries.yaml once `l8s uninstall` takes out the entries l8s wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unmerged {
+    /// As `REGISTRIES_BACKUP` holds it, since only l8s changed it after.
+    Backup,
+    /// The file's other entries, as they are now.
+    Text(String),
+    /// Nothing: it held l8s's entries alone.
+    Gone,
+}
+
+/// registries.yaml, as `text` holds it, without the entries `owned` names: `backup`, as l8s found
+/// the file, if that's what's left.
+pub fn unmerged(
+    text: Option<&str>,
+    owned: &Owned,
+    backup: Option<&str>,
+) -> Result<Unmerged, String> {
+    // An empty section, or an empty file, is as none.
+    let parsed = |text: Option<&str>, path: &str| -> Result<Map<String, Value>, String> {
+        let mut file = match text.filter(|text| !text.trim().is_empty()) {
+            Some(text) => match serde_saphyr::from_str(text).map_err(|e| format!("{path}: {e}"))? {
+                Value::Object(file) => file,
+                Value::Null => Map::new(),
+                _ => return Err(format!("{path} isn't a mapping")),
+            },
+            None => Map::new(),
+        };
+        for section in SECTIONS {
+            if let Some(Value::Object(entries)) = file.get_mut(section) {
+                for key in owned.section(section) {
+                    entries.remove(key);
+                }
+            }
+            if file.get(section).is_some_and(|entries| {
+                entries.is_null() || entries.as_object().is_some_and(Map::is_empty)
+            }) {
+                file.remove(section);
+            }
+        }
+        Ok(file)
+    };
+    let left = parsed(text, REGISTRIES)?;
+    if backup.is_some() && parsed(backup, REGISTRIES_BACKUP)? == left {
+        return Ok(Unmerged::Backup);
+    }
+    if left.is_empty() {
+        return Ok(Unmerged::Gone);
+    }
+    let text = serde_json::to_string_pretty(&left).map_err(|e| e.to_string())?;
+    Ok(Unmerged::Text(format!("{text}\n")))
+}
+
+/// The steps that write registries.yaml as `unmerged` says, then remove `REGISTRIES_OWNED`, the
+/// copy, and the registry's CA, which only l8s's entries name.
+pub fn unmerged_steps(unmerged: &Unmerged) -> Vec<Step> {
+    let mut steps = match unmerged {
+        Unmerged::Backup => vec![Step::Run(Run::root([
+            "mv",
+            "-f",
+            REGISTRIES_BACKUP,
+            REGISTRIES,
+        ]))],
+        Unmerged::Text(text) => {
+            let mut run = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRIES]);
+            run.stdin = Some(Input::Bytes {
+                bytes: text.clone().into_bytes(),
+                shown: "registries.yaml: its entries as they are, without l8s's".to_owned(),
+            });
+            vec![Step::Run(run)]
+        }
+        Unmerged::Gone => vec![Step::Run(Run::root(["rm", "-f", REGISTRIES]))],
+    };
+    steps.push(Step::Run(Run::root([
+        "rm",
+        "-f",
+        REGISTRIES_BACKUP,
+        REGISTRIES_OWNED,
+        REGISTRY_CA,
+    ])));
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

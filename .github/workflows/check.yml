@@ -1069,6 +1069,9 @@ jobs:
             { echo "::error::l8s uninstall --keep-k3s left the hook's copy of the policy on Lemonade's pods"; exit 1; }
           [ -z "$(kubectl get nodes -l svccontroller.k3s.cattle.io/enablelb -o name)" ] ||
             { echo "::error::l8s uninstall --keep-k3s left the load balancer's label on the server's Node"; exit 1; }
+          for file in registries.yaml registries.l8s.json l8s-registry-ca.crt; do
+            ! sudo test -e "/etc/rancher/k3s/$file" || { echo "::error::l8s uninstall --keep-k3s left /etc/rancher/k3s/$file, which wasn't there before Try it"; exit 1; }
+          done
           kubectl get crd users.l8s.lemonade-server.ai sessions.l8s.lemonade-server.ai
           $INSTALL
           eval "$(L8S_KEY=$key l8s env)"
