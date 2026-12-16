@@ -2448,6 +2448,29 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[cfg(unix)]
+    #[test]
+    fn a_first_install_narrates_helm_s_install_of_the_release_alone() {
+        let (planned, installed) = plan(
+            &linux(),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap();
+        let narrated: Vec<String> = planned
+            .0
+            .iter()
+            .filter(|step| step.upgrades(&installed.release))
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(narrated.len(), 1, "{narrated:?}");
+        assert!(
+            narrated[0].starts_with("helm upgrade --install lemonade "),
+            "{narrated:?}"
+        );
+    }
+
     #[test]
     fn an_install_ends_with_the_readme_s_commands_for_a_key_and_a_hello() {
         let readme = include_str!("../../../README.md");

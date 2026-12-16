@@ -634,6 +634,14 @@ pub enum Step {
 }
 
 impl Step {
+    /// Whether this is Helm's install or upgrade of `release`, which waits on the chart's hooks,
+    /// such as the model download, so l8s narrates its pods meanwhile.
+    pub fn upgrades(&self, release: &str) -> bool {
+        matches!(self, Step::Helm(run)
+            if run.argv.get(1).is_some_and(|a| a == "upgrade")
+                && run.argv.iter().any(|a| a == release))
+    }
+
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
@@ -791,6 +799,9 @@ impl Plan {
                     if let Err(failed) = helm_upgrade(&labeled, settings, client.clone()).await {
                         return Err(install::recover(settings, failed, &attempt).await);
                     }
+                }
+                Step::Helm(run) if step.upgrades(&settings.release) => {
+                    helm_upgrade(run, settings, client.clone()).await?;
                 }
                 // K3s's install script, which root reads checked, and which can run for minutes.
                 Step::Run(run) if run.root && run.stdin_sha256.is_some() => {
