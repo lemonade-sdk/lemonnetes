@@ -23,7 +23,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(checked) = block_on(fields::check_form(route, Some(content_type), body)) else {
         return;
     };
-    let sent = checked.body_for("user.engine");
+    let sent = checked.body_for("user.engine", None);
     let again = block_on(fields::check_form(
         route,
         Some(&checked.content_type()),
@@ -31,5 +31,5 @@ fuzz_target!(|data: &[u8]| {
     ))
     .unwrap_or_else(|refusal| panic!("the engine's form is refused: {}", refusal.code));
     assert_eq!(again.model, "user.engine");
-    assert_eq!(again.body_for("user.engine"), sent);
+    assert_eq!(again.body_for("user.engine", None), sent);
 });

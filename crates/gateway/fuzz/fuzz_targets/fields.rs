@@ -26,7 +26,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     assert!(!checked.model.is_empty());
-    let sent = checked.body_for("user.engine");
+    let sent = checked.body_for("user.engine", None);
     let parsed: Sent = serde_json::from_slice(&sent).expect("the engine's body is a JSON object");
     assert_eq!(parsed.model, "user.engine");
     if route == Route::Responses {

@@ -13,8 +13,12 @@ use policy::{Denial, Label};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::call::{Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened};
-use crate::crd::{HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Tool, User};
+use crate::call::{
+    Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
+};
+use crate::crd::{
+    HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
+};
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -133,6 +137,7 @@ struct Engine {
     node_seen: Option<Arc<Node>>,
     /// With a host kind, the first label, as `key=value`, that the Node read lacks for it.
     untrusted: Option<String>,
+    thinking: Option<ThinkingSwitch>,
 }
 
 impl Candidate {
@@ -143,6 +148,7 @@ impl Candidate {
             model_created: engine.model_created,
             node: engine.node,
             endpoint,
+            thinking: engine.thinking,
         }
     }
 }
@@ -379,6 +385,14 @@ impl Control {
                 })
                 .map(|(key, value)| format!("{key}={value}"))
         });
+        let fields = |sampling| match serde_json::to_value(sampling) {
+            Ok(serde_json::Value::Object(fields)) => fields,
+            _ => serde_json::Map::new(),
+        };
+        let thinking = (model.spec.thinking == Some(Thinking::Optional)).then(|| ThinkingSwitch {
+            off: fields(&model.spec.sampling),
+            on: fields(&model.spec.thinking_sampling),
+        });
         Ok(Engine {
             name: deployment.name_any(),
             uid: deployment.uid(),
@@ -390,6 +404,7 @@ impl Control {
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
             untrusted,
+            thinking,
         })
     }
 

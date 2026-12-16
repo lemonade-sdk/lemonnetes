@@ -94,6 +94,9 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
                 },
             )]),
             approved_for: approved_for.iter().map(|c| (*c).to_owned()).collect(),
+            thinking: None,
+            sampling: None,
+            thinking_sampling: None,
         },
         status: None,
     }

@@ -433,3 +433,65 @@ tests:
                           hostKind: {type: string}
     asserts:
       - notFailedTemplate: {}
+
+  - it: refuses engines past a host kind's GPU memory, naming the host, and checks each host apart
+    set:
+      hostKinds:
+        big: {devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
+        cpu: {backend: cpu, devices: null, gpuMemoryMiB: 1}
+        small: {devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-a
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: big, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-b, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-c
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: small, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+    asserts:
+      - failedTemplate:
+          errorMessage: "the engines on host host-c take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431: qwen 3693 MiB, gemma 5739 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
+
+  - it: ignores the top-level gpuMemoryMiB with hostKinds, as l8s install sets it again on a GPU host, checking each kind's own
+    set:
+      gpuMemoryMiB: 1
+      hostKinds:
+        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 9431}
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-a
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+    asserts:
+      - failedTemplate:
+          errorPattern: "the engines on host host-a take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431:"
+
+  - it: installs hosts beside a top-level gpuMemoryMiB, which a rerun of l8s install on a GPU host sets
+    set:
+      gpuMemoryMiB: 1
+    kubernetesProvider: *nodes
+    asserts:
+      - notFailedTemplate: {}

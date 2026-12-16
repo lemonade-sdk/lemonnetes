@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt;
 
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
@@ -175,6 +176,57 @@ pub struct ModelSpec {
     /// here and in its own `trustedFor`, and only sessions of exactly that label.
     #[schemars(with = "Tags")]
     pub approved_for: Vec<String>,
+    /// How it thinks before it answers: `optional`, by a chat template that takes
+    /// `enable_thinking`, which the gateway sets from a request's reasoning effort; or `always`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<Thinking>,
+    /// Its card's sampling for an answer without thinking, which the gateway adds to a request
+    /// that turns thinking off, beside the fields it sets itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampling: Option<Sampling>,
+    /// Its card's sampling for an answer with thinking, which the gateway adds to a request that
+    /// turns thinking on, beside the fields it sets itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_sampling: Option<Sampling>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Thinking {
+    Optional,
+    Always,
+}
+
+/// Sampling by llama-server's request fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct Sampling {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+}
+
+impl fmt::Display for Sampling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fields = [
+            ("temperature", self.temperature),
+            ("top_p", self.top_p),
+            ("top_k", self.top_k.map(f64::from)),
+            ("min_p", self.min_p),
+            ("presence_penalty", self.presence_penalty),
+        ];
+        let set: Vec<String> = fields
+            .iter()
+            .filter_map(|(name, value)| value.map(|v| format!("{name} {v}")))
+            .collect();
+        f.write_str(&set.join(", "))
+    }
 }
 
 fn huggingface() -> String {
