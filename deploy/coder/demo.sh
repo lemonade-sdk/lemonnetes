@@ -200,7 +200,11 @@ fi
 selector=app.kubernetes.io/instance=$release,app.kubernetes.io/component=lemonade
 # Several hosts: the release's node stays the server's, and the agents' engine runs on every host its labels trust.
 place=()
-if [ -z "$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null | jq -b -r '.hostKinds // {} | keys[]' || true)" ]; then
+server=
+installed=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null || echo '{}')
+if [ -n "$(jq -b -r '.hostKinds // {} | keys[]' <<< "$installed")" ]; then
+  server=$(jq -b -r '.node' <<< "$installed")
+else
   node=$(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
   [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
   place=(--set node="$node")
@@ -243,6 +247,30 @@ kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
 helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
+# With several hosts, the chart's policy puts a pod in coder or agents on the K3s server only as the pod is
+# created, so pods from before their namespace's label, or before several hosts, are replaced.
+off_server() {
+  kubectl -n "$1" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
+    awk -v server="$server" 'NF == 2 && $2 != server { print $1 " on " $2 }'
+}
+if [ -n "$server" ]; then
+  for ns in coder agents; do
+    [ -n "$(off_server "$ns")" ] || continue
+    echo "== Replacing $ns's pods off the K3s server, $server: $(off_server "$ns" | paste -sd, -)"
+    kubectl -n "$ns" rollout restart deployment
+    for deployment in $(kubectl -n "$ns" get deployment -o name); do
+      kubectl -n "$ns" rollout status "$deployment" --timeout=5m ||
+        { echo "$ns's $deployment didn't move to $server: a volume bound to another host, as local-path binds one, keeps its pod there; move the volume's data, or delete it to start over" >&2; exit 1; }
+    done
+    # Until the replaced pods have gone.
+    for _ in $(seq 60); do
+      [ -n "$(off_server "$ns")" ] || break
+      sleep 2
+    done
+    [ -z "$(off_server "$ns")" ] ||
+      { echo "pods in $ns still run off the K3s server, $server: $(off_server "$ns" | paste -sd, -)" >&2; exit 1; }
+  done
+fi
 
 echo "== The gateway's certificate for workspaces, and a Lemonnetes User for alice"
 tls=$(kubectl -n "$namespace" get deploy "$release-gateway" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')

@@ -1498,6 +1498,14 @@ jobs:
           source .github/scripts/annotate-failures.sh 'demo'
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
 
+      - name: Every pod of Coder and the workspaces runs on the K3s server, by its Node name, as the demo's labels make them
+        if: matrix.shard == 'apps'
+        run: |
+          off=$(for ns in coder agents; do
+            kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.nodeName}{"\n"}{end}'
+          done | awk '$2 != "k3d-l8s-server-0"')
+          [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
+
       - name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3d
