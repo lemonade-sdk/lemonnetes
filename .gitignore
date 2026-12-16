@@ -4,3 +4,4 @@ __pycache__/
 /.demo/
 .terraform/
 deploy/blueprints/*/chart/charts/
+/blueprint.yaml

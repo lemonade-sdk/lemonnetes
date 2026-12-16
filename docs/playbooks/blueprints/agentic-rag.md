@@ -57,11 +57,12 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 3. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   kubectl kustomize --enable-helm deploy/blueprints/agentic-rag | kubectl -n "$ns" apply -f -
+   kubectl kustomize --enable-helm deploy/blueprints/agentic-rag -o blueprint.yaml
+   kubectl -n "$ns" apply -f blueprint.yaml
    kubectl -n "$ns" rollout status deployment/rag-chromadb deployment/aimsb-agentic-rag-rag-knowledge-mcp deployment/aimsb-agentic-rag-rag-agent-app --timeout=15m
    ```
 
-   `kubectl` warns that the Deployments would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives their pods the settings as Kubernetes creates them. To change a setting later, edit the folder's files and run the same two lines again.
+   `kubectl` warns that the Deployments would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives their pods the settings as Kubernetes creates them. To change a setting later, edit the folder's files and run the same lines again.
 
 [The blueprint's folder](../../../deploy/blueprints/agentic-rag) sets, in [chart/values.yaml](../../../deploy/blueprints/agentic-rag/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/agentic-rag/chart/kustomization.yaml):
 

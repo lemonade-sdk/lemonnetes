@@ -65,11 +65,12 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 3. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   kubectl kustomize --enable-helm deploy/blueprints/financial-stock-intelligence | kubectl -n "$ns" apply -f -
+   kubectl kustomize --enable-helm deploy/blueprints/financial-stock-intelligence -o blueprint.yaml
+   kubectl -n "$ns" apply -f blueprint.yaml
    kubectl -n "$ns" rollout status deployment/aimsb-financial-stock-intelligence-fsi --timeout=15m
    ```
 
-   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same two lines again. Each start installs the app's packages again, about 130 MB from PyPI.
+   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same lines again. Each start installs the app's packages again, about 130 MB from PyPI.
 
 [The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence) sets, in [chart/values.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/kustomization.yaml):
 
