@@ -23,10 +23,11 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    kubectl apply --server-side -f agent-sandbox.yaml
    kubectl -n agent-sandbox-system patch deploy agent-sandbox-controller -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"agent-sandbox-controller","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}}}'
    kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
+   kubectl label namespace agent-sandbox-system l8s.lemonade-server.ai/on-server=true
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The patch lets agent-sandbox's controller, which runs as a user other than root, start under restricted Pod Security, which K3s enforces where `l8s install` installs it. The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
+   The patch lets agent-sandbox's controller, which runs as a user other than root, start under restricted Pod Security, which K3s enforces where `l8s install` installs it. The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason. On [several hosts](several-hosts.md), the namespace's label keeps the controller, whose token creates pods in every namespace, on the K3s server. Installed before the chart, restart it again after the chart's install.
 
    Each sandbox gets its own user namespace, as an agent's workspace does, so nodes need what [Host agents with Coder](agents-with-coder.md#run-the-demo) lists for it: Linux 6.3 or later and containerd 2.0 or later. On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does, or every sandbox fails with `mounting "sysfs"`.
 

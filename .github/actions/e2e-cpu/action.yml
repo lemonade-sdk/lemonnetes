@@ -168,6 +168,11 @@ runs:
           kubectl -n lemonade rollout status "$lemonade" --timeout=15m
         done
         [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+        if [ "$HOSTS" = true ] && [ "$GATEWAY" = true ]; then
+          # Installed before the chart, agent-sandbox's controller restarts after it, as the shared-tools playbook says, to be pinned to the server.
+          kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
+        fi
 
     - name: Upgrade to this commit's chart with the playbook's CPU-only command and the test model declared, which keeps the base chart's download and the keys
       if: inputs.upgrade-from
