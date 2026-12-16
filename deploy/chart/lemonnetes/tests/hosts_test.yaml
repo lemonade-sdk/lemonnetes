@@ -387,6 +387,19 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server
+      # A pod's own empty term, which matches no Node, stays empty rather than gain the pin.
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '\.map\(t, \(has\(t\.matchExpressions\) && size\(t\.matchExpressions\) > 0\) \|\| \(has\(t\.matchFields\) && size\(t\.matchFields\) > 0\) \?'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '"server-a"\]\}\]\} : Object\.spec\.affinity\.nodeAffinity\.requiredDuringSchedulingIgnoredDuringExecution\.nodeSelectorTerms\{\}\)'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
       - notMatchRegex:
           path: spec.mutations[0].jsonPatch.expression
           pattern: '/spec/nodeSelector|kubernetes\.io/hostname'
