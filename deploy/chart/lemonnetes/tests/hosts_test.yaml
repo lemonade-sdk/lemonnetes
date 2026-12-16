@@ -461,6 +461,30 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-nodes-2
 
+  - it: binds the local-path provisioner's pods to the server as they're made, since a binding's admission sees none of its pod's labels
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.mutations[0].jsonPatch.expression
+          value: 'has(object.spec.nodeName) ? [] : [JSONPatch{op: "add", path: "/spec/nodeName", value: "server-a"}]'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-provisioner-on-server
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-provisioner-on-server
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            objectSelector: {matchLabels: {app: local-path-provisioner}}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-provisioner-on-server-0
+
   - it: refuses a pod there that names a Node but the server, or is bound to one, since the kubelet of a pod's Node reads its Secrets
     template: cluster.yaml
     asserts:

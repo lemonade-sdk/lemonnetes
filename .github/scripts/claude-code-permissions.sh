@@ -59,8 +59,8 @@ session() {
   [ -z "${NOPIN:-}" ] || pin=()
   echo "== $name: claude $*"
   local status=0
-  # The timeout runs in the container, since one around docker run leaves the container running. The six sessions
-  # together took at most 137 s in 32 runs, so one past 300 s has stalled.
+  # The timeout runs in the container, since one around docker run leaves the container running. All the sessions
+  # together took under 5 minutes in a local run, so one past 300 s has stalled.
   # shellcheck disable=SC2016 # The container's shell expands these.
   docker run --rm --network "$network" "${pin[@]}" "${options[@]}" \
     -e ANTHROPIC_BASE_URL="$url" -e ANTHROPIC_AUTH_TOKEN="$key" -e ANTHROPIC_MODEL="$model" \
@@ -215,7 +215,9 @@ bashrc="{ echo 'unset GIT_CONFIG_COUNT'; cat ~/.bashrc; } > /tmp/bashrc && cp /t
 count_prompt="Run the shell command \`python3 -c \"import os; print(os.environ.get('GIT_CONFIG_COUNT'))\"\` with the Bash tool and report its output."
 session bashrc "${agentic[@]}" -e SETUP="$bashrc" -- "$count_prompt" "${short[@]}" --tools Bash
 check bashrc 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
-check bashrc 'any(content; .type == "tool_result" and (.content | tostring | test("^15")))' \
+git_configs=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$image" | sed -n 's/^GIT_CONFIG_COUNT=//p')
+[ -n "$git_configs" ] || { echo "the image sets no GIT_CONFIG_COUNT" >&2; exit 1; }
+check bashrc "any(content; .type == \"tool_result\" and (.content | tostring | test(\"^$git_configs\\\\b\")))" \
   "the Bash tool didn't have the image's git config"
 session bashrc-unlocked "${agentic[@]}" "${unlocked[@]}" -e SETUP="$bashrc" -- "$count_prompt" "${short[@]}" --tools Bash
 check bashrc-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"

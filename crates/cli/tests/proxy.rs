@@ -6,7 +6,9 @@ use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("l8s-test-{name}-{}", std::process::id()));
@@ -70,16 +72,21 @@ fn a_cluster_on_this_host_is_reached_directly_and_another_through_the_proxy() {
     // A proxy that reads what it's asked for, then hangs up.
     let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = proxy.local_addr().unwrap().port();
-    let asked = thread::spawn(move || {
+    let (sent, asked) = mpsc::channel();
+    thread::spawn(move || {
         let (stream, _) = proxy.accept().unwrap();
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
-        line
+        sent.send(line).unwrap();
     });
-    status(&dir, "https://192.0.2.1:6443", port);
-    assert!(
-        asked.join().unwrap().starts_with("CONNECT 192.0.2.1:6443 "),
-        "l8s didn't ask the proxy for the cluster"
-    );
+    let remote = {
+        let dir = dir.clone();
+        thread::spawn(move || status(&dir, "https://192.0.2.1:6443", port))
+    };
+    let line = asked
+        .recv_timeout(Duration::from_secs(10))
+        .expect("l8s didn't ask the proxy for the cluster");
+    assert!(line.starts_with("CONNECT 192.0.2.1:6443 "), "{line}");
+    remote.join().unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }

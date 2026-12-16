@@ -1218,7 +1218,7 @@ mod tests {
 
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
-    use crate::plan::golden;
+    use crate::plan::{golden, quote};
     use crate::test_support::FORK;
 
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
@@ -1484,6 +1484,64 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn k3s_s_installer_runs_with_the_proxy_its_file_holds() {
+        let dir = std::env::temp_dir().join(format!("l8s-proxy-env-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("l8s-proxy.env");
+        let steps = k3s_steps(
+            &linux_settings(local_chart()),
+            K3S_VERSION,
+            [],
+            &[],
+            None,
+            Some((&proxy(), &["server.example.lan"])),
+        );
+        let mut runs = steps.iter().filter_map(|step| match step {
+            Step::Run(run) => Some(run),
+            _ => None,
+        });
+        let Some(Input::Bytes { bytes, .. }) = &runs
+            .find(|run| run.argv.last().map(String::as_str) == Some(K3S_PROXY_ENV))
+            .unwrap()
+            .stdin
+        else {
+            panic!("no proxy file")
+        };
+        fs::write(&file, bytes).unwrap();
+        let installer = runs.find(|run| run.stdin_sha256.is_some()).unwrap();
+        let argv: Vec<String> = installer
+            .argv
+            .iter()
+            .map(|arg| arg.replace(K3S_PROXY_ENV, file.to_str().unwrap()))
+            .collect();
+        let mut script = Command::new(&argv[0])
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(
+            &mut script.stdin.take().unwrap(),
+            br#"echo "$INSTALL_K3S_VERSION $HTTPS_PROXY $NO_PROXY""#,
+        )
+        .unwrap();
+        let output = script.wait_with_output().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!(
+                "{K3S_VERSION} {} {}\n",
+                proxy().https,
+                proxy().no_proxy(&["server.example.lan"])
+            )
+        );
+    }
+
     #[test]
     fn the_proxy_comes_from_either_case_of_each_variable_with_its_address() {
         let env = |vars: &[(&str, &str)]| {
@@ -1622,6 +1680,25 @@ mod tests {
                 "{rule}"
             );
         }
+    }
+
+    #[test]
+    fn pod_security_restricts_every_namespace_but_kube_system() {
+        let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
+        let config = &admission["plugins"][0]["configuration"];
+        assert_eq!(admission["plugins"][0]["name"], "PodSecurity");
+        assert_eq!(
+            config["defaults"],
+            json!({
+                "enforce": "restricted",
+                "enforce-version": "latest",
+                "audit": "restricted",
+                "audit-version": "latest",
+                "warn": "restricted",
+                "warn-version": "latest",
+            })
+        );
+        assert_eq!(config["exemptions"], json!({"namespaces": ["kube-system"]}));
     }
 
     #[test]
@@ -2236,18 +2313,18 @@ mod tests {
             proxy: Some(proxy()),
             ..linux()
         };
-        let elsewhere = plan(
-            &behind(Os::Linux),
-            &options,
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap()
-        .0
-        .to_string();
-        assert!(
-            elsewhere.contains("-f /home/alice/.cache/l8s/proxy-values.json"),
-            "{elsewhere}"
+        let settings = linux_settings(local_chart());
+        let elsewhere = plan(&behind(Os::Linux), &options, &settings, None)
+            .unwrap()
+            .0
+            .to_string();
+        // Joined and quoted as the plan does, so Windows' separator passes too.
+        let values = settings.dirs.cache.join("proxy-values.json");
+        let given = format!("-f {}", quote(&values.display().to_string()));
+        assert!(elsewhere.contains(&given), "{given} in {elsewhere}");
+        assert_eq!(
+            format!("-f {}", quote(r"/home/alice/.cache/l8s\proxy-values.json")),
+            r"-f '/home/alice/.cache/l8s\proxy-values.json'"
         );
         assert!(!elsewhere.contains("l8s-proxy.env"), "{elsewhere}");
         let rancher_desktop = plan(

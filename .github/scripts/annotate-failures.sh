@@ -13,7 +13,7 @@ annotated_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 annotate_failure() {
   local status=$? command=$BASH_COMMAND
-  # tee may still be writing the step's last lines.
+  # tee may still be writing the step's last lines: without the wait, 5 of 300 local runs lost the last one.
   sleep 0.2
   tail -n 40 "$annotated_output" |
     bash "$annotated_scripts/annotate.sh" error "$annotated_step failed" "$command exited with $status; the step's output ended:"

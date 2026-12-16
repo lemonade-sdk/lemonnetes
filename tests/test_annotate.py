@@ -76,12 +76,15 @@ def annotations(script, cwd=None, env=None, given=None):
     Args:
         script: The step's lines.
         cwd: Its folder, the repository's root by default.
-        env: Its environment, this one's by default.
+        env: Its environment, by default this one's outside a composite action's step, which
+            CI's e2e action runs these tests in.
         given: Its standard input.
 
     Returns:
         Each annotation line, each a dict of its `level`, `title`, and `message`, unescaped.
     """
+    if env is None:
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTION_PATH"}
     shown = subprocess.run(
         [BASH, "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
         check=False,
@@ -233,4 +236,24 @@ def test_a_warning_masks_a_minted_key_and_keeps_object_names():
 
     assert annotation["message"] == (
         f"{OBJECTS}\nloaded <redacted>\ncut short: <redacted>"
+    )
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "token",
+    [
+        "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl",
+        "Zx9QwErTyU-AbCdEfGhIjKlMnOpQrStUv",
+    ],
+    ids=["a JWT", "a Coder session token"],
+)
+def test_a_warning_masks_a_bearer_token_without_hex_runs(token):
+    (annotation,) = annotations(
+        f'bash "{ANNOTATE.as_posix()}" warning "Its log"',
+        given=f"Authorization: Bearer {token}\nsent bearer {token}, refused\n",
+    )
+
+    assert annotation["message"] == (
+        "Authorization: Bearer <redacted>\nsent bearer <redacted> refused"
     )
