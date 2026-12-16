@@ -4830,6 +4830,25 @@ mod tests {
             .expect("the request didn't wait for the slot");
             let held = || ROOMY as usize - gateway.body_budget.available_permits();
             assert_eq!(held(), charge, "it holds its compact body's allocation while it waits");
+            let share = (ROOMY / WAITING_SHARE) as usize;
+            let room = || {
+                gateway
+                    .waiting_shares
+                    .lock()
+                    .values()
+                    .map(|share| share.available_permits())
+                    .sum::<usize>()
+            };
+            assert_eq!(room(), share - charge, "it holds room in its label's share");
+            // The replacement is full too, so the request waits there as well.
+            let replacement = Arc::new(Semaphore::new(0));
+            gateway.engines.lock().insert(
+                "engine-finance-2".to_owned(),
+                (
+                    Arc::new(Semaphore::new(1 + ENGINE_WAITING)),
+                    Arc::clone(&replacement),
+                ),
+            );
 
             let (_, _, _, old, _, _) = objects(0);
             let mut new = old.clone();
@@ -4841,6 +4860,16 @@ mod tests {
                 Some(BTreeSet::from(["engine-finance-2".to_owned()])),
             )]);
             control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while waiting(&gateway, "engine-finance-2") < 1 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the request didn't wait at the replacement");
+            assert_eq!(held(), charge, "charged once, at the replacement too");
+            assert_eq!(room(), share - charge, "the same room, not taken again");
+            replacement.add_permits(1);
 
             let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
                 .await
@@ -5734,13 +5763,10 @@ mod tests {
 
             // An engine on a cordoned node.
             let (cordoned, _engines) = world(&["finance"], &[("bob", "finance", &[KEY])], true);
-            let gateway = Arc::new(Gateway::new(
-                cordoned,
-                "lemonade-key".to_owned(),
-                ROOMY,
-                IDLE,
-                PARALLEL,
-            ));
+            let gateway = Arc::new(
+                Gateway::new(cordoned, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
+                    .with_hold(Duration::from_millis(100)),
+            );
             check(
                 refusal_code(gateway.handle(chat(KEY, path, CHAT)).await.unwrap()).await,
                 "not_ready",
