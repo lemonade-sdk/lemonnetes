@@ -2,7 +2,7 @@
 
 [Financial stock intelligence](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/financial-stock-intelligence) writes a report on a stock, such as `AMD`, for an investor profile, such as `Moderate`, and answers questions about it in a chat. It's a web page for anyone who follows the market. It reads the stock's prices, figures, analysts' ratings, and headlines from Yahoo Finance over a date range, computes indicators such as the 20-day average, and has the model write the report, ending in BUY, SELL, or HOLD. Its README says it's for education and research, not financial advice.
 
-Checked with its chart 0.6.1, from the commit [Run AMD's solution blueprints](README.md) names. The chart runs Python's own image, and installs the app's packages from PyPI as it starts.
+Checked with its chart 0.6.1, from the commit [Run AMD's solution blueprints](README.md) names. The chart runs Python's own image, and installs the app's packages from PyPI at every start. Here they're installed in an image you build.
 
 ## What it sends to the model
 
@@ -18,7 +18,7 @@ The analyses and the chat stay in the app's pod.
 The app's pod reaches the internet, so connect its namespace with `--internet`, at no tags: the empty label, for public data. Give it only public data.
 
 - **Public data leaves through it:** each analysis sends Yahoo Finance the stock's symbol, and Yahoo can see the cluster's public address. A pod with the internet can send anything it holds to any site, so it must never hold tagged data. Don't add `--label` to `l8s connect`, and don't type private data, such as your holdings, into its chat.
-- **What it reaches:** PyPI, for the app's packages, as it starts, and Yahoo Finance, at each analysis. `--internet` lets the namespace's pods reach any HTTPS site, not just those. On kind, through a start, an analysis, and a chat question, the pod looked up only `pypi.org`, `files.pythonhosted.org`, `fc.yahoo.com`, `query1.finance.yahoo.com`, `query2.finance.yahoo.com`, `feeds.finance.yahoo.com`, and the gateway.
+- **What it reaches:** Yahoo Finance, at each analysis. `--internet` lets the namespace's pods reach any HTTPS site, not just those. On kind, through a start, an analysis, and a chat question, the pod looked up only `fc.yahoo.com`, `query1.finance.yahoo.com`, `query2.finance.yahoo.com`, `feeds.finance.yahoo.com`, and the gateway.
 - **When the app can't read Yahoo Finance,** the report reads `No data is available for AMD in the selected date range.`, no request reaches the model, and the app's log shows `market_data_failed`.
 
 ## Models
@@ -62,7 +62,22 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    Pop-Location
    ```
 
-3. Install it, and wait for it. The same lines run in either shell, with `$ns`:
+3. Build the blueprint's image from [its Dockerfile](../../../deploy/blueprints/financial-stock-intelligence/image/Dockerfile), and check that it's the image this playbook was checked with. bash prints `true`. Then load it into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:
+
+   ```bash
+   SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-financial-stock-intelligence.tar,rewrite-timestamp=true,name=l8s-bp-financial-stock-intelligence:0.6.1 deploy/blueprints/financial-stock-intelligence/image
+   tar -xOf l8s-bp-financial-stock-intelligence.tar index.json | jq -e '.manifests[0].digest == "sha256:bce4e8d218eeee5e188623e92ac47340edfe5569512f921fdd2d5cfba3947886"'
+   ```
+
+   ```powershell
+   $env:SOURCE_DATE_EPOCH = "0"
+   docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-financial-stock-intelligence.tar,rewrite-timestamp=true,name=l8s-bp-financial-stock-intelligence:0.6.1 deploy/blueprints/financial-stock-intelligence/image
+   if ((tar -xOf l8s-bp-financial-stock-intelligence.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:bce4e8d218eeee5e188623e92ac47340edfe5569512f921fdd2d5cfba3947886") { throw "l8s-bp-financial-stock-intelligence.tar isn't the image this playbook names" }
+   ```
+
+   The first build downloads about 175 MiB: the 41 MiB `python:3.12-slim-trixie`, 116 MiB of Python packages, and 20 MB of Debian's package lists and updates. It writes a 166 MiB archive, and took 1 minute 33 seconds here.
+
+4. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
    kubectl kustomize --enable-helm deploy/blueprints/financial-stock-intelligence -o blueprint.yaml
@@ -70,18 +85,20 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    kubectl -n "$ns" rollout status deployment/aimsb-financial-stock-intelligence-fsi --timeout=15m
    ```
 
-   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same lines again. Each start installs the app's packages again, about 130 MB from PyPI.
+   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same lines again.
 
 [The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence) sets, in [chart/values.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/kustomization.yaml):
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
 - **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.
-- **The image,** Python 3.12's, by digest. The chart names it by tag alone, pulled at every start. The app's code comes from the chart.
+- **The image,** `l8s-bp-financial-stock-intelligence:0.6.1`, which step 3 builds: `python:3.12-slim-trixie`, by digest, with the packages of the chart's `requirements.txt` and their dependencies, pinned by hash, and Debian's updates. Where a newer version fixes a vulnerability a scan finds, it's past the chart's pins, among them Gradio 6.33.1, LangChain 1.7.0, and Pillow 13.0.0. `imagePullPolicy: Never`, so Kubernetes never pulls it: a node without it shows `ErrImageNeverPull`. It sets `HOME` to `/tmp`, where yfinance keeps its cookies and time zones. The chart names `python:3.12` by tag alone, and pulls it at every start. The app's code comes from the chart.
+- **A start command without `pip install`.** The chart's runs it first, at every start, and needs PyPI. The kustomization starts the app alone.
+- **Memory:** 512 MiB requested, and 2 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and a CPU, which it reserves whether the app uses them or not. The app's peak under [Measured](#measured) was 292 MiB.
+- **A liveness probe that allows 3 misses of 5 seconds,** in place of the chart's one miss of 1 second, after which it restarts the app, which clears its analyses and chat.
 - **The volume** the chart mounts at `/workload`, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
-- **`HOME`, as `/tmp`.** Without root, pip installs the packages under `HOME`, which is otherwise `/`, where the app's user can't write.
 - **`GRADIO_ANALYTICS_ENABLED`, off.** Gradio otherwise reports to `api.gradio.app` as the app starts.
 
-[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
+[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as user 1000 too, where Python's own runs as root.
 
 ## Run an analysis
 
@@ -122,16 +139,15 @@ The chat answers about the analysis its session ran last, so both requests name 
 - **The internet:** the pod reaches any HTTPS site, as [It needs the internet](#it-needs-the-internet) says.
 - **Who uses it:** the app has no sign-in. Anyone who reaches its port runs analyses and asks questions as bob. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
 - **Web pages:** by Gradio's CORS settings, its API answers pages at any `localhost` address, such as another app you serve on your computer, and no other site's. Stop the port-forward when you're done.
-- **The packages:** `requirements.txt` pins the app's own packages by version, not their dependencies, and none by hash, so a start may install newer dependencies than the run under [Measured](#measured) did.
 - **The analyses and the chat:** in the app's memory, which a restart clears.
 
 ## Measured
 
 On a Strix Halo host, with an engine of Qwen3-30B-A3B-Instruct-2507 for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 16,384, with bob's key, the shell's analysis and question above, twice:
 
-- **Time:** 44 seconds from the install to the rollout's end, most of it pip's. The analyses took 20 and 25 seconds, from the request to the report, 3 to 5 of them before the model's request, reading Yahoo Finance, and the answers 3 and 5.
+- **Time:** the analyses took 20 and 25 seconds, from the request to the report, 3 to 5 of them before the model's request, reading Yahoo Finance, and the answers 3 and 5. On kind on the CPU, with the image from step 3, the app's pod was ready 25 seconds after Kubernetes created it.
 - **Requests:** 4 from bob's key, one per analysis and one per question, each to the same engine, with no 429s, while another key's requests shared it.
-- **The app's memory:** at most 292 MiB in use, and 84m of CPU, sampled every 10 seconds, through the two runs with Qwen3.6-35B-A3B. With pip's files in the page cache, the pod's peak was 1,012 MiB, of the chart's 4 GiB limit.
+- **The app's memory:** at most 292 MiB in use, and 84m of CPU, sampled every 10 seconds, through the two runs with Qwen3.6-35B-A3B. On kind, through a start, an analysis, and a question, the app's container peaked at 227 MiB, its page cache included, with no restart.
 - **GPU memory:** none added. The analyses shared the engine already serving its tag. The host's GPU memory in use stayed at 47.6 GiB throughout.
 
 ## Remove it

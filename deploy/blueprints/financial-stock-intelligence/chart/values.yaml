@@ -1,9 +1,12 @@
-image: docker.io/library/python:3.12@sha256:b6c8b3cdda79aab46623f5a2c4a2262cc0f01d430dd5aab7f704c6f39d4bb1ba
+imagePullPolicy: Never
+# The chart's probe restarts the app after one slow answer.
+livenessProbe:
+  failureThreshold: 3
+  timeoutSeconds: 5
 storage:
   ephemeral:
     storageClassName: local-path
 env_vars:
-  HOME: /tmp
   GRADIO_ANALYTICS_ENABLED: "False"
 llm:
   existingService: http://127.0.0.1:13309

@@ -88,7 +88,7 @@ Preventative healthcare, AI report generator, MRI analysis, financial stock inte
 | autogen-studio | Works, with its folder and an image you build | No sign-in, so one install per person, and code the model writes runs in its pod, contained but not sandboxed | [AutoGen Studio](autogen-studio.md) |
 | clinical-diagnostic-assistant | In progress | MedGemma isn't in the catalog, so declare it, and its NER and SapBERT pods download models from Hugging Face | — |
 | continuedev-assistant | In progress | Autocomplete needs `/v1/completions`, which the gateway doesn't serve | — |
-| financial-stock-intelligence | Works, with its folder | Installs its packages from PyPI as it starts and reads Yahoo Finance, so its pod needs the internet, at the empty label. Runs as root otherwise | [Financial stock intelligence](financial-stock-intelligence.md) |
+| financial-stock-intelligence | Works, with its folder and an image you build | Reads Yahoo Finance, so its pod needs the internet, at the empty label | [Financial stock intelligence](financial-stock-intelligence.md) |
 | fintech-fraud-detection | In progress | Graph and XGBoost models on GPUs of its own, with no LLM | — |
 | fintech-kyc-onboarding | Out of scope as packaged | Its back end always requests a GPU and runs `rocminfo` | — |
 | llm-chat | Should work with settings | It's Open WebUI, which [Connect apps](../connect-apps.md#open-webui) sets up | — |

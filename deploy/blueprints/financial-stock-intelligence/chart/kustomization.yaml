@@ -5,9 +5,20 @@ helmCharts:
     releaseName: fsi
     namespace: bp-stocks
     valuesFile: values.yaml
+images:
+  - name: docker.io/library/python
+    newName: l8s-bp-financial-stock-intelligence
+    newTag: "0.6.1"
 patches:
   - target: {kind: Deployment, name: aimsb-financial-stock-intelligence-fsi}
     patch: |-
       - op: add
         path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
         value: "true"
+      # The chart's helper reserves at least 4 GiB and a CPU; the app's measured peak was 292 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 2Gi}}
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value: [python /workload/mount/fsi_stock_analysis.py]
