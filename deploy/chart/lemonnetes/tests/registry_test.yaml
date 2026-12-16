@@ -136,6 +136,47 @@ tests:
           path: metadata.name
           value: l8s-registry-htpasswd
 
+  - it: hashes both passwords again, keeping them, when zot's htpasswd lacks the ROCm build Jobs' user
+    template: registry.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-push, namespace: lemonade}
+          data: {password: a2VwdA==}
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-rocm-push, namespace: lemonade}
+          data: {password: cm9jbQ==}
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-htpasswd, namespace: lemonade}
+          data: {htpasswd: bDhzLXB1c2g6aGFzaA==}
+    asserts:
+      - equal:
+          path: data.password
+          value: a2VwdA==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-push
+      - equal:
+          path: data.password
+          value: cm9jbQ==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-rocm-push
+      - matchRegex:
+          path: data.htpasswd
+          pattern: '^l8s-push:\$2a\$10\$[^\n]+\nl8s-rocm-push:\$2a\$10\$[^\n]+\n$'
+          decodeBase64: true
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-htpasswd
+
   - it: admits the nodes' pulls and the download Job's pushes to zot, and lets zot reach nothing
     template: registry.yaml
     documentSelector:
