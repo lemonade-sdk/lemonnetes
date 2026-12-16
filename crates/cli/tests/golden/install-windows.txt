@@ -13,3 +13,4 @@ Plan:
   [helm]  helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'gateway.image="l8s-gateway:dev"' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' --namespace lemonade --kube-context rancher-desktop
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has
+  [kube]  wait for each of the release's engines' ModelDeployments in lemonade to be Ready, if the release has the gateway, for at most 15 min

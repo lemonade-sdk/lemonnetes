@@ -9,6 +9,7 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -47,14 +48,24 @@ const FAIL_CLOSED_WITHIN: Duration = Duration::from_secs(80);
 /// Once it answers again: kube's watch backoff, at most 30 s and up to twice that with its
 /// jitter, then a list.
 const RECOVER_WITHIN: Duration = Duration::from_secs(90);
-const RBAC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rbac.json");
-const ADMISSION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/admission.json");
-/// The namespace `rbac.json` and `admission.json` name, wherever an install's namespace goes, at
-/// the end of each value naming it: the API group has it inside.
-const INSTALL_NAMESPACE: &str = "lemonade";
-/// Control's `ServiceAccount` in `rbac.json`.
-const CONTROL_ACCOUNT: &str = "l8s-control";
-/// The group `rbac.json` and `admission.json` let create sessions, and no one else.
+const CHART: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/chart/lemonnetes");
+/// The chart's objects that grant rights, as `helm template` renders them for a release named
+/// `l8s` with the gateway and tools.
+const RBAC: &[&str] = &[
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+];
+/// The chart's admission policies, which limit what those rights allow.
+const ADMISSION: &[&str] = &[
+    "ValidatingAdmissionPolicy",
+    "ValidatingAdmissionPolicyBinding",
+];
+/// Control's `ServiceAccount`, the gateway's, in a release named `l8s`.
+const CONTROL_ACCOUNT: &str = "l8s-gateway";
+/// The group the chart lets create sessions, and no one else.
 const OPERATORS: &str = "l8s:operators";
 const READY_GATE: &str = "l8s.lemonade-server.ai/test-ready";
 const HOLD: &str = "l8s.lemonade-server.ai/test-hold";
@@ -196,25 +207,62 @@ impl Cluster {
 
     /// Control watching this namespace as `config` says, once its caches have synced.
     async fn control(&self, config: Config) -> (Control, JoinSet<()>) {
-        let (control, running) =
+        let (control, mut running) =
             Control::start(config, &self.namespace, DEFAULT_MAX_SESSION_LIFETIME, None).unwrap();
         tokio::time::timeout(SYNC_TIMEOUT, control.synced())
             .await
             .expect("control's caches never synced");
+        // As a Lemonade behind each endpoint that has registered every engine routed to it, which
+        // the gateway would read.
+        let registering = control.clone();
+        running.spawn(async move {
+            loop {
+                let mut by_endpoint: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+                for (engine, endpoint) in registering.engine_endpoints().unwrap_or_default() {
+                    by_endpoint.entry(endpoint).or_default().insert(engine);
+                }
+                registering.registrations(by_endpoint.into_iter().map(|(e, n)| (e, Some(n))));
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
         (control, running)
     }
 
-    /// Applies the `List` at `path` for an install in this namespace. Returns the cluster-scoped
-    /// objects named for it, for `delete`.
-    async fn apply(&self, path: &str) -> Vec<(Api<DynamicObject>, String)> {
-        let list = std::fs::read_to_string(path).unwrap().replace(
-            &format!("{INSTALL_NAMESPACE}\""),
-            &format!("{}\"", self.namespace),
+    /// Applies the chart's objects of `kinds` in this namespace, as `helm template` renders them
+    /// for a release named `l8s` here, so these tests check the chart's own. Returns the
+    /// cluster-scoped objects named for it, for `delete`.
+    async fn apply(&self, kinds: &[&str]) -> Vec<(Api<DynamicObject>, String)> {
+        let rendered = std::process::Command::new("helm")
+            .args(["template", "l8s", CHART, "--namespace", &self.namespace])
+            .args(["--show-only", "templates/gateway.yaml"])
+            .args(["--show-only", "templates/cluster.yaml"])
+            .args(["--show-only", "templates/operator.yaml"])
+            .args(["--set", "gateway.image=example.com/l8s-gateway:test"])
+            .args(["--set", "node=node-a", "--set", "tools.enabled=true"])
+            .args(["--set", "devices=null", "--set", "backend=cpu"])
+            .args(["--set", "clusterDNS.serviceIP=10.96.0.10"])
+            .args(["--set", "gateway.apiServer.cidrs={192.0.2.1/32}"])
+            .args(["--set", "gateway.apiServer.ports={6443}"])
+            .output()
+            .expect("helm, which renders the chart");
+        assert!(
+            rendered.status.success(),
+            "{}",
+            String::from_utf8_lossy(&rendered.stderr)
         );
-        let list: Value = serde_json::from_str(&list).unwrap();
+        let objects: Vec<Value> =
+            serde_saphyr::from_multiple(&String::from_utf8(rendered.stdout).unwrap()).unwrap();
         let mut named = Vec::new();
-        for item in list["items"].as_array().unwrap() {
-            let object: DynamicObject = serde_json::from_value(item.clone()).unwrap();
+        for item in objects {
+            // Leaves out what the tests don't install, and the sandboxes' namespace's objects.
+            if !kinds.contains(&item["kind"].as_str().unwrap_or_default())
+                || item["metadata"]["namespace"]
+                    .as_str()
+                    .is_some_and(|n| n != self.namespace)
+            {
+                continue;
+            }
+            let object: DynamicObject = serde_json::from_value(item).unwrap();
             let kind = GroupVersionKind::try_from(object.types.as_ref().unwrap()).unwrap();
             let (resource, capabilities) =
                 discovery::pinned_kind(&self.client, &kind).await.unwrap();
@@ -353,7 +401,7 @@ impl Cluster {
             .unwrap();
     }
 
-    /// Waits until agentgateway's configuration in `ConfigMap` `l8s-tools` has a route for each of
+    /// Waits until agentgateway's configuration in `ConfigMap` `l8s-agentgateway` has a route for each of
     /// `routes`' target lists.
     async fn until_tools_configured(&self, routes: Value) {
         let configured = |config: Option<&ConfigMap>| {
@@ -372,7 +420,7 @@ impl Cluster {
         };
         tokio::time::timeout(
             SYNC_TIMEOUT,
-            await_condition(self.api(), "l8s-tools", configured),
+            await_condition(self.api(), "l8s-agentgateway", configured),
         )
         .await
         .unwrap_or_else(|_| panic!("agentgateway's configuration never had {routes}"))
@@ -1006,7 +1054,7 @@ async fn a_stalled_api_server_fails_control_closed_in_time_and_a_quiet_one_never
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn a_deleted_model_deployment_refuses_its_started_request() {
+async fn a_deleted_model_deployment_takes_no_new_request_but_its_started_one_completes() {
     let cluster = Cluster::connect().await;
     let [_, bob] = cluster.configure(true).await;
     let (control, _running) = cluster.control(cluster.config.clone()).await;
@@ -1026,10 +1074,9 @@ async fn a_deleted_model_deployment_refuses_its_started_request() {
     )
     .await
     .unwrap_err();
-    assert_eq!(
-        denial(control.complete_request(&key_hash("key-b"), request, Answer::Held)),
-        Denial::UnknownDeployment
-    );
+    control
+        .complete_request(&key_hash("key-b"), request, Answer::Held)
+        .unwrap();
     cluster.delete_namespace().await;
 }
 
@@ -1466,7 +1513,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         .api::<ConfigMap>()
         .create(
             &PostParams::default(),
-            &serde_json::from_value(json!({"metadata": {"name": "l8s-tools"}})).unwrap(),
+            &serde_json::from_value(json!({"metadata": {"name": "l8s-agentgateway"}})).unwrap(),
         )
         .await
         .unwrap();
@@ -1492,7 +1539,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         &cluster.namespace,
         DEFAULT_MAX_SESSION_LIFETIME,
         Some(Agentgateway {
-            config_map: "l8s-tools".to_owned(),
+            config_map: "l8s-agentgateway".to_owned(),
             cluster_domain: "cluster.local".to_owned(),
         }),
     )
@@ -1711,6 +1758,234 @@ async fn a_sessions_owner_never_changes_though_it_can_be_removed() {
         .unwrap();
     let orphaned = until_decided(|| control.check_key(&key_hash("key-b")), Result::is_err).await;
     assert_eq!(orphaned.unwrap_err().code, ErrorCode::InvalidApiKey);
+
+    for (api, name) in installed {
+        api.delete(&name, &DeleteParams::default()).await.unwrap();
+    }
+    cluster.delete_namespace().await;
+}
+
+/// Lemonade's `ConfigMap`, asking for 640 MiB, and two pause pods mounting it: Lemonade's, as the
+/// chart labels it, and another, once `admission.json` refuses control's writes to the other.
+/// Returns the `ConfigMap`, Lemonade's pod, and control's account.
+async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
+    let labels = json!({"app.kubernetes.io/name": "l8s", "app.kubernetes.io/instance": "l8s",
+                        "app.kubernetes.io/component": "lemonade"});
+    let config_map = cluster
+        .create(
+            &serde_json::from_value::<ConfigMap>(json!({
+                "metadata": {"name": "lemonade-defaults", "labels": labels,
+                             "annotations": {"l8s.lemonade-server.ai/memory-mib": "640"}},
+                "data": {"engines.txt": "one\n"},
+            }))
+            .unwrap(),
+        )
+        .await;
+    let paused = |name: &str, labels: &Value| {
+        serde_json::from_value::<Pod>(json!({
+            "metadata": {"name": name, "labels": labels},
+            "spec": {
+                "nodeName": cluster.node,
+                "containers": [{
+                    "name": "lemonade",
+                    // Every kind node holds its sandbox image, so nothing is pulled.
+                    "image": "registry.k8s.io/pause:3.10",
+                    "imagePullPolicy": "IfNotPresent",
+                    "resources": {"requests": {"cpu": "10m", "memory": "512Mi"}},
+                }],
+                "volumes": [{"name": "defaults", "configMap": {"name": "lemonade-defaults"}}],
+            },
+        }))
+        .unwrap()
+    };
+    let pod = cluster.create(&paused("lemonade", &labels)).await;
+    cluster
+        .create(&paused(
+            "other",
+            &json!({"app.kubernetes.io/name": "other"}),
+        ))
+        .await;
+    let account = format!(
+        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
+        cluster.namespace
+    );
+    let as_control = Api::<Pod>::namespaced(
+        Client::try_from(impersonating(cluster.config.clone(), &account, &[])).unwrap(),
+        &cluster.namespace,
+    );
+    let deadline = Instant::now() + SYNC_TIMEOUT;
+    while !refused(
+        as_control
+            .patch("other", &PatchParams::default(), &told())
+            .await,
+    ) {
+        assert!(
+            Instant::now() < deadline,
+            "the admission policy never took effect"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    (config_map, pod, account)
+}
+
+/// Whether the admission policy refused a write.
+fn refused(patched: Result<Pod, kube::Error>) -> bool {
+    match patched {
+        Err(kube::Error::Api(status)) => {
+            status.code == 403 && status.message.contains("ValidatingAdmissionPolicy")
+        }
+        _ => false,
+    }
+}
+
+/// Control's write of a `ConfigMap`'s version on a pod.
+fn told() -> Patch<Value> {
+    Patch::Merge(json!({"metadata": {"annotations": {
+        "l8s.lemonade-server.ai/defaults": "1",
+        "l8s.lemonade-server.ai/memory-allocated": "640",
+    }}}))
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn control_writes_only_its_annotation_and_memory_request_and_only_to_lemonades_pods() {
+    let cluster = Cluster::connect().await;
+    let mut installed = cluster.apply(RBAC).await;
+    installed.extend(cluster.apply(ADMISSION).await);
+    let (_, _, account) = lemonade_pods(&cluster).await;
+    let as_control = Api::<Pod>::namespaced(
+        Client::try_from(impersonating(cluster.config.clone(), &account, &[])).unwrap(),
+        &cluster.namespace,
+    );
+    let resized = Patch::Strategic(json!({"spec": {"containers": [
+        {"name": "lemonade", "resources": {"requests": {"memory": "1Gi"}}},
+    ]}}));
+    assert!(refused(
+        as_control
+            .patch_subresource("resize", "other", &PatchParams::default(), &resized)
+            .await
+    ));
+    let cpu = Patch::Strategic(json!({"spec": {"containers": [
+        {"name": "lemonade", "resources": {"requests": {"cpu": "20m"}}},
+    ]}}));
+    assert!(refused(
+        as_control
+            .patch_subresource("resize", "lemonade", &PatchParams::default(), &cpu)
+            .await
+    ));
+    // Below the request the chart renders, which would make Lemonade's pod the first a node short of memory evicts.
+    let starved = Patch::Strategic(json!({"spec": {"containers": [
+        {"name": "lemonade", "resources": {"requests": {"memory": "256Mi"}}},
+    ]}}));
+    assert!(refused(
+        as_control
+            .patch_subresource("resize", "lemonade", &PatchParams::default(), &starved)
+            .await
+    ));
+    for change in [
+        json!({"metadata": {"labels": {"app.kubernetes.io/component": "gateway"}}}),
+        json!({"metadata": {"annotations": {"other": "1"}}}),
+        json!({"spec": {"activeDeadlineSeconds": 60}}),
+    ] {
+        assert!(
+            refused(
+                as_control
+                    .patch("lemonade", &PatchParams::default(), &Patch::Merge(&change))
+                    .await
+            ),
+            "control may write {change} to Lemonade's pod"
+        );
+    }
+    as_control
+        .patch("lemonade", &PatchParams::default(), &told())
+        .await
+        .unwrap();
+    as_control
+        .patch_subresource("resize", "lemonade", &PatchParams::default(), &resized)
+        .await
+        .unwrap();
+
+    for (api, name) in installed {
+        api.delete(&name, &DeleteParams::default()).await.unwrap();
+    }
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it_in_place() {
+    let cluster = Cluster::connect().await;
+    let mut installed = cluster.apply(RBAC).await;
+    installed.extend(cluster.apply(ADMISSION).await);
+    let (config_map, pod, account) = lemonade_pods(&cluster).await;
+    let (_control, _running) = cluster
+        .control(impersonating(cluster.config.clone(), &account, &[]))
+        .await;
+
+    let until = |version: String, memory: &'static str, mib: &'static str| {
+        await_condition(cluster.api::<Pod>(), "lemonade", move |p: Option<&Pod>| {
+            p.is_some_and(|p| {
+                let requested = p.spec.as_ref().and_then(|s| {
+                    s.containers[0]
+                        .resources
+                        .as_ref()?
+                        .requests
+                        .as_ref()?
+                        .get("memory")
+                        .cloned()
+                });
+                // The kubelet's own report of the resize, which the registrar waits for.
+                let allocated = p
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.container_statuses.as_ref()?.first()?.resources.as_ref())
+                    .and_then(|r| r.requests.as_ref()?.get("memory").cloned());
+                p.annotations().get("l8s.lemonade-server.ai/defaults") == Some(&version)
+                    && requested.is_some_and(|q| q.0 == memory)
+                    && allocated.is_some_and(|q| q.0 == memory)
+                    && p.annotations()
+                        .get("l8s.lemonade-server.ai/memory-allocated")
+                        == Some(&mib.to_owned())
+            })
+        })
+    };
+    tokio::time::timeout(
+        SYNC_TIMEOUT,
+        until(config_map.resource_version().unwrap(), "640Mi", "640"),
+    )
+    .await
+    .expect("control never told the pod of its ConfigMap or its memory, or resized it")
+    .unwrap();
+    assert_eq!(
+        pod.uid(),
+        cluster.api::<Pod>().get("lemonade").await.unwrap().uid()
+    );
+
+    let changed = cluster
+        .api::<ConfigMap>()
+        .patch(
+            "lemonade-defaults",
+            &PatchParams::default(),
+            &Patch::Merge(json!({
+                "metadata": {"annotations": {"l8s.lemonade-server.ai/memory-mib": "2048"}},
+                "data": {"engines.txt": "one\ntwo\n"},
+            })),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        SYNC_TIMEOUT,
+        until(changed.resource_version().unwrap(), "2Gi", "2048"),
+    )
+    .await
+    .expect(
+        "control never told the pod of its ConfigMap's change or its memory, or resized it again",
+    )
+    .unwrap();
+    assert_eq!(
+        pod.uid(),
+        cluster.api::<Pod>().get("lemonade").await.unwrap().uid()
+    );
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();

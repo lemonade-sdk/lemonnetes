@@ -346,7 +346,7 @@ tests:
             - apiGroups: [""]
               resources: ["pods/exec"]
               verbs: ["create", "get"]
-        documentSelector: {path: kind, value: Role}
+        documentSelector: {path: "rules[0].resources[0]", value: sandboxclaims}
 
   - it: takes agentgateway's session key from a Secret of the operator's own, and makes none
     template: tools.yaml

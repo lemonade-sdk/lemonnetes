@@ -15,6 +15,7 @@
 )]
 
 pub mod fields;
+pub mod jobs;
 mod label;
 mod metrics;
 mod progress;

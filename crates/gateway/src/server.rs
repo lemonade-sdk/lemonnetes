@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::{Answer, Candidate, Control, KeyHash, Name};
+use control::{Answer, Candidate, Control, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
 use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
     RETRY_AFTER,
@@ -23,6 +23,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 #[cfg(not(all(test, feature = "shuttle")))]
 use parking_lot::Mutex;
+use policy::Denial;
 use serde_json::{Value, json};
 #[cfg(all(test, feature = "shuttle"))]
 use shuttle_parking_lot::Mutex;
@@ -51,8 +52,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// sets another: Lemonade sends its headers only once it's done.
 pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long an admitted request waits for one of its engine's slots, unless the chart sets another:
-/// long enough for a model's load and a long answer ahead of it, such as an agent's side request
-/// behind its own main turn.
+/// long enough for a model's load and a long answer ahead of it.
 pub const SLOT_WAIT: Duration = Duration::from_secs(300);
 /// The most of an answer the gateway holds for a client reading slower than its engine writes, so
 /// the engine's slot frees once the engine is done though its client isn't, on top of hyper's
@@ -61,6 +61,9 @@ const TAIL: usize = 256 << 10;
 /// Room in a request's charge for what `fields::with_thinking` adds once its engine is known:
 /// `chat_template_kwargs` and a model card's five sampling numbers, under 300 bytes.
 const THINKING_ROOM: usize = 512;
+/// How long a request waits for its engine to become ready, unless the chart sets another: through
+/// the kubelet's delivery of a changed engine list, up to its 60 s sync, its pins, and a load.
+pub const HOLD: Duration = Duration::from_secs(120);
 /// How often a Messages API stream gets a ping while its engine is silent between events.
 const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
@@ -231,6 +234,8 @@ pub struct Gateway {
     headers_timeout: Duration,
     /// How long an admitted request waits for a slot.
     slot_wait: Duration,
+    /// How long a request whose model has engines at its label, none ready, waits for one.
+    hold: Duration,
     /// Requests each engine works on at once: its llama-server's slots, which the chart sets.
     engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
@@ -400,6 +405,19 @@ impl Drop for Waiting<'_> {
 /// A person's share of the body budget, and their reads in flight.
 type UserShare = (Arc<Semaphore>, Arc<Semaphore>);
 
+/// Where `dispatched` left a request.
+enum Dispatched {
+    /// On an engine, as dispatch authorized it, with its place in the engine's admission and its
+    /// slot.
+    Running {
+        engine: Candidate,
+        place: OwnedSemaphorePermit,
+        slot: OwnedSemaphorePermit,
+    },
+    /// Nowhere, since every engine was full, and why.
+    Full(String),
+}
+
 /// Where a request's candidates left it.
 enum Placed {
     /// No engine serves the request.
@@ -544,6 +562,7 @@ impl Gateway {
             idle_timeout,
             headers_timeout: HEADERS_TIMEOUT,
             slot_wait: SLOT_WAIT,
+            hold: HOLD,
             engine_parallel,
             // Lemonade closes a connection after a streamed answer though it says keep-alive, so a
             // reused one can fail a request already sent.
@@ -565,6 +584,13 @@ impl Gateway {
     pub fn with_waits(mut self, headers_timeout: Duration, slot_wait: Duration) -> Self {
         self.headers_timeout = headers_timeout;
         self.slot_wait = slot_wait;
+        self
+    }
+
+    /// Holds a request whose engines are all unready for up to `hold`, until one is ready.
+    #[must_use]
+    pub fn with_hold(mut self, hold: Duration) -> Self {
+        self.hold = hold;
         self
     }
 
@@ -1065,6 +1091,137 @@ impl Gateway {
         })
     }
 
+    /// Opens the request, once one of its model's engines at the key's label is ready, waiting
+    /// up to `hold` while they're all unready.
+    async fn open_held(&self, key: &KeyHash, model: &Name) -> Result<RequestOpened, ErrorReply> {
+        let held = Instant::now() + self.hold;
+        let mut changes = self.control.updates();
+        loop {
+            match self.control.open_request(key, Some(model)) {
+                Err(reply) if reply.code == ErrorCode::NotReady && Instant::now() < held => {
+                    if let Ok(Err(_)) = tokio::time::timeout_at(held, changes.changed()).await {
+                        return Err(reply);
+                    }
+                }
+                opened => return opened,
+            }
+        }
+    }
+
+    /// Admits the opened request to one of its engines, waits for that engine's slot for at most
+    /// the slot wait, and dispatches it there. An upgrade may replace the engine, or it may go
+    /// unready, while the request waits: the request then opens again, authorized afresh, among
+    /// the engines that stand, within the same slot wait.
+    async fn dispatched(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        opened: &mut RequestOpened,
+        guard: &mut Opened,
+    ) -> Result<Dispatched, Refusal> {
+        let not_ready = || {
+            Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "not_ready",
+                "the model's engine for this key isn't ready; try again shortly",
+            )
+        };
+        let until = Instant::now() + self.slot_wait;
+        loop {
+            // Before the candidates are read, so no change after the request opened goes unseen.
+            let mut changes = self.control.updates();
+            let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
+            {
+                Placed::Nowhere => return Err(not_ready()),
+                Placed::Busy => {
+                    return Ok(Dispatched::Full(format!(
+                        "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
+                        self.engine_parallel
+                    )));
+                }
+                Placed::Admitted {
+                    candidate,
+                    place,
+                    running,
+                } => (candidate, place, running),
+            };
+            let waiting = Waiting::begin(self, &candidate.deployment);
+            // While it waits, the engine may go, as an upgrade replaces it, or go unready: the request then opens again
+            // among the engines that stand, rather than wait on one that won't take it. It may have gone already.
+            let acquired = tokio::time::timeout_at(until, running.acquire_owned());
+            tokio::pin!(acquired);
+            let slot = if self.control.still_ready(key, model, &candidate.deployment) {
+                loop {
+                    tokio::select! {
+                        slot = &mut acquired => break Some(slot),
+                        Ok(()) = changes.changed() => {
+                            if !self.control.still_ready(key, model, &candidate.deployment) {
+                                break None;
+                            }
+                        }
+                    }
+                }
+            } else {
+                None
+            };
+            let Some(slot) = slot else {
+                drop((waiting, place));
+                *opened = self.open_held(key, model).await?;
+                *guard = Opened {
+                    control: self.control.clone(),
+                    key: *key,
+                    request: opened.request,
+                    open: true,
+                };
+                continue;
+            };
+            let Ok(Ok(slot)) = slot else {
+                drop(waiting);
+                tracing::warn!(
+                    deployment = candidate.deployment,
+                    seconds = self.slot_wait.as_secs(),
+                    "a request waited the slot wait for an engine that stayed full"
+                );
+                return Ok(Dispatched::Full(format!(
+                    "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                    self.slot_wait.as_secs(),
+                    self.engine_parallel
+                )));
+            };
+            drop(waiting);
+            let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
+            // The engine as dispatch authorized it, which may have changed since the request opened.
+            match self.control.dispatch(key, guard.request, &deployment) {
+                Ok(engine) => {
+                    return Ok(Dispatched::Running {
+                        engine,
+                        place,
+                        slot,
+                    });
+                }
+                Err(ErrorReply {
+                    denial:
+                        Some(
+                            Denial::UnknownDeployment
+                            | Denial::DeploymentNotReady { .. }
+                            | Denial::NodeNotReady { .. },
+                        ),
+                    ..
+                }) => {
+                    drop((place, slot));
+                    *opened = self.open_held(key, model).await?;
+                    *guard = Opened {
+                        control: self.control.clone(),
+                        key: *key,
+                        request: opened.request,
+                        open: true,
+                    };
+                }
+                Err(reply) => return Err(reply.into()),
+            }
+        }
+    }
+
     /// Sends the request to its engine, and counts each answer it gives; a refusal it returns is
     /// counted by `handle`.
     async fn forward<B>(
@@ -1105,8 +1262,8 @@ impl Gateway {
                 "the model name isn't valid",
             )
         })?;
-        let opened = self.control.open_request(&key, Some(&model))?;
-        let guard = Opened {
+        let mut opened = self.open_held(&key, &model).await?;
+        let mut guard = Opened {
             control: self.control.clone(),
             key,
             request: opened.request,
@@ -1119,49 +1276,28 @@ impl Gateway {
                 "the model's engine for this key isn't ready; try again shortly",
             )
         };
-        // Only engines of the key's own label are candidates, so a busy refusal names nothing beyond them.
-        let (candidate, admitted, running) = match self.admit(&opened.session, &opened.candidates) {
-            Placed::Nowhere => return Err(guard.refuse(not_ready())),
-            Placed::Busy => {
-                return Err(guard.refuse(Refusal::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "engine_busy",
-                    format!(
-                        "every engine serving {requested} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
-                        self.engine_parallel
-                    ),
-                )));
-            }
-            Placed::Admitted {
-                candidate,
-                place,
-                running,
-            } => (candidate, place, running),
+        // Only engines of the key's own label are candidates, so this names nothing beyond them.
+        let busy = |message: String| {
+            self.metrics.request(route.as_str(), tags, "engine_busy");
+            refused(
+                &Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message),
+                route == Route::Messages,
+            )
         };
-        // Built before the wait, so a body padded with whitespace holds only what goes on; its
-        // model's sampling goes in after the wait, as dispatch finds the model then.
-        let sent = checked.body_for(&format!("user.{}", candidate.deployment));
-        let thinks = matches!(route, Route::ChatCompletions | Route::Responses);
-        // What it holds is its allocation, which may be more than its length.
-        let held = sent.capacity() + if thinks { THINKING_ROOM } else { 0 };
-        let sent_type = checked.content_type();
-        drop(checked);
-        drop(json);
-        for permit in [&mut budget.0, &mut budget.1] {
-            drop(permit.split(permit.num_permits().saturating_sub(held)));
-        }
-        let running = match self
-            .slot(&candidate.deployment, tags, held, running, &requested)
-            .await
+        let (engine, admitted, running) = match self
+            .dispatched(&key, &model, &mut opened, &mut guard)
+            .await?
         {
-            Ok(running) => running,
-            Err(refusal) => return Err(guard.refuse(refusal)),
+            Dispatched::Running {
+                engine,
+                place,
+                slot,
+            } => (engine, place, slot),
+            Dispatched::Full(message) => return Ok(busy(message)),
         };
-        let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
-            return Err(guard.refuse(not_ready()));
-        };
-        // The engine as dispatch authorized it, which may have changed since the request opened.
-        let engine = self.control.dispatch(&key, guard.request, &deployment)?;
+        self.remember(opened.session, engine.deployment.clone());
+        let thinks = matches!(route, Route::ChatCompletions | Route::Responses);
+        let sent = checked.body_for(&format!("user.{}", engine.deployment));
         let sent = match &engine.thinking {
             Some(switch) if thinks => {
                 fields::with_thinking(route, &sent, switch).ok_or_else(|| {
@@ -1175,8 +1311,15 @@ impl Gateway {
             }
             _ => sent,
         };
+        // What it holds is its allocation, which may be more than its length.
+        let held = sent.capacity();
         let sent = Bytes::from(sent);
-        self.remember(opened.session, engine.deployment.clone());
+        let sent_type = checked.content_type();
+        drop(checked);
+        drop(json);
+        for permit in [&mut budget.0, &mut budget.1] {
+            drop(permit.split(permit.num_permits().saturating_sub(held)));
+        }
         // The route's own path, however the client reached it.
         let path = PATHS
             .iter()
@@ -1756,7 +1899,7 @@ mod schedules;
 
 #[cfg(all(test, not(feature = "shuttle")))]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::io;
     use std::sync::Mutex as StdMutex;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1940,6 +2083,17 @@ mod tests {
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        control.registrations(engines.iter().enumerate().map(|(i, engine)| {
+            let deployment = if i == 0 {
+                "engine-finance".to_owned()
+            } else {
+                format!("engine-finance-{i}")
+            };
+            (
+                engine.local_addr().unwrap().to_string(),
+                Some(BTreeSet::from([deployment])),
+            )
+        }));
         (control, sessions_writer, models_writer, engines)
     }
 
@@ -2038,6 +2192,69 @@ mod tests {
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
         (control, engines)
+    }
+
+    /// `control()` with its one engine's endpoint not ready, and the writer of its
+    /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s.
+    fn unready() -> (
+        Control,
+        Writer<EndpointSlice>,
+        EndpointSlice,
+        Writer<ModelDeployment>,
+        std::net::TcpListener,
+    ) {
+        let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        engine.set_nonblocking(true).unwrap();
+        let (user, session, model, deployment, node, mut slice) =
+            objects(engine.local_addr().unwrap().port());
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let (models, mut models_writer) = reflector::store();
+        let (deployments, mut deployments_writer) = reflector::store();
+        let (nodes, mut nodes_writer) = reflector::store();
+        let (endpoint_slices, mut slices_writer) = reflector::store();
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+                tools: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        );
+        let ready = slice.clone();
+        for endpoint in slice.endpoints.iter_mut().flatten() {
+            endpoint.conditions = Some(EndpointConditions {
+                ready: Some(false),
+                ..EndpointConditions::default()
+            });
+        }
+        put(&mut users_writer, user);
+        put(&mut sessions_writer, session);
+        put(&mut models_writer, model);
+        put(&mut deployments_writer, deployment);
+        put(&mut nodes_writer, node);
+        put(&mut slices_writer, slice);
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        control.registrations([(
+            engine.local_addr().unwrap().to_string(),
+            Some(BTreeSet::from(["engine-finance".to_owned()])),
+        )]);
+        (control, slices_writer, ready, deployments_writer, engine)
     }
 
     /// Control before its watches have listed anything, so it can't decide.
@@ -2458,8 +2675,8 @@ mod tests {
         assert_eq!(on, first, "each session keeps its own");
     }
 
-    /// A Lemonade at `engine` that lists the models it has loaded, loads one when asked, and
-    /// answers chat; returns the loads it was asked for.
+    /// A Lemonade at `engine` that has registered engine-finance, lists the models it has loaded,
+    /// loads one when asked, and answers chat; returns the loads it was asked for.
     fn lemonade(engine: tokio::net::TcpListener) -> Arc<StdMutex<Vec<String>>> {
         let asked = Arc::new(StdMutex::new(Vec::new()));
         let loaded = Arc::new(StdMutex::new(Vec::<String>::new()));
@@ -2481,6 +2698,7 @@ mod tests {
                                 .iter()
                                 .map(|name| json!({"model_name": name}))
                                 .collect::<Vec<_>>()}),
+                                "/v1/models" => json!({"data": [{"id": "engine-finance"}]}),
                                 "/api/v1/load" => {
                                     let name = serde_json::from_slice::<Value>(&body).unwrap()["model_name"]
                                     .as_str()
@@ -2560,6 +2778,30 @@ mod tests {
         let answer = gateway.clone().handle(chat()).await.unwrap();
         assert_eq!(answer.headers()[preload::COLD_START], "false");
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_engine_is_ready_once_its_lemonade_lists_it_as_registered() {
+        let (control, _sessions, engine) = control();
+        control.registrations([]);
+        let (gateway, engine) = gateway_and_engine(control.clone(), engine);
+        lemonade(engine);
+        let model = Name::new("Qwen3-0.6B").unwrap();
+        assert_eq!(
+            control
+                .open_request(&KeyHash::of(KEY), Some(&model))
+                .unwrap_err()
+                .code,
+            ErrorCode::NotReady
+        );
+        gateway.preload_once().await;
+        assert_eq!(
+            control
+                .open_request(&KeyHash::of(KEY), Some(&model))
+                .unwrap()
+                .unready,
+            Vec::<String>::new()
+        );
     }
 
     #[tokio::test]
@@ -4364,6 +4606,242 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_isnt_ready_waits_until_it_is() {
+        let (control, mut slices, ready, _deployments, engine) = unready();
+        let (gateway, engine) = gateway_and_engine(control.clone(), engine);
+        let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!call.is_finished(), "held while the engine isn't ready");
+
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        received(&mut socket).await;
+        answer(call, socket).await;
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_stays_unready_through_the_hold_is_refused_as_not_ready() {
+        let (control, _slices, _ready, _deployments, engine) = unready();
+        let (gateway, _engine) = gateway_and_engine(control, engine);
+        let gateway = Arc::new(
+            Arc::into_inner(gateway)
+                .unwrap()
+                .with_hold(Duration::from_millis(300)),
+        );
+        let started = Instant::now();
+        let response = gateway
+            .handle(chat(KEY, "/v1/chat/completions", CHAT))
+            .await
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(refusal["error"]["code"], "not_ready");
+    }
+
+    #[tokio::test]
+    async fn a_request_waiting_for_a_slot_on_an_engine_an_upgrade_replaces_goes_to_its_replacement()
+    {
+        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let address = engine.local_addr().unwrap().to_string();
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control.clone(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        let holder = tokio::spawn(gateway.clone().handle(chat(
+            KEY,
+            "/v1/chat/completions",
+            streamed,
+        )));
+        let (mut first, _) = engine.accept().await.unwrap();
+        received(&mut first).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        let holder = holder.await.unwrap().unwrap();
+        let streaming = tokio::spawn(holder.into_body().collect());
+        let queued = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!queued.is_finished(), "waits for the engine's one slot");
+
+        // The upgrade's new engine, under a new name, and the old one deleted.
+        let (_, _, _, old, _, _) = objects(0);
+        let mut new = old.clone();
+        new.metadata = meta("engine-finance-2");
+        deployments.apply_watcher_event(&watcher::Event::Apply(new.clone()));
+        deployments.apply_watcher_event(&watcher::Event::Delete(old));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+        control.registrations([(
+            address,
+            Some(BTreeSet::from(["engine-finance-2".to_owned()])),
+        )]);
+        first
+            .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+        streaming.await.unwrap().unwrap();
+
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the queued request reaches the replacement")
+            .unwrap();
+        let sent = received(&mut socket).await;
+        assert!(sent.contains("user.engine-finance-2"), "{sent}");
+        answer(queued, socket).await;
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_goes_to_the_replacement()
+     {
+        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let address = engine.local_addr().unwrap().to_string();
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control.clone(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        let holder = tokio::spawn(gateway.clone().handle(chat(
+            KEY,
+            "/v1/chat/completions",
+            streamed,
+        )));
+        let (mut first, _) = engine.accept().await.unwrap();
+        received(&mut first).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        let holder = holder.await.unwrap().unwrap();
+        let streaming = tokio::spawn(holder.into_body().collect());
+
+        // The request opens on the old engine, whose one slot the stream holds.
+        let key = KeyHash::of(KEY);
+        let model = Name::new("Qwen3-0.6B").unwrap();
+        let mut opened = gateway.open_held(&key, &model).await.unwrap();
+        let mut guard = Opened {
+            control: control.clone(),
+            key,
+            request: opened.request,
+            open: true,
+        };
+        // Then, before it waits for that slot, the upgrade replaces the engine.
+        let (_, _, _, old, _, _) = objects(0);
+        let mut new = old.clone();
+        new.metadata = meta("engine-finance-2");
+        deployments.apply_watcher_event(&watcher::Event::Apply(new.clone()));
+        deployments.apply_watcher_event(&watcher::Event::Delete(old));
+        control.registrations([(
+            address,
+            Some(BTreeSet::from(["engine-finance-2".to_owned()])),
+        )]);
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+
+        let dispatched = tokio::time::timeout(
+            Duration::from_secs(5),
+            gateway.dispatched(&key, &model, &mut opened, &mut guard),
+        )
+        .await
+        .expect("the request waited on the replaced engine's slot")
+        .unwrap();
+        let Dispatched::Running { engine, .. } = dispatched else {
+            panic!("the request found no engine");
+        };
+        assert_eq!(engine.deployment, "engine-finance-2");
+        drop(guard);
+        first
+            .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+        streaming.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_waiting_for_a_slot_goes_to_its_engines_replacement_while_the_old_one_still_answers()
+     {
+        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let address = engine.local_addr().unwrap().to_string();
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control.clone(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        let holder = tokio::spawn(gateway.clone().handle(chat(
+            KEY,
+            "/v1/chat/completions",
+            streamed,
+        )));
+        let (mut first, _) = engine.accept().await.unwrap();
+        received(&mut first).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        let holder = holder.await.unwrap().unwrap();
+        let streaming = tokio::spawn(holder.into_body().collect());
+        let queued = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!queued.is_finished(), "waits for the engine's one slot");
+
+        // The upgrade's new engine, under a new name, and the old one deleted, whose answer goes on.
+        let (_, _, _, old, _, _) = objects(0);
+        let mut new = old.clone();
+        new.metadata = meta("engine-finance-2");
+        deployments.apply_watcher_event(&watcher::Event::Apply(new.clone()));
+        deployments.apply_watcher_event(&watcher::Event::Delete(old));
+        control.registrations([(
+            address,
+            Some(BTreeSet::from(["engine-finance-2".to_owned()])),
+        )]);
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the queued request reaches the replacement while the old answer goes on")
+            .unwrap();
+        let sent = received(&mut socket).await;
+        assert!(sent.contains("user.engine-finance-2"), "{sent}");
+        answer(queued, socket).await;
+        first
+            .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+        streaming.await.unwrap().unwrap();
     }
 
     #[tokio::test]

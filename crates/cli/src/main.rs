@@ -127,6 +127,10 @@ enum Command {
         /// sets the kernel to reboot as it starts, and a unit sets it back.
         #[arg(long)]
         no_panic_reboot: bool,
+        /// Let an upgrade with --values remove models and engines the release has, which it
+        /// otherwise refuses, naming them.
+        #[arg(long)]
+        allow_removal: bool,
     },
     /// On the K3s server, make join tokens for new hosts.
     #[command(subcommand)]
@@ -404,6 +408,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             device_groups,
             values,
             no_panic_reboot,
+            allow_removal,
             ..
         } => {
             Options {
@@ -419,6 +424,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 } else {
                     Panic::Reboot
                 },
+                allow_removal,
             }
             .run(&settings, dry_run)
             .await?;

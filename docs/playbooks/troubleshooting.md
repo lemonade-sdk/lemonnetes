@@ -8,7 +8,7 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | --- | --- | --- |
 | 401 | `invalid_api_key` | Send the key as `Authorization: Bearer <key>` or `x-api-key: <key>`. Missing, closed, and expired keys, and deleted Users', get this. The gateway's log says which. Issue a new key |
 | 403 | `no_deployment_for_label`, `label_exceeds_clearance` | No engine serves that model for the key's exact tags, or the tags exceed the User's clearance. Add an engine, or issue a key with the right tags |
-| 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut` | The engine was deleted, replaced, or retagged during the request, as by an upgrade that changes `engines`. An answer not yet streamed is withheld. Retry |
+| 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut` | The engine was deleted before the request started, as by an upgrade that changes `engines`; or during it, the engine was retagged, its Model created again, or its Node replaced, which withholds an answer not yet streamed. Retry |
 | 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, and arrays and objects nested at most 64 deep |
 | 400 | `field_not_served`, `invalid_form` | On `/v1/embeddings`, `/v1/rerank`, `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations`, send only the fields the message lists. Send speech to text as `multipart/form-data`, with the audio as `file` |
 | 400 | `field_out_of_range` | Chat: one answer a request, with at most 20 alternatives per token. Images: one a request, at most 1024x1024 pixels, its sides multiples of 64, in 1 to 50 steps. Speech: at most 4,096 characters, at a speed from 0.25 to 4. Send each field as the number or text it is |
@@ -25,7 +25,7 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped or hung. `l8s logs` shows why. `engine_answer_truncated` also means an unstreamed JSON answer passed 8 MiB. Ask for less at once. `engine_answer_unreadable` means the engine answered JSON the gateway can't read, such as a field named twice |
 | Lemonade's status | `engine_error` | Lemonade answered a failure with no JSON body to say why, such as an empty one. The status is Lemonade's, and the audit records a failed request, not a refusal. `l8s logs` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway. See `l8s logs gateway` |
-| 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped. Retry after `Retry-After: 5`. `l8s status` shows each engine's readiness, and why |
+| 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped; a `not_ready` request already waited `gateway.holdSeconds`, 120 by default. Retry after `Retry-After: 5`. `l8s status` shows each engine's readiness, and why |
 | 200 on `/mcp` | `unknown_tool`, `tool_serves_other_label`, `internet_tool_public_only` | A JSON-RPC error starting with the code. The Tool doesn't exist or is refused, isn't approved for one of the key's tags, or reaches the internet and the key has tags. `kubectl -n lemonade get tools` shows Tools' tags |
 | 400 on `/mcp` | `batch_not_served`, `method_not_served`, `invalid_message` | Send one JSON-RPC message per request, with a method the message lists |
 | 404, 503 on `/mcp` | `tools_not_enabled`, `no_tools` | [Turn tools on](shared-tools.md#turn-tools-on). Or no Tool is served yet, as `kubectl -n lemonade get tools` shows. A 503 says `Retry-After: 5` |
@@ -61,23 +61,28 @@ kubectl -n kube-system get pods
 kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 ```
 
-**An install, upgrade, or rollback fails on a hook, and Lemonade stays stopped.** `l8s logs download` says why. [Declare models](models.md#declare-models) covers each failure. A model also fails to import if its recipe needs a device the Job lacks, such as `flm` without an NPU. The Job retries failures twice, within Helm's `--timeout`, except a pin's. Fix the values and upgrade again. Or roll back, which downloads the previous models and starts Lemonade:
+**An install, upgrade, or rollback fails on a hook.** `l8s logs download` says why. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices. When `l8s install --values` or `l8s models add` upgrades, l8s prints the download Job's failing lines, such as a file that differs from its pin, then rolls back to the last revision that deployed, so Lemonade serves its models again; if that rollback fails too, it says so and prints the rollback to run. It finds the revision its upgrade made among the release's Secrets, Helm's default storage; with `HELM_DRIVER` set to `configmap` or `sql`, it finds none, and rolls nothing back. If another operation has made a newer revision since, it rolls nothing back either, since `helm rollback` acts on the newest. It reads the history again just before it rolls back, and Helm refuses a rollback while another operation's revision is pending, but an upgrade that starts and finishes between that read and the rollback is undone by it. [Declare models](models.md#declare-models) covers each failure. A model also fails to import if its recipe needs a device the Job lacks, such as `flm` without an NPU. The Job retries failures twice, within Helm's `--timeout`, except a pin's. Fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. `helm history` lists the revisions; with `3` before a failed `4`:
 
 ```bash
-helm -n lemonade rollback lemonade
+helm -n lemonade history lemonade
+helm -n lemonade rollback lemonade 3
 ```
+
+`helm rollback` without a revision fails after a failed upgrade on Helm 3 and on Helm 4 before 4.2.0; name the revision.
+
+With Helm 4, `--rollback-on-failure`, Helm 3's `--atomic`, rolls a failed upgrade back by itself, as `l8s install` does, though the rollback's download Job replaces the failed one and its log. It worked with Helm 4.3.2; with 4.1.4, its rollback failed too.
 
 A failed `lemonade-stop` Job's log says why.
 
+**`helm rollback --wait` to a revision a chart before 0.2.0 made times out with "Service lemonade-lemonade has no ready endpoint".** That revision leaves Lemonade stopped until a Job that runs after Helm's wait starts it. Roll back to it without `--wait`, which ends with Lemonade serving.
+
 **Lemonade says it's in offline mode.** It serves only declared models, and refuses `lemonade pull`. [Declare the model](models.md#declare-models).
 
-**`helm install --wait` fails with "PVC is not Bound".** Install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+**`helm install --wait` fails with "PVC is not Bound", or times out waiting for the models' volume or a ModelDeployment.** With `hosts`, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting, and on K3s's and kind's default storage, a volume binds when a pod first uses it. Install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
 ```
-
-On K3s's and kind's default storage, a volume binds when a pod first uses it: the download Job, which Helm starts only after it stops waiting.
 
 **`helm install` stops with "Set deviceGroups".** Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 

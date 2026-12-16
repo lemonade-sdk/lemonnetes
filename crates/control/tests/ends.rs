@@ -4,7 +4,7 @@
 mod common;
 
 use common::{
-    Captured, DEPLOYMENT, NODE, World, denial, deployment, key_hash, name, remove, session, user,
+    Captured, DEPLOYMENT, NODE, World, denial, key_hash, name, node, remove, session, user,
 };
 use control::Answer;
 use kube::ResourceExt;
@@ -23,17 +23,14 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         .control
         .dispatch(&key_hash("key-a"), refused, &name(DEPLOYMENT))
         .unwrap();
-    remove(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance"]),
-    );
+    remove(&mut world.nodes, node(NODE, "uid-node-a", true, false));
     assert_eq!(
         denial(
             world
                 .control
                 .complete_request(&key_hash("key-a"), refused, Answer::Held)
         ),
-        Denial::UnknownDeployment
+        Denial::RequestCut
     );
     let after_end = captured.audit().len();
 

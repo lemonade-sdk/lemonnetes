@@ -20,6 +20,9 @@ engineParallel: 4
 # docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
 
+# Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.
+drainSeconds: 60
+
 # The GPU memory the engines on Lemonade's host may take together, in MiB: GTT on an APU, such as a Strix
 # Halo, else VRAM. l8s install sets it. With hosts, each host's own applies, and this is ignored. 0: no check.
 gpuMemoryMiB: 0
@@ -163,6 +166,10 @@ gateway:
   slotWaitSeconds: 300
   # Seconds an answer that isn't streamed gets to load, prefill, and generate; also how long /v1/messages may be silent.
   headersTimeoutSeconds: 600
+  # Seconds a request waits for its engine to be ready, as while Lemonade restarts, before 503 not_ready.
+  holdSeconds: 120
+  # Seconds a gateway that a rollout replaces gives its open answers to finish: the headers timeout's.
+  drainSeconds: 600
   # Connections one client address may hold at once, of the gateway's 512.
   connectionsPerSource: 64
   # The API server's addresses and ports, for the gateway's and Lemonade's Jobs' NetworkPolicies. Empty: read at install.
@@ -283,7 +290,8 @@ clusterResources: true
 
 # Devices for Lemonade's pod and the download Job, by resource name. Unset, one amd.com/gpu; a map
 # replaces it, such as {amd.com/gpu-pro-w7900: 1} under the device plugin's product naming; 0 leaves
-# one out, and null runs on the CPU. Left out here, since a default would merge with your map.
+# one out, and null or {} runs on the CPU: {} in values a custom resource holds, such as Argo CD's
+# valuesObject, which drops a null. Left out here, since a default would merge with your map.
 # devices: {amd.com/gpu: 1}
 
 # The host groups that may open those devices, such as the render group's ID; [] if none.

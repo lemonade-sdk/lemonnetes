@@ -34,6 +34,9 @@ pub const STALE_AFTER: Duration = Duration::from_secs(60);
 pub const DEFAULT_MAX_SESSION_LIFETIME: Duration = Duration::from_hours(30 * 24);
 /// The kinds `Control::start` watches, one per field of `Stores`.
 const WATCHED: usize = 7;
+/// On a `ModelDeployment`, the engine it is a version of: the chart names each version of an
+/// engine anew, and labels each with the engine's name in values.
+const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
 
@@ -70,6 +73,16 @@ struct Inner {
     listed: watch::Sender<BTreeSet<String>>,
     /// Since when each kind has failed, by what showed it.
     failing: Mutex<BTreeMap<(String, Shown), Instant>>,
+    /// By endpoint, the engines its Lemonade has registered, as the gateway last read them; a
+    /// change updates the deployments' statuses.
+    registered: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
+    /// By endpoint, the engines its Lemonade has loaded, as the gateway last read them.
+    loaded: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
+    /// The addresses of the Lemonade pods the kubelet hasn't yet given the memory their engines
+    /// need, as `lemonades` reads them.
+    short: watch::Sender<BTreeSet<String>>,
+    /// The endpoint of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
+    lemonades: watch::Sender<BTreeSet<String>>,
 }
 
 /// What showed a kind failing: its watch, or a round-trip of control's own, each cleared only by
@@ -106,11 +119,15 @@ struct Request {
     started: Option<Started>,
 }
 
-/// What a started request runs on, by UID: any of them deleted and created again cuts it.
+/// What a started request runs on: its Node and `Model` by UID, and its deployment, by UID and by
+/// the engine it is a version of.
 struct Started {
     deployment: String,
     deployment_uid: Option<String>,
+    version_of: String,
+    model: String,
     model_uid: Option<String>,
+    node: String,
     node_uid: Option<String>,
 }
 
@@ -134,6 +151,10 @@ struct Engine {
     node_uid: Option<String>,
     /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
+    /// The engine this deployment is a version of: its `ENGINE` label, else its name.
+    version_of: String,
+    /// The `metadata.name` of its `Model`.
+    model: String,
     thinking: Option<ThinkingSwitch>,
 }
 
@@ -166,6 +187,8 @@ enum Unready {
     EndpointNotReady { service: String },
     EndpointOnOtherNode { service: String },
     EndpointWithoutPort { service: String },
+    NotRegistered { endpoint: String },
+    WaitingForMemory { endpoint: String },
 }
 
 impl Control {
@@ -188,11 +211,22 @@ impl Control {
                 updates: watch::Sender::new(0),
                 listed: watch::Sender::new(BTreeSet::new()),
                 failing: Mutex::default(),
+                registered: watch::Sender::new(BTreeMap::new()),
+                loaded: watch::Sender::new(BTreeMap::new()),
+                short: watch::Sender::new(BTreeSet::new()),
+                lemonades: watch::Sender::new(BTreeSet::new()),
             }),
         }
     }
 
-    pub(crate) fn updates(&self) -> watch::Receiver<u64> {
+    /// The namespace control decides for.
+    pub(crate) fn namespace(&self) -> &str {
+        &self.inner.namespace
+    }
+
+    /// Ticks on every change to the caches, so a caller waiting for an engine to turn ready
+    /// decides again.
+    pub fn updates(&self) -> watch::Receiver<u64> {
         self.inner.updates.subscribe()
     }
 
@@ -385,12 +419,55 @@ impl Control {
             node: spec.node.clone(),
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
+            version_of: deployment
+                .labels()
+                .get(ENGINE)
+                .cloned()
+                .unwrap_or_else(|| deployment.name_any()),
+            model: spec.model.clone(),
             thinking,
         })
     }
 
-    /// The engine's address and port, from a ready endpoint of its Service on its node.
+    /// The engine's address and port, from a ready endpoint of its Service on its node, once
+    /// the Lemonade there has registered it.
     fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
+        let endpoint = self.endpoint(deployment, engine)?;
+        let registered = self
+            .inner
+            .registered
+            .borrow()
+            .get(&endpoint)
+            .is_some_and(|names| names.contains(&engine.name));
+        if !registered {
+            return Err(Unready::NotRegistered { endpoint });
+        }
+        // Lemonade keeps a removed engine's registration, so one added back, as by a rollback, is
+        // registered at once; until its pod has the memory its engines need, only an engine already
+        // loaded takes work, and the gateway loads no other.
+        let host = endpoint
+            .rsplit_once(':')
+            .map_or(endpoint.as_str(), |(h, _)| h);
+        let short = self
+            .inner
+            .short
+            .borrow()
+            .contains(host.trim_matches(['[', ']']));
+        if short
+            && !self
+                .inner
+                .loaded
+                .borrow()
+                .get(&endpoint)
+                .is_some_and(|names| names.contains(&engine.name))
+        {
+            return Err(Unready::WaitingForMemory { endpoint });
+        }
+        Ok(endpoint)
+    }
+
+    /// The engine's address and port, from a ready endpoint of its Service on its node.
+    fn endpoint(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let spec = &deployment.spec;
         // A stream is cut when its node's UID changes, so a node needs one to take work.
         let node = engine
@@ -545,6 +622,20 @@ impl Control {
                     "Service {service}'s ready endpoints have no address, or no port named http or only port"
                 ),
             ),
+            Err(Unready::WaitingForMemory { endpoint }) => (
+                false,
+                "WaitingForMemory",
+                format!(
+                    "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to, or still holds an engine its list dropped, whose answers end first"
+                ),
+            ),
+            Err(Unready::NotRegistered { endpoint }) => (
+                false,
+                "NotRegistered",
+                format!(
+                    "the Lemonade at {endpoint} hasn't registered it: its pod's register container logs say why, such as its model's files not matching their pins"
+                ),
+            ),
         };
         [
             (accepted, true, "Applied", serves),
@@ -657,6 +748,15 @@ impl Control {
         Ok((ready, unready))
     }
 
+    /// Whether `deployment` is still one of the ready engines the key's session may use for
+    /// `model`, as a request waiting for its slot checks at each change, without opening another.
+    pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
+        self.holder(key)
+            .ok()
+            .and_then(|holder| self.candidates(&holder, Some(model)).ok())
+            .is_some_and(|(ready, _)| ready.iter().any(|c| c.deployment == deployment))
+    }
+
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
@@ -732,7 +832,10 @@ impl Control {
                     open.started = Some(Started {
                         deployment: engine.name.clone(),
                         deployment_uid: engine.uid.clone(),
+                        version_of: engine.version_of.clone(),
+                        model: engine.model.clone(),
                         model_uid: engine.model_uid.clone(),
+                        node: engine.node.clone(),
                         node_uid: engine.node_uid.clone(),
                     });
                 })
@@ -781,9 +884,12 @@ impl Control {
     }
 
     /// Whether `request`'s session may still use it: the same live, unexpired session, its
-    /// `User`, its clearance, and, once it has started, the same deployment, `Model`, and node,
-    /// still serving exactly the session's label. Readiness isn't checked again, so a started
-    /// stream finishes on a node that has since gone not ready or been cordoned.
+    /// `User`, and its clearance, and once it has started, its Node, never deleted or created
+    /// again, its `Model`, if it stands, never created again, and its deployment, if it stands,
+    /// and every live later version of its engine, each serving exactly the session's label. So
+    /// a deployment deleted lets its open answers finish, and a retagged engine cuts them.
+    /// Readiness isn't checked again, so a started stream finishes on a node that has since gone
+    /// not ready or been cordoned.
     fn still_allowed(&self, request: &Request) -> Result<(), Denial> {
         let session = self
             .get(&self.inner.stores.sessions, &request.session)
@@ -797,21 +903,27 @@ impl Control {
         let Some(started) = &request.started else {
             return Ok(());
         };
-        let deployment = self
-            .get(&self.inner.stores.deployments, &started.deployment)
-            .ok_or(Denial::UnknownDeployment)?;
-        let engine = self
-            .engine(&deployment)
-            .map_err(|_| Denial::UnknownDeployment)?;
-        policy::serves(&label, &engine.label)?;
-        let same = engine.uid == started.deployment_uid
-            && engine.model_uid == started.model_uid
-            && engine.node_uid == started.node_uid;
-        if same {
-            Ok(())
-        } else {
-            Err(Denial::RequestCut)
+        let node = self.get(&self.inner.stores.nodes, &started.node);
+        let model = self.get(&self.inner.stores.models, &started.model);
+        if node.and_then(|n| n.uid()) != started.node_uid
+            || model.is_some_and(|m| m.uid() != started.model_uid)
+        {
+            return Err(Denial::RequestCut);
         }
+        for deployment in self.inner.stores.deployments.state() {
+            let Ok(engine) = self.engine(&deployment) else {
+                continue;
+            };
+            if engine.uid == started.deployment_uid {
+                policy::serves(&label, &engine.label)?;
+            } else if engine.version_of == started.version_of
+                && deployment.meta().deletion_timestamp.is_none()
+                && policy::serves(&label, &engine.label).is_err()
+            {
+                return Err(Denial::RequestCut);
+            }
+        }
+        Ok(())
     }
 
     /// Ends a started request opened under `key`, whose `answer` is sent or held, and returns
@@ -916,6 +1028,142 @@ impl Control {
         )
     }
 
+    /// The accepted engines whose Service has a ready endpoint on their node, registered or not,
+    /// each with that endpoint, for the gateway to ask its Lemonade which engines it has
+    /// registered, or `None` while the caches can't be decided from.
+    pub fn engine_endpoints(&self) -> Option<Vec<(String, String)>> {
+        self.current().ok()?;
+        Some(
+            self.inner
+                .stores
+                .deployments
+                .state()
+                .iter()
+                .filter_map(|d| {
+                    let engine = self.engine(d).ok()?;
+                    let endpoint = self.endpoint(d, &engine).ok()?;
+                    Some((engine.name, endpoint))
+                })
+                .collect(),
+        )
+    }
+
+    /// Records the engines each endpoint's Lemonade has registered: `None` for one that didn't
+    /// say, which keeps what it last said. Endpoints left out are forgotten. A change wakes
+    /// requests waiting for an engine, and updates the deployments' statuses.
+    pub fn registrations(
+        &self,
+        answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>,
+    ) {
+        let changed = self.inner.registered.send_if_modified(|registered| {
+            let next: BTreeMap<String, BTreeSet<String>> = answers
+                .into_iter()
+                .filter_map(|(endpoint, names)| {
+                    let names = names.or_else(|| registered.get(&endpoint).cloned())?;
+                    Some((endpoint, names))
+                })
+                .collect();
+            let changed = *registered != next;
+            *registered = next;
+            changed
+        });
+        if changed {
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Records the engines each endpoint's Lemonade has loaded, by name without Lemonade's
+    /// `user.`, as the gateway reads them: `None` for one that didn't say, which keeps what it last
+    /// said while its pod runs, so a stopping engine's answers still count. Endpoints left out are
+    /// forgotten. A change updates the deployments' statuses.
+    pub fn loads(&self, answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>) {
+        let changed = {
+            self.inner.loaded.send_if_modified(|held| {
+                let loaded: BTreeMap<String, BTreeSet<String>> = answers
+                    .into_iter()
+                    .filter_map(|(endpoint, names)| {
+                        let names = names.or_else(|| {
+                            self.inner
+                                .lemonades
+                                .borrow()
+                                .contains(&endpoint)
+                                .then(|| held.get(&endpoint).cloned())
+                                .flatten()
+                        })?;
+                        Some((endpoint, names))
+                    })
+                    .collect();
+                let changed = *held != loaded;
+                *held = loaded;
+                changed
+            })
+        };
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
+    pub fn lemonade_pods(&self, endpoints: BTreeSet<String>) {
+        self.inner.lemonades.send_replace(endpoints);
+    }
+
+    /// The endpoints whose Lemonade the gateway asks which engines it has registered and loaded:
+    /// each engine's, and each Lemonade pod's, which may still be answering through an engine whose
+    /// deployment went; `None` while the caches can't be decided from.
+    pub fn lemonade_endpoints(&self) -> Option<BTreeSet<String>> {
+        let mut endpoints: BTreeSet<String> = self
+            .engine_endpoints()?
+            .into_iter()
+            .map(|(_, endpoint)| endpoint)
+            .collect();
+        endpoints.extend(self.inner.lemonades.borrow().iter().cloned());
+        Some(endpoints)
+    }
+
+    /// Records whether the Lemonade pod at `address` has less memory than the engines `listed` in
+    /// its `ConfigMap` need, or may still hold one the list dropped, whose answers run on its memory:
+    /// either keeps each engine it hasn't loaded from work, as a rollback lists again one Lemonade
+    /// kept registered. Returns whether it may hold one the list dropped, as it may until the
+    /// gateway has read what it holds, as after the gateway starts.
+    pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
+        let draining = {
+            let loaded = self.inner.loaded.borrow();
+            let mut at = loaded
+                .iter()
+                .filter(|(endpoint, _)| {
+                    endpoint
+                        .rsplit_once(':')
+                        .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
+                })
+                .peekable();
+            at.peek().is_none()
+                || at.any(|(_, names)| names.iter().any(|name| !listed.contains(name)))
+        };
+        let changed = {
+            self.inner.short.send_if_modified(|held| {
+                if short || draining {
+                    held.insert(address.to_owned())
+                } else {
+                    held.remove(address)
+                }
+            })
+        };
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+        draining
+    }
+
+    /// Changes each time the engines Lemonade has registered change.
+    pub(crate) fn registrations_changed(
+        &self,
+    ) -> watch::Receiver<BTreeMap<String, BTreeSet<String>>> {
+        self.inner.registered.subscribe()
+    }
+
     /// The engine Services of the engines the caches accept, ready or not, each with the address
     /// and port of its ready endpoint if an engine of it is ready, for the gateway to relay
     /// Lemonade's own metrics from, or `None` while the caches can't be decided from.
@@ -931,7 +1179,7 @@ impl Control {
             };
             let endpoint = services.entry(service.name.clone()).or_default();
             if endpoint.is_none() {
-                *endpoint = self.readiness(&deployment, &engine).ok();
+                *endpoint = self.endpoint(&deployment, &engine).ok();
             }
         }
         Some(services)

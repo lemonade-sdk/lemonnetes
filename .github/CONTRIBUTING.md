@@ -133,7 +133,7 @@ On each pull request, K3s and Windows run all of it in four jobs each:
 
 - `read`: the suites that leave the install as it is;
 - `upgrade`: the NetworkPolicy check and the tests marked `upgrades`;
-- `download`: the download Job's tests;
+- `download`: the download Job's tests, and updates under load through the gateway;
 - `apps`: the demo, Open WebUI, and the dashboards.
 
 Several hosts run all of their tests in one job, and the demo and the playbook's check of zot in another. Each other cluster runs one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`, one of each route, tool, and host behavior. Every night, on `main`, [a run](workflows/nightly.yml) runs all of it on every cluster, and fuzzes each target for half an hour. When it fails, it opens an issue labeled `nightly`, or comments on the open one, with each failed job and its annotations. A blueprint playbook's job, which runs its steps as written, runs in this nightly run alone, with `if: inputs.full`, not on pull requests.
@@ -162,6 +162,7 @@ More jobs run install steps as written, with the pull request's chart, on the CP
 - after Try it on Windows, [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s check and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s steps;
 - [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the commit, in the nightly run only, since it builds the gateway and the CLI uncached;
 - the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace. Then the [agents playbook](../docs/playbooks/agents-with-coder.md)'s Give a person an agent, whose key works until it's closed, and Uninstall.
+- the [upgrade playbook](../docs/playbooks/upgrade.md#upgrade-in-place)'s in-place steps, in PowerShell in Rancher Desktop, from the latest release's README install, while the playbook upgrades from that release: the answer comes with a key issued before the upgrade.
 
 Lint fails unless a job runs each bash block in the README and `docs/`, and each PowerShell block, extracted with [docs-blocks.py](scripts/docs-blocks.py), or [docs-blocks-exempt.toml](docs-blocks-exempt.toml) gives the reason none does, such as a GPU, a second physical host, or a change to the host. Windows jobs run the PowerShell blocks in Windows PowerShell 5.1, with Windows' own curl, and each fails on a line whose program fails.
 
@@ -342,14 +343,14 @@ export GATEWAY_CA=$L8S_CA
 curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
 kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
 .venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308 --upgrades -m "not slow"
-.venv/bin/pytest tests/e2e/test_download.py --upgrades
+.venv/bin/pytest tests/e2e/test_download.py --upgrades --gateway https://localhost:13308
 ```
 
 End the port-forward and delete the cluster with `kind delete cluster --name l8s`, and its network with `docker network rm l8s-kind`, when you're done.
 
 The Rust crates in [`crates`](../crates) build with the toolchain [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. Their `shuttle` feature runs control's requests and the gateway's admission to engines under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules. It prints a failing one for `shuttle::replay`.
 
-These commands run in Rust's image, with iproute2 added for `l8s join`'s tests, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, [rbac.json](../crates/control/tests/rbac.json), and [admission.json](../crates/control/tests/admission.json), against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
+These commands run in Rust's image, with iproute2 added for `l8s join`'s tests, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The CLI's tests run your Helm. The API-server tests apply the custom resource definitions, and the chart's roles and admission policies as your Helm renders them, against a throwaway [kind](https://kind.sigs.k8s.io) cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
