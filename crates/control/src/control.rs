@@ -1134,6 +1134,16 @@ impl Control {
     /// kept registered. Returns whether it may hold one the list dropped, as it may until the
     /// gateway has read what it holds, as after the gateway starts.
     pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
+        // A model's own registration, loaded by a request made to Lemonade directly, is no engine
+        // the registrar drains, and Lemonade evicts it for one that needs its place.
+        let models: BTreeSet<String> = self
+            .inner
+            .stores
+            .models
+            .state()
+            .iter()
+            .map(|model| model.spec.name.clone())
+            .collect();
         let draining = {
             let loaded = self.inner.loaded.borrow();
             let mut at = loaded
@@ -1145,7 +1155,11 @@ impl Control {
                 })
                 .peekable();
             at.peek().is_none()
-                || at.any(|(_, names)| names.iter().any(|name| !listed.contains(name)))
+                || at.any(|(_, names)| {
+                    names
+                        .iter()
+                        .any(|name| !listed.contains(name) && !models.contains(name))
+                })
         };
         let changed = {
             self.inner.short.send_if_modified(|held| {

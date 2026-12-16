@@ -1140,6 +1140,31 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
 }
 
 #[tokio::test]
+async fn a_models_own_registration_loaded_by_a_direct_request_holds_back_no_engine() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    // A request made to Lemonade directly, by the model's name, loaded its registration beside
+    // one engine.
+    world.control.loads([(
+        ENDPOINT.to_owned(),
+        Some(BTreeSet::from([
+            OTHER_DEPLOYMENT.to_owned(),
+            MODEL.to_owned(),
+        ])),
+    )]);
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned(), DEPLOYMENT.to_owned()],
+            Vec::<String>::new()
+        ),
+        "the engine not yet loaded takes work too"
+    );
+}
+
+#[tokio::test]
 async fn an_engine_a_rollback_lists_again_waits_while_lemonade_holds_one_the_list_dropped() {
     let world = World::new();
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);

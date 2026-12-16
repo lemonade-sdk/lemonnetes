@@ -46,6 +46,13 @@ options listed here, and in its recipe's arguments, only the flags listed here. 
 {{- $models = append $models . }}
 {{- end }}
 {{- end }}
+{{- /* Lemonade registers a model and an engine alike as user.NAME, and control tells an engine draining in Lemonade
+from a model's own registration by name, so no model takes an engine's name. */}}
+{{- range $models }}
+{{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
+{{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
+{{- end }}
+{{- end }}
 {{- toJson $models }}
 {{- end }}
 
