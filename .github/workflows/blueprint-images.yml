@@ -1,0 +1,109 @@
+name: Blueprint images
+
+on:
+  # A fix that lands upstream makes a vulnerability count, so the images are built and scanned again each night.
+  schedule:
+    - cron: "17 5 * * *"
+  push:
+    branches: [main]
+    paths: &images
+      - deploy/blueprints/*/image/**
+      - docs/playbooks/blueprints/*.md
+      - .github/trivyignore.yaml
+      - .github/workflows/blueprint-images.yml
+  pull_request:
+    paths: *images
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Each build runs twice, on two runners, so an image another build couldn't repeat byte for byte fails, since each
+  # blueprint's playbook builds its image on the operator's machine and checks it makes this digest. Nothing is
+  # published: the images hold Debian's GPL packages, whose sources a published image would have to offer.
+  image:
+    name: Build the ${{ matrix.blueprint }} blueprint's image${{ matrix.again && ', again on another runner' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        blueprint: [agentic-testing, agentic-translation, autogen-studio]
+        again: [false, true]
+    env:
+      BLUEPRINT: ${{ matrix.blueprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: BuildKit
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - name: Build the image for amd64, the only platform AMD's blueprint images are built for
+        run: |
+          mkdir "$RUNNER_TEMP/image"
+          # A fixed time, not the commit's, so the digest moves only when what's in the image does.
+          SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --output "type=oci,dest=$RUNNER_TEMP/image/$BLUEPRINT.tar,rewrite-timestamp=true" "deploy/blueprints/$BLUEPRINT/image"
+          tar -xOf "$RUNNER_TEMP/image/$BLUEPRINT.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
+          echo "The $BLUEPRINT blueprint's image is $(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, skipping what trivyignore.yaml lists until it expires
+        if: ${{ !matrix.again }}
+        run: |
+          mkdir "$RUNNER_TEMP/oci"
+          tar -xf "$RUNNER_TEMP/image/$BLUEPRINT.tar" -C "$RUNNER_TEMP/oci"
+          # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
+          docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
+            "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 --input /image
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.again && 'again-' || '' }}${{ matrix.blueprint }}-digest
+          path: ${{ runner.temp }}/image/digest
+
+  pinned:
+    name: The ${{ matrix.blueprint }} blueprint's playbook checks for the image both runners built
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        blueprint: [agentic-testing, agentic-translation, autogen-studio]
+    env:
+      BLUEPRINT: ${{ matrix.blueprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*${{ matrix.blueprint }}-digest"
+          path: ${{ runner.temp }}/digests
+
+      - name: Both digests, and the one the playbook's build step checks for, in bash and PowerShell
+        run: |
+          built=$(cat "$RUNNER_TEMP/digests/$BLUEPRINT-digest/digest")
+          cmp "$RUNNER_TEMP/digests/again-$BLUEPRINT-digest/digest" "$RUNNER_TEMP/digests/$BLUEPRINT-digest/digest"
+          playbook=docs/playbooks/blueprints/$BLUEPRINT.md
+          named=$(grep -F "l8s-bp-$BLUEPRINT.tar index.json" "$playbook" | grep -o 'sha256:[0-9a-f]\{64\}' | sort -u)
+          if [ "$named" != "$built" ]; then
+            echo "::error file=$playbook::The image's digest is $built, so set the digest its build step checks for to it"
+            exit 1
+          fi
