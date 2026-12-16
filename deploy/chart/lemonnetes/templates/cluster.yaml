@@ -363,7 +363,8 @@ spec:
 {{- if .Values.hosts }}
 ---
 # With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its
-# workspaces' are, hold people's keys, so they run on the server, never on a workstation whose root reads them.
+# workspaces' are, hold people's keys, and K3s's local-path provisioner a token that creates pods reading them,
+# so they run on the server, never on a workstation whose root reads them.
 # They're pinned by the Node's name: a kubelet may set its own kubernetes.io/hostname label to the server's.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
@@ -384,6 +385,8 @@ spec:
 {{- $pin := printf "%s.matchFields{key: \"metadata.name\", operator: \"In\", values: [%s]}" $term (.Values.node | quote) }}
 {{- $own := "object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
 {{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]})}" $own $term $pin }}
+{{- /* Its helper pods, unlabeled, stay on their volumes' nodes. */}}
+{{- $provisioner := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "objectSelector" (dict "matchLabels" (dict "app" "local-path-provisioner")) }}
 {{- $alone := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: [%s{matchFields: [%s]}]}" $term $pin }}
   mutations:
     # Required node affinity is one atomic struct, so these replace it, keeping the rest of the pod's affinity.
@@ -402,7 +405,7 @@ spec:
               value: {{ $alone }}}]
           : [JSONPatch{op: "replace", path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution",
               value: {{ $required }}}]
-{{- range $i, $labels := list (dict "l8s.lemonade-server.ai/gateway-ca" "true") (dict "l8s.lemonade-server.ai/on-server" "true") }}
+{{- range $i, $match := list (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/gateway-ca" "true"))) (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true"))) $provisioner }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
@@ -413,9 +416,7 @@ metadata:
 spec:
   policyName: {{ $name }}-on-server
   matchResources:
-    namespaceSelector:
-      matchLabels:
-        {{- toYaml $labels | nindent 8 }}
+    {{- toYaml $match | nindent 4 }}
 {{- end }}
 ---
 # A pod with its own nodeName skips the scheduler, and so the pin above, and a Node's kubelet reads the Secrets
@@ -441,7 +442,7 @@ spec:
         : !has(object.spec.nodeName) || object.spec.nodeName == {{ .Values.node | quote }}
       message: {{ printf "with several hosts, a pod here holds people's keys, so it runs on the K3s server, %s, and names or is bound to no other Node" .Values.node | quote }}
       reason: Forbidden
-{{- range $i, $labels := list (dict "l8s.lemonade-server.ai/gateway-ca" "true") (dict "l8s.lemonade-server.ai/on-server" "true") }}
+{{- range $i, $match := list (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/gateway-ca" "true"))) (dict "namespaceSelector" (dict "matchLabels" (dict "l8s.lemonade-server.ai/on-server" "true"))) $provisioner }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -453,9 +454,7 @@ spec:
   policyName: {{ $name }}-on-server-nodes
   validationActions: [Deny]
   matchResources:
-    namespaceSelector:
-      matchLabels:
-        {{- toYaml $labels | nindent 8 }}
+    {{- toYaml $match | nindent 4 }}
 {{- end }}
 {{- end }}
 {{- end }}

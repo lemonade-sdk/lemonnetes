@@ -168,6 +168,11 @@ runs:
           kubectl -n lemonade rollout status "$lemonade" --timeout=15m
         done
         [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+        if [ "$HOSTS" = true ]; then
+          # k3d started the hosts with the server, so K3s's local-path provisioner may be on one: the several-hosts playbook's restart pins it.
+          kubectl -n kube-system rollout restart deploy/local-path-provisioner
+          kubectl -n kube-system rollout status deploy/local-path-provisioner --timeout=5m
+        fi
         if [ "$HOSTS" = true ] && [ "$GATEWAY" = true ]; then
           # Installed before the chart, agent-sandbox's controller restarts after it, as the shared-tools playbook says, to be pinned to the server.
           kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
