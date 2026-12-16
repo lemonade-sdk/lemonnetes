@@ -34,6 +34,8 @@ keys=$(config_keys "$@")
 newline='
 '
 IFS=$newline
+# A key's name can be a glob, such as filter.x*.clean, that a file here would otherwise replace.
+set -f
 for key in $keys; do
   case $key in
     *.textconv) value='cat' ;;
