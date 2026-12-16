@@ -122,20 +122,32 @@ tests:
 
   - it: refuses zot with no node of its own, since its volume and port must stay on the node registry.address names
     set:
-      zot.nodeSelector: null
+      zot.affinity: null
     asserts:
       - failedTemplate:
-          errorPattern: "with hostKinds, set zot.nodeSelector to the node that runs the registry, the one registry.address names, such as kubernetes.io/hostname: server-a,"
+          errorPattern: "with hostKinds, pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: \\[\\{key: metadata.name, operator: In, values: \\[server-a\\]\\}\\]"
 
-  - it: takes zot's affinity in place of its nodeSelector
+  - it: refuses zot pinned by a label a host's kubelet can set on itself
     set:
-      zot.nodeSelector: null
+      zot.affinity: null
+      zot.nodeSelector: {kubernetes.io/hostname: server-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's"
+
+  - it: refuses a required term that doesn't pin zot by name, since the scheduler takes any one term
+    set:
       zot.affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
-              - matchExpressions:
-                  - {key: kubernetes.io/hostname, operator: In, values: [server-a]}
+              - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
+              - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [server-a]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: "pin zot to the node registry.address names by its Node's name"
+
+  - it: takes zot pinned by its Node's name
     kubernetesProvider: &nodes
       scheme:
         "v1/Node":
@@ -186,6 +198,8 @@ tests:
   - it: refuses a server node the cluster doesn't have
     set:
       node: server-b
+      zot.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms:
+        - matchFields: [{key: metadata.name, operator: In, values: [server-b]}]
     kubernetesProvider: *nodes
     asserts:
       - failedTemplate:

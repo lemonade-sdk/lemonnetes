@@ -10,8 +10,11 @@ registry:
   clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
 zot:
   enabled: true
-  nodeSelector:
-    kubernetes.io/hostname: k3d-l8s-server-0
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchFields: [{key: metadata.name, operator: In, values: [k3d-l8s-server-0]}]
   pvc:
     storage: 5Gi
 hostKinds:

@@ -9,7 +9,11 @@ registry:
   clients: [192.0.2.0/24]
 zot:
   enabled: true
-  nodeSelector: {kubernetes.io/hostname: server-a}
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
 hostKinds:
   gpu:
     devices: {amd.com/gpu: 1}

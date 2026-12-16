@@ -219,6 +219,99 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
 
 
 @pytest.mark.smoke
+def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label(
+    gateway,
+):
+    """A host's kubelet may set its own kubernetes.io/hostname label to the server's, so the chart
+    pins key-holding pods by the server's Node name."""
+    spoof = subprocess.run(
+        [
+            "docker",
+            "exec",
+            UNTRUSTED,
+            "kubectl",
+            "--kubeconfig",
+            "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+            "label",
+            "node",
+            UNTRUSTED,
+            f"kubernetes.io/hostname={SERVER}",
+            "--overwrite",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    namespace = f"l8s-pin-{os.urandom(3).hex()}"
+    try:
+        assert spoof.returncode == 0, spoof.stderr
+        subprocess.run(["kubectl", "create", "namespace", namespace], check=True)
+        subprocess.run(
+            [
+                "kubectl",
+                "label",
+                "namespace",
+                namespace,
+                "l8s.lemonade-server.ai/on-server=true",
+            ],
+            check=True,
+        )
+        for n in range(6):
+            subprocess.run(
+                [
+                    "kubectl",
+                    "-n",
+                    namespace,
+                    "run",
+                    f"holder-{n}",
+                    "--restart=Never",
+                    f"--image={pinned('docker.io/library/busybox')}",
+                    "--",
+                    "sleep",
+                    "600",
+                ],
+                check=True,
+                capture_output=True,
+            )
+        deadline = time.monotonic() + 120
+        while True:
+            placed_on = subprocess.run(
+                [
+                    "kubectl",
+                    "-n",
+                    namespace,
+                    "get",
+                    "pods",
+                    "-o",
+                    "jsonpath={.items[*].spec.nodeName}",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()
+            if len(placed_on) == 6 or time.monotonic() > deadline:
+                break
+            time.sleep(2)
+        assert placed_on == [SERVER] * 6, placed_on
+    finally:
+        subprocess.run(
+            [
+                "kubectl",
+                "label",
+                "node",
+                UNTRUSTED,
+                f"kubernetes.io/hostname={UNTRUSTED}",
+                "--overwrite",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["kubectl", "delete", "namespace", namespace, "--wait=false"],
+            check=False,
+        )
+
+
+@pytest.mark.smoke
 def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemonade(
     gateway,
 ):

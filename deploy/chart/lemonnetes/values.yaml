@@ -124,8 +124,7 @@ zot:
     capabilities:
       drop:
         - ALL
-  # With hostKinds, the node that runs the registry, which registry.address names, such as
-  # kubernetes.io/hostname: <node>; or affinity in its place.
+  # Empty with hostKinds, which pins zot in affinity by its Node's name: docs/playbooks/several-hosts.md.
   nodeSelector: {}
   # zot streams each layer to disk: through a 2 GiB push and its pulls, it held 34 MB besides the page cache.
   resources:

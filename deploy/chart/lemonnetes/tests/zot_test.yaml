@@ -41,12 +41,15 @@ tests:
           count: 0
         template: charts/zot/templates/serviceaccount.yaml
 
-  - it: keeps zot on the node its nodeSelector names
+  - it: keeps zot on the server by its Node's name, which no host's kubelet can take
     template: charts/zot/templates/statefulset.yaml
     asserts:
       - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
+      - notExists:
           path: spec.template.spec.nodeSelector
-          value: {kubernetes.io/hostname: server-a}
 
   - it: requests CPU and memory for zot, and bounds its memory
     template: charts/zot/templates/statefulset.yaml
