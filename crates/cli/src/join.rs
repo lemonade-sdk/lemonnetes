@@ -745,7 +745,7 @@ pub async fn join(
 }
 
 /// What `l8s join` says once host `name` joined, with its hardware `report`, through a token `l8s
-/// node add` made, which then finishes, or `l8s node token`, after which `l8s install` does.
+/// node add` made, which then finishes, or `l8s node token`, after which `l8s node admit` does.
 fn joined(name: &str, report: &Report, added: bool) -> String {
     let hardware = match (&report.family, report.gpu_memory_mib) {
         (Some(family), Some(mib)) => format!("a {family} GPU with {mib} MiB for engines"),
@@ -756,7 +756,7 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
         "l8s node add, on the server, now labels it and starts serving on it".to_owned()
     } else {
         format!(
-            "on the server, run l8s install to start serving on it, and l8s node trust {name} <tag> for each tag whose data it may see"
+            "on the server, run l8s node admit {name}, which admits it and starts serving on it, then l8s node trust {name} <tag> for each tag whose data it may see"
         )
     };
     format!("l8s: joined as {name}, reporting {hardware}; {next}.")
@@ -787,7 +787,7 @@ mod tests {
         );
         assert_eq!(
             joined("host-3", &cpu, false),
-            "l8s: joined as host-3, reporting no GPU, so its engines run on the CPU; on the server, run l8s install to start serving on it, and l8s node trust host-3 <tag> for each tag whose data it may see."
+            "l8s: joined as host-3, reporting no GPU, so its engines run on the CPU; on the server, run l8s node admit host-3, which admits it and starts serving on it, then l8s node trust host-3 <tag> for each tag whose data it may see."
         );
     }
 
