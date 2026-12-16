@@ -732,3 +732,38 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-no-node-pods
+
+  - it: mounts no build on a host with no engines, as with no models, since no download Job pushes one then
+    set:
+      models: []
+      engines: []
+      hostKinds:
+        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: deployment.yaml
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-llamacpp
+          any: true
+        template: deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+          matchMany: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: build-therock
+          any: true
+        template: deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+          matchMany: true
+      - hasDocuments:
+          count: 0
+        template: download.yaml

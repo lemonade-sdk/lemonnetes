@@ -321,7 +321,8 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $build := ternary (printf "rocm-%s" $kind.family) $backend (eq $backend "rocm") }}
 {{- $onCPU := or (eq $backend "cpu") (empty $devices) }}
 {{- $on := list }}
-{{- $builds := list (printf "llamacpp/%s" $build) }}
+{{- /* Only the builds its engines use, so a host with none waits for no image the download Job never pushes. */}}
+{{- $builds := list }}
 {{- range $engines }}
 {{- $fits := or (not .hostKind) (eq .hostKind $kindName) }}
 {{- range .tags }}
@@ -342,8 +343,9 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $on = append $on $engine }}
 {{- end }}
 {{- end }}
-{{- if eq $backend "rocm" }}
-{{- $builds = append $builds (printf "therock/%s" $build) }}
+{{- /* A ROCm build runs on TheRock's runtime, which llama.cpp's ROCm build installs. */}}
+{{- if and (eq $backend "rocm") (or (has (printf "llamacpp/%s" $build) $builds) (has (printf "whispercpp/%s" $build) $builds) (has (printf "sd-cpp/%s" $build) $builds)) }}
+{{- $builds = concat $builds (list (printf "llamacpp/%s" $build) (printf "therock/%s" $build)) }}
 {{- end }}
 {{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" $host "host" $suffix "kind" $kindName "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) $kind.deviceGroups (not $devices)) "backend" $backend "build" $build "builds" ($builds | uniq | sortAlpha) "gpuMemoryMiB" ($kind.gpuMemoryMiB | default 0) "engines" $on) }}
 {{- end }}
