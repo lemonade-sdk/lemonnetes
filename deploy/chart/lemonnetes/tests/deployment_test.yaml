@@ -1527,12 +1527,31 @@ tests:
         template: deployment.yaml
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'elif \[ -n "\$fits" \] && \['
+          pattern: 'elif \[ -n "\$adding" \] && \[ -n "\$fits" \] && \['
         template: deployment.yaml
       - matchRegex:
           path: data["memory-mib"]
           pattern: '^[0-9]+\n$'
         template: configmap.yaml
+
+  - it: keeps checking served models' pins while a removed engine drains, and holds back only a new engine's registration
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ -z "\$draining" \] \|\| continue'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ -z "\$draining" \] \|\| adding=\n *for path in /etc/lemonade/model-\*\.json; do\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'elif \[ -n "\$adding" \] && \[ -n "\$fits" \] && '
 
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml

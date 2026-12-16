@@ -1105,7 +1105,9 @@ while :; do
   done
   { printf '%s\n' "$desired"; printf '%s\n' "$loaded" | cut -d' ' -f1; } | grep -xFf "$state/mine" | sort -u > "$state/mine.new"
   mv "$state/mine.new" "$state/mine"
-  [ "$(cat /etc/lemonade/surge 2>/dev/null)" = true ] || [ -z "$draining" ] || continue
+  {{- /* Without surge, a new engine waits for those to unload; pin checks go on meanwhile. */}}
+  adding=yes
+  [ "$(cat /etc/lemonade/surge 2>/dev/null)" = true ] || [ -z "$draining" ] || adding=
   for path in /etc/lemonade/model-*.json; do
     [ -e "$path" ] || continue
     model=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$path")
@@ -1163,7 +1165,7 @@ while :; do
   while read -r engine engine_file model model_file; do
     if printf '%s\n' "$registered" | grep -qxF "$engine"; then
       grep -qxF "$engine" "$state/mine" || echo "$engine" >> "$state/mine"
-    elif [ -n "$fits" ] && [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ] && register "$engine_file"; then
+    elif [ -n "$adding" ] && [ -n "$fits" ] && [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ] && register "$engine_file"; then
       echo "$engine" >> "$state/mine"
       echo "l8s: registered $engine"
     fi
