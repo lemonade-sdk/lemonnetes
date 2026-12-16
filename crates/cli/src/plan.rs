@@ -315,6 +315,9 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// Labels the K3s server's Node so `ServiceLB` publishes the gateway's address there alone, as
+    /// it does on one host, once other hosts join.
+    EnableLb,
 }
 
 impl fmt::Display for Kube {
@@ -336,6 +339,11 @@ impl fmt::Display for Kube {
                 f,
                 "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
                 spoken(ROLLOUT_TIMEOUT)
+            ),
+            Kube::EnableLb => write!(
+                f,
+                "label the K3s server's Node {ENABLE_LB}=true, so ServiceLB publishes the gateway's address there alone once other hosts join, waiting for it for at most {}",
+                spoken(NODE_TIMEOUT)
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
@@ -377,6 +385,9 @@ pub enum Step {
     /// Stops if a cluster answers at the kubeconfig the plan installs for, on networks other than
     /// those l8s install gives K3s.
     K3sNetworks,
+    /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
+    /// cluster.
+    RegistryCa(PathBuf),
 }
 
 impl Step {
@@ -386,7 +397,7 @@ impl Step {
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
             Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks => "check",
-            Step::Write { .. } => "write",
+            Step::Write { .. } | Step::RegistryCa(_) => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -416,6 +427,11 @@ impl fmt::Display for Step {
                 "stop if a cluster already answers at the kubeconfig with pods outside {} or Services outside {}",
                 k3s_network("--cluster-cidr"),
                 k3s_network("--service-cidr")
+            ),
+            Step::RegistryCa(dir) => write!(
+                f,
+                "{}: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster",
+                dir.join(crate::registry::CA_CERT).display()
             ),
         }
     }
@@ -469,6 +485,7 @@ impl Plan {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
                 Step::K3sNetworks => check_k3s_networks(settings).await?,
+                Step::RegistryCa(dir) => crate::registry::make_ca(dir)?,
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -578,9 +595,40 @@ impl Kube {
                 }
                 rollout(client, namespace, &names).await
             }
+            Kube::EnableLb => enable_lb(client).await,
         }
     }
 }
+
+/// Labels each K3s server Node `ENABLE_LB`, waiting for one for at most `NODE_TIMEOUT`.
+async fn enable_lb(client: Client) -> Result<(), String> {
+    let nodes: Api<Node> = Api::all(client);
+    let servers = ListParams::default().labels("node-role.kubernetes.io/control-plane");
+    let found = async {
+        loop {
+            if let Ok(listed) = nodes.list(&servers).await
+                && !listed.items.is_empty()
+            {
+                return listed.items;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    let servers = tokio::time::timeout(NODE_TIMEOUT, found)
+        .await
+        .map_err(|_| format!("no K3s server Node after {}", spoken(NODE_TIMEOUT)))?;
+    let label = serde_json::json!({"metadata": {"labels": {ENABLE_LB: "true"}}});
+    for name in servers.into_iter().filter_map(|node| node.metadata.name) {
+        nodes
+            .patch(&name, &PatchParams::default(), &Patch::Merge(&label))
+            .await
+            .map_err(|e| format!("labeling Node {name} {ENABLE_LB}=true: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The label that has K3s's `ServiceLB` publish a `LoadBalancer`'s address on those Nodes alone.
+const ENABLE_LB: &str = "svccontroller.k3s.cattle.io/enablelb";
 
 /// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
 /// all, and stops sooner once the scheduler finds no Node with the memory one of their pods requests.

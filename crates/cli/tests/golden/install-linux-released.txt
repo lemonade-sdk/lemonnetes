@@ -1,13 +1,19 @@
 Steps that need root (each runs through sudo):
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < /home/alice/.config/l8s/registry-ca.crt
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30500 with that CA]
   sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg=pod-max-pids=4096 --cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10' sh -s - < /home/alice/.cache/l8s/k3s-install.sh
   (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/alice/.config/l8s/kubeconfig)
 
 Plan:
   [check] stop if a cluster already answers at the kubeconfig with pods outside 198.18.0.0/16 or Services outside 198.19.0.0/17
   [you]   curl -fsSL --create-dirs -o /home/alice/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
+  [write] /home/alice/.config/l8s/registry-ca.crt: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < /home/alice/.config/l8s/registry-ca.crt
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30500 with that CA]
   [check] sha256 /home/alice/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked
   [sudo]  sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg=pod-max-pids=4096 --cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10' sh -s - < /home/alice/.cache/l8s/k3s-install.sh
   [sudo]  (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/alice/.config/l8s/kubeconfig)
+  [kube]  label the K3s server's Node svccontroller.k3s.cattle.io/enablelb=true, so ServiceLB publishes the gateway's address there alone once other hosts join, waiting for it for at most 5 min
   [write] /home/alice/.config/l8s/config.json: {"kubeconfig":"/home/alice/.config/l8s/kubeconfig","namespace":"lemonade","release":"lemonade","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
   [you]   curl -fsSL --create-dirs -o /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-0.22.0/amd-gpu-0.22.0.tgz

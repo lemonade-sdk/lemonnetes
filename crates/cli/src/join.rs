@@ -26,11 +26,8 @@ use crate::install::{
     K3S_PID_CAP, Os, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks, render_gid,
 };
 use crate::plan::{Input, Plan, Run, Step};
+use crate::registry::{REGISTRIES, REGISTRY_CA, registries_yaml};
 
-/// Where every host keeps the registry's configuration and CA, as several-hosts.md step 2 writes
-/// them on the K3s server.
-const REGISTRIES: &str = "/etc/rancher/k3s/registries.yaml";
-const REGISTRY_CA: &str = "/etc/rancher/k3s/l8s-registry-ca.crt";
 /// K3s's token, which the agent reads at every start, so it stays.
 const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
 const K3S_DATA: &str = "/var/lib/rancher/k3s";
@@ -518,8 +515,10 @@ pub fn plan(
         install(
             REGISTRIES,
             "0644",
-            format!("mirrors:\n  \"*\":\n  \"{registry}\":\nconfigs:\n  \"{registry}\":\n    tls:\n      ca_file: {REGISTRY_CA}\n").into_bytes(),
-            format!("registries.yaml: pull from the other hosts, then from {registry} with that CA"),
+            registries_yaml(registry).into_bytes(),
+            format!(
+                "registries.yaml: pull from the other hosts, then from {registry} with that CA"
+            ),
         ),
         install(
             TOKEN_FILE,

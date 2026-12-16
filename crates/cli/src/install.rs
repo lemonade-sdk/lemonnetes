@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
 use crate::plan::{Input, Kube, Plan, Run, Step};
+use crate::registry::{CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, registries_yaml};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -23,6 +24,8 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
+/// The K3s server's data, there once it has run.
+const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
 /// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
 pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
@@ -72,6 +75,8 @@ pub struct Host {
     pub render_gid: Option<u32>,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
     pub gpu_memory_mib: Option<u64>,
+    /// The address other hosts reach this one at, where l8s installs K3s: its route's source.
+    pub address: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,6 +90,8 @@ pub struct Options {
     pub device_groups: Vec<u32>,
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
+    /// The registry's host, as other hosts reach the K3s server, in place of its address.
+    pub registry_host: Option<String>,
 }
 
 impl Options {
@@ -105,6 +112,15 @@ impl Options {
             print!("{plan}");
         } else {
             check_helm(&installed.helm)?;
+            if !upgrading
+                && Os::this() == Os::Linux
+                && !self.no_k3s
+                && Path::new(K3S_SERVER).exists()
+            {
+                eprintln!(
+                    "l8s: K3s already runs here, so its installer restarts its server, which also reads the registry's configuration for hosts that join later: Kubernetes's API pauses while it restarts, and running pods keep serving."
+                );
+            }
             plan.run(&installed).await?;
             if upgrading {
                 eprintln!("l8s: upgraded {} with the values given.", installed.release);
@@ -138,6 +154,11 @@ impl Host {
         } else {
             None
         };
+        let address = if os == Os::Linux && !options.no_k3s && options.registry_host.is_none() {
+            Some(route_source()?)
+        } else {
+            None
+        };
         Ok(Self {
             os,
             login,
@@ -145,6 +166,7 @@ impl Host {
             gpu_memory_mib: local_gpu
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
+            address,
         })
     }
 }
@@ -318,6 +340,24 @@ pub async fn check_k3s_networks(installed: &Settings) -> Result<(), String> {
     ))
 }
 
+/// This host's IPv4 address on its default route, as iproute2's `ip` reads it: where other hosts
+/// reach the K3s server and its registry.
+fn route_source() -> Result<String, String> {
+    let output = Command::new("ip")
+        .args(["-j", "-4", "route", "get", "192.0.2.1"])
+        .output()
+        .map_err(|e| {
+            format!("ip, from iproute2, which l8s install reads this host's address with: {e}")
+        })?;
+    let routes: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    routes
+        .pointer("/0/prefsrc")
+        .and_then(Value::as_str)
+        .filter(|_| output.status.success())
+        .map(str::to_owned)
+        .ok_or_else(|| "this host has no IPv4 default route, so l8s can't tell the address other hosts reach it at: name it with --registry-host".to_owned())
+}
+
 pub fn render_gid() -> Result<u32, String> {
     let output = Command::new("getent")
         .args(["group", "render"])
@@ -382,23 +422,11 @@ pub fn plan(
         ..settings.file.clone()
     };
     if k3s {
-        let import = options.image_archive.as_ref().map(|archive| {
-            let mut import = Run::root([
-                "install",
-                "-D",
-                "-m",
-                "0600",
-                "/dev/stdin",
-                &format!("{K3S_IMAGES}/l8s-gateway.tar"),
-            ]);
-            import.stdin = Some(Input::File(archive.clone()));
-            Step::Run(import)
-        });
         steps.push(Step::K3sNetworks);
         steps.extend(k3s_steps(
             settings,
             K3S_VERSION,
-            import,
+            before_k3s(host, options, settings)?,
             &[format!(
                 "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
             )],
@@ -410,6 +438,7 @@ pub fn plan(
         steps.push(Step::Run(copy));
         file.kubeconfig = Some(kubeconfig);
         file.context = None;
+        steps.push(Step::Kube(Kube::EnableLb));
     }
     if rancher_desktop {
         steps.extend(rancher_desktop_steps(settings));
@@ -441,6 +470,47 @@ pub fn plan(
         host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
     Ok((Plan(steps), installed))
+}
+
+/// Before K3s starts on its server: the registry's CA, made unless it's there, and K3s's
+/// registries.yaml naming the registry at `options.registry_host` or `host`'s address, so a later
+/// join needs no restart of the server; then the image archive for K3s to import, if any.
+fn before_k3s(host: &Host, options: &Options, settings: &Settings) -> Result<Vec<Step>, String> {
+    let registry = format!(
+        "{}:{REGISTRY_PORT}",
+        options
+            .registry_host
+            .as_deref()
+            .or(host.address.as_deref())
+            .ok_or("no address for the registry: name it with --registry-host")?
+    );
+    let mut ca = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRY_CA]);
+    ca.stdin = Some(Input::File(settings.dirs.config.join(CA_CERT)));
+    let mut registries = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRIES]);
+    registries.stdin = Some(Input::Bytes {
+        bytes: registries_yaml(&registry).into_bytes(),
+        shown: format!(
+            "registries.yaml: pull from the other hosts, then from {registry} with that CA"
+        ),
+    });
+    let mut steps = vec![
+        Step::RegistryCa(settings.dirs.config.clone()),
+        Step::Run(ca),
+        Step::Run(registries),
+    ];
+    if let Some(archive) = &options.image_archive {
+        let mut import = Run::root([
+            "install",
+            "-D",
+            "-m",
+            "0600",
+            "/dev/stdin",
+            &format!("{K3S_IMAGES}/l8s-gateway.tar"),
+        ]);
+        import.stdin = Some(Input::File(archive.clone()));
+        steps.push(Step::Run(import));
+    }
+    Ok(steps)
 }
 
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
@@ -798,6 +868,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             gpu_memory_mib: Some(64_042),
+            address: Some("192.0.2.10".to_owned()),
         }
     }
 
@@ -1155,6 +1226,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             gpu_memory_mib: None,
+            address: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1319,6 +1391,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             gpu_memory_mib: None,
+            address: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],

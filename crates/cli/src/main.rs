@@ -22,6 +22,7 @@ mod live;
 mod models;
 mod people;
 mod plan;
+mod registry;
 mod status;
 #[cfg(test)]
 mod test_support;
@@ -123,6 +124,10 @@ enum Command {
         /// release, l8s only upgrades it with these files, keeping its other settings.
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
+        /// The name or address other hosts reach this K3s server and its registry at [default:
+        /// this host's address on its default route].
+        #[arg(long, value_name = "HOST")]
+        registry_host: Option<String>,
     },
     /// On the K3s server, make join tokens for new hosts.
     #[command(subcommand)]
@@ -392,6 +397,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             image_archive,
             device_groups,
             values,
+            registry_host,
             ..
         } => {
             Options {
@@ -402,6 +408,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 image_archive,
                 device_groups,
                 values,
+                registry_host,
             }
             .run(&settings, dry_run)
             .await?;
