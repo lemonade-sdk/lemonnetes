@@ -174,6 +174,15 @@ jobs:
             grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
           done
 
+      - name: Checks needs every other job, so a job that fails fails the required check
+        run: |
+          # Each job deliberately left out goes in this list, with a comment saying why. None is, for now.
+          excluded='[]'
+          missing=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" \
+            "(((.jobs | keys) - .jobs.checks.needs) - [\"checks\"]) - $excluded | .[]" < .github/workflows/check.yml)
+          [ -z "$missing" ] ||
+            { echo "::error file=.github/workflows/check.yml::Checks' needs leaves out: $(tr '\n' ' ' <<< "$missing")"; exit 1; }
+
       - name: The gateway's image builds with the Rust that rust-toolchain.toml pins, as the macOS CLI does
         run: |
           toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' crates/rust-toolchain.toml)
@@ -2251,7 +2260,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, first-hour, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, e2e-join, install-over-k3s, run-the-demo, first-hour, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
