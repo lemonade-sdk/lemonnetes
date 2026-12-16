@@ -236,6 +236,25 @@ tests:
       - failedTemplate:
           errorPattern: settings.port would move Lemonade off the port the pod serves
 
+  - it: refuses Lemonade's debug and trace log levels, at which it logs parts of requests and answers
+    template: deployment.yaml
+    set:
+      settings:
+        log_level: debug
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.log_level is debug, at which Lemonade logs parts of requests and answers"
+
+  - it: takes Lemonade's warning log level
+    template: configmap.yaml
+    set:
+      settings:
+        log_level: warning
+    asserts:
+      - matchRegex:
+          path: data["defaults.json"]
+          pattern: '"log_level": "warning"'
+
   - it: refuses settings.offline, which the chart sets for Lemonade and the download Job
     template: deployment.yaml
     set:

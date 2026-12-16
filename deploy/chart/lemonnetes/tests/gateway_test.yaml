@@ -687,6 +687,69 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified, which shares one KV cache across its slots or saves them to disk"
 
+  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (--verbose)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-fa on --verbose"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --verbose, which logs requests and answers"
+
+  - it: refuses a model whose own arguments raise llama-server's verbosity past trace (--log-verbosity=5)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "--log-verbosity=5"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --log-verbosity 5, past trace \\(4\\)"
+
+  - it: refuses a model whose own arguments log llama-server to a file (--log-file)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "--log-file /tmp/llama.log"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --log-file, which logs requests and answers"
+
+  - it: takes a model's own llama-server verbosity at trace or below (-lv 4)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-lv 4"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - notFailedTemplate: {}
+
   - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, by its short name (-kvu)
     template: download.yaml
     set:
