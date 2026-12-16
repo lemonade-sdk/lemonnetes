@@ -734,15 +734,15 @@ impl Options {
                 .run(&installed)
                 .await?;
         }
-        eprint!("{}", self.next_steps(&installed).await?);
+        eprint!("{}", self.next_steps(&installed).await);
         Ok(())
     }
 
     /// What `next_steps` says once this install of `installed` succeeds, as it serves the gateway
     /// or not.
-    async fn next_steps(&self, installed: &Settings) -> Result<String, String> {
+    async fn next_steps(&self, installed: &Settings) -> String {
         let model = self.models.first().map(String::as_str);
-        Ok(next_steps(Os::this(), model, has_gateway(installed).await?))
+        next_steps(Os::this(), model, has_gateway(installed).await)
     }
 
     /// The cluster `installed` reaches, as the plan names it first.
@@ -2160,14 +2160,16 @@ pub fn is_local(chart: &str) -> bool {
     Path::new(chart).join("Chart.yaml").is_file()
 }
 
-/// Whether the release `installed` names runs the gateway.
-async fn has_gateway(installed: &Settings) -> Result<bool, String> {
-    let gateway = format!("{}-gateway", installed.release);
-    Api::<Deployment>::namespaced(installed.client(false).await?, &installed.namespace)
-        .get_opt(&gateway)
+/// Whether the release `installed` names runs the gateway; where l8s can't read it, once the
+/// install succeeded, as with a dropped connection, the chart's default, that it does.
+async fn has_gateway(installed: &Settings) -> bool {
+    let Ok(client) = installed.client(false).await else {
+        return true;
+    };
+    Api::<Deployment>::namespaced(client, &installed.namespace)
+        .get_opt(&format!("{}-gateway", installed.release))
         .await
-        .map(|found| found.is_some())
-        .map_err(|e| format!("reading Deployment {gateway}: {e}"))
+        .map_or(true, |found| found.is_some())
 }
 
 /// What to do once l8s installed the release on `os`: with the gateway, give alice a key and say
@@ -2234,8 +2236,13 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::config::{Dirs, Flags, RELEASED_CHART};
+    use crate::plan::{golden, quote};
+    use crate::test_support::FORK;
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
     #[test]
     fn an_install_ends_with_the_readme_s_commands_for_a_key_and_a_hello() {
         let readme = include_str!("../../../README.md");
@@ -2268,10 +2275,29 @@ mod tests {
         );
     }
 
-    use super::*;
-    use crate::config::{Dirs, Flags, RELEASED_CHART};
-    use crate::plan::{golden, quote};
-    use crate::test_support::FORK;
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_install_that_succeeded_still_says_its_next_steps_when_the_api_server_doesn_t_answer()
+     {
+        let dir = std::env::temp_dir().join(format!("l8s-next-steps-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::write(
+            &kubeconfig,
+            "apiVersion: v1\nkind: Config\nclusters:\n- name: gone\n  cluster: {server: \"https://127.0.0.1:1\"}\ncontexts:\n- name: gone\n  context: {cluster: gone, user: alice}\ncurrent-context: gone\nusers:\n- name: alice\n  user: {token: not-a-token}\n",
+        )
+        .unwrap();
+        let installed = settings(
+            Flags {
+                kubeconfig: Some(kubeconfig),
+                ..Flags::default()
+            },
+            "/home/alice/.config/l8s",
+            "/home/alice/.cache/l8s",
+        );
+        let said = Options::default().next_steps(&installed).await;
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(said.contains("\n  l8s user add alice\n"), "{said}");
+    }
 
     #[test]
     fn the_wait_for_engines_selects_only_this_release_s_in_a_namespace_two_share() {
