@@ -23,6 +23,8 @@ REGISTRY = f"{SERVER}:30500"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
 SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
+# Seconds a test with one upgrade may take: Helm's 15 minutes, then 10 for every host's Lemonade.
+UPGRADE_TIMEOUT = 25 * 60 + 60
 
 
 @pytest.fixture(scope="module")
@@ -46,25 +48,31 @@ def keys() -> tuple[str, str]:
     return os.environ["KEY_PUBLIC"], os.environ["KEY_PUBLIC_OTHER"]
 
 
-def grants(since: str, label: str = "") -> list[dict]:
+def grants(since: datetime.datetime, label: str = "") -> list[dict]:
     """The gateway's grants for `label`, by default the public one, from `since` on, oldest first,
-    from control's audit."""
+    from control's audit. kubectl logs --since-time takes whole seconds, so each line's own
+    timestamp, to the microsecond, drops the grants earlier in `since`'s second."""
     found = []
     for line in kubectl(
-        "logs", "deploy/lemonade-gateway", f"--since-time={since}"
+        "logs", "deploy/lemonade-gateway", f"--since-time={since.isoformat()}"
     ).splitlines():
         try:
-            fields = json.loads(line).get("fields", {})
+            entry = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label:
+        fields = entry.get("fields", {})
+        if (
+            fields.get("l8s.action") == "granted"
+            and fields.get("l8s.label") == label
+            and datetime.datetime.fromisoformat(entry["timestamp"]) >= since
+        ):
             found.append(fields)
     return found
 
 
 def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     """Asks the public label's model once, and returns the answer and the node granted."""
-    since = datetime.datetime.now(datetime.UTC).isoformat()
+    since = datetime.datetime.now(datetime.UTC)
     status, answer, _ = gateway.call(
         "/v1/chat/completions",
         {
@@ -92,7 +100,8 @@ def placed() -> dict[str, set[str]]:
 
 
 def upgrade(*args: str) -> None:
-    """Upgrades the release with its values, and `args`, and waits for every host's Lemonade."""
+    """Upgrades the release with its values, and `args`, and waits for every host's Lemonade, within
+    `UPGRADE_TIMEOUT`; one that doesn't roll out prints its pods' state and the namespace's events."""
     subprocess.run(
         [
             "helm",
@@ -103,15 +112,42 @@ def upgrade(*args: str) -> None:
             str(CHART),
             "--reset-then-reuse-values",
             "--timeout",
-            "20m",
+            "15m",
             *args,
         ],
         check=True,
     )
-    for lemonade in kubectl(
-        "get", "deploy", "-l", "app.kubernetes.io/component=lemonade", "-o", "name"
-    ).split():
-        kubectl("rollout", "status", lemonade, "--timeout=10m")
+    selector = "app.kubernetes.io/component=lemonade"
+    for lemonade in kubectl("get", "deploy", "-l", selector, "-o", "name").split():
+        rolled = subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                "lemonade",
+                "rollout",
+                "status",
+                lemonade,
+                "--timeout=10m",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if rolled.returncode != 0:
+            for what in [
+                ["get", "pods", "-l", selector, "-o", "wide"],
+                ["describe", "pods", "-l", selector],
+                ["get", "events", "--sort-by=.lastTimestamp"],
+            ]:
+                print(
+                    subprocess.run(
+                        ["kubectl", "-n", "lemonade", *what],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    ).stdout
+                )
+            raise AssertionError(f"{lemonade} didn't roll out: {rolled.stderr}")
 
 
 def scale(node: str, replicas: int) -> None:
@@ -659,7 +695,7 @@ def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_ow
         },
         key=first,
     )
-    since = datetime.datetime.now(datetime.UTC).isoformat()
+    since = datetime.datetime.now(datetime.UTC)
     with urllib.request.urlopen(holding, timeout=300, context=gateway.context) as held:
         held.readline()
         held_on = grants(since)[0]["k8s.node.name"]
@@ -1052,6 +1088,7 @@ def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
         scale(node, 1)
 
 
+@pytest.mark.timeout(UPGRADE_TIMEOUT, method="thread")
 def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     values = json.loads(
         subprocess.run(
@@ -1090,6 +1127,7 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     )
 
 
+@pytest.mark.timeout(3 * UPGRADE_TIMEOUT, method="thread")
 def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and_one_removed_takes_them_off(
     gateway,
 ):
@@ -1143,7 +1181,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
                 break
             assert time.monotonic() < deadline, ready
             time.sleep(1)
-        since = datetime.datetime.now(datetime.UTC).isoformat()
+        since = datetime.datetime.now(datetime.UTC)
         for _ in range(4):
             status, answer, _ = gateway.call(
                 "/v1/chat/completions",
