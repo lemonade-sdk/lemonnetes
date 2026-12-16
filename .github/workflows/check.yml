@@ -561,8 +561,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'Open WebUI'
           script=$RUNNER_TEMP/open-webui.sh
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 4
-          cat "$RUNNER_TEMP"/open-webui/{1,2,3,4}.sh > "$script"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 3
+          cat "$RUNNER_TEMP"/open-webui/{1,2,3}.sh > "$script"
           grep -qF 'helm install open-webui ' "$script" ||
             { echo "::error::Connect apps no longer installs Open WebUI as this job expects; update the job with it"; exit 1; }
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
@@ -614,7 +614,7 @@ jobs:
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
-          # Open WebUI 0.13.5 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
+          # Open WebUI 0.14.0 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
             status=$(curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
               "http://localhost:8080/api/v1/$kind/create" -d '{"id": "ci", "name": "ci", "content": "class Tools:\n    pass\n", "meta": {"description": "ci"}}')
@@ -986,7 +986,7 @@ jobs:
             tar -xzf claude.tgz -C bin --strip-components=1 package/claude.exe
           )
           blocks=$RUNNER_TEMP/open-webui
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks" --count 1
+          mkdir -p "$blocks"
           # The lines the playbook runs in either shell, and the port-forward without its bash ending, as it says for Windows.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
@@ -1025,7 +1025,6 @@ jobs:
           Start-Background 'port-forward-gateway' @((Get-Command l8s).Source, 'forward') | Out-Null
 
           . "$blocks\connect.ps1"
-          . "$blocks\1.ps1"
           . "$blocks\install.ps1"
           Test-OpenWebUI 'signup'
           $old = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
@@ -1259,9 +1258,8 @@ jobs:
           python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file:///$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
           python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
-          # Open WebUI's steps 1 and 2: the lines it runs in either shell, and its chart's download.
+          # Open WebUI's steps 1 and 2, the lines it runs in either shell.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/chart" --count 1
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/first-hour.ps1" <<'EOF'
           $ProgressPreference = 'SilentlyContinue'
@@ -1283,7 +1281,6 @@ jobs:
           Set-Location "$env:RUNNER_TEMP\first-hour-folder"
           . "$blocks\browser\1.ps1"
           . "$blocks\connect.ps1"
-          . "$blocks\chart\1.ps1"
           # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
           try { . "$blocks\install.ps1" } catch {
             $pods = kubectl -n open-webui get pods -o wide 2>&1 | Out-String
@@ -1830,9 +1827,9 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/operators" --language bash --containing 'export L8S_AS=' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$dir/sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/tools" --language bash --containing 'tools.enabled=true' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
           script=$RUNNER_TEMP/run-the-demo.sh
-          cat "$dir"/one-host/1.sh "$dir"/operators/1.sh "$dir"/sandbox/{1,2}.sh "$dir"/tools/1.sh "$dir"/open-webui/{1,2,3,4}.sh > "$script"
+          cat "$dir"/one-host/1.sh "$dir"/operators/1.sh "$dir"/sandbox/{1,2}.sh "$dir"/tools/1.sh "$dir"/open-webui/{1,2,3}.sh > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
           install="l8s install --model Qwen3.6-35B-A3B-GGUF"
@@ -1980,7 +1977,7 @@ jobs:
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file://$GITHUB_WORKSPACE/deploy/open-webui/values.yaml"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
@@ -2028,7 +2025,6 @@ jobs:
           source "$dir/browser/1.sh"
           source "$dir/open-webui/1.sh"
           source "$dir/open-webui/2.sh"
-          source "$dir/open-webui/3.sh"
           bash -euo pipefail "$dir/browser/2.sh" > "$RUNNER_TEMP/port-forward-open-webui.log" 2>&1 &
           forward=$!
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
