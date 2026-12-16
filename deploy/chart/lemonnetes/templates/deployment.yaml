@@ -194,7 +194,7 @@ spec:
                 }
               done
               {{- include "l8s.checkPins" . | nindent 14 }}
-              check_pins "" || exit 2
+              check_pins "" || exit $?
           {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
           env:

@@ -1125,10 +1125,18 @@ while :; do
         exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
         lemonade delete "$model" < /dev/null
     fi
+    {{- /* 2 for files that differ from their pins; 1 when Lemonade didn't register or answer, which the next pass tries
+    again, since only the first can't pass unchanged. */}}
+    result=0
+    precheck "$model" "$path" || result=$?
+    [ "$result" != 0 ] || register "${path##*/}" || result=1
+    [ "$result" != 0 ] || check_pins "$model" "$state/roots/$model" || result=$?
     {{- /* Tagged again after the check, which registers a model of another source, so its files then count. */}}
-    if precheck "$model" "$path" && register "${path##*/}" && check_pins "$model" "$state/roots/$model"; then
+    if [ "$result" = 0 ]; then
       tag "$model" "${path##*/}" > "$state/checked/$model"
       rm -f "$state/unverified/$model"
+    elif [ "$result" != 2 ]; then
+      echo "l8s: $model's check didn't finish, so the next pass tries again"
     else
       tag "$model" "${path##*/}" > "$state/failed/$model"
       {{- /* Lemonade can't unregister an engine, so one whose model's files changed after their check takes Lemonade out of
@@ -1179,11 +1187,16 @@ done
 pod before it registers a model's engines. */}}
 {{- define "l8s.checkPins" -}}
 {{- /* check_pins [id] [checked]: each model's files as Lemonade resolves them, or only id's, against their pins. A role
-whose snapshot directory checked, a file of "role root" lines, names was hashed already, so only its file list is compared. */}}
+whose snapshot directory checked, a file of "role root" lines, names was hashed already, so only its file list is compared.
+It returns 2 for files that differ from their pins, and 1 when Lemonade didn't answer, which may pass. */}}
 check_pins() {
   while read -r id role scope pins; do
     [ -z "$1" ] || [ "$id" = "$1" ] || continue
-    listed=$(curl -q -sf -H "Authorization: Bearer ${LEMONADE_API_KEY:-none}" "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
+    files=$(curl -q -sf -H "Authorization: Bearer ${LEMONADE_API_KEY:-none}" "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true") || {
+      echo "l8s: Lemonade didn't list $id's files"
+      return 1
+    }
+    listed=$(printf '%s' "$files" |
       grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
     root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
     {{- /* Kokoro loads the files its index names as model and voices, from beside the index. */}}

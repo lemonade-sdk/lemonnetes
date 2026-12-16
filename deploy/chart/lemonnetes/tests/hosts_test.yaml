@@ -292,7 +292,7 @@ tests:
           value: register
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'if precheck "\$model" "\$path" && register "\$\{path##\*/\}" && check_pins "\$model" "\$state/roots/\$model"; then'
+          pattern: 'precheck "\$model" "\$path" \|\| result=\$\?\n *\[ "\$result" != 0 \] \|\| register "\$\{path##\*/\}" \|\| result=1\n *\[ "\$result" != 0 \] \|\| check_pins "\$model" "\$state/roots/\$model" \|\| result=\$\?\n *if \[ "\$result" = 0 \]; then'
       - contains:
           path: spec.template.spec.containers[1].volumeMounts
           content:

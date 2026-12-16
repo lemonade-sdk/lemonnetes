@@ -124,7 +124,7 @@ tests:
           pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n(.*\n){2}for model in /etc/lemonade/model-\*\.json; do\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n\}\ncheck_pins "" \|\| exit 2\n$'
+          pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n\}\ncheck_pins "" \|\| exit \$\?\n$'
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: lemonade backends

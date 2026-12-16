@@ -1567,6 +1567,22 @@ tests:
           path: spec.template.spec.containers[1].command[2]
           pattern: "MODEL=\\$1 SOURCE='modelscope' perl [^\\n]*\\n *my %prefix = \\(map\\(\\{ \\$_ => \"models--\" \\} \"hf\", \"huggingface\"\\), [^\\n]*\\n *my \\$prefix = \\$prefix\\{lc\\(\\$m->\\{source\\} \\|\\| \\$ENV\\{SOURCE\\}\\)\\} // exit;"
 
+  - it: tries a model again at the next pass when Lemonade didn't register it or list its files, and keeps it failed only for files that differ from their pins
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'elif \[ "\$result" != 2 \]; then\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *tag "\$model" "\$\{path##\*/\}" > "\$state/failed/\$model"'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'
+
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml
     set:
