@@ -1541,11 +1541,11 @@ jobs:
           kubectl -n lemonade wait --for=condition=Ready certificate/lemonade-gateway-tls --timeout=1m
           [ "$(kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.metadata.annotations.cert-manager\.io/certificate-name}')" = lemonade-gateway-tls ]
 
+      # On kind, run-the-demo runs the same demo.sh, with CI's workspace, on every run.
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
-        if: contains(fromJSON('["smoke", "apps"]'), matrix.shard)
+        if: matrix.flavor != 'kind' && contains(fromJSON('["smoke", "apps"]'), matrix.shard)
         timeout-minutes: 20
         env:
-          KIND_CLUSTER_NAME: l8s
           K0S: docker exec -i k0s k0s
         run: |
           source .github/scripts/annotate-failures.sh "demo"
