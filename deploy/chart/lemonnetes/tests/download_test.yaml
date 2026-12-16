@@ -140,13 +140,16 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\ndeclared=\$\(cat /etc/lemonade/model-\*\.json /etc/lemonade/engine-\*\.json 2>/dev/null \| sed -n ''s/\.\*"model_name": "\\\(\.\*\\\)"\.\*/\\1/p''\)\nprintf ''%s\\n'' "\$declared" > /tmp/declared\nmkdir -p /var/lib/lemonade/l8s\ntouch /var/lib/lemonade/l8s/models /var/lib/lemonade/l8s/undeclared\nwhile read -r id; do\n *grep -qxF "\$id" /tmp/declared \|\| lemonade delete "\$id" \|\|\n.*\ndone < /var/lib/lemonade/l8s/undeclared\n'
 
-  - it: deletes each pinned file that differs from its pin before its imports, which download it again
+  - it: moves each pinned file that differs from its pin aside before its imports, which download it again, and puts it back if the run fails
     template: download.yaml
     documentIndex: 2
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\nmv /var/lib/lemonade/l8s/models\.new /var/lib/lemonade/l8s/models\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -z "\$root" \] \|\| \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p'' \| while read -r file; do rm -f "\$file"; done\)\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\nrestore\(\) \{\n *\[ -s "\$aside\.txt" \] \|\| return 0\n *while IFS=''\|'' read -r file kept; do mv -f "\$kept" "\$file"; done < "\$aside\.txt"\n(.*\n){2}\}\nrestore\ntrap restore EXIT\n'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -z "\$root" \] \|\| \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \|\n *while read -r file; do\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$root/\$file" "\$kept" && echo "\$root/\$file\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
 
   - it: records, before its imports, what it may still delete and what it declares, so a failed run can't lose track
     template: download.yaml
@@ -154,7 +157,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\ndone < /var/lib/lemonade/l8s/undeclared\n\{ grep -vxFf /var/lib/lemonade/l8s/undeclared /var/lib/lemonade/l8s/models \|\| true; grep -xFf /tmp/declared /var/lib/lemonade/l8s/undeclared \|\| true; cat /tmp/declared; \} \|\n *sort -u > /var/lib/lemonade/l8s/models\.new\nmv /var/lib/lemonade/l8s/models\.new /var/lib/lemonade/l8s/models\nwhile read -r id role scope pins; do\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\ndone < /var/lib/lemonade/l8s/undeclared\n\{ grep -vxFf /var/lib/lemonade/l8s/undeclared /var/lib/lemonade/l8s/models \|\| true; grep -xFf /tmp/declared /var/lib/lemonade/l8s/undeclared \|\| true; cat /tmp/declared; \} \|\n *sort -u > /var/lib/lemonade/l8s/models\.new\nmv /var/lib/lemonade/l8s/models\.new /var/lib/lemonade/l8s/models\n(.*\n)*while read -r id role scope pins; do\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n'
 
   - it: reads no curlrc in the download Job, which runs with its home on a volume Lemonade's pod can write
     template: download.yaml
@@ -175,7 +178,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\ndone < /etc/lemonade/models\.txt\n(.*\n)*done\n\{ grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models \|\| true; \} > /var/lib/lemonade/l8s/undeclared\.new\nmv /var/lib/lemonade/l8s/undeclared\.new /var/lib/lemonade/l8s/undeclared\necho 3 > /var/lib/lemonade/l8s-download\ntouch "\$LEMONADE_CACHE_DIR/l8s-downloaded"\n$'
+          pattern: '\ndone < /etc/lemonade/models\.txt\n(.*\n)*done\n\{ grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models \|\| true; \} > /var/lib/lemonade/l8s/undeclared\.new\nmv /var/lib/lemonade/l8s/undeclared\.new /var/lib/lemonade/l8s/undeclared\nrm -rf "\$aside" "\$aside\.txt"\necho 3 > /var/lib/lemonade/l8s-download\ntouch "\$LEMONADE_CACHE_DIR/l8s-downloaded"\n$'
 
   - it: installs the builds before it imports the models, since importing an flm model runs FastFlowLM's own download
     template: download.yaml

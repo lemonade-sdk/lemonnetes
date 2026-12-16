@@ -202,12 +202,29 @@ spec:
               { grep -vxFf /var/lib/lemonade/l8s/undeclared /var/lib/lemonade/l8s/models || true; grep -xFf /tmp/declared /var/lib/lemonade/l8s/undeclared || true; cat /tmp/declared; } |
                 sort -u > /var/lib/lemonade/l8s/models.new
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
-              {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin goes here instead, and the import downloads it again. */}}
+              {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin moves aside
+              instead, and the import downloads it again. Lemonade may be serving it, so if this run fails, each moves
+              back, and a failed replacement leaves the volume as it was. */}}
+              aside=/var/lib/lemonade/l8s/aside
+              restore() {
+                [ -s "$aside.txt" ] || return 0
+                while IFS='|' read -r file kept; do mv -f "$kept" "$file"; done < "$aside.txt"
+                rm -rf "$aside" "$aside.txt"
+                echo "l8s: put back the files this run had moved aside to download again"
+              }
+              restore
+              trap restore EXIT
+              mkdir -p "$aside"
+              touch "$aside.txt"
               while read -r id role scope pins; do
                 listed=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
                   grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
                 root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
-                [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p' | while read -r file; do rm -f "$file"; done)
+                [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') |
+                  while read -r file; do
+                    kept=$aside/$(wc -l < "$aside.txt")
+                    mv "$root/$file" "$kept" && echo "$root/$file|$kept" >> "$aside.txt"
+                  done
               done < /etc/lemonade/models.txt
               for model in /etc/lemonade/model-*.json; do
                 id=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model")
@@ -235,6 +252,7 @@ spec:
               done
               { grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models || true; } > /var/lib/lemonade/l8s/undeclared.new
               mv /var/lib/lemonade/l8s/undeclared.new /var/lib/lemonade/l8s/undeclared
+              rm -rf "$aside" "$aside.txt"
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
               {{- if not .Values.hosts }}
               touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
