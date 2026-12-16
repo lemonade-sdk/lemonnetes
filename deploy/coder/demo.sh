@@ -334,6 +334,9 @@ for file in .bash_profile .profile .bashrc .bash_logout; do
   refused mv ~/"$file" ~/"$file.moved"
   refused sh -c "echo >> ~/$file"
 done
+# The host's own user namespace maps every ID to itself.
+awk '$1 == 0 && $2 == 0 && $3 == 4294967295 {host = 1} END {exit host || !NR}' /proc/self/uid_map ||
+  { echo "demo: runs in the host's user namespace: $(cat /proc/self/uid_map)" >&2; exit 1; }
 EOF
 gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/l8s/ca.crt -o /dev/null -w '%{http_code}' $gateway_url/readyz || true")
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
