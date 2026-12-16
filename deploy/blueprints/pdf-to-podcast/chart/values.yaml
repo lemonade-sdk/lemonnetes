@@ -1,5 +1,4 @@
-image:
-  tag: "0.3.0@sha256:7ad08461b24d798380cbf783470d14530022f0bdf5e77780197aacaf53ef9df0"
+imagePullPolicy: IfNotPresent
 uiImage:
   tag: "0.3.0@sha256:1d91cd18970166cd93d6bf29b839a4e11248437d53f54fc38b16a7a962a643dc"
 storage:
@@ -11,13 +10,15 @@ storage:
 livenessProbe: null
 pythonServices:
   app:
+    imagePullPolicy: Never
     env:
-      APP_API_KEY: placeholder
-      APP_TTS_API_KEY: placeholder
+      APP_API_KEY: l8s-key-sidecar
+      APP_TTS_API_KEY: l8s-key-sidecar
       APP_TTS_MODEL: kokoro-v1
       APP_TTS_VOICE_1_DEFAULT: Onyx
       APP_TTS_VOICE_2_DEFAULT: Echo
   celery-worker:
+    imagePullPolicy: Never
     env:
       HF_HOME: /tmp/storage/huggingface
       HF_HUB_OFFLINE: "1"

@@ -6,6 +6,9 @@ helmCharts:
     namespace: bp-podcast
     valuesFile: values.yaml
 images:
+  - name: docker.io/amdenterpriseai/image-aimsb-pdf-to-podcast-application
+    newName: l8s-bp-pdf-to-podcast
+    newTag: "0.3.0"
   - name: curlimages/curl
     newTag: 8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
 patches:
@@ -14,8 +17,37 @@ patches:
       - op: add
         path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
         value: "true"
+      # Each container's request is near its measured peak, with no CPU limit: here 431 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 500m, memory: 512Mi}, limits: {memory: 1Gi}}
   # The worker only converts PDFs, so it waits for no model and holds no key.
   - target: {kind: Deployment, name: aimsb-pdf-to-podcast-pp-celery-worker}
     patch: |-
       - op: remove
         path: /spec/template/spec/initContainers
+      # 2,220 MiB converting a 4-page PDF; a longer one takes more.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: "1", memory: 2560Mi}, limits: {memory: 6Gi}}
+  - target: {kind: Deployment, name: aimsb-pdf-to-podcast-pp-redis}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 256Mi}}
+  # The page writes only to /tmp, so it needs no 20Gi volume of its own.
+  - target: {kind: Deployment, name: aimsb-pdf-to-podcast-pp-frontend}
+    patch: |-
+      - op: test
+        path: /spec/template/spec/volumes/0/name
+        value: ephemeral-storage
+      - op: remove
+        path: /spec/template/spec/volumes/0
+      - op: test
+        path: /spec/template/spec/containers/0/volumeMounts/0/name
+        value: ephemeral-storage
+      - op: remove
+        path: /spec/template/spec/containers/0/volumeMounts/0
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 500m, memory: 128Mi}, limits: {memory: 512Mi}}

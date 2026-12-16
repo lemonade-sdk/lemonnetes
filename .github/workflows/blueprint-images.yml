@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        blueprint: [agentic-testing, agentic-translation, autogen-studio, deskside-secure-agent-gateway, financial-stock-intelligence]
+        blueprint: [agentic-testing, agentic-translation, autogen-studio, deskside-secure-agent-gateway, financial-stock-intelligence, pdf-to-podcast]
         again: [false, true]
     env:
       BLUEPRINT: ${{ matrix.blueprint }}
@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        blueprint: [agentic-testing, agentic-translation, autogen-studio, deskside-secure-agent-gateway, financial-stock-intelligence]
+        blueprint: [agentic-testing, agentic-translation, autogen-studio, deskside-secure-agent-gateway, financial-stock-intelligence, pdf-to-podcast]
     env:
       BLUEPRINT: ${{ matrix.blueprint }}
     steps:

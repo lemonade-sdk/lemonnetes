@@ -104,7 +104,7 @@ Preventative healthcare, AI report generator, MRI analysis, financial stock inte
 | llm-router | Needs a blueprint change | Its classifier embeds without a key, its one classifier key sends every tag's prompts to one engine, and it drops tools, `response_format`, and images | — |
 | med-assist | Should work with settings | Needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key | — |
 | mri-analysis | Works, with its folder | Its report gets 2,048 tokens, which Qwen3.6-35B-A3B's thinking uses up, so Gemma-3-4b-it reads the scans | [MRI analysis](mri-analysis.md) |
-| pdf-to-podcast | In progress | Its voices are Qwen3-TTS's, which has no Lemonade recipe, so it needs Kokoro's in their place, and a larger `ctxSize`. It waits for speech without the key | — |
+| pdf-to-podcast | Works, with its folder and an image you build | Kokoro's voices in place of Qwen3-TTS's, which has no Lemonade recipe, and a `ctxSize` of 16,384. Its models for reading PDFs download once, with the internet, which then closes | [PDF to podcast](pdf-to-podcast.md) |
 | preventative-healthcare | Works, with its folder | Waits for the model without the key, and its liveness probe restarts it mid-campaign | [Preventative healthcare](preventative-healthcare.md) |
 | protein-prediction | Out of scope | OpenFold3 on an MI300X, with no LLM | — |
 | retail-assistant | In progress | CLIP image embeddings, which the gateway doesn't serve | — |
