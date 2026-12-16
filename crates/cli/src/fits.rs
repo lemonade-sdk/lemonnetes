@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use k8s_openapi::api::core::v1::{Node, PersistentVolumeClaim};
+use k8s_openapi::api::storage::v1::StorageClass;
 use kube::api::ListParams;
 use kube::{Api, Client};
 use serde_json::Value;
@@ -147,7 +148,8 @@ pub fn volume_request(manifests: &[Value], release: &str) -> Option<f64> {
 }
 
 /// The free bytes on the disk under `path`, or under the nearest directory above it that exists,
-/// as `df -Pk` says.
+/// as `df -Pk` says: the field before its capacity's percent, so a source or mount point with
+/// spaces doesn't shift it.
 pub fn free_disk(path: &Path) -> Result<u64, String> {
     let existing = path
         .ancestors()
@@ -159,18 +161,127 @@ pub fn free_disk(path: &Path) -> Result<u64, String> {
         .output()
         .map_err(|e| format!("df: {e}"))?;
     let text = String::from_utf8_lossy(&output.stdout);
-    text.lines()
+    let words: Vec<&str> = text
+        .lines()
         .nth(1)
-        .and_then(|line| line.split_whitespace().nth(3))
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    words
+        .iter()
+        .position(|w| w.strip_suffix('%').is_some_and(|n| n.parse::<u8>().is_ok()))
+        .and_then(|capacity| words.get(capacity.checked_sub(1)?))
         .and_then(|kib| kib.parse::<u64>().ok())
         .map(|kib| kib << 10)
         .ok_or_else(|| {
             format!(
-                "df -Pk {} said: {}",
+                "df -Pk {} said: {}{}",
                 existing.display(),
+                text.trim(),
                 String::from_utf8_lossy(&output.stderr).trim()
             )
         })
+}
+
+/// Storage that keeps a volume's files on a Node's disk, past the size the volume asks for.
+const UNENFORCED: [&str; 3] = [
+    "rancher.io/local-path",
+    "k8s.io/minikube-hostpath",
+    "kubernetes.io/host-path",
+];
+
+/// What `total` bytes of models mean for a models' volume of `volume` bytes, whose storage class's
+/// provisioner is `provisioner`, where l8s could read it: a refusal where the class holds a volume
+/// to its size, else a note where they outgrow it.
+pub fn volume_verdict(
+    total: u64,
+    volume: f64,
+    provisioner: Option<&str>,
+) -> Result<Option<String>, String> {
+    #[allow(clippy::cast_precision_loss)]
+    if total as f64 <= volume {
+        return Ok(None);
+    }
+    let (total, volume) = (progress::bytes(total), shown(volume));
+    match provisioner {
+        Some(p) if UNENFORCED.contains(&p) => Ok(Some(format!(
+            "the models take {total}, more than the models' volume asks for, {volume}, which {p} doesn't hold it to, so the disk under it decides"
+        ))),
+        Some(p) => Err(format!(
+            "the models take {total}, more than the models' volume, {volume}, which {p} holds it to: declare fewer models, or give the volume more, where its storage class lets it grow"
+        )),
+        None => Ok(Some(format!(
+            "the models take {total}, more than the models' volume asks for, {volume}; l8s can't read whether its storage class holds it to that"
+        ))),
+    }
+}
+
+/// What the disk under `disk`, with `free` bytes, says of the models: `adding` bytes the upgrade
+/// adds, where l8s knows what the volume holds; a refusal where they don't fit.
+pub fn disk_verdict(disk: &Path, free: u64, adding: Option<u64>) -> Result<String, String> {
+    let shown_free = progress::bytes(free);
+    match adding {
+        Some(adding) if adding > free => Err(format!(
+            "the models this adds take {}, and the disk under {} has {shown_free} free: free some there, or declare fewer models",
+            progress::bytes(adding),
+            disk.display()
+        )),
+        Some(adding) => Ok(format!(
+            "the models this adds take {}, and the disk under {} has {shown_free} free",
+            progress::bytes(adding),
+            disk.display()
+        )),
+        None => Ok(format!(
+            "the disk under {} has {shown_free} free; the models' volume is there from a release l8s can't read, so l8s can't tell what it holds",
+            disk.display()
+        )),
+    }
+}
+
+/// What Lemonade's pods' memory `requests`, in bytes, mean for `nodes`, the cluster's, where l8s
+/// could list them: a refusal for a pod no Node's allocatable memory holds, else a note each.
+pub fn memory_verdict(
+    requests: &[(String, f64)],
+    nodes: Result<&[Node], String>,
+) -> Result<Vec<String>, String> {
+    if requests.is_empty() {
+        return Ok(vec!["Lemonade's pod requests no memory, as without the gateway or a memory request in values, so l8s has none to check".to_owned()]);
+    }
+    let nodes = match nodes {
+        Ok(nodes) => nodes,
+        Err(e) => {
+            return Ok(vec![format!(
+                "l8s can't list Nodes, so it doesn't check Lemonade's memory request against them: {e}"
+            )]);
+        }
+    };
+    let largest = nodes
+        .iter()
+        .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
+        .reduce(f64::max);
+    let mut said = Vec::new();
+    for (name, requested) in requests {
+        match largest {
+            Some(largest) if *requested > largest => {
+                return Err(format!(
+                    "{name}'s pod requests {} of memory, more than any Node's allocatable memory, {}: {}",
+                    shown(*requested),
+                    shown(largest),
+                    memory_fix(nodes)
+                ));
+            }
+            Some(largest) => said.push(format!(
+                "{name}'s pod requests {} of memory; the largest Node allocates {}",
+                shown(*requested),
+                shown(largest)
+            )),
+            None => said.push(format!(
+                "{name}'s pod requests {} of memory; no Node says what it allocates",
+                shown(*requested)
+            )),
+        }
+    }
+    Ok(said)
 }
 
 /// A quantity's `bytes`, as `progress::bytes` says them.
@@ -227,78 +338,68 @@ impl Fits {
             ));
         }
         let (manifests, values) = rendered(&output.stdout)?;
-        let declared = declared(&values, &models::catalog(settings)?);
+        let catalog = models::catalog(settings)?;
+        let declared = declared(&values, &catalog);
         eprintln!("l8s: {}", fetch_line(&declared));
-        let total = declared.iter().filter_map(|m| m.mib).sum::<u64>() << 20;
-        self.check_disk(client.clone(), settings, &manifests, total)
+        self.check_disk(client.clone(), settings, &manifests, &declared, &catalog)
             .await?;
         let nodes = Api::<Node>::all(client)
             .list(&ListParams::default())
             .await
-            .map_err(|e| format!("listing Nodes: {e}"))?
-            .items;
-        let largest = nodes
-            .iter()
-            .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
-            .reduce(f64::max);
-        let requests = lemonade_requests(&manifests);
-        if requests.is_empty() {
-            eprintln!(
-                "l8s: Lemonade's pod requests no memory, as without the gateway or a memory request in values, so l8s has none to check"
-            );
-        }
-        for (name, requested) in requests {
-            match largest {
-                Some(largest) if requested > largest => {
-                    return Err(format!(
-                        "{name}'s pod requests {} of memory, more than any Node's allocatable memory, {}: {}",
-                        shown(requested),
-                        shown(largest),
-                        memory_fix(&nodes)
-                    ));
-                }
-                Some(largest) => eprintln!(
-                    "l8s: {name}'s pod requests {} of memory; the largest Node allocates {}",
-                    shown(requested),
-                    shown(largest)
-                ),
-                None => eprintln!(
-                    "l8s: {name}'s pod requests {} of memory; no Node says what it allocates",
-                    shown(requested)
-                ),
-            }
+            .map(|listed| listed.items)
+            .map_err(|e| e.to_string());
+        for line in memory_verdict(
+            &lemonade_requests(&manifests),
+            nodes.as_deref().map_err(Clone::clone),
+        )? {
+            eprintln!("l8s: {line}");
         }
         Ok(())
     }
 
-    /// Refuses `total` bytes of models past the models' volume, the one there or the one in
-    /// `manifests`, or past the free disk under `disk` before the volume exists.
+    /// Refuses `declared`, the models, past the models' volume, the one there or the one in
+    /// `manifests`, where its storage class holds it to its size, or past the free disk under
+    /// `disk`, counting only those the upgrade adds to the release's; `catalog` sizes the
+    /// release's own.
     async fn check_disk(
         &self,
         client: Client,
         settings: &Settings,
         manifests: &[Value],
-        total: u64,
+        declared: &[Declared],
+        catalog: &models::Catalog,
     ) -> Result<(), String> {
-        let claims: Api<PersistentVolumeClaim> = Api::namespaced(client, &settings.namespace);
+        let total = declared.iter().filter_map(|m| m.mib).sum::<u64>() << 20;
+        let claims: Api<PersistentVolumeClaim> =
+            Api::namespaced(client.clone(), &settings.namespace);
         let existing = claims
             .get_opt(&format!("{}-models", settings.release))
             .await
             .map_err(|e| format!("reading the models' volume: {e}"))?;
+        let rendered = manifests.iter().find(|m| {
+            m.get("kind").and_then(Value::as_str) == Some("PersistentVolumeClaim")
+                && m.pointer("/metadata/name").and_then(Value::as_str)
+                    == Some(&format!("{}-models", settings.release))
+        });
         let volume = existing
             .as_ref()
             .and_then(|c| c.status.as_ref()?.capacity.as_ref()?.get("storage"))
             .and_then(|q| bytes(&q.0))
             .or_else(|| volume_request(manifests, &settings.release));
-        #[allow(clippy::cast_precision_loss)]
-        if let Some(volume) = volume
-            && total as f64 > volume
-        {
-            return Err(format!(
-                "the models take {}, more than the models' volume, {}: declare fewer models, or on a new install, a larger storage.size",
-                progress::bytes(total),
-                shown(volume)
-            ));
+        if let Some(volume) = volume {
+            let class = existing
+                .as_ref()
+                .and_then(|c| c.spec.as_ref()?.storage_class_name.clone())
+                .or_else(|| {
+                    rendered?
+                        .pointer("/spec/storageClassName")?
+                        .as_str()
+                        .map(str::to_owned)
+                });
+            let provisioner = provisioner(client, class.as_deref()).await;
+            if let Some(note) = volume_verdict(total, volume, provisioner.as_deref())? {
+                eprintln!("l8s: {note}");
+            }
         }
         let Some(disk) = &self.disk else {
             eprintln!(
@@ -306,22 +407,54 @@ impl Fits {
             );
             return Ok(());
         };
-        let free = free_disk(disk)?;
-        if existing.is_none() && total > free {
-            return Err(format!(
-                "the models take {}, and the disk under {} has {} free: free some there, or declare fewer models",
-                progress::bytes(total),
-                disk.display(),
-                progress::bytes(free)
-            ));
-        }
-        eprintln!(
-            "l8s: the disk under {} has {} free",
-            disk.display(),
-            progress::bytes(free)
-        );
+        let adding = if existing.is_none() {
+            Some(total)
+        } else {
+            match models::release_values(settings) {
+                Ok(had) => {
+                    let had: Vec<String> = self::declared(&had, catalog)
+                        .into_iter()
+                        .map(|m| m.name)
+                        .collect();
+                    Some(
+                        declared
+                            .iter()
+                            .filter(|m| !had.contains(&m.name))
+                            .filter_map(|m| m.mib)
+                            .sum::<u64>()
+                            << 20,
+                    )
+                }
+                Err(e) if e.contains("release: not found") => None,
+                Err(e) => return Err(e),
+            }
+        };
+        eprintln!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?);
         Ok(())
     }
+}
+
+/// The provisioner of storage class `class`, or of the cluster's default class without one, where
+/// l8s may read it.
+async fn provisioner(client: Client, class: Option<&str>) -> Option<String> {
+    let classes: Api<StorageClass> = Api::all(client);
+    let class = match class.filter(|c| !c.is_empty()) {
+        Some(class) => classes.get(class).await.ok()?,
+        None => classes
+            .list(&ListParams::default())
+            .await
+            .ok()?
+            .items
+            .into_iter()
+            .find(|c| {
+                c.metadata
+                    .annotations
+                    .as_ref()
+                    .and_then(|a| a.get("storageclass.kubernetes.io/is-default-class"))
+                    .is_some_and(|v| v == "true")
+            })?,
+    };
+    Some(class.provisioner)
 }
 
 #[cfg(test)]
@@ -445,10 +578,104 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn df_says_the_free_disk_under_the_nearest_directory_that_exists() {
-        let free = {
+        let (below, here) = {
             let _fork = FORK.lock().unwrap();
-            free_disk(Path::new("/tmp/l8s-no-such-directory/below")).unwrap()
+            (
+                free_disk(Path::new("/tmp/l8s-no-such-directory/below")).unwrap(),
+                free_disk(Path::new("/tmp")).unwrap(),
+            )
         };
-        assert!(free > 0);
+        // The same disk, read twice, while other processes write to it.
+        assert!(below.abs_diff(here) < 256 << 20, "{below} {here}");
+        assert!(here > 0);
+    }
+
+    fn node(kernel: &str, allocatable: &str) -> Node {
+        serde_json::from_value(serde_json::json!({
+            "metadata": {"name": "host-1"},
+            "status": {
+                "allocatable": {"memory": allocatable},
+                "nodeInfo": {
+                    "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
+                    "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
+                    "osImage": "", "systemUUID": ""
+                }
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_volume_refuses_models_past_its_size_only_where_its_storage_holds_it_to_that() {
+        let gib = |n: u64| n << 30;
+        let volume = 100.0 * 1024f64.powi(3);
+        assert_eq!(
+            volume_verdict(gib(100), volume, Some("ebs.csi.aws.com")),
+            Ok(None)
+        );
+        assert_eq!(
+            volume_verdict(gib(135), volume, Some("ebs.csi.aws.com")),
+            Err("the models take 135.0 GiB, more than the models' volume, 100.0 GiB, which ebs.csi.aws.com holds it to: declare fewer models, or give the volume more, where its storage class lets it grow".to_owned())
+        );
+        // K3s's local-path, l8s install's, keeps files past a volume's size.
+        assert_eq!(
+            volume_verdict(gib(135), volume, Some("rancher.io/local-path")),
+            Ok(Some("the models take 135.0 GiB, more than the models' volume asks for, 100.0 GiB, which rancher.io/local-path doesn't hold it to, so the disk under it decides".to_owned()))
+        );
+        assert!(
+            volume_verdict(gib(135), volume, None)
+                .unwrap()
+                .unwrap()
+                .ends_with("l8s can't read whether its storage class holds it to that")
+        );
+    }
+
+    #[test]
+    fn the_disk_refuses_only_the_models_an_upgrade_adds_past_its_free_space() {
+        let disk = Path::new(K3S_STORAGE);
+        assert_eq!(
+            disk_verdict(disk, 10 << 30, Some(60 << 30)),
+            Err("the models this adds take 60.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free: free some there, or declare fewer models".to_owned())
+        );
+        assert_eq!(
+            disk_verdict(disk, 10 << 30, Some(2 << 30)),
+            Ok("the models this adds take 2.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free".to_owned())
+        );
+        assert!(disk_verdict(disk, 1 << 30, None).is_ok());
+    }
+
+    #[test]
+    fn memory_refuses_a_request_past_every_node_and_goes_on_without_nodes_to_read() {
+        let gib = |n: f64| n * 1024f64.powi(3);
+        let request = [("lemonade".to_owned(), gib(8.0))];
+        // Rancher Desktop's WSL at half of 16 GB.
+        let wsl = [node("6.6.87.2-microsoft-standard-WSL2", "7962012Ki")];
+        let refused = memory_verdict(&request, Ok(&wsl)).unwrap_err();
+        assert!(
+            refused.starts_with("lemonade's pod requests 8.0 GiB of memory, more than any Node's allocatable memory, 7.6 GiB: "),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("put memory=10GB, or more, under [wsl2]"),
+            "{refused}"
+        );
+        let big = [node("7.0.0-42-generic", "128Gi")];
+        assert_eq!(
+            memory_verdict(&request, Ok(&big)),
+            Ok(vec![
+                "lemonade's pod requests 8.0 GiB of memory; the largest Node allocates 128.0 GiB"
+                    .to_owned()
+            ])
+        );
+        // A namespace's admin may not list Nodes; the check says so and goes on.
+        let forbidden = memory_verdict(&request, Err("nodes is forbidden".to_owned())).unwrap();
+        assert_eq!(
+            forbidden,
+            vec!["l8s can't list Nodes, so it doesn't check Lemonade's memory request against them: nodes is forbidden".to_owned()]
+        );
+        assert!(
+            memory_verdict(&[], Ok(&big)).unwrap()[0]
+                .starts_with("Lemonade's pod requests no memory")
+        );
     }
 }
