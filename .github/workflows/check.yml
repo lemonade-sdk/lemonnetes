@@ -1751,6 +1751,9 @@ jobs:
           while read -r flag; do
             grep -qF -- " $flag " <<< " $args " || { echo "::error::K3s runs without $flag"; exit 1; }
           done < <(cat crates/cli/src/k3s/server.args crates/cli/src/k3s/kubelet.args)
+          for file in audit.yaml psa.yaml; do
+            [ "$(sudo stat -c %a "/var/lib/rancher/k3s/server/$file")" = 600 ] || { echo "::error::$file isn't for root alone"; exit 1; }
+          done
           [ "$(sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver')" -gt "$(cat "$RUNNER_TEMP/starts.txt")" ]
           sudo test -s /var/lib/rancher/k3s/server/logs/audit.log
           # K3s reports the status once it has annotated the node with its encryption config's hash.
@@ -1846,6 +1849,8 @@ jobs:
             docker exec -u alice -w /home/alice "l8s-join-$host" l8s join --name "$host" --token-file join-token --dry-run | tee "$RUNNER_TEMP/dry-run-$host.txt"
             if grep -qF "$secret" "$RUNNER_TEMP/dry-run-$host.txt"; then echo "::error::l8s join --dry-run printed the token"; exit 1; fi
             docker exec -u alice -w /home/alice "l8s-join-$host" bash -euo pipefail join.sh
+            [ "$(docker exec "l8s-join-$host" stat -c %a /etc/rancher/k3s/join-token)" = 600 ] ||
+              { echo "::error::K3s's token on $host isn't for root alone"; exit 1; }
           done
           for interface in cni0 flannel-wg; do
             grep -q "ufw allow in on $interface from 198.18.0.0/16 " "$RUNNER_TEMP/dry-run-host-3.txt"
