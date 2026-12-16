@@ -123,9 +123,15 @@ impl Options {
 
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        // A plain install on a stopped K3s or Rancher Desktop goes on to the steps that start it.
+        let bootstrap =
+            !self.no_k3s && self.values.is_empty() && self.several_hosts == SeveralHosts::No;
         let existing = self.serves_hosts_alone()
             && (self.no_k3s || settings.dirs.file().exists())
-            && installed(settings)?;
+            && found(
+                helm_output(settings, &["status", &settings.release]),
+                bootstrap,
+            )?;
         let hosts = existing && crate::grow::hosts_in_play(self, settings)?;
         if hosts
             && self.values.is_empty()
@@ -893,9 +899,26 @@ pub fn upgrade_with(
 /// server or an expired kubeconfig, is a real failure, not an absent release, and comes back as
 /// one; only Helm's own "release: not found" does.
 pub fn installed(settings: &Settings) -> Result<bool, String> {
-    match helm_output(settings, &["status", &settings.release]) {
+    found(helm_output(settings, &["status", &settings.release]), false)
+}
+
+/// Whether `helm status` found the release, from its `status`; with `bootstrap`, a cluster Helm
+/// can't connect to counts as none, as a stopped local K3s or Rancher Desktop is, which the
+/// install then starts. Any other error, such as a refused credential, stays one.
+fn found(status: Result<String, String>, bootstrap: bool) -> Result<bool, String> {
+    match status {
         Ok(_) => Ok(true),
         Err(e) if e.contains("release: not found") => Ok(false),
+        Err(e)
+            if bootstrap
+                && e.to_lowercase().contains("kubernetes cluster unreachable")
+                && e.contains("dial tcp")
+                && !["Unauthorized", "forbidden", "credentials"]
+                    .iter()
+                    .any(|refusal| e.contains(refusal)) =>
+        {
+            Ok(false)
+        }
         Err(e) => Err(e),
     }
 }
@@ -1329,6 +1352,26 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_plain_install_on_a_stopped_local_cluster_goes_on_to_start_it_and_a_refusal_stops_it() {
+        // As Helm 4.3 says it.
+        let down = Err("helm status lemonade failed: Error: kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\": dial tcp 127.0.0.1:6443: connect: connection refused".to_owned());
+        assert_eq!(found(down.clone(), true), Ok(false));
+        assert!(
+            found(down, false).is_err(),
+            "--no-k3s or --values reach the cluster they name"
+        );
+        let refused = Err("helm status lemonade failed: Error: kubernetes cluster unreachable: the server has asked for the client to provide credentials".to_owned());
+        assert!(found(refused, true).is_err());
+        let forbidden = Err("helm status lemonade failed: Error: query: failed to query with labels: secrets is forbidden: User \"bob\" cannot list resource \"secrets\"".to_owned());
+        assert!(found(forbidden, true).is_err());
+        assert_eq!(
+            found(Err("Error: release: not found".to_owned()), false),
+            Ok(false)
+        );
+        assert_eq!(found(Ok("STATUS: deployed".to_owned()), false), Ok(true));
+    }
+
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
         let options = Options {
