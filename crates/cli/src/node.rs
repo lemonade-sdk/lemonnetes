@@ -5,15 +5,17 @@ use std::time::{Duration, Instant};
 
 use std::collections::BTreeMap;
 
+use k8s_openapi::api::apps::v1::DaemonSet;
 use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::Api;
+use kube::api::ListParams;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{RELEASE_VERSION, Settings};
 use crate::grow::HOST_KIND;
-use crate::hardware::HARDWARE;
-use crate::install::{Options, installed, upgrade_with};
+use crate::hardware::{HARDWARE, Report};
+use crate::install::{Options, device_plugin_steps, installed, upgrade_with};
 use crate::join::{JOIN_ID, check_node_name, issue};
 use crate::plan::{Kube, Plan, Step};
 
@@ -82,6 +84,84 @@ fn admit(name: &str, admission: Option<Admission>) -> Step {
 
 /// How long a host may take to join once its token expires: K3s's download and start.
 const JOIN_AFTER: Duration = Duration::from_mins(10);
+
+/// How long a GPU host's device plugin may take to offer its GPU: the plugin's image pull and start.
+const OFFER_AFTER: Duration = Duration::from_mins(3);
+
+/// What a host needs before l8s can make its kind of what it reports.
+#[derive(Debug, PartialEq, Eq)]
+enum Offer {
+    /// Nothing: it reports no GPU, or its device plugin offers it.
+    Ready,
+    /// Its device plugin to offer the GPU it reports.
+    Wait,
+    /// AMD's device plugin, which the cluster doesn't run, as after l8s install --cpu.
+    Plugin,
+}
+
+/// What Node `node` needs before l8s can make its kind, where some device plugin runs, `plugin`.
+fn offer(node: &Node, plugin: bool) -> Offer {
+    let gpu = node
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(HARDWARE))
+        .and_then(|text| serde_json::from_str::<Report>(text).ok())
+        .is_some_and(|report| report.backend != "cpu");
+    if !gpu || !crate::kinds::offered(node).is_empty() {
+        Offer::Ready
+    } else if plugin {
+        Offer::Wait
+    } else {
+        Offer::Plugin
+    }
+}
+
+/// Once Node `name` has joined, reporting a GPU: AMD's device plugin, if the cluster runs none, then
+/// a wait, for at most `OFFER_AFTER`, for it to offer the GPU, from which l8s makes the host's kind.
+async fn offered(settings: &Settings, nodes: &Api<Node>, name: &str) -> Result<(), String> {
+    let read = async || {
+        nodes
+            .get(name)
+            .await
+            .map_err(|e| format!("reading Node {name}: {e}"))
+    };
+    let plugin = Api::<DaemonSet>::all(settings.client(false).await?)
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| format!("listing DaemonSets: {e}"))?
+        .items
+        .iter()
+        .filter_map(|set| set.spec.template.spec.as_ref())
+        .flat_map(|spec| &spec.containers)
+        .any(|container| {
+            container
+                .image
+                .as_deref()
+                .is_some_and(|image| image.contains("k8s-device-plugin"))
+        });
+    match offer(&read().await?, plugin) {
+        Offer::Ready => return Ok(()),
+        Offer::Wait => {}
+        Offer::Plugin => {
+            eprintln!(
+                "l8s: {name} reports a GPU, and the cluster runs no device plugin to offer it, so l8s installs AMD's, as l8s install does on a GPU server."
+            );
+            Plan(device_plugin_steps(settings)).run(settings).await?;
+        }
+    }
+    let started = Instant::now();
+    while offer(&read().await?, true) != Offer::Ready {
+        if started.elapsed() > OFFER_AFTER {
+            return Err(format!(
+                "{name} reports a GPU, but its device plugin hasn't offered it in {}: kubectl -n kube-system get pods -o wide shows the plugin's pod on {name}, and once it offers the GPU, l8s install serves on {name}",
+                crate::live::wait(OFFER_AFTER)
+            ));
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    Ok(())
+}
 
 /// Refuses a tag no node label can hold, as the chart does.
 fn check_tag(tag: &str) -> Result<(), String> {
@@ -239,6 +319,7 @@ pub async fn add(
         );
         return Ok(());
     }
+    offered(settings, &nodes, name).await?;
     let options = Options::default();
     match crate::grow::grow(&options, settings).await? {
         Some(grow) => {
@@ -371,6 +452,7 @@ pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Res
         return Ok(());
     }
     admit.run(settings).await?;
+    offered(settings, &Api::all(settings.client(false).await?), name).await?;
     let options = Options::default();
     let Some(grow) = crate::grow::grow(&options, settings).await? else {
         return Err(format!(
@@ -425,6 +507,25 @@ mod tests {
         assert!(other.contains("another token"), "{other}");
         let before = came_through(&node("2026-12-16T11:00:00Z", Some(id)), id, since).unwrap_err();
         assert!(before.contains("registered before"), "{before}");
+    }
+
+    #[test]
+    fn a_gpu_host_waits_for_its_device_plugin_and_without_one_gets_amd_s() {
+        let host = |report: &str, allocatable: serde_json::Value| -> Node {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "host-2", "annotations": {HARDWARE: report}},
+                "status": {"allocatable": allocatable},
+            }))
+            .unwrap()
+        };
+        let gpu = r#"{"backend":"vulkan","family":"gfx1151","renderGid":992,"gpuMemoryMiB":64042}"#;
+        let cpu = r#"{"backend":"cpu"}"#;
+        let none = serde_json::json!({"cpu": "16"});
+        let one = serde_json::json!({"cpu": "16", "amd.com/gpu": "1"});
+        assert_eq!(offer(&host(gpu, none.clone()), false), Offer::Plugin);
+        assert_eq!(offer(&host(gpu, none.clone()), true), Offer::Wait);
+        assert_eq!(offer(&host(gpu, one), false), Offer::Ready);
+        assert_eq!(offer(&host(cpu, none), false), Offer::Ready);
     }
 
     #[test]

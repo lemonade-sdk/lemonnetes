@@ -111,14 +111,9 @@ pub fn unadmitted(nodes: &[Node], admitted: &BTreeMap<String, Admission>) -> Vec
     names
 }
 
-/// The kind a host of `report` on Node `name`, `node`, takes: its backend, the device plugin's
-/// resource and count its Node offers, its render group, and its GPU memory.
-fn kind_of(name: &str, node: &Node, report: &Report) -> Result<Value, String> {
-    if report.backend == "cpu" {
-        return Ok(json!({"backend": "cpu", "devices": null}));
-    }
-    let offered: Vec<(String, u64)> = node
-        .status
+/// The GPUs `node`'s device plugin offers, by resource, each with a count.
+pub fn offered(node: &Node) -> Vec<(String, u64)> {
+    node.status
         .as_ref()
         .and_then(|status| status.allocatable.as_ref())
         .into_iter()
@@ -128,7 +123,16 @@ fn kind_of(name: &str, node: &Node, report: &Report) -> Result<Value, String> {
         })
         .filter_map(|(resource, count)| Some((resource.clone(), count.0.parse::<u64>().ok()?)))
         .filter(|(_, count)| *count > 0)
-        .collect();
+        .collect()
+}
+
+/// The kind a host of `report` on Node `name`, `node`, takes: its backend, the device plugin's
+/// resource and count its Node offers, its render group, and its GPU memory.
+fn kind_of(name: &str, node: &Node, report: &Report) -> Result<Value, String> {
+    if report.backend == "cpu" {
+        return Ok(json!({"backend": "cpu", "devices": null}));
+    }
+    let offered = offered(node);
     let [(resource, count)] = offered.as_slice() else {
         return Err(format!(
             "Node {name} reports a GPU, but its device plugin offers {}: install AMD's device plugin for every host, as several-hosts.md step 3 does, or give hostKinds in a values file",

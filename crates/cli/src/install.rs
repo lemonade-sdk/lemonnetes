@@ -658,6 +658,43 @@ fn before_k3s(host: &Host, options: &Options, settings: &Settings) -> Result<Vec
     Ok(steps)
 }
 
+/// AMD's GPU device plugin, its chart and image at their pins, in kube-system on the cluster
+/// `installed` reaches.
+pub fn device_plugin_steps(installed: &Settings) -> Vec<Step> {
+    let archive = installed
+        .dirs
+        .cache
+        .join(format!("amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"));
+    vec![
+        Step::Run(Run::new([
+            "curl".to_owned(),
+            "-fsSL".to_owned(),
+            "--create-dirs".to_owned(),
+            "-o".to_owned(),
+            archive.display().to_string(),
+            format!(
+                "https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-{DEVICE_PLUGIN_VERSION}/amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"
+            ),
+        ])),
+        Step::Check {
+            path: archive.clone(),
+            sha256: DEVICE_PLUGIN_CHART_SHA256,
+        },
+        Step::Helm(helm(
+            installed,
+            [
+                "upgrade".to_owned(),
+                "--install".to_owned(),
+                "amd-gpu".to_owned(),
+                archive.display().to_string(),
+                "--set".to_owned(),
+                format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
+            ],
+            "kube-system",
+        )),
+    ]
+}
+
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
@@ -672,36 +709,7 @@ fn chart_steps(
     let mut steps = Vec::new();
     steps.push(Step::Kube(Kube::WaitNode));
     if device_groups.is_some() {
-        let archive = installed
-            .dirs
-            .cache
-            .join(format!("amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"));
-        steps.push(Step::Run(Run::new([
-            "curl".to_owned(),
-            "-fsSL".to_owned(),
-            "--create-dirs".to_owned(),
-            "-o".to_owned(),
-            archive.display().to_string(),
-            format!(
-                "https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-{DEVICE_PLUGIN_VERSION}/amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"
-            ),
-        ])));
-        steps.push(Step::Check {
-            path: archive.clone(),
-            sha256: DEVICE_PLUGIN_CHART_SHA256,
-        });
-        steps.push(Step::Helm(helm(
-            installed,
-            [
-                "upgrade".to_owned(),
-                "--install".to_owned(),
-                "amd-gpu".to_owned(),
-                archive.display().to_string(),
-                "--set".to_owned(),
-                format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
-            ],
-            "kube-system",
-        )));
+        steps.extend(device_plugin_steps(installed));
     }
     steps.extend(crd_steps(
         installed,
