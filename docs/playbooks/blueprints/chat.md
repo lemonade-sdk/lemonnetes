@@ -93,7 +93,7 @@ These install LibreChat. You need `kubectl`, Helm, `jq`, and the `l8s` CLI, and 
      JWT_SECRET: $(openssl rand -hex 32)
      JWT_REFRESH_SECRET: $(openssl rand -hex 32)
      MONGO_PASSWORD: $pw
-     MONGO_URI: mongodb://librechat:$pw@mongodb:27017/LibreChat?authSource=admin
+     MONGO_URI: mongodb://librechat:$pw@mongodb.chat.svc:27017/LibreChat?authSource=admin
    EOF
    ```
 
@@ -111,7 +111,7 @@ These install LibreChat. You need `kubectl`, Helm, `jq`, and the `l8s` CLI, and 
      JWT_SECRET: $(New-Hex 32)
      JWT_REFRESH_SECRET: $(New-Hex 32)
      MONGO_PASSWORD: $pw
-     MONGO_URI: mongodb://librechat:$pw@mongodb:27017/LibreChat?authSource=admin
+     MONGO_URI: mongodb://librechat:$pw@mongodb.chat.svc:27017/LibreChat?authSource=admin
    "@ | kubectl -n $ns apply -f -
    ```
 
@@ -124,7 +124,8 @@ These install LibreChat. You need `kubectl`, Helm, `jq`, and the `l8s` CLI, and 
 5. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   kubectl kustomize --enable-helm deploy/blueprints/chat | kubectl -n "$ns" apply -f -
+   kubectl kustomize --enable-helm deploy/blueprints/chat -o blueprint.yaml
+   kubectl -n "$ns" apply -f blueprint.yaml
    kubectl -n "$ns" rollout status statefulset/mongodb --timeout=10m
    kubectl -n "$ns" rollout status deployment/librechat --timeout=15m
    kubectl -n "$ns" rollout status deployment/envoy --timeout=5m
@@ -208,6 +209,7 @@ echo "$answer"
 - **The keys:** in MongoDB, encrypted with `CREDS_KEY`, from the `librechat-credentials-env` Secret. Anyone who reads both can use every person's key until it expires. Keep the namespace's Secrets to the people who run LibreChat.
 - **Files:** pictures go to a 1 GiB volume, and other files to an emptyDir at `/app/uploads`, which a restart empties.
 - **The internet:** none. `l8s connect`'s NetworkPolicy lets the pods reach only DNS, the gateway, and each other, and `NPM_CONFIG_UPDATE_NOTIFIER` stops the check for npm's updates that LibreChat's image makes as it starts. `/etc/mongosh.conf`, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml), turns off telemetry, the update check, and the snippet index of mongosh, which MongoDB's image runs at first start. On kind, from the install through alice's and bob's chats, MongoDB's pod made no DNS lookups; without that file, its first start looked up `compass.mongodb.com`, the snippet index's host, 12 times. A NetworkPolicy can't stop those lookups, since policies add up, and `l8s connect`'s allows DNS. From a pod in another namespace, LibreChat's and MongoDB's ports didn't answer, and Envoy's did.
+- **Names in DNS:** the pods name each Service as `<service>.<namespace>.svc`, Envoy asks for A and AAAA records at once, and MongoDB's name resolves before it's ready. On kind, from the install through a chat, no lookup left the cluster. With short names, Envoy's default of AAAA first, and MongoDB's name missing until it was ready, Envoy sent 360 lookups of its Service's name past the cluster to the host's DNS server in 5 minutes, under the host's search domains and as a name of its own, and LibreChat 48 of MongoDB's as it started.
 
 ## Measured
 

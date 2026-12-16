@@ -43,12 +43,18 @@ static_resources:
                       suppress_envoy_headers: true
   clusters:
     - name: librechat
-      type: STRICT_DNS
       connect_timeout: 5s
+      # A and AAAA together: asking AAAA first, the default, walks past the cluster to the host's search domains
+      # on every refresh, since the Service has no AAAA record.
+      cluster_type:
+        name: envoy.clusters.dns
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.clusters.dns.v3.DnsCluster
+          dns_lookup_family: ALL
       load_assignment:
         cluster_name: librechat
         endpoints:
           - lb_endpoints:
               - endpoint:
                   address:
-                    socket_address: {address: librechat, port_value: 3080}
+                    socket_address: {address: librechat.chat.svc, port_value: 3080}

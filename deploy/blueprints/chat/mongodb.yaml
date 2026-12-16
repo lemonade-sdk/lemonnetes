@@ -16,6 +16,8 @@ metadata:
   name: mongodb
 spec:
   clusterIP: None
+  # Otherwise the name doesn't resolve until MongoDB is ready, and LibreChat's lookups meanwhile go on to the host's search domains.
+  publishNotReadyAddresses: true
   selector:
     app.kubernetes.io/name: mongodb
   ports:
