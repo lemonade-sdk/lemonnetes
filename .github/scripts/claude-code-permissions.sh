@@ -22,6 +22,9 @@ docker run --rm "$image" cat /etc/claude-code/managed-settings.json |
     .strictPluginOnlyCustomization, .strictKnownMarketplaces, .env, .allowedProviders,
     .apiKeyHelper, .proxyAuthHelper, .otelHeadersHelper, .autoMemoryEnabled, .claudeMdExcludes)' > "$out/unlocked.json"
 unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
+# Transcripts go 30 days after their session's last use: managed, so no user's settings can raise it.
+docker run --rm "$image" cat /etc/claude-code/managed-settings.json | jq -e '.cleanupPeriodDays == 30' >/dev/null ||
+  { echo "the image's managed settings don't fix cleanupPeriodDays at 30" >&2; exit 1; }
 # git without the image's wrapper, which blanks every filter and textconv program.
 printf '#!/bin/sh\nexec /usr/bin/git "$@"\n' > "$out/plain-git"
 chmod 755 "$out/plain-git"
