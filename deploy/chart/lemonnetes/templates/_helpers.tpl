@@ -1064,12 +1064,17 @@ tag() {
 check_pins then needs Lemonade to resolve to, without hashing them again. A model of another source is checked once
 registered, still before its engines. */}}
 precheck() {
-  : > "$state/roots/$1"
+  : > "$state/roots.new"
   repositories "$2" > "$state/repositories"
-  [ -s "$state/repositories" ] || return 0
+  [ -s "$state/repositories" ] || {
+    mv "$state/roots.new" "$state/roots/$1"
+    return 0
+  }
   while read -r id role scope pins; do
     [ "$id" = "$1" ] || continue
     repo=$(awk -v role="$role" '$1 == role { print $2 }' "$state/repositories")
+    {{- /* The snapshot this role's files last passed in, which Lemonade resolves them to. */}}
+    served=$(awk -v role="$role" '$1 == role { print $2 }' "$state/roots/$1" 2>/dev/null)
     passed=
     missing=
     : > "$state/differ"
@@ -1077,20 +1082,22 @@ precheck() {
       [ -d "$snapshot" ] || continue
       (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
       grep -v ': OK$' "$state/sums" >> "$state/differ"
-      grep -q ': FAILED$' "$state/sums" || missing=$snapshot
+      [ "$snapshot" != "$served" ] || grep -q ': FAILED$' "$state/sums" || missing=$snapshot
     done
     [ -n "$passed" ] || {
       cat "$state/differ"
-      {{- /* As while the download Job moves them aside to download them again. */}}
+      {{- /* As while the download Job moves them aside to download them again; the served snapshot stays on record. */}}
       [ -z "$missing" ] || {
         echo "l8s: $1's $role files are missing from $missing, and none there differs from its pin"
         return 3
       }
+      rm -f "$state/roots/$1"
       echo "l8s: $1 differs from its pins: its $role files match them in no snapshot of $hub/$repo. Check them; each upgrade downloads a file that differs from its pin again."
       return 2
     }
-    echo "$role $passed" >> "$state/roots/$1"
+    echo "$role $passed" >> "$state/roots.new"
   done < /etc/lemonade/models.txt
+  mv "$state/roots.new" "$state/roots/$1"
 }
 last=
 idle=0

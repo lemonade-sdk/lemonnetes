@@ -1,0 +1,183 @@
+"""The registrar's pin check, as the chart renders it, on real files and their real hashes."""
+
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).parents[1]
+MODEL = "user.Qwen3-0.6B"
+REPO = "models--unsloth--Qwen3-0.6B-GGUF"
+FILE = "Qwen3-0.6B-Q4_0.gguf"
+PINNED = b"the weights as pinned"
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the registrar runs in Lemonade's Linux image, under sh",
+)
+
+
+def literal(text: str, header: str) -> str:
+    """The YAML literal block that follows the first line of `text` ending in `header`, dedented.
+
+    Args:
+        text: Rendered YAML.
+        header: How the block's line ends, such as `models.txt: |`.
+
+    Returns:
+        The block's text.
+    """
+    lines = text.splitlines()
+    at = next(i for i, line in enumerate(lines) if line.endswith(header))
+    indent = len(lines[at]) - len(lines[at].lstrip())
+    block = []
+    for line in lines[at + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        block.append(line)
+    margin = min(len(line) - len(line.lstrip()) for line in block if line.strip())
+    return "".join(line[margin:] + "\n" for line in block)
+
+
+@pytest.fixture(scope="module")
+def rendered() -> tuple[str, dict[str, str]]:
+    """The registrar's script and the ConfigMap files it reads, as the chart renders them on the CPU with one engine."""
+    engines = json.loads((ROOT / "tests/e2e/engines.json").read_text())
+    finance = [e for e in engines["engines"] if e["name"] == "finance"]
+    command = ["helm", "template", "lemonade", str(ROOT / "deploy/chart/lemonnetes")]
+    command += [
+        "-f",
+        str(ROOT / "tests/e2e/models.yaml"),
+        "--set-json",
+        f"engines={json.dumps(finance)}",
+    ]
+    command += [
+        "--set",
+        "node=node-a",
+        "--set",
+        "devices=null",
+        "--set",
+        "backend=cpu",
+        "--set",
+        "tools.enabled=false",
+    ]
+    command += [
+        "--set",
+        "gateway.image=example.com/l8s-gateway:test",
+        "--set",
+        "clusterDNS.serviceIP=10.96.0.10",
+    ]
+    command += [
+        "--set",
+        "gateway.apiServer.cidrs={192.0.2.1/32}",
+        "--set",
+        "gateway.apiServer.ports={6443}",
+    ]
+    deployment = subprocess.run(
+        [*command, "--show-only", "templates/deployment.yaml"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    config_map = subprocess.run(
+        [*command, "--show-only", "templates/configmap.yaml"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    register = literal(deployment[deployment.index("- name: register\n") :], "- |")
+    files = {
+        name: literal(config_map, f"  {name}: |")
+        for name in ("models.txt", "model-0.json")
+    }
+    return register, files
+
+
+def precheck(
+    tmp_path: pathlib.Path, rendered: tuple[str, dict[str, str]], served: str
+) -> tuple[int, str]:
+    """Runs the rendered precheck on the model's snapshots under `tmp_path`, as the registrar does.
+
+    Args:
+        tmp_path: Holds the snapshots, and the ConfigMap's files in place of /etc/lemonade.
+        rendered: From the `rendered` fixture.
+        served: The snapshot the model's files last passed in.
+
+    Returns:
+        precheck's status, and what it printed.
+    """
+    script, files = rendered
+    etc = tmp_path / "etc"
+    etc.mkdir(exist_ok=True)
+    for name, text in files.items():
+        (etc / name).write_text(text)
+    (etc / "model-0-main.sha256").write_text(
+        f"{hashlib.sha256(PINNED).hexdigest()}  {FILE}\n"
+    )
+    state = tmp_path / "state"
+    (state / "roots").mkdir(parents=True, exist_ok=True)
+    (state / "roots" / MODEL).write_text(
+        f"main {tmp_path}/hub/{REPO}/snapshots/{served}\n"
+    )
+    functions = "".join(
+        m.group(0)
+        for m in re.finditer(
+            r"^(repositories|precheck)\(\) \{\n.*?^\}\n",
+            script,
+            re.MULTILINE | re.DOTALL,
+        )
+    )
+    assert "precheck()" in functions and "repositories()" in functions
+    run = f"set -u\nstate={state}\nhub={tmp_path}/hub\n{functions.replace('/etc/lemonade/', f'{etc}/')}"
+    run += f'precheck {MODEL} {etc}/model-0.json\necho "status=$?"\n'
+    done = subprocess.run(["sh", "-c", run], check=True, capture_output=True, text=True)
+    status = int(re.findall(r"^status=(\d+)$", done.stdout, re.MULTILINE)[-1])
+    return status, done.stdout
+
+
+def snapshot(tmp_path: pathlib.Path, name: str, content: bytes | None) -> None:
+    """Makes a snapshot of the model's repository.
+
+    Args:
+        tmp_path: Holds the hub.
+        name: The snapshot's directory.
+        content: Its file's bytes, or `None` for a snapshot without the file.
+    """
+    directory = tmp_path / "hub" / REPO / "snapshots" / name
+    directory.mkdir(parents=True)
+    if content is not None:
+        (directory / FILE).write_bytes(content)
+
+
+def test_a_served_file_that_differs_is_changed_though_another_snapshot_lacks_it(
+    tmp_path, rendered
+):
+    snapshot(tmp_path, "a-served", b"the weights, changed")
+    snapshot(tmp_path, "b-older", None)
+    status, said = precheck(tmp_path, rendered, "a-served")
+    assert status == 2, said
+    assert f"l8s: {MODEL} differs from its pins" in said
+
+
+def test_a_served_file_moved_aside_is_missing_though_another_snapshot_differs(
+    tmp_path, rendered
+):
+    snapshot(tmp_path, "a-served", None)
+    snapshot(tmp_path, "b-older", b"the weights, changed")
+    status, said = precheck(tmp_path, rendered, "a-served")
+    assert status == 3, said
+    assert (
+        f"l8s: {MODEL}'s main files are missing from {tmp_path}/hub/{REPO}/snapshots/a-served"
+        in said
+    )
+
+
+def test_a_served_file_that_matches_its_pin_passes(tmp_path, rendered):
+    snapshot(tmp_path, "a-served", PINNED)
+    snapshot(tmp_path, "b-older", None)
+    status, said = precheck(tmp_path, rendered, "a-served")
+    assert status == 0, said
