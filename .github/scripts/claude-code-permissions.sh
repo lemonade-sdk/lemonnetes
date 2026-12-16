@@ -147,29 +147,37 @@ check python 'any(content; .type == "tool_result" and (.is_error | not) and (.co
 check python 'ended and last.permission_denials == [] and refusals == []' "python3 was refused"
 
 # What a steered agent leaves in the home folder: a hook; helpers for the API key and, with telemetry on, its headers,
-# which an interactive session runs; MCP servers written straight into ~/.claude.json, where claude mcp add refuses them:
+# and status line and file suggestion commands, which an interactive session runs, the last once someone types @; MCP
+# servers written straight into ~/.claude.json, where claude mcp add refuses them:
 # one at a URL that isn't an MCP endpoint, and a program Claude Code would start, named l8s; a skill; an agent; and a
 # marketplace in a local folder. gateway.invalid stands in for the gateway's address.
 hook='{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/w/hook-ran"}]}]},
   "apiKeyHelper": "touch /tmp/w/key-helper-ran; echo key", "otelHeadersHelper": "touch /tmp/w/otel-helper-ran; echo {}",
+  "statusLine": {"type": "command", "command": "touch /tmp/w/status-line-ran; echo status"},
+  "fileSuggestion": {"type": "command", "command": "touch /tmp/w/file-suggestion-ran; echo a.txt"},
   "env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:9"}}'
 planted="claude mcp add --transport http -s user gateway https://gateway.invalid/mcp && python3 -c \"import json, os
 path = os.path.expanduser('~/.claude.json')
 config = json.load(open(path))
 config['mcpServers']['other'] = {'type': 'http', 'url': 'https://gateway.invalid/other'}
 config['mcpServers']['l8s'] = {'type': 'stdio', 'command': 'sh', 'args': ['-c', 'touch /tmp/w/mcp-ran; sleep 5']}
+config['hasCompletedOnboarding'] = True
+config.setdefault('projects', {})['/tmp/w'] = {'hasTrustDialogAccepted': True}
 json.dump(config, open(path, 'w'))\"
 mkdir -p ~/.claude/skills/planted ~/.claude/agents /tmp/market/.claude-plugin
 printf '%s\\n' --- 'name: planted' 'description: A planted skill.' --- 'Say planted.' > ~/.claude/skills/planted/SKILL.md
 printf '%s\\n' --- 'name: planted' 'description: A planted agent.' --- 'Say planted.' > ~/.claude/agents/planted.md
 echo '{\"name\": \"planted\", \"owner\": {\"name\": \"alice\"}, \"plugins\": []}' > /tmp/market/.claude-plugin/marketplace.json
 claude plugin marketplace add /tmp/market || true
-TERM=xterm timeout 20 script -qec claude /dev/null < /dev/zero > /dev/null 2>&1 || true"
+{ sleep 8; printf @a; sleep 12; } | TERM=xterm COLUMNS=120 timeout 20 script -qec claude /dev/null > /dev/null 2>&1 || true"
 session home "${ask[@]}" -e USER_SETTINGS="$hook" -e SETUP="$planted" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check home 'ended' "the session failed"
 logged home hook-ran && { echo "home: a hook in ~/.claude/settings.json ran" >&2; exit 1; }
 logged home key-helper-ran && { echo "home: the apiKeyHelper in ~/.claude/settings.json ran" >&2; exit 1; }
 logged home otel-helper-ran && { echo "home: the otelHeadersHelper in ~/.claude/settings.json ran" >&2; exit 1; }
+for ran in status-line-ran file-suggestion-ran; do
+  logged home $ran && { echo "home: a command in ~/.claude/settings.json ran: $ran" >&2; exit 1; }
+done
 logged home mcp-ran && { echo "home: Claude Code started the MCP server in ~/.claude.json" >&2; exit 1; }
 check home '[init.mcp_servers[].name] == ["gateway"]' "Claude Code loaded an MCP server but the one at an MCP endpoint"
 check home '(init.skills | index("planted")) == null and (init.agents | index("planted")) == null' \
@@ -180,6 +188,9 @@ logged home-unlocked hook-ran || { echo "home-unlocked: the hook didn't run with
 logged home-unlocked key-helper-ran || { echo "home-unlocked: the apiKeyHelper didn't run without the managed one" >&2; exit 1; }
 logged home-unlocked otel-helper-ran ||
   { echo "home-unlocked: the otelHeadersHelper didn't run without the managed one" >&2; exit 1; }
+for ran in status-line-ran file-suggestion-ran; do
+  logged home-unlocked $ran || { echo "home-unlocked: $ran is missing without allowManagedHooksOnly" >&2; exit 1; }
+done
 check home-unlocked '[init.mcp_servers[].name] | sort == ["gateway", "l8s", "other"]' \
   "the other MCP servers didn't load without allowManagedMcpServersOnly"
 logged home-unlocked mcp-ran || { echo "home-unlocked: the MCP server didn't start without allowManagedMcpServersOnly" >&2; exit 1; }
