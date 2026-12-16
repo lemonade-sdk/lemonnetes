@@ -241,6 +241,49 @@ kubectl -n lemonade rollout restart deploy/lemonade
 
 The old keys stop working once the pod restarts. With the gateway, also run `kubectl -n lemonade rollout restart deploy/lemonade-gateway`. Until then, apps get `engine_misconfigured`. With your own Secret, replace its keys and run only the restarts. Helm's `sh.helm.release.v1.lemonade.*` Secrets keep the old keys for up to `--history-max` revisions, readable by anyone who reads the namespace's Secrets.
 
+## Back up and restore
+
+What to keep, by what losing it costs. On K3s's local-path storage, each volume is a directory under `/var/lib/rancher/k3s/storage` on its host.
+
+| What | Where | Lost without a backup |
+| --- | --- | --- |
+| K3s's datastore and token: Users, keys, engines, Tools, and every Secret, the gateway's certificate, Lemonade's keys, and workspaces' keys among them | `db` and `token` in `/var/lib/rancher/k3s/server` on the K3s server | Every key, User, and setting: people need new keys, and apps the new certificate |
+| Open WebUI's accounts and chats | Its volume | Every chat |
+| Coder's accounts and templates | Its PostgreSQL | Coder's users and templates |
+| Workspaces' files | Each workspace's volume | Work not pushed elsewhere |
+| zot's images, with several hosts | Its volume | The images it holds |
+| The models | Their volume | Only time: the next install downloads them again, checked against their pins |
+
+**K3s's datastore** is SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply. On the K3s server, stop K3s, keep its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive off the host and encrypted, since its token decrypts every Secret in it:
+
+```bash
+sudo systemctl stop k3s
+sudo tar -C /var/lib/rancher/k3s/server -czf "k3s-server-$(date +%F).tgz" db token audit.yaml psa.yaml
+sudo systemctl start k3s
+```
+
+To restore, on a K3s server `l8s install` set up the same way, at the same K3s version, put the archive in place of the server's folder:
+
+```bash
+sudo systemctl stop k3s
+sudo mv /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server.before
+sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+sudo tar -C /var/lib/rancher/k3s/server -xzf k3s-server-2026-12-16.tgz
+sudo systemctl start k3s
+```
+
+K3s makes its certificates and the Secrets' key again from the datastore, with the token. Without the token, it stops with `bootstrap data already found and encrypted with different token`; over a folder a server already ran from, it stops, naming files "newer than datastore". In a K3s v1.37.2 container with `--secrets-encryption`, a Secret came back readable this way; the steps above, with systemd, are untested.
+
+Keys closed since the backup work again once it's restored. Before anyone uses the cluster, close them all, and issue new ones as [Give each person a key](#give-each-person-a-key) says. Then check that `l8s status` shows every engine ready, and that a new key gets its model list:
+
+```bash
+kubectl -n lemonade delete sessions.l8s.lemonade-server.ai --all
+```
+
+Between K3s's start and that line, the old keys work.
+
+**Volumes:** copy each volume's folder while its pods are stopped, such as with Open WebUI's StatefulSet scaled to 0, or dump Coder's database: `kubectl -n coder exec deploy/postgres -- pg_dump -U coder coder > coder.sql`. [Velero](https://velero.io/docs/main/file-system-backup/), with `velero install --use-node-agent` and `velero backup create l8s --default-volumes-to-fs-backup`, takes the cluster's objects and volumes, but its file-system backup skips `hostPath` volumes, which local-path makes unless its StorageClass's volume type is `local`. Velero is untested with Lemonnetes.
+
 ## Collect its metrics
 
 With the gateway, skip this section: [Watch the hosts on a dashboard](dashboards.md) collects Lemonade's metrics through the gateway, with no key.
