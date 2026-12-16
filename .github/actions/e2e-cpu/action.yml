@@ -163,8 +163,17 @@ runs:
           dns=$(kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.clusterIP}')
           values+=(--skip-crds --set clusterResources=false --set "gateway.apiServer.cidrs={${cidrs%,}}" --set "gateway.apiServer.ports={${ports%,}}" --set "clusterDNS.serviceIP=$dns" --kube-as-user ci-namespace-admin)
         fi
-        # Helm waits for the post-install download hook; its default 5 m cut a slow runner's download short. Under every calling step's timeout, so Helm reports it.
-        helm install lemonade "$CHART" --namespace lemonade --timeout 20m "${values[@]}"
+        # Helm waits for the download hook; its default 5 m cut a slow runner's download short. Under every calling step's timeout, so Helm reports it.
+        # On one host, this chart's install downloads before Helm waits, so --wait ends with the engines Ready, as models.md says; with
+        # hosts, or the base chart, its download runs after Helm's wait, as troubleshooting.md says, so those install without it.
+        wait=()
+        [ -n "$UPGRADE_FROM" ] || [ "$HOSTS" = true ] || wait=(--wait)
+        helm install lemonade "$CHART" --namespace lemonade --timeout 20m "${wait[@]}" "${values[@]}"
+        if [ "${#wait[@]}" != 0 ] && [ "$GATEWAY" = true ]; then
+          # Helm 4's --wait returned, so each engine is Ready now, with nothing more to wait for.
+          kubectl -n lemonade get modeldeployments -o json |
+            jq -e '.items != [] and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))'
+        fi
         if [ "$INSTALL_AS" = namespace-admin ]; then
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain
