@@ -28,6 +28,7 @@ use crate::install::{
 };
 use crate::node::Admission;
 use crate::status::condition;
+use crate::uninstall::{delete_keys, delete_leftovers, delete_namespace};
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -382,6 +383,19 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// What `release` leaves in `namespace` once Helm uninstalls it, with `models`, its volume too.
+    Leftovers {
+        namespace: String,
+        release: String,
+        models: bool,
+    },
+    /// The gateway's certificate in `namespace`, and the custom resource definitions, with every
+    /// User and key on the cluster.
+    Keys {
+        namespace: String,
+        release: String,
+    },
+    DeleteNamespace(String),
 }
 
 impl fmt::Display for Kube {
@@ -484,6 +498,24 @@ impl fmt::Display for Kube {
                 "wait for each of the release's engines' ModelDeployments in {namespace} to be Ready, if the release has the gateway, for at most {}",
                 spoken(ROLLOUT_TIMEOUT)
             ),
+            Kube::Leftovers {
+                namespace,
+                release,
+                models,
+            } => write!(
+                f,
+                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use, zot's volume, the Secrets l8s-registry-tls and l8s-proxy, and the NetworkPolicy {release}-metrics{}",
+                if *models {
+                    format!(", and the models' volume, {release}-models")
+                } else {
+                    String::new()
+                }
+            ),
+            Kube::Keys { namespace, release } => write!(
+                f,
+                "delete the gateway's certificate, Secret {namespace}/{release}-gateway-tls or, with cert-manager, its CA, {release}-gateway-ca, and the custom resource definitions of l8s.lemonade-server.ai, with every User and key on the cluster"
+            ),
+            Kube::DeleteNamespace(name) => write!(f, "delete Namespace {name}, if it's there"),
         }
     }
 }
@@ -876,6 +908,13 @@ impl Kube {
                 }
             }
             Kube::Crds(path) => apply_crds(client, path).await,
+            Kube::Leftovers {
+                namespace,
+                release,
+                models,
+            } => delete_leftovers(client, namespace, release, *models).await,
+            Kube::Keys { namespace, release } => delete_keys(client, namespace, release).await,
+            Kube::DeleteNamespace(name) => delete_namespace(client, name).await,
             Kube::Lemonades {
                 namespace,
                 selector,

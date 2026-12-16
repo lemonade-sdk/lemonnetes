@@ -1,0 +1,15 @@
+Steps that need root (each runs through sudo):
+  sudo rm -f /etc/sysctl.d/90-kubelet.conf
+  sudo systemctl disable --now l8s-no-panic-reboot.service
+  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
+  sudo systemctl daemon-reload
+  sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
+  sudo sysctl --system
+
+Plan:
+  [sudo]  sudo rm -f /etc/sysctl.d/90-kubelet.conf
+  [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
+  [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
+  [sudo]  sudo systemctl daemon-reload
+  [sudo]  sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
+  [sudo]  sudo sysctl --system

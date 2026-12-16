@@ -30,6 +30,7 @@ mod registry;
 mod status;
 #[cfg(test)]
 mod test_support;
+mod uninstall;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -154,6 +155,25 @@ enum Command {
         /// otherwise refuses, naming them.
         #[arg(long)]
         allow_removal: bool,
+    },
+    /// Uninstall Lemonnetes, keeping its models, its Users and keys, and the gateway's certificate
+    /// for a reinstall; and on Linux, where l8s install installed K3s, the files l8s wrote for its
+    /// kubelet, and K3s, with all it stored.
+    Uninstall {
+        /// Delete the models' volume too.
+        #[arg(long)]
+        remove_models: bool,
+        /// Keep the K3s l8s install installed, and the files l8s wrote for its kubelet, for what
+        /// else runs on it.
+        #[arg(long)]
+        keep_k3s: bool,
+        /// Delete the gateway's certificate and Lemonnetes's custom resource definitions, with
+        /// every User and key on the cluster, every install's, after asking.
+        #[arg(long)]
+        remove_keys: bool,
+        /// Don't ask before --remove-keys.
+        #[arg(long)]
+        yes: bool,
     },
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
@@ -483,6 +503,24 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                     Panic::Reboot
                 },
                 allow_removal,
+            }
+            .run(&settings, dry_run)
+            .await?;
+        }
+        Command::Uninstall {
+            remove_models,
+            keep_k3s,
+            remove_keys,
+            yes,
+        } => {
+            uninstall::Options {
+                remove_models,
+                keep_k3s,
+                keys: match (remove_keys, yes) {
+                    (false, _) => uninstall::Keys::Keep,
+                    (true, false) => uninstall::Keys::Remove,
+                    (true, true) => uninstall::Keys::RemoveUnasked,
+                },
             }
             .run(&settings, dry_run)
             .await?;

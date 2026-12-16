@@ -42,9 +42,9 @@ const K3S_SERVER_ARGS: &str = include_str!("k3s/server.args");
 /// The kernel settings the kubelet sets itself unless `--protect-kernel-defaults` has it only
 /// check them, all six, though K3s's hardening guide lists four.
 const KUBELET_SYSCTLS: &str = include_str!("k3s/90-kubelet.conf");
-const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
-const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
-const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
+pub const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
+pub const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
+pub const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
 /// The K3s server's own directory, which K3s keeps for root alone and `k3s-uninstall.sh` removes with the
 /// cluster, and the files the API server
 /// reads there, at the paths K3s's hardening guide gives them.

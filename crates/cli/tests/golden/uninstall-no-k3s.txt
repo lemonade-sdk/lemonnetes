@@ -1,0 +1,7 @@
+Steps that need root (each runs through sudo):
+  none
+
+Plan:
+  [check] helm version --short is v3.14.0 or later
+  [helm]  helm uninstall lemonade --wait --timeout 10m --ignore-not-found --namespace lemonade
+  [kube]  delete what lemonade leaves in lemonade, each if it's there: the hook Jobs and what they use, zot's volume, the Secrets l8s-registry-tls and l8s-proxy, and the NetworkPolicy lemonade-metrics
