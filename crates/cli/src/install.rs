@@ -1,6 +1,7 @@
 //! `l8s install`: K3s, AMD's GPU device plugin, and the chart on Linux; Rancher Desktop and the
 //! chart on Windows.
 
+use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, IsTerminal};
 use std::net::Ipv4Addr;
@@ -8,15 +9,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::core::v1::{Node, Secret};
 use k8s_openapi::api::networking::v1::ServiceCIDR;
 use kube::Api;
 use kube::api::ListParams;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::models;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
+use crate::status;
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -24,8 +28,9 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
-/// The K3s server's data, there once it has run.
-const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
+/// The K3s server's data, there once it has run, and its datastore, which `k3s-uninstall.sh` removes
+/// with the cluster.
+pub const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
 /// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
 pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
@@ -92,6 +97,8 @@ pub struct Options {
     pub device_groups: Vec<u32>,
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
+    /// Lets an upgrade with `values` remove models and engines the release has.
+    pub allow_removal: bool,
     /// The registry's host, as other hosts reach the K3s server, in place of its address.
     pub registry_host: Option<String>,
     /// The host kind the K3s server takes when values first give a one-host install `hostKinds`.
@@ -123,9 +130,8 @@ impl Options {
 
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let existing = self.serves_hosts_alone()
-            && (self.no_k3s || settings.dirs.file().exists())
-            && installed(settings)?;
+        let k3s_server = Path::new(K3S_SERVER);
+        let existing = self.serves_hosts_alone() && on_release(self, settings, k3s_server)?;
         let hosts = existing && crate::grow::hosts_in_play(self, settings)?;
         if hosts
             && self.values.is_empty()
@@ -163,7 +169,8 @@ impl Options {
             eprintln!("l8s: serving on {}.", hosts_of(&grow));
             return Ok(());
         }
-        if upgrades(self, settings)? {
+        if upgrades(self, settings, k3s_server)? {
+            check_helm(&settings.helm)?;
             let plan = upgrade(self, settings, RELEASE_VERSION)?;
             if self.values.is_empty() {
                 eprintln!(
@@ -172,11 +179,11 @@ impl Options {
                 );
                 return Ok(());
             }
+            let plan = Removals::of(&plan, settings)?.allowed(plan, self.allow_removal)?;
             if dry_run {
                 print!("{plan}");
                 return Ok(());
             }
-            check_helm(&settings.helm)?;
             plan.run(settings).await?;
             eprintln!("l8s: upgraded {} with the values given.", settings.release);
             return Ok(());
@@ -768,8 +775,9 @@ fn chart_steps(
     steps
 }
 
-/// Waits for each Lemonade, then the gateway, if the release has one.
-fn rollout_steps(installed: &Settings) -> [Step; 2] {
+/// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
+/// register once Lemonade's pod has their memory.
+fn rollout_steps(installed: &Settings) -> [Step; 3] {
     [
         Step::Kube(Kube::Lemonades {
             namespace: installed.namespace.clone(),
@@ -778,6 +786,10 @@ fn rollout_steps(installed: &Settings) -> [Step; 2] {
         Step::Kube(Kube::Rollout {
             namespace: installed.namespace.clone(),
             deployment: format!("{}-gateway", installed.release),
+        }),
+        Step::Kube(Kube::Engines {
+            namespace: installed.namespace.clone(),
+            selector: installed.selector("lemonade"),
         }),
     ]
 }
@@ -795,15 +807,24 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
     [Step::Helm(show), Step::Kube(Kube::Crds(crds))]
 }
 
-/// Whether `l8s install --values` upgrades the release in place: it exists on the cluster l8s
-/// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
-/// the kubeconfig's cluster isn't the one the install would make, so `installed` never runs then.
-pub fn upgrades(options: &Options, settings: &Settings) -> Result<bool, String> {
+/// Whether `l8s install --values`, or `--several-hosts`, upgrades the release in place: it
+/// exists, as `on_release` finds it.
+pub fn upgrades(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
     Ok(
         (!options.values.is_empty() || options.several_hosts != SeveralHosts::No)
-            && (options.no_k3s || settings.dirs.file().exists())
-            && installed(settings)?,
+            && on_release(options, settings, k3s_server)?,
     )
+}
+
+/// Whether the release exists on the cluster l8s installed here before, or on the one the
+/// kubeconfig reaches with `--no-k3s`. On a first run, or once `k3s-uninstall.sh` removed
+/// `k3s_server`, the datastore of the K3s whose kubeconfig l8s keeps, the kubeconfig's cluster
+/// isn't the one the install would make, so `installed` never runs then.
+fn on_release(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
+    let uninstalled = settings.kubeconfig.as_deref()
+        == Some(settings.dirs.config.join("kubeconfig").as_path())
+        && !k3s_server.exists();
+    Ok((options.no_k3s || (settings.dirs.file().exists() && !uninstalled)) && installed(settings)?)
 }
 
 /// Upgrades the existing release with `options.values` alone, from the chart and version it
@@ -883,9 +904,304 @@ pub fn upgrade_with(
             .map(str::to_owned),
     );
     args.extend(values);
-    steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
+    steps.push(Step::HelmUpgrade(helm(settings, args, &settings.namespace)));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
+}
+
+/// An object in a release's manifest, by kind and name.
+#[derive(Deserialize)]
+struct ManifestObject {
+    kind: Option<String>,
+    metadata: Option<ManifestMetadata>,
+}
+
+#[derive(Deserialize)]
+struct ManifestMetadata {
+    name: Option<String>,
+}
+
+/// The models a release's values declare, and the engines its manifest serves, that an upgrade
+/// removes, each by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removals {
+    pub models: Vec<String>,
+    pub engines: Vec<String>,
+}
+
+impl fmt::Display for Removals {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if !self.models.is_empty() {
+            parts.push(format!("models {}", self.models.join(", ")));
+        }
+        if !self.engines.is_empty() {
+            parts.push(format!("engines {}", self.engines.join(", ")));
+        }
+        write!(f, "{}", parts.join(" and "))
+    }
+}
+
+impl Removals {
+    /// What `plan`'s upgrade removes from the release `settings` name, from the release's values
+    /// and manifest, and from Helm's server-side dry run of the same upgrade.
+    pub fn of(plan: &Plan, settings: &Settings) -> Result<Self, String> {
+        let upgrade = plan
+            .upgrade()
+            .ok_or("the plan has no one helm upgrade of the release")?;
+        let (program, args) = upgrade.argv.split_first().ok_or("no helm")?;
+        let output = Command::new(program)
+            .args(args)
+            .args(["--dry-run=server", "--output", "json"])
+            .output()
+            .map_err(|e| format!("{program}: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{upgrade} --dry-run=server failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let new: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
+        let values = models::release_values(settings)?;
+        let manifest = helm_output(settings, &["get", "manifest", &settings.release])?;
+        Self::between(&settings.release, &values, &manifest, &new)
+    }
+
+    /// The models in `values` but not in `new`'s config, and the engines in `manifest` but not in
+    /// `new`'s, where `new` is a Helm release as `helm upgrade --output json` prints it.
+    pub fn between(
+        release: &str,
+        values: &Value,
+        manifest: &str,
+        new: &Value,
+    ) -> Result<Self, String> {
+        let models = |values: &Value| -> Vec<String> {
+            values["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|model| model.as_str().or_else(|| model["name"].as_str()))
+                .map(str::to_owned)
+                .collect()
+        };
+        let engines = |manifest: &str| -> Result<Vec<String>, String> {
+            let objects: Vec<Option<ManifestObject>> = serde_saphyr::from_multiple(manifest)
+                .map_err(|e| format!("the release's manifest: {e}"))?;
+            Ok(objects
+                .into_iter()
+                .flatten()
+                .filter(|object| object.kind.as_deref() == Some("ModelDeployment"))
+                .filter_map(|object| object.metadata?.name)
+                // Named release-engine-hash, where the hash is of the engine's spec.
+                .filter_map(|name| {
+                    let engine = name.strip_prefix(&format!("{release}-"))?;
+                    Some(
+                        engine
+                            .rsplit_once('-')
+                            .map_or(engine, |(engine, _)| engine)
+                            .to_owned(),
+                    )
+                })
+                .collect())
+        };
+        let new_manifest = new["manifest"]
+            .as_str()
+            .ok_or("helm upgrade --dry-run=server printed no manifest")?;
+        let kept_models = models(&new["config"]);
+        let kept_engines = engines(new_manifest)?;
+        let mut removed = Self {
+            models: models(values)
+                .into_iter()
+                .filter(|model| !kept_models.contains(model))
+                .collect(),
+            engines: engines(manifest)?
+                .into_iter()
+                .filter(|engine| !kept_engines.contains(engine))
+                .collect(),
+        };
+        removed.models.sort();
+        removed.models.dedup();
+        removed.engines.sort();
+        removed.engines.dedup();
+        Ok(removed)
+    }
+
+    /// `plan`, saying what it removes, if `allow`; otherwise refuses a plan that removes anything.
+    pub fn allowed(self, plan: Plan, allow: bool) -> Result<Plan, String> {
+        if self.models.is_empty() && self.engines.is_empty() {
+            return Ok(plan);
+        }
+        if !allow {
+            return Err(format!(
+                "this upgrade removes {self} from the release, since a values file's models and engines replace the release's: list the ones to keep in the file too, or pass --allow-removal to remove them"
+            ));
+        }
+        let mut steps = vec![Step::Removes(self)];
+        steps.extend(plan.0);
+        Ok(Plan(steps))
+    }
+}
+
+/// The label l8s puts on its `helm upgrade` of a release, with a value of its own for each upgrade.
+pub const ATTEMPT: &str = "l8s-attempt";
+
+/// The release's revisions, oldest first, as `helm history` lists them, or none if it can't.
+fn revisions(settings: &Settings) -> Vec<Value> {
+    helm_output(settings, &["history", &settings.release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default()
+}
+
+/// What `recover` does after a failed upgrade, from the revision the upgrade made, if any, and
+/// Helm's history of the release, oldest first.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Recovery {
+    /// Helm made no revision, as when it refused the upgrade, or another operation held the
+    /// release, whose revisions a rollback would cut short.
+    NoRevision,
+    /// The revision Helm made isn't failed, so it's no failure of this upgrade's to undo.
+    NotFailed { made: i64, status: String },
+    /// Another operation made a newer revision, which a rollback would undo or cut short.
+    Superseded { made: i64, newer: i64 },
+    /// The revision failed, and no revision ever deployed.
+    NoneDeployed,
+    /// The revision failed: roll back to the last that deployed.
+    RollBack { to: i64 },
+}
+
+/// What to do after an upgrade whose revision is `made`, with the release's `history` as `helm
+/// history` lists it.
+pub fn recovery(made: Option<i64>, history: &[Value]) -> Recovery {
+    let Some(made) = made else {
+        return Recovery::NoRevision;
+    };
+    if let Some(newer) = history
+        .iter()
+        .filter_map(|r| r["revision"].as_i64())
+        .filter(|&revision| revision > made)
+        .max()
+    {
+        return Recovery::Superseded { made, newer };
+    }
+    let status = history
+        .iter()
+        .find(|r| r["revision"].as_i64() == Some(made))
+        .and_then(|r| r["status"].as_str())
+        .unwrap_or("unknown");
+    if status != "failed" {
+        return Recovery::NotFailed {
+            made,
+            status: status.to_owned(),
+        };
+    }
+    history
+        .iter()
+        .rev()
+        .find(|r| r["status"] == "deployed")
+        .and_then(|r| r["revision"].as_i64())
+        .map_or(Recovery::NoneDeployed, |to| Recovery::RollBack { to })
+}
+
+/// After an upgrade, labeled with `attempt`, failed with `failed`: why its revision's download Job
+/// failed, if it did, then a rollback to the last revision Helm deployed, which downloads that
+/// revision's models and starts Lemonade on them, if Helm made a revision and marked it failed.
+pub async fn recover(settings: &Settings, failed: String, attempt: &str) -> String {
+    let mut message = failed;
+    let client = settings.client(false).await.ok();
+    let release = &settings.release;
+    // Helm labels the Secret that records a revision with its upgrade's labels, and keeps them on
+    // a later revision made from that one, so the lowest with this attempt's label is the one it
+    // made.
+    let mut made = None;
+    if let Some(client) = &client
+        && let Ok(secrets) = Api::<Secret>::namespaced(client.clone(), &settings.namespace)
+            .list(
+                &ListParams::default()
+                    .labels(&format!("owner=helm,name={release},{ATTEMPT}={attempt}")),
+            )
+            .await
+    {
+        made = secrets
+            .items
+            .iter()
+            .filter_map(|s| {
+                s.metadata
+                    .labels
+                    .as_ref()?
+                    .get("version")?
+                    .parse::<i64>()
+                    .ok()
+            })
+            .min();
+    }
+    if let (Some(client), Some(made)) = (client, made)
+        && let Some(lines) = status::download_failure(client, settings, made).await
+    {
+        message.push_str("\nThe download Job failed:\n");
+        message.push_str(&lines);
+    }
+    let revision = match recovery(made, &revisions(settings)) {
+        Recovery::NoRevision => {
+            message.push_str(
+                "\nHelm made no new revision for this upgrade, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
+            );
+            return message;
+        }
+        Recovery::NotFailed { made, status } => {
+            return format!(
+                "{message}\nHelm's revision {made} is {status}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
+                settings.namespace
+            );
+        }
+        Recovery::Superseded { made, newer } => {
+            return format!(
+                "{message}\nHelm's revision {made} failed, but another operation has since made revision {newer}, so l8s rolls nothing back; helm -n {} history {release} shows them.",
+                settings.namespace
+            );
+        }
+        Recovery::NoneDeployed => {
+            message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
+            return message;
+        }
+        Recovery::RollBack { to } => to,
+    };
+    // helm rollback acts on the release's latest revision, so the history is read again just before
+    // it: another operation that began since then is still caught by Helm, which refuses a rollback
+    // while a revision is pending, but one that finished in between isn't.
+    if recovery(made, &revisions(settings)) != (Recovery::RollBack { to: revision }) {
+        return format!(
+            "{message}\nThe release changed after l8s read its history, so l8s rolls nothing back; helm -n {} history {release} shows what changed.",
+            settings.namespace
+        );
+    }
+    eprintln!("l8s: rolling {release} back to revision {revision}, the last that deployed");
+    let rolled = match helm_output(
+        settings,
+        &[
+            "rollback",
+            release,
+            &revision.to_string(),
+            "--timeout",
+            "30m",
+        ],
+    ) {
+        Ok(_) => format!(
+            "l8s rolled {release} back to revision {revision}, and Lemonade serves its models again once l8s status says so. Fix the values, and run l8s install again."
+        ),
+        Err(e) => format!(
+            "Rolling back to revision {revision} failed too, so Lemonade may stay stopped: {e}\nRoll back by hand once that's fixed: {}",
+            helm(
+                settings,
+                ["rollback".to_owned(), release.clone(), revision.to_string()],
+                &settings.namespace
+            )
+        ),
+    };
+    message.push('\n');
+    message.push_str(&rolled);
+    message
 }
 
 /// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls
@@ -1002,11 +1318,106 @@ pub fn is_local(chart: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::plan::golden;
     use crate::test_support::FORK;
+
+    #[test]
+    fn the_wait_for_engines_selects_only_this_release_s_in_a_namespace_two_share() {
+        let engines = |release: &str| {
+            let installed = linux_settings(Flags {
+                namespace: Some("shared".to_owned()),
+                release: Some(release.to_owned()),
+                ..local_chart()
+            });
+            rollout_steps(&installed)
+                .into_iter()
+                .find_map(|step| match step {
+                    Step::Kube(Kube::Engines {
+                        namespace,
+                        selector,
+                    }) => Some((namespace, selector)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (alpha, beta) = (engines("alpha"), engines("beta"));
+        assert_eq!(alpha.0, "shared");
+        assert_eq!(beta.0, "shared");
+        assert_eq!(
+            alpha.1,
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=alpha,app.kubernetes.io/component=lemonade"
+        );
+        assert_eq!(
+            beta.1,
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=beta,app.kubernetes.io/component=lemonade"
+        );
+    }
+
+    #[test]
+    fn a_failed_upgrade_rolls_back_only_the_failed_revision_it_made_to_the_last_deployed() {
+        let history = |rows: &[(i64, &str)]| -> Vec<Value> {
+            rows.iter()
+                .map(|(revision, status)| serde_json::json!({"revision": revision, "status": status}))
+                .collect()
+        };
+        let made_and_failed = history(&[(1, "superseded"), (2, "deployed"), (3, "failed")]);
+        assert_eq!(recovery(None, &made_and_failed), Recovery::NoRevision);
+        assert_eq!(
+            recovery(Some(3), &made_and_failed),
+            Recovery::RollBack { to: 2 }
+        );
+        // Another operation's revision, still pending, or one Helm hasn't recorded.
+        let pending = history(&[(2, "deployed"), (3, "pending-upgrade")]);
+        assert_eq!(
+            recovery(Some(3), &pending),
+            Recovery::NotFailed {
+                made: 3,
+                status: "pending-upgrade".to_owned()
+            }
+        );
+        assert_eq!(
+            recovery(Some(4), &pending),
+            Recovery::NotFailed {
+                made: 4,
+                status: "unknown".to_owned()
+            }
+        );
+        // The last deployed, not the newest, nor one only superseded.
+        let several = history(&[
+            (1, "superseded"),
+            (2, "deployed"),
+            (3, "failed"),
+            (4, "failed"),
+        ]);
+        assert_eq!(recovery(Some(4), &several), Recovery::RollBack { to: 2 });
+        // Another operator's revision after this attempt's failed one, pending or done: a rollback
+        // would act on that newest one.
+        assert!(!matches!(
+            recovery(
+                Some(3),
+                &history(&[(2, "deployed"), (3, "failed"), (4, "pending-upgrade")])
+            ),
+            Recovery::RollBack { .. }
+        ));
+        for status in ["pending-upgrade", "deployed", "failed"] {
+            assert_eq!(
+                recovery(
+                    Some(3),
+                    &history(&[(2, "superseded"), (3, "failed"), (4, status)])
+                ),
+                Recovery::Superseded { made: 3, newer: 4 },
+                "{status}"
+            );
+        }
+        assert_eq!(
+            recovery(Some(1), &history(&[(1, "failed")])),
+            Recovery::NoneDeployed
+        );
+    }
 
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
         Settings::resolve(
@@ -1164,7 +1575,51 @@ mod tests {
         };
         let first = linux_settings(released());
         assert!(!first.dirs.file().exists());
-        assert!(!upgrades(&options, &first).unwrap());
+        assert!(!upgrades(&options, &first, Path::new(K3S_SERVER)).unwrap());
+    }
+
+    /// After `k3s-uninstall.sh`, config.json still names the kubeconfig l8s copied from the removed
+    /// K3s, whose server no longer answers; real Helm runs against it, so only the datastore's
+    /// absence keeps the install from failing as unreachable.
+    #[cfg(unix)]
+    #[test]
+    fn values_files_install_afresh_once_k3s_s_datastore_is_gone_whatever_config_json_says() {
+        let cluster = UnreachableCluster::new();
+        let dir = std::env::temp_dir().join(format!("l8s-uninstalled-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::copy(&cluster.0, &kubeconfig).unwrap();
+        let file = File {
+            kubeconfig: Some(kubeconfig),
+            ..File::default()
+        };
+        file.write(&dir.join("config.json")).unwrap();
+        let installed = Settings::resolve(
+            Flags::default(),
+            file,
+            Dirs {
+                config: dir.clone(),
+                cache: dir.join("cache"),
+            },
+        );
+        let options = Options {
+            values: vec![PathBuf::from("upgrade.yaml")],
+            ..Options::default()
+        };
+        let removed = dir.join("server");
+        let fresh = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &removed)
+        };
+        fs::create_dir_all(&removed).unwrap();
+        let unreachable = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &removed)
+        };
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fresh, Ok(false));
+        let refused = unreachable.unwrap_err();
+        assert!(refused.contains("cluster unreachable"), "{refused}");
     }
 
     #[cfg(unix)]
@@ -1189,6 +1644,31 @@ mod tests {
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_values_upgrade_has_exactly_one_upgrade_and_the_removal_check_reads_it() {
+        let options = Options {
+            values: vec![PathBuf::from("upgrade.yaml")],
+            ..Options::default()
+        };
+        let upgraded = upgrade(&options, &linux_settings(released()), None).unwrap();
+        let read = upgraded.upgrade().unwrap();
+        assert_eq!(read.argv[1..3], ["upgrade", "lemonade"]);
+        assert!(read.argv.contains(&"upgrade.yaml".to_owned()), "{read}");
+        // A second one, which no plan has, leaves the check nothing to pick.
+        let mut twice = upgraded.clone();
+        twice.0.push(Step::HelmUpgrade(read.clone()));
+        assert!(twice.upgrade().is_none());
+        // An install's helm upgrade --install upgrades no existing release.
+        let installing = Options {
+            models: vec!["Qwen3-0.6B-GGUF".to_owned()],
+            ..Options::default()
+        };
+        let (installed, _) =
+            plan(&linux(), &installing, &linux_settings(released()), None).unwrap();
+        assert!(installed.upgrade().is_none());
     }
 
     /// This host's own checks, on a Strix Halo's KFD files: a K3s install on its GPU reads them,
@@ -1275,15 +1755,20 @@ mod tests {
     #[cfg(unix)]
     impl UnreachableCluster {
         fn new() -> Self {
+            static MADE: AtomicUsize = AtomicUsize::new(0);
             let port = TcpListener::bind("127.0.0.1:0")
                 .unwrap()
                 .local_addr()
                 .unwrap()
                 .port();
-            let path = std::env::temp_dir().join(format!(
-                "l8s-install-unreachable-{}.yaml",
-                std::process::id()
+            // A directory of its own, since tests in one process run several at once.
+            let dir = std::env::temp_dir().join(format!(
+                "l8s-install-unreachable-{}-{}",
+                std::process::id(),
+                MADE.fetch_add(1, Ordering::Relaxed)
             ));
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join("kubeconfig.yaml");
             fs::write(
                 &path,
                 format!(
@@ -1309,7 +1794,9 @@ mod tests {
     #[cfg(unix)]
     impl Drop for UnreachableCluster {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+            if let Some(dir) = self.0.parent() {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
     }
 
@@ -1651,6 +2138,75 @@ mod tests {
             upgrade(given, &named, "0.2.0-alpha"),
             format!("{RELEASED_CHART} --version 0.2.0-alpha")
         );
+    }
+
+    /// The chart as real Helm renders it with `values`, on the CPU on one node.
+    #[cfg(unix)]
+    fn rendered(values: &Value) -> String {
+        let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+        let output = {
+            let _fork = FORK.lock().unwrap();
+            Command::new("helm")
+                .arg("template")
+                .arg("lemonade")
+                .arg(&chart)
+                .args(["--kube-version", "1.37.0", "--set", "node=host-1"])
+                .args(["--set", "gateway.image=l8s-gateway:test", "--set-json"])
+                .arg(r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#)
+                .args(["--set-json", &format!("models={}", values["models"])])
+                .args(["--set-json", &format!("engines={}", values["engines"])])
+                .args([
+                    "--set",
+                    "backend=cpu",
+                    "--set-json",
+                    r#"devices={"amd.com/gpu":0}"#,
+                ])
+                .output()
+                .unwrap()
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Real Helm renders both releases, as `helm get manifest` and `helm upgrade --dry-run` give them.
+    #[cfg(unix)]
+    #[test]
+    fn a_values_file_that_leaves_out_a_model_removes_it_and_its_engine_and_l8s_refuses_it() {
+        let old =
+            json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let release = |values: &Value| json!({"config": values, "manifest": rendered(values)});
+        let only_new = json!({"models": ["Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let removed =
+            Removals::between("lemonade", &old, &rendered(&old), &release(&only_new)).unwrap();
+        assert_eq!(removed.models, ["Qwen3-0.6B-GGUF"]);
+        assert_eq!(removed.engines, ["qwen3-0-6b-gguf-cbe189"]);
+        let refused = removed.clone().allowed(Plan::default(), false).unwrap_err();
+        assert_eq!(
+            refused,
+            "this upgrade removes models Qwen3-0.6B-GGUF and engines qwen3-0-6b-gguf-cbe189 from the release, since a values file's models and engines replace the release's: list the ones to keep in the file too, or pass --allow-removal to remove them"
+        );
+        let allowed = removed.allowed(Plan::default(), true).unwrap().to_string();
+        assert!(
+            allowed.contains("[check] the upgrade removes models Qwen3-0.6B-GGUF and engines qwen3-0-6b-gguf-cbe189, as --allow-removal allows"),
+            "{allowed}"
+        );
+        // A new model, and a changed engine under the same name, remove nothing.
+        let more = json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF", "Llama-3.2-3B-Instruct-GGUF"], "engines": []});
+        let kept = Removals::between("lemonade", &old, &rendered(&old), &release(&more)).unwrap();
+        assert_eq!(kept, Removals::default());
+        let engine = |ctx: u32| json!({"models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "chat", "model": "Qwen3-0.6B-GGUF", "tags": [], "ctxSize": ctx}]});
+        let changed = Removals::between(
+            "lemonade",
+            &engine(4096),
+            &rendered(&engine(4096)),
+            &release(&engine(8192)),
+        )
+        .unwrap();
+        assert_eq!(changed, Removals::default());
     }
 
     #[cfg(unix)]

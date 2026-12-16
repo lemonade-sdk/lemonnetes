@@ -8,6 +8,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it), or [
 - [Run it on other distributions and Windows](other-distributions.md).
 - [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), and [Watch the hosts on a dashboard](dashboards.md).
 - [Troubleshooting and questions](troubleshooting.md).
+- [Upgrade from v0.1.0](upgrade.md).
 
 ## Requirements
 
@@ -61,7 +62,7 @@ flowchart TB
   gateway --> pod["Lemonade's own image: non-root, read-only root filesystem, no capabilities"]
   policy["NetworkPolicy: only the gateway gets in, nothing gets out"] -.- pod
   volume[("Volume lemonade-models: models, backends, and config")] --- pod
-  job["Download Job: declared models and engine builds, from the internet"] -->|"while Lemonade is stopped"| volume
+  job["Download Job: declared models and engine builds, from the internet"] -->|"beside Lemonade, or while it's stopped"| volume
   secret["Secret: Lemonade's key, for the gateway, and an admin key"] --- pod
   plugin["AMD's GPU device plugin"] -->|"amd.com/gpu"| pod
   pod --- gpu["GPU"]
@@ -69,7 +70,7 @@ flowchart TB
 
 ## Change a setting
 
-[values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. To change one, put it in a values file, and upgrade with `l8s install --values`. That keeps your other settings and takes the chart's new defaults for the rest. In Helm, `--reset-then-reuse-values` does the same. Plain `--reuse-values` keeps the old chart's every value, so a newer chart refuses one it renamed, and changes nothing.
+[values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. To change one, put it in a values file, and upgrade with `l8s install --values`. That keeps your other settings and takes the chart's new defaults for the rest. A file's `models` and `engines` replace the release's, so `l8s install` refuses a file that leaves out one the release has, naming it, unless you add `--allow-removal`. In Helm, `--reset-then-reuse-values` keeps your other settings and takes the new defaults too, but Helm removes a left-out model or engine without asking. Plain `--reuse-values` keeps the old chart's every value, so a newer chart refuses one it renamed, and changes nothing.
 
 For example, save as `rocm.yaml`:
 
@@ -112,10 +113,10 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 
    They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 12,502 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
 
-2. Upgrade with them, and check that each engine is ready:
+2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines, which l8s otherwise refuses to remove:
 
    ```bash
-   l8s install --values engines.yaml
+   l8s install --values engines.yaml --allow-removal
    l8s status
    ```
 
@@ -184,11 +185,12 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
 
    Apps name a model as `models` does. They can use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes. `/v1/models` lists the models the key's tags reach, and `/mcp` serves [shared tools](shared-tools.md). Every route takes the key as `Authorization: Bearer` or `x-api-key`, which Anthropic's SDKs send. Every answer names the model as the app asked.
 
-[design.md](../design.md#the-gateway) says what the gateway does with each request. It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes. Its prompt cache is shared within the same tags, never across them ([a stated risk](../security.md#threats)). design.md also covers the [fields](../design.md#field-rules-per-route) it refuses, its [bounds](../design.md#bounds-before-and-after-the-key), and [revocation](../design.md#revocation). [Size engines](models.md#size-engines) says how many conversations the cache holds, and [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal. Four bounds are settings:
+[design.md](../design.md#the-gateway) says what the gateway does with each request. It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes. Its prompt cache is shared within the same tags, never across them ([a stated risk](../security.md#threats)). design.md also covers the [fields](../design.md#field-rules-per-route) it refuses, its [bounds](../design.md#bounds-before-and-after-the-key), and [revocation](../design.md#revocation). [Size engines](models.md#size-engines) says how many conversations the cache holds, and [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal. Five bounds are settings:
 
 - `gateway.connectionsPerSource`, 64 by default, caps one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it. Where your distribution supports it, `service: {externalTrafficPolicy: Local}` keeps them apart.
 - `gateway.idleTimeoutSeconds`, 60 by default, ends a silent stream as cut off.
 - `gateway.slotWaitSeconds`, 300 by default, is how long a request waits for a slot behind others before 429 `engine_busy`. An agent's side request waits behind its own turn, for example.
+- `gateway.holdSeconds`, 120 by default, is how long a request waits for its engine to be ready, as while Lemonade restarts, before 503 `not_ready`.
 - `gateway.headersTimeoutSeconds`, 600 by default, is how long an answer that isn't streamed gets to load, prefill, and generate. It's also how long `/v1/messages` may be silent. Raise it on the CPU, where a long answer takes longer.
 
 A namespace admin without cluster-wide rights follows [Install as a namespace admin](other-distributions.md#install-as-a-namespace-admin).
@@ -289,9 +291,10 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 
 `helm -n lemonade uninstall lemonade` removes Lemonnetes and its keys. It leaves these:
 
-- **The models' volume,** so a reinstall doesn't download them again: `kubectl -n lemonade delete pvc lemonade-models`.
-- **The policy that admits Prometheus,** if you made it: `kubectl -n lemonade delete networkpolicy lemonade-metrics`.
 - **Helm's hook objects:** the download, stop, and start Jobs, the ROCm build Jobs with several hosts, and the objects they use: `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'`.
+- **With the gateway, the first copy of the policy on control's pod writes,** a hook too: `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first`.
+- **The models' volume,** so a reinstall doesn't download them again. The download Job's pod holds it, so delete the hook objects first: `kubectl -n lemonade delete pvc lemonade-models`.
+- **The policy that admits Prometheus,** if you made it: `kubectl -n lemonade delete networkpolicy lemonade-metrics`.
 - **With several hosts, zot's volume:** `kubectl -n lemonade delete pvc lemonade-pvc-l8s-registry-0`.
 - **With several hosts, the registry-status Job** and the objects it uses: `kubectl -n lemonade delete job,networkpolicy,serviceaccount,role,rolebinding -l app.kubernetes.io/component=registry-status`.
 - **With several hosts, your `l8s-registry-tls` Secret:** `kubectl -n lemonade delete secret l8s-registry-tls`.

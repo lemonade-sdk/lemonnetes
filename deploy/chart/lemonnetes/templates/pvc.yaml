@@ -1,3 +1,4 @@
+{{- define "l8s.volumeClaim" -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -6,6 +7,8 @@ metadata:
     {{- include "l8s.labels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
+    {{- /* Argo CD makes it in the download's wave: a volume that binds at its first pod never turns healthy in a wave of its own. */}}
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   accessModes:
     - ReadWriteOnce
@@ -15,3 +18,148 @@ spec:
   resources:
     requests:
       storage: {{ .Values.storage.size }}
+{{- end }}
+{{ include "l8s.volumeClaim" . }}
+{{- if and .Values.models (include "l8s.downloadsFirst" .) }}
+---
+{{- /* On one host, an install's download runs before Helm makes the release's resources, so this makes the volume
+first, if it isn't there, with the release's own labels, which Helm then takes it over by. Its rights go once the
+install's first hooks are done. Argo CD makes the volume in the download's wave itself, so it skips these. */}}
+{{- $claim := include "l8s.volumeClaim" . | fromYaml }}
+{{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-name" .Release.Name }}
+{{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-namespace" .Release.Namespace }}
+{{- /* Cluster-scoped, so only where the chart makes such objects: with the gateway, as cluster.yaml. */}}
+{{- if and .Values.clusterResources .Values.gateway.enabled }}
+{{- $name := include "l8s.clusterName" . }}
+{{- /* RBAC can't limit create by name, so this keeps the right to the one volume, at its size. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-31"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+    argocd.argoproj.io/hook: Skip
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [persistentvolumeclaims]
+  matchConditions:
+    - name: volume-job
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-scale'"
+  validations:
+    - expression: "object.metadata.name == '{{ .Release.Name }}-models' && quantity(object.spec.resources.requests['storage']).compareTo(quantity('{{ .Values.storage.size }}')) == 0"
+      message: the volume Job makes only {{ .Release.Name }}-models, at {{ .Values.storage.size }}
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-30"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+    argocd.argoproj.io/hook: Skip
+spec:
+  policyName: {{ $name }}-volume
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+---
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+    argocd.argoproj.io/hook: Skip
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+    argocd.argoproj.io/hook: Skip
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-volume
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-scale
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: Skip
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.scaleSelectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}-scale
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: volume
+          image: {{ required "set gateway.image: the volume Job runs its binary" .Values.gateway.image }}
+          args: [volume]
+          env:
+            - name: CLAIM
+              value: {{ toJson $claim | quote }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+{{- end }}

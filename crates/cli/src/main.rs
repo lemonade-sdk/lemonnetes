@@ -146,6 +146,10 @@ enum Command {
         /// Switch to several hosts without asking.
         #[arg(long, requires = "several_hosts")]
         yes: bool,
+        /// Let an upgrade with --values remove models and engines the release has, which it
+        /// otherwise refuses, naming them.
+        #[arg(long)]
+        allow_removal: bool,
     },
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
@@ -443,6 +447,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             server_kind,
             several_hosts,
             yes,
+            allow_removal,
             ..
         } => {
             Options {
@@ -460,6 +465,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                     (true, false) => SeveralHosts::Ask,
                     (true, true) => SeveralHosts::Yes,
                 },
+                allow_removal,
             }
             .run(&settings, dry_run)
             .await?;

@@ -928,6 +928,37 @@ mod tests {
         );
     }
 
+    /// A cluster upgraded in place from v0.1.0 keeps K3s's default networks, as `l8s node token`
+    /// reads them from its Node and its `kubernetes` `ServiceCIDR`.
+    #[test]
+    fn ufw_refuses_a_cluster_upgraded_in_place_on_k3s_s_default_networks() {
+        let node: Node =
+            serde_json::from_value(serde_json::json!({"spec": {"podCIDRs": ["10.42.0.0/24"]}}))
+                .unwrap();
+        let services: ServiceCIDR = serde_json::from_value(serde_json::json!({
+            "metadata": {"name": "kubernetes"},
+            "spec": {"cidrs": ["10.43.0.0/16"]}
+        }))
+        .unwrap();
+        let upgraded = JoinToken {
+            on_k3s_networks: on_k3s_networks(&[node], &services),
+            ..token()
+        };
+        let refused = plan(
+            &upgraded,
+            "host-2",
+            None,
+            Some("192.168.1.0/24"),
+            &settings(Flags::default()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused,
+            "this cluster's pods or Services take addresses outside 198.18.0.0/16 and 198.19.0.0/17, the networks l8s install and the several-hosts playbook give K3s, and the only ones l8s join lets through ufw: with ufw off, l8s join changes no rules, and you let the cluster's networks and K3s's ports through yourself"
+        );
+        assert!(plan(&upgraded, "host-2", None, None, &settings(Flags::default())).is_ok());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_lan_is_the_network_of_the_address_this_host_reaches_the_server_from() {

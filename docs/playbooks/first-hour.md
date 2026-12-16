@@ -94,7 +94,7 @@ Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   2.6 GiB       
 Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   7.1 GiB       11.4 GiB       chat, tool-calling
 ```
 
-Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade stops while it downloads, so requests fail until it's back, which took under two minutes here. It's done when the command returns:
+Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downloads. Once the command returns, a request for the new model waits at the gateway until Lemonade has registered it:
 
 ```bash
 l8s models add Qwen3-0.6B-GGUF
@@ -190,10 +190,10 @@ engines:
     ctxSize: 4096
 ```
 
-Upgrade with it:
+Upgrade with it. `--allow-removal` lets it replace the default engines, which l8s otherwise refuses to remove:
 
 ```bash
-l8s install --values engines.yaml
+l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 

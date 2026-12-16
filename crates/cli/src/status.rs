@@ -10,7 +10,7 @@ use control::crd::{Model, ModelDeployment, ResourceStatus};
 use futures::{AsyncBufReadExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::batch::v1::Job;
-use k8s_openapi::api::core::v1::{Node, Pod, Secret, Service};
+use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod, Secret, Service};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
@@ -330,14 +330,81 @@ async fn engines(
     .filter_map(|m| Some((m.metadata.name?, m.spec.name)))
     .collect();
     let engines = list_kind(
-        &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
+        &Api::<ModelDeployment>::namespaced(client.clone(), &settings.namespace),
         "ModelDeployments",
     )
     .await?;
     if engines.is_empty() {
         return Ok((String::new(), true));
     }
-    Ok(engine_table(&engines, &served, lemonades, queues))
+    let mut short = BTreeMap::new();
+    let pods: Api<Pod> = Api::namespaced(client.clone(), &settings.namespace);
+    let config_maps: Api<ConfigMap> = Api::namespaced(client, &settings.namespace);
+    if let Ok(listed) = pods
+        .list(&ListParams::default().labels(&settings.selector("lemonade")))
+        .await
+    {
+        for pod in listed.items {
+            let wanted = match pod
+                .spec
+                .iter()
+                .flat_map(|s| s.volumes.iter().flatten())
+                .find(|v| v.name == "defaults")
+                .and_then(|v| v.config_map.as_ref())
+            {
+                Some(c) => config_maps
+                    .get_opt(&c.name)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|m| {
+                        m.annotations()
+                            .get("l8s.lemonade-server.ai/memory-mib")?
+                            .parse()
+                            .ok()
+                    }),
+                None => None,
+            };
+            if let (Some(node), Some(why)) = (
+                pod.spec.as_ref().and_then(|s| s.node_name.clone()),
+                short_of_memory_to_register(&pod, wanted),
+            ) {
+                short.insert(node, why);
+            }
+        }
+    }
+    Ok(engine_table(&engines, &served, lemonades, queues, &short))
+}
+
+/// Why `pod`'s registrar holds back a new engine, if it does: the memory its engines need,
+/// `wanted`, past what the kubelet has given it, as control annotates the pod.
+pub fn short_of_memory_to_register(pod: &Pod, wanted: Option<u64>) -> Option<String> {
+    let wanted = wanted?;
+    let allocated: u64 = pod
+        .annotations()
+        .get("l8s.lemonade-server.ai/memory-allocated")
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(0);
+    if allocated >= wanted {
+        return None;
+    }
+    let pending = pod
+        .status
+        .as_ref()
+        .and_then(|s| s.conditions.as_ref())
+        .and_then(|c| c.iter().find(|c| c.type_ == "PodResizePending"))
+        .map_or_else(String::new, |c| {
+            format!(
+                "; the resize is {}{}",
+                c.reason.as_deref().unwrap_or("pending").to_lowercase(),
+                c.message
+                    .as_deref()
+                    .map_or_else(String::new, |m| format!(": {m}"))
+            )
+        });
+    Some(format!(
+        "registering once Lemonade's pod has the {wanted} MiB its engines need; it has {allocated} MiB{pending}"
+    ))
 }
 
 /// The engines' table, each on its host, from their `ModelDeployments` and the served names of
@@ -349,6 +416,7 @@ fn engine_table(
     served: &BTreeMap<String, String>,
     lemonades: &BTreeMap<String, Result<Lemonade, String>>,
     queues: &Result<BTreeMap<String, Queue>, String>,
+    short: &BTreeMap<String, String>,
 ) -> (String, bool) {
     let mut ready = true;
     let mut rows = vec![
@@ -370,7 +438,15 @@ fn engine_table(
     let mut unknown = BTreeSet::new();
     for engine in engines {
         let name = engine.metadata.name.clone().unwrap_or_default();
-        let why = condition(engine.status.as_ref(), "Ready");
+        let mut why = condition(engine.status.as_ref(), "Ready");
+        let unregistered = engine
+            .status
+            .iter()
+            .flat_map(|s| &s.conditions)
+            .any(|c| c.type_ == "Ready" && c.reason == "NotRegistered");
+        if unregistered && let Some(short) = short.get(&engine.spec.node) {
+            why = Err(short.clone());
+        }
         ready &= why.is_ok();
         // A Lemonade that didn't answer is named under the hosts.
         let registered = match lemonades.get(&engine.spec.node) {
@@ -814,6 +890,52 @@ pub async fn logs(
         println!("{line}");
     }
     Ok(())
+}
+
+/// Why the download Job failed, if it's revision `revision`'s and failed: its files that differ
+/// from their pins, and l8s's own lines, from its log.
+pub async fn download_failure(
+    client: Client,
+    settings: &Settings,
+    revision: i64,
+) -> Option<String> {
+    let job = Api::<Job>::namespaced(client.clone(), &settings.namespace)
+        .get_opt(&format!("{}-download", settings.release))
+        .await
+        .ok()??;
+    let failed = job
+        .status
+        .as_ref()?
+        .conditions
+        .iter()
+        .flatten()
+        .any(|c| c.type_ == "Failed" && c.status == "True");
+    let its = job
+        .labels()
+        .get("l8s.lemonade-server.ai/revision")
+        .is_some_and(|r| *r == revision.to_string());
+    if !failed || !its {
+        return None;
+    }
+    let (selector, container) = Part::Download.pods(settings);
+    let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let listed = pods
+        .list(&ListParams::default().labels(&selector))
+        .await
+        .ok()?
+        .items;
+    let pod = pick(&listed, Part::Download, None, &settings.namespace).ok()?;
+    let params = LogParams {
+        container: Some(container.to_owned()),
+        ..LogParams::default()
+    };
+    let log = pods.logs(&pod, &params).await.ok()?;
+    // Lemonade's download progress rewrites its line with carriage returns.
+    let lines: Vec<&str> = log
+        .split(['\n', '\r'])
+        .filter(|l| l.ends_with(": FAILED") || l.starts_with("l8s: "))
+        .collect();
+    (!lines.is_empty()).then(|| format!("  {}\n", lines.join("\n  ")))
 }
 
 /// Serves the gateway on localhost's `port`, through the API server, until interrupted.
@@ -1271,7 +1393,8 @@ mod tests {
                 longest_wait: Some(std::time::Duration::from_secs(292)),
             },
         )]));
-        let (listed, ready) = engine_table(&engines, &served, &lemonades, &queues);
+        let (listed, ready) =
+            engine_table(&engines, &served, &lemonades, &queues, &BTreeMap::new());
         assert!(!ready);
         assert_eq!(
             listed,
@@ -1284,6 +1407,7 @@ mod tests {
             &served,
             &BTreeMap::new(),
             &Err("the gateway isn't running".to_owned()),
+            &BTreeMap::new(),
         );
         assert!(
             listed.ends_with(
@@ -1293,6 +1417,57 @@ mod tests {
             ),
             "{listed}"
         );
+    }
+
+    #[test]
+    fn an_engine_its_lemonade_holds_back_for_memory_says_so_and_not_its_pins() {
+        let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "ModelDeployment",
+            "metadata": {"name": "lemonade-qwen"},
+            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": []},
+            "status": {"conditions": [{
+                "type": "Ready", "status": "False", "reason": "NotRegistered",
+                "message": "the Lemonade at 10.0.0.9:13305 hasn't registered it: its pod's register container logs say why, such as its model's files not matching their pins",
+                "lastTransitionTime": "2026-12-07T00:00:00Z"
+            }]}
+        }))
+        .unwrap();
+        let lemonade = |allocated: Option<&str>, pending: Option<&str>| -> Pod {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "lemonade-0", "annotations": allocated
+                    .map_or_else(|| serde_json::json!({}), |a| serde_json::json!({"l8s.lemonade-server.ai/memory-allocated": a}))},
+                "status": {"conditions": pending.map_or_else(Vec::new, |reason| vec![serde_json::json!({
+                    "type": "PodResizePending", "status": "True", "reason": reason,
+                    "message": "Node didn't have enough capacity: memory"
+                })])}
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            short_of_memory_to_register(&lemonade(Some("4915"), None), Some(4915)),
+            None
+        );
+        assert_eq!(
+            short_of_memory_to_register(&lemonade(None, None), None),
+            None
+        );
+        let short =
+            short_of_memory_to_register(&lemonade(None, Some("Infeasible")), Some(4915)).unwrap();
+        assert_eq!(
+            short,
+            "registering once Lemonade's pod has the 4915 MiB its engines need; it has 0 MiB; the resize is infeasible: Node didn't have enough capacity: memory"
+        );
+        let (listed, ready) = engine_table(
+            &[engine],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &Ok(BTreeMap::new()),
+            &BTreeMap::from([("host-1".to_owned(), short.clone())]),
+        );
+        assert!(!ready);
+        assert!(listed.lines().nth(1).unwrap().ends_with(&short), "{listed}");
+        assert!(!listed.contains("pins"), "{listed}");
     }
 
     #[test]

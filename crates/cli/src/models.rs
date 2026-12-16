@@ -279,7 +279,7 @@ pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
 }
 
 /// The release's own values.
-fn release_values(settings: &Settings) -> Result<Value, String> {
+pub fn release_values(settings: &Settings) -> Result<Value, String> {
     let json = helm_output(
         settings,
         &["get", "values", &settings.release, "--output", "json"],

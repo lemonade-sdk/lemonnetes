@@ -28,7 +28,7 @@ Run these on the K3s server, in the clone at the release's tag that the agents p
    engineParallel: 2
    ```
 
-   The engine runs on every host, since it needs no tag, with two slots of 131,072 tokens on each, in about 27.3 GiB of GPU memory. Once the model is on both hosts, `l8s status` shows them ready.
+   The engine runs on every host, since it needs no tag, with two slots of 131,072 tokens on each, in about 27.3 GiB of GPU memory. The second runs a subagent or another session beside a turn ([why](agents-with-coder.md#run-the-demo)). Once the model is on both hosts, `l8s status` shows them ready.
 
    To issue keys as a cluster admin, act as a member of `l8s:operators`, as `l8s install` would. Skip this if you're in the group:
 

@@ -1,6 +1,7 @@
 """Several hosts: a host serves the tags a cluster admin's node labels trust it for, a label on two
-hosts takes the idler one and keeps each session on its own, and each host gets its models and
-builds from the registry or another host, checked against their pins."""
+hosts takes the idler one and keeps each session on its own, each host gets its models and builds
+from the registry or another host, checked against their pins, and an upgrade restarts only a host
+that gains a model, dropping no request."""
 
 import base64
 import datetime
@@ -12,7 +13,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, kubectl, pinned
+from conftest import Lemonade, Load, endings, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -752,7 +753,7 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
 
 
 @pytest.mark.smoke
-def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_the_other_host(
+def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_and_a_copy_comes_from_the_other_host(
     gateway,
 ):
     node = "k3d-l8s-agent-1"
@@ -784,27 +785,34 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     try:
         kubectl("scale", f"deploy/lemonade-{node}", "--replicas=1")
         deadline = time.monotonic() + 300
-        terminated = None
-        while terminated is None and time.monotonic() < deadline:
+        log = ""
+        while "differs from its pins" not in log and time.monotonic() < deadline:
             time.sleep(2)
-            for pod in json.loads(
-                kubectl(
-                    "get",
-                    "pods",
-                    "-l",
-                    f"l8s.lemonade-server.ai/host={node}",
-                    "-o",
-                    "json",
-                )
-            )["items"]:
-                for state in pod["status"].get("initContainerStatuses", []):
-                    ended = (state.get("lastState") or {}).get("terminated") or (
-                        state.get("state") or {}
-                    ).get("terminated")
-                    terminated = ended or terminated
-        assert terminated, "the import container never ended"
-        assert terminated["exitCode"] == 2, terminated
-        assert "differs from its pins" in terminated.get("message", ""), terminated
+            log = subprocess.run(
+                ["kubectl", "-n", "lemonade", "logs", f"deploy/lemonade-{node}"]
+                + ["-c", "register"],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).stdout
+        assert "differs from its pins" in log, log
+        deadline = time.monotonic() + 60
+        while True:
+            reasons = [
+                [
+                    c["reason"]
+                    for c in item.get("status", {}).get("conditions", [])
+                    if c["type"] == "Ready"
+                ]
+                for item in json.loads(
+                    kubectl("get", "modeldeployments", "-o", "json")
+                )["items"]
+                if item["spec"]["node"] == node
+            ]
+            if reasons and all(r == ["NotRegistered"] for r in reasons):
+                break
+            assert time.monotonic() < deadline, reasons
+            time.sleep(2)
     finally:
         scale(node, 0)
         subprocess.run(
@@ -1205,3 +1213,157 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
     assert placed()["legal"] == {TRUSTED}
     upgrade("--set-json", f"engines={json.dumps(values['engines'])}")
     assert "legal" not in placed()
+
+
+def lemonades() -> dict[str, str]:
+    """Each host's Lemonade pod UID, by its node."""
+    pods = json.loads(
+        kubectl("get", "pods", "-l", "l8s.lemonade-server.ai/host", "-o", "json")
+    )["items"]
+    return {
+        p["spec"]["nodeName"]: p["metadata"]["uid"]
+        for p in pods
+        if not p["metadata"].get("deletionTimestamp")
+    }
+
+
+def upgraded_with(added: dict) -> int:
+    """Upgrades the install with one more engine, and returns the revision before.
+
+    Args:
+        added: The engine, of a model the install declares.
+
+    Returns:
+        The revision to roll back to.
+    """
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    history = subprocess.run(
+        ["helm", "-n", "lemonade", "history", "lemonade", "-o", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    subprocess.run(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--wait",
+            "--timeout",
+            "20m",
+            "--set-json",
+            f"engines={json.dumps([*values['engines'], added])}",
+        ],
+        check=True,
+    )
+    return json.loads(history)[-1]["revision"]
+
+
+def rolled_back(revision: int) -> None:
+    """Rolls the install back to `revision`, and waits for every host's Lemonade."""
+    subprocess.run(
+        ["helm", "-n", "lemonade", "rollback", "lemonade", str(revision), "--wait"]
+        + ["--timeout", "20m"],
+        check=True,
+    )
+    for node in ("k3d-l8s-agent-0", "k3d-l8s-agent-1"):
+        kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
+
+
+@pytest.mark.timeout(2400, method="thread")
+def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
+    legal = os.environ.get("KEY_LEGAL")
+    if not legal:
+        raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
+    before = lemonades()
+    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-engine") as load:
+        time.sleep(5)
+        started = time.monotonic()
+        revision = upgraded_with(
+            {
+                "name": "legal-0",
+                "model": "Qwen3-0.6B",
+                "tags": ["legal"],
+                "ctxSize": 2048,
+            }
+        )
+        try:
+            status, answer, _ = gateway.call(
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen3-0.6B",
+                    "messages": [{"role": "user", "content": "Say yes."}],
+                    "max_tokens": 4,
+                    "enable_thinking": False,
+                },
+                key=legal,
+                timeout=300,
+            )
+            assert status == 200, answer
+            ended = time.monotonic()
+        finally:
+            after = lemonades()
+            rolled_back(revision)
+    assert after == before, "an engine of a model its host has restarted a Lemonade"
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )
+
+
+@pytest.mark.timeout(2400, method="thread")
+def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
+    gateway, keys
+):
+    before = lemonades()
+    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-model") as load:
+        time.sleep(5)
+        started = time.monotonic()
+        revision = upgraded_with(
+            {
+                "name": "embeddings-1",
+                "model": "nomic-embed-text-v1-GGUF",
+                "tags": [],
+                "ctxSize": 2048,
+            }
+        )
+        try:
+            kubectl(
+                "rollout",
+                "status",
+                "deploy/lemonade-k3d-l8s-agent-1",
+                "--timeout=10m",
+            )
+            ended = time.monotonic()
+        finally:
+            after = lemonades()
+            rolled_back(revision)
+    assert after["k3d-l8s-agent-0"] == before["k3d-l8s-agent-0"], (
+        "another host's Lemonade restarted"
+    )
+    assert after["k3d-l8s-agent-1"] != before["k3d-l8s-agent-1"], (
+        "a model new to its host left its Lemonade running, so its volumes lack the model"
+    )
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )
+    print(
+        "the longest wait to a first event was "
+        f"{max(a.first_event - a.started for a in answered):.1f} s"
+    )

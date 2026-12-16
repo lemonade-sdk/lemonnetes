@@ -245,7 +245,7 @@ Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.co
 
 ## Upgrade
 
-Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools such as Argo CD render without the cluster, as `helm template` does, so the chart refuses to render for them, since it would find no host; `renderWithoutCluster=true` renders without hosts, for checks only.
+Install and upgrade several hosts with the Helm CLI or `l8s`, which let the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools such as Argo CD render without the cluster, as `helm template` does, so the chart refuses to render for them, since it would find no host; `renderWithoutCluster=true` renders without hosts, for checks only.
 
 Apply each new version's custom resource definitions before its upgrade. An older ModelDeployment definition would drop the field control reads to check each engine's host labels, so the chart refuses to upgrade until it's applied:
 
@@ -261,7 +261,7 @@ A host's Lemonade starts from values at every pod start, so a setting changed th
 
 ## Repair a host's copy of a model
 
-If a host's Lemonade stops with "differs from its pins", its copy is damaged:
+If a host's engines stay unready with the reason `NotRegistered`, and `kubectl -n lemonade logs deploy/lemonade-<node> -c register` says "differs from its pins", its copy is damaged:
 
 1. Scale the Deployment `lemonade-<node>` to 0.
 2. On the host, run `sudo k3s crictl rmi <image>`, with the image `kubectl -n lemonade describe pod` names.
