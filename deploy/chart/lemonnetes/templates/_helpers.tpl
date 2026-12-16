@@ -384,6 +384,48 @@ protocol, benchmarking, reserved, and NAT64 ranges and egress.extraExcludedCIDRs
       protocol: TCP
 {{- end }}
 
+{{- /* With proxy.https, the env that sends the download and build Jobs' fetches through it, as
+Lemonade's libcurl and Hugging Face's and GitHub's clients read it, but not their own Lemonade's, the
+registry's, or any Service's. */}}
+{{- define "l8s.proxyEnv" -}}
+{{- with .Values.proxy.https }}
+{{- $no := concat (list "localhost" "127.0.0.1" "::1" ".svc" ".cluster.local") ($.Values.proxy.noProxy | default list) | uniq | join "," }}
+- name: HTTPS_PROXY
+  value: {{ . | quote }}
+- name: https_proxy
+  value: {{ . | quote }}
+- name: NO_PROXY
+  value: {{ $no | quote }}
+- name: no_proxy
+  value: {{ $no | quote }}
+{{- end }}
+{{- end }}
+
+{{- /* An egress rule to proxy.https's port at its address, from the URL or proxy.cidrs. */}}
+{{- define "l8s.proxyEgress" -}}
+{{- $url := urlParse .Values.proxy.https }}
+{{- $port := regexFind ":[0-9]+$" $url.host | trimPrefix ":" }}
+{{- $port = $port | default (ternary "443" "80" (eq $url.scheme "https")) }}
+{{- $name := trimSuffix (printf ":%s" $port) $url.host | trimPrefix "[" | trimSuffix "]" }}
+{{- $cidrs := .Values.proxy.cidrs | default list }}
+{{- if regexMatch "^[0-9]{1,3}([.][0-9]{1,3}){3}$" $name }}
+{{- $cidrs = append $cidrs (printf "%s/32" $name) }}
+{{- else if contains ":" $name }}
+{{- $cidrs = append $cidrs (printf "%s/128" $name) }}
+{{- end }}
+{{- if not $cidrs }}
+{{- fail (printf "proxy.cidrs: list %s's addresses, which the download Job's NetworkPolicy lets it reach" $name) }}
+{{- end }}
+- to:
+    {{- range $cidrs | uniq }}
+    - ipBlock:
+        cidr: {{ . }}
+    {{- end }}
+  ports:
+    - port: {{ $port }}
+      protocol: TCP
+{{- end }}
+
 {{- define "l8s.downloadSelectorLabels" -}}
 app.kubernetes.io/name: l8s
 app.kubernetes.io/instance: {{ .Release.Name }}

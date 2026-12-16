@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use etcetera::BaseStrategy;
@@ -240,6 +241,17 @@ impl Settings {
                 .map_err(|e| e.to_string())?,
             None => Config::infer().await.map_err(|e| e.to_string())?,
         };
+        // A proxy from HTTPS_PROXY can't reach this host's loopback, where l8s install's K3s answers.
+        let host = config.cluster_url.host().unwrap_or_default();
+        let loopback = host == "localhost"
+            || host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        if loopback {
+            config.proxy_url = None;
+        }
         if impersonate {
             if let Some(user) = &self.as_user {
                 config.auth_info.impersonate = Some(user.clone());

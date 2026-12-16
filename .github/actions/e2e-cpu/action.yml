@@ -20,6 +20,9 @@ inputs:
   hosts:
     description: Install on a k3d server and two agents with tests/e2e/hosts.yaml, a Lemonade on each agent, with the registry's certificate in $RUNNER_TEMP/registry.
     default: "false"
+  proxy:
+    description: An HTTP proxy at an IP address, which the download Job reaches the internet through.
+    default: ""
   slow:
     description: Also run the tests marked slow, which download more than 1 GB.
     default: "false"
@@ -125,6 +128,7 @@ runs:
         GATEWAY: ${{ inputs.gateway }}
         INSTALL_AS: ${{ inputs.install-as }}
         HOSTS: ${{ inputs.hosts }}
+        PROXY: ${{ inputs.proxy }}
       run: |
         source .github/scripts/annotate-failures.sh "install"
         kubectl create namespace lemonade
@@ -142,6 +146,9 @@ runs:
           kubectl -n lemonade create secret generic l8s-registry-tls \
             --from-file="$RUNNER_TEMP/registry/tls.crt" --from-file="$RUNNER_TEMP/registry/tls.key" --from-file="$RUNNER_TEMP/registry/ca.crt"
           values+=(-f tests/e2e/hosts.yaml)
+        fi
+        if [ -n "$PROXY" ]; then
+          values+=(--set "proxy.https=$PROXY")
         fi
         # A fixed context keeps memory use the same everywhere: Lemonade's auto-tune reads /proc/meminfo, which ignores a container's memory limit.
         values=(--set devices=null --set backend=cpu --set settings.ctx_size=8192 "${values[@]}")

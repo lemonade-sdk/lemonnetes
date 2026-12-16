@@ -19,6 +19,20 @@ This playbook picks up after the README's [Try it](../../README.md#try-it), or [
 - **Port 13308:** Lemonnetes uses it, so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it, and either can take memory the other needs.
 - **Other distributions:** see [Run it on other distributions and Windows](other-distributions.md).
 
+## Behind a corporate proxy
+
+Set the proxy in your shell first, as curl and Helm read it, and run `l8s install` or `l8s join` there. Both read `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, or their lowercase names; `--dry-run` shows what they pass on, with any password in the proxy's URL replaced by `***`:
+
+```bash
+export HTTPS_PROXY=http://proxy.example.lan:3128 NO_PROXY=.example.lan
+```
+
+- **K3s and its image pulls:** `l8s install` and `l8s join` write the proxy to `/etc/rancher/k3s/l8s-proxy.env`, which only root may read, for K3s's install script to [pass to K3s](https://docs.k3s.io/advanced#configuring-an-http-proxy) and its containerd. Its `NO_PROXY` always holds `localhost`, `127.0.0.0/8`, `::1`, the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16`, Lemonnetes's networks in `198.18.0.0/15`, `.svc`, and `.cluster.local`, then on a joined host the K3s server's name, then yours. Add a host's public addresses, if it has any, to `NO_PROXY`. Pods get none of this.
+- **Downloads:** `l8s install` sets the chart's `proxy` values from the same variables, with the addresses the proxy's name resolves to. The download and ROCm build Jobs then fetch models and builds through the proxy, and their NetworkPolicy lets them reach the internet only through it. Installing the chart with Helm, set `proxy.https`, `proxy.noProxy`, and, for a proxy named by its host name, `proxy.cidrs`, its addresses. Lemonade and its engines never reach the internet, so they get none of this. The docs fetcher doesn't use the proxy.
+- **Windows:** `l8s install` doesn't pass the proxy to Rancher Desktop. Set it there, in **Preferences**, **WSL**, **Proxy**, an [experimental setting](https://docs.rancherdesktop.io/ui/preferences/wsl/proxy/) that forwards its VM's traffic to the proxy, before running `l8s install`.
+
+A password in the proxy's URL stays in the files above and in the release's values, which anyone who may read Helm's release Secrets in the release namespace reads too.
+
 ## Verify a release
 
 Verify a release's chart before you install it. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. These commands work in bash and PowerShell:

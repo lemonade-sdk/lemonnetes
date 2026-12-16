@@ -1463,6 +1463,15 @@ jobs:
           source .github/scripts/annotate-failures.sh "Cluster"
           bash .github/scripts/cluster.sh "$FLAVOR"
 
+      - name: On kind, a proxy, which the download Job then reaches the internet through, and only it
+        if: matrix.flavor == 'kind'
+        run: |
+          printf 'http_port 3128\nhttp_access allow all\ncache deny all\n' > "$RUNNER_TEMP/squid.conf"
+          docker run -d --name l8s-proxy --network l8s-kind -v "$RUNNER_TEMP/squid.conf:/etc/squid/squid.conf:ro" \
+            "$(grep -om1 'docker.io/ubuntu/squid:[^ ]*' .github/pins/Dockerfile)"
+          ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "l8s-kind").IPAddress}}' l8s-proxy)
+          echo "PROXY=http://$ip:3128" >> "$GITHUB_ENV"
+
       - name: On kind, cert-manager, which then issues the gateway's certificate in place of the chart's own CA
         if: matrix.flavor == 'kind'
         timeout-minutes: 5
@@ -1487,7 +1496,15 @@ jobs:
         with:
           flavor: ${{ matrix.flavor }}
           install-as: ${{ matrix.install-as || 'cluster-admin' }}
+          proxy: ${{ env.PROXY }}
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
+
+      - name: On kind, the download Job fetched the model through the proxy
+        if: matrix.flavor == 'kind'
+        run: |
+          log=$(docker exec l8s-proxy cat /var/log/squid/access.log)
+          grep -q ' CONNECT huggingface.co:443 ' <<< "$log" ||
+            { echo "::error::the proxy saw no CONNECT to huggingface.co: $(tail -n 5 <<< "$log")"; exit 1; }
 
       - name: On kind, the certificate the tests verified came from cert-manager
         if: matrix.flavor == 'kind'

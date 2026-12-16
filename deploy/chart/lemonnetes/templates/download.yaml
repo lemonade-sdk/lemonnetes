@@ -84,8 +84,8 @@ spec:
     - Ingress
     - Egress
   # Cluster DNS; HTTPS outside the LAN and the cluster, where Hugging Face and GitHub serve models
-  # and engine builds, since the Jobs run code those downloads bring; any mirror listed; and with
-  # zot, zot.
+  # and engine builds, since the Jobs run code those downloads bring, or with proxy.https, only the
+  # proxy; any mirror listed; and with zot, zot.
   egress:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     {{- if .Values.zot.enabled }}
@@ -98,7 +98,11 @@ spec:
         - port: 5000
           protocol: TCP
     {{- end }}
+    {{- if .Values.proxy.https }}
+    {{- include "l8s.proxyEgress" . | nindent 4 }}
+    {{- else }}
     {{- include "l8s.httpsOutsideExcluded" . | nindent 4 }}
+    {{- end }}
     {{- with .Values.egress.mirrorCIDRs }}
     - to:
         {{- range . }}
@@ -232,6 +236,7 @@ spec:
               value: /var/lib/lemonade
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/download.json
+            {{- include "l8s.proxyEnv" . | nindent 12 }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- if or $requests $limits }}

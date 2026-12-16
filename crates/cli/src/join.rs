@@ -23,7 +23,7 @@ use x509_cert::der::Decode;
 
 use crate::config::Settings;
 use crate::install::{
-    Os, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks,
+    Os, Panic, Proxy, check_panic, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks,
     panic_unit_here, render_gid, root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
@@ -445,6 +445,8 @@ pub struct NewHost {
     pub ufw: bool,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The proxy this host reaches the internet through, if any.
+    pub proxy: Option<Proxy>,
 }
 
 impl NewHost {
@@ -459,6 +461,7 @@ impl NewHost {
             ufw: fs::read_to_string(UFW)
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
+            proxy: Proxy::from_env(),
         })
     }
 
@@ -497,6 +500,38 @@ impl NewHost {
         }
         Ok(())
     }
+}
+
+/// ufw's rules for K3s: its networks, on its own interfaces, and its ports from `lan`, the hosts'
+/// LAN.
+fn ufw_steps(lan: &str) -> Vec<Step> {
+    let mut steps: Vec<Step> = K3S_RANGES
+        .into_iter()
+        .flat_map(|(flag, comment)| {
+            K3S_INTERFACES.map(|interface| {
+                Step::Run(Run::root([
+                    "ufw",
+                    "allow",
+                    "in",
+                    "on",
+                    interface,
+                    "from",
+                    k3s_network(flag),
+                    "to",
+                    "any",
+                    "comment",
+                    comment,
+                ]))
+            })
+        })
+        .collect();
+    steps.extend(K3S_PORTS.map(|(port, protocol, comment)| {
+        Step::Run(Run::root([
+            "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol, "comment",
+            comment,
+        ]))
+    }));
+    steps
 }
 
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
@@ -561,29 +596,7 @@ pub fn plan(
                 K3S_RANGES.map(|(flag, _)| k3s_network(flag)).join(" and ")
             ));
         }
-        before.extend(K3S_RANGES.into_iter().flat_map(|(flag, comment)| {
-            K3S_INTERFACES.map(|interface| {
-                Step::Run(Run::root([
-                    "ufw",
-                    "allow",
-                    "in",
-                    "on",
-                    interface,
-                    "from",
-                    k3s_network(flag),
-                    "to",
-                    "any",
-                    "comment",
-                    comment,
-                ]))
-            })
-        }));
-        before.extend(K3S_PORTS.map(|(port, protocol, comment)| {
-            Step::Run(Run::root([
-                "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol,
-                "comment", comment,
-            ]))
-        }));
+        before.extend(ufw_steps(lan));
     }
     before.extend(panic.steps("k3s-agent", host.panic_unit));
     let mut steps = k3s_steps(
@@ -599,6 +612,9 @@ pub fn plan(
             ),
         ],
         Some((JOIN_DEADLINE, JOIN_STUCK)),
+        host.proxy
+            .as_ref()
+            .map(|proxy| (proxy, std::slice::from_ref(&server))),
     );
     // Under OpenRC, K3s's install script returns once the agent starts, before it registers.
     let mut registered = Run::root([
@@ -735,6 +751,7 @@ mod tests {
             k3s: false,
             ufw: false,
             panic_unit: false,
+            proxy: None,
         }
     }
 
@@ -806,6 +823,32 @@ mod tests {
         .to_string();
         assert!(joined.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"));
         assert!(joined.contains("--protect-kernel-defaults"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn behind_a_proxy_a_host_joins_reaching_the_server_directly() {
+        let host = NewHost {
+            proxy: Some(crate::install::Proxy {
+                https: "http://proxy.example.lan:3128".to_owned(),
+                http: Some("http://proxy.example.lan:3128".to_owned()),
+                no: Vec::new(),
+                addresses: Vec::new(),
+            }),
+            ..linux()
+        };
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Reboot,
+            &host,
+            &settings(Flags::default()),
+        )
+        .unwrap();
+        golden("join-linux-proxy", &plan);
+        assert!(plan.to_string().contains(",server.example.lan"), "{plan}");
     }
 
     #[test]
