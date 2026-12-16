@@ -2559,19 +2559,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_session_takes_the_idler_engine_and_a_loaded_one_only_among_equals() {
-        let (control, _sessions, _models, _engines) = hosts(2);
-        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let (control, _sessions, _models, engines) = hosts(2);
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let engines: Vec<tokio::net::TcpListener> = engines
+            .into_iter()
+            .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
+            .collect();
         let candidates = gateway
             .control
             .open_request(&KeyHash::of(KEY), None)
             .unwrap()
             .candidates;
-        let room = |running, waiting| {
-            (
-                Arc::new(Semaphore::new(running + waiting)),
-                Arc::new(Semaphore::new(running)),
-            )
-        };
         let chosen = |gateway: &Gateway, session: &str| {
             gateway.choose(session, &candidates).unwrap().deployment
         };
@@ -2585,20 +2589,16 @@ mod tests {
             "engine-finance-1",
             "both idle: the loaded one, over the first by name"
         );
-        gateway.engines.lock().insert(
-            "engine-finance-1".to_owned(),
-            room(PARALLEL - 1, ENGINE_WAITING),
-        );
+        // Another session's request, on the loaded engine, holds one of its slots.
+        let (call, on, socket) = chat_on(&gateway, &engines, OTHER_KEY).await;
+        assert_eq!(on, 1);
         assert_eq!(
             chosen(&gateway, "uid-new"),
             "engine-finance",
             "the idler engine, though it must load, over sharing a loaded one's host"
         );
         gateway.remember("uid-stuck".to_owned(), "engine-finance".to_owned());
-        gateway.engines.lock().insert(
-            "engine-finance-1".to_owned(),
-            room(PARALLEL, ENGINE_WAITING),
-        );
+        answer(call, socket).await;
         assert_eq!(
             chosen(&gateway, "uid-stuck"),
             "engine-finance",
@@ -4560,7 +4560,7 @@ mod tests {
         tokio::net::TcpStream,
     )> {
         let mut held = Vec::new();
-        for _ in 0..PARALLEL {
+        for _ in 0..gateway.engine_parallel {
             let call = tokio::spawn(gateway.clone().handle(chat(
                 key,
                 "/v1/chat/completions",
@@ -4571,6 +4571,26 @@ mod tests {
             held.push((call, socket));
         }
         held
+    }
+
+    /// Sends `requests` to the engine-finance that `fill` filled, and returns them once all wait for
+    /// its slots.
+    async fn queue(
+        gateway: &Arc<Gateway>,
+        requests: impl IntoIterator<Item = Request<Full<Bytes>>>,
+    ) -> Vec<tokio::task::JoinHandle<Result<Response<Body>, Infallible>>> {
+        let calls: Vec<_> = requests
+            .into_iter()
+            .map(|request| tokio::spawn(gateway.clone().handle(request)))
+            .collect();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(gateway, "engine-finance") < calls.len() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the requests didn't wait for a slot");
+        calls
     }
 
     /// The requests waiting for a slot of `engine`.
@@ -4894,11 +4914,15 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let (control, _sessions, _engine) = control();
-            let gateway = Arc::new(
-                Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
-                    .with_waits(HEADERS_TIMEOUT, Duration::from_millis(100)),
-            );
+            let (control, _sessions, engine) = control();
+            let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+            let gateway = Arc::new(Gateway::new(
+                control.clone(),
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
             let send = |request| gateway.clone().handle(request);
             let path = "/v1/chat/completions";
             for (body, code) in [
@@ -4937,28 +4961,47 @@ mod tests {
                 "tools_not_enabled",
             );
 
-            // After the request opens: admission full, the slot wait, and the waiting share.
-            gateway.engines.lock().insert(
-                "engine-finance".to_owned(),
-                (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0))),
-            );
+            // After the request opens, behind an engine whose one slot a request holds that it
+            // never answers: admission full, the slot wait, and the waiting share.
+            let one_slot = |control, budget, wait| {
+                Arc::new(
+                    Gateway::new(control, "lemonade-key".to_owned(), budget, IDLE, 1)
+                        .with_waits(HEADERS_TIMEOUT, wait),
+                )
+            };
+            let admitting = one_slot(control.clone(), ROOMY, SLOT_WAIT);
+            let _running = fill(&admitting, &engine, KEY).await;
+            let _waiting = queue(&admitting, (0..ENGINE_WAITING).map(|_| sized(KEY, CHAT))).await;
+            let at_once = |gateway: &Arc<Gateway>, key: &str| {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    gateway.clone().handle(sized(key, CHAT)),
+                )
+            };
+            let refused = at_once(&admitting, KEY).await.expect("refused at once");
+            check(refusal_code(refused.unwrap()).await, "engine_busy");
+            let waited = one_slot(control, ROOMY, Duration::from_millis(100));
+            let _running = fill(&waited, &engine, KEY).await;
             check(
-                refusal_code(send(chat(KEY, path, CHAT)).await.unwrap()).await,
+                refusal_code(waited.clone().handle(sized(KEY, CHAT)).await.unwrap()).await,
                 "engine_busy",
             );
-            gateway.engines.lock().insert(
-                "engine-finance".to_owned(),
-                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0))),
+            // A label's waiting requests may hold a quarter of the budget: 1 KiB, which one of
+            // alice's longer prompts fills, so bob's waits for no slot.
+            let (shared, engines) = world(
+                &["finance"],
+                &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])],
+                false,
             );
-            check(
-                refusal_code(send(chat(KEY, path, CHAT)).await.unwrap()).await,
-                "engine_busy",
+            let shared = one_slot(shared, 4 << 10, SLOT_WAIT);
+            let _running = fill(&shared, &engines[0], KEY).await;
+            let prompt = format!(
+                r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
+                "a".repeat(1 << 10)
             );
-            let _share = gateway.waiting_room("finance", usize::MAX);
-            check(
-                refusal_code(send(chat(KEY, path, CHAT)).await.unwrap()).await,
-                "engine_busy",
-            );
+            let _holder = queue(&shared, [sized(KEY, prompt)]).await;
+            let refused = at_once(&shared, "l8s-b").await.expect("refused at once");
+            check(refusal_code(refused.unwrap()).await, "engine_busy");
         });
         assert_eq!(walked.len(), 10, "{walked:?}");
     }
@@ -5035,32 +5078,24 @@ mod tests {
             .unwrap();
         let mut at = 0;
         runtime.block_on(async {
-            let (control, mut sessions, _engine) = control();
+            let (control, mut sessions, engine) = control();
+            let engine = tokio::net::TcpListener::from_std(engine).unwrap();
             let gateway = Arc::new(Gateway::new(
                 control,
                 "lemonade-key".to_owned(),
                 ROOMY,
                 IDLE,
-                PARALLEL,
+                1,
             ));
-            let running = Arc::new(Semaphore::new(0));
-            gateway.engines.lock().insert(
-                "engine-finance".to_owned(),
-                (
-                    Arc::new(Semaphore::new(PARALLEL + ENGINE_WAITING)),
-                    Arc::clone(&running),
-                ),
-            );
-            let call = tokio::spawn(gateway.clone().handle(chat(
-                KEY,
-                "/v1/chat/completions",
-                CHAT,
-            )));
-            while waiting(&gateway, "engine-finance") == 0 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            // Another of alice's sessions holds the engine's one slot.
+            let (_, mut other, ..) = objects(0);
+            other.metadata.name = Some(String::from(KeyHash::of(OTHER_KEY)));
+            other.metadata.uid = Some("uid-other-session".to_owned());
+            sessions.apply_watcher_event(&watcher::Event::Apply(other));
+            let (holder, socket) = fill(&gateway, &engine, OTHER_KEY).await.remove(0);
+            let call = queue(&gateway, [sized(KEY, CHAT)]).await.remove(0);
             sessions.apply_watcher_event(&watcher::Event::Delete(objects(0).1));
-            running.add_permits(1);
+            answer(holder, socket).await;
             let response = call.await.unwrap().unwrap();
             assert_eq!(refusal_code(response).await, "invalid_api_key");
         });
@@ -5083,16 +5118,21 @@ mod tests {
             .build()
             .unwrap();
         paused.block_on(async {
+            let (control, engines) = world(
+                &["finance"],
+                &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])],
+                false,
+            );
             let gateway = Arc::new(Gateway::new(
-                control().0,
+                control,
                 "lemonade-key".to_owned(),
                 128,
                 IDLE,
-                PARALLEL,
+                1,
             ));
-            let stalled = || {
+            let stalled = |key: &str| {
                 Request::post("/v1/chat/completions")
-                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                    .header(AUTHORIZATION, format!("Bearer {key}"))
                     .header(CONTENT_LENGTH, 10)
                     .body(StreamBody::new(stream::pending::<
                         Result<Frame<Bytes>, Infallible>,
@@ -5100,22 +5140,19 @@ mod tests {
                     .unwrap()
             };
             check(
-                refusal_code(gateway.clone().handle(stalled()).await.unwrap()).await,
+                refusal_code(gateway.clone().handle(stalled(KEY)).await.unwrap()).await,
                 "body_timeout",
             );
-            let held = Arc::new(Semaphore::new(0));
-            gateway.user_shares.lock().insert(
-                "uid-alice".to_owned(),
-                (Arc::clone(&held), Arc::new(Semaphore::new(USER_READS))),
-            );
+            // Waiting for the engine's one slot, a request of 64 bytes or more holds alice's
+            // share, a quarter, and the whole budget, which it took to read.
+            let _running = fill(&gateway, &engines[0], "l8s-b").await;
+            let _holder = queue(&gateway, [sized(KEY, LONG_CHAT)]).await;
             check(
-                refusal_code(gateway.clone().handle(stalled()).await.unwrap()).await,
+                refusal_code(gateway.clone().handle(stalled(KEY)).await.unwrap()).await,
                 "user_bodies_busy",
             );
-            gateway.user_shares.lock().clear();
-            let _budget = gateway.body_budget.clone().acquire_many_owned(128).await;
             check(
-                refusal_code(gateway.clone().handle(stalled()).await.unwrap()).await,
+                refusal_code(gateway.clone().handle(stalled("l8s-b")).await.unwrap()).await,
                 "gateway_busy",
             );
         });
@@ -5129,6 +5166,9 @@ mod tests {
     }
 
     const CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
+    /// A chat request of at least 64 bytes, which takes a budget of 128 whole while it's read.
+    const LONG_CHAT: &str =
+        r#"{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "hello"}]}"#;
 
     async fn retry_after(
         gateway: &Arc<Gateway>,
@@ -5142,20 +5182,12 @@ mod tests {
         (response.status(), after)
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_busy_engine_says_to_retry_in_1_second_in_both_shapes() {
-        let (control, _sessions, _engines) = control();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
-        gateway.engines.lock().insert(
-            "engine-finance".to_owned(),
-            (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0))),
-        );
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let _running = fill(&gateway, &engine, KEY).await;
+        let _waiting = queue(&gateway, (0..ENGINE_WAITING).map(|_| sized(KEY, CHAT))).await;
         for path in ["/v1/chat/completions", "/v1/messages"] {
             let (status, after) = retry_after(&gateway, chat(KEY, path, CHAT)).await;
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
@@ -5177,21 +5209,23 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_gateway_holding_its_byte_budget_says_to_retry_in_1_second() {
+        let (control, engines) = world(
+            &["finance"],
+            &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])],
+            false,
+        );
         let gateway = Arc::new(Gateway::new(
-            control().0,
+            control,
             "lemonade-key".to_owned(),
             128,
             IDLE,
-            PARALLEL,
+            1,
         ));
-        let _held = gateway
-            .body_budget
-            .clone()
-            .acquire_many_owned(128)
-            .await
-            .unwrap();
+        // Waiting for the engine's one slot, alice's request holds the whole budget it took to read.
+        let _running = fill(&gateway, &engines[0], KEY).await;
+        let _holder = queue(&gateway, [sized(KEY, LONG_CHAT)]).await;
         let waiting = Request::post("/v1/chat/completions")
-            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(AUTHORIZATION, "Bearer l8s-b")
             .header(CONTENT_LENGTH, 10)
             .body(Full::new(Bytes::from_static(b"0123456789")))
             .unwrap();
@@ -5937,27 +5971,37 @@ data: {"type":"message_start","message":{"content":[]}}
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_labels_waiting_requests_hold_their_own_share_whatever_another_label_holds() {
-        let (control, _engines) = world(
+        let (control, engines) = world(
             &["finance", "legal"],
-            &[("bob", "legal", &["l8s-b"])],
+            &[
+                ("alice", "finance", &["l8s-a"]),
+                ("dave", "finance", &["l8s-d"]),
+                ("bob", "legal", &["l8s-b"]),
+            ],
             false,
         );
         let gateway = Arc::new(
-            Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
+            Gateway::new(control, "lemonade-key".to_owned(), 1 << 20, IDLE, 1)
                 .with_waits(HEADERS_TIMEOUT, Duration::from_millis(200)),
         );
-        let _finance = gateway.waiting_room("finance", usize::MAX).unwrap();
-        gateway.engines.lock().insert(
-            "engine-legal".to_owned(),
-            (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0))),
+        let _finance = fill(&gateway, &engines[0], "l8s-d").await;
+        let _legal = fill(&gateway, &engines[1], "l8s-b").await;
+        // Alice's 300 KiB prompt, waiting, holds all of finance's quarter of the budget.
+        let prompt = format!(
+            r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
+            "a".repeat(300 << 10)
         );
-        let response = gateway
-            .clone()
-            .handle(chat("l8s-b", "/v1/chat/completions", CHAT))
-            .await
-            .unwrap();
+        let _alice = queue(&gateway, [sized("l8s-a", prompt)]).await;
+        let full = gateway.clone().handle(sized("l8s-d", CHAT)).await.unwrap();
+        let body = full.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            refusal["error"]["message"],
+            "the requests waiting for engines at this key's label hold all the memory they may; try again shortly"
+        );
+        let response = gateway.clone().handle(sized("l8s-b", CHAT)).await.unwrap();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let refusal: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(refusal["error"]["code"], "engine_busy");
