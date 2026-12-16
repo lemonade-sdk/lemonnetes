@@ -13,7 +13,7 @@ use kube::api::ListParams;
 use serde_json::{Map, Value, json};
 
 use crate::config::Settings;
-use crate::hardware::one_family;
+use crate::hardware::{Report, one_family};
 use crate::install::render_gid;
 use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
@@ -313,7 +313,7 @@ fn server_kind(
     if named.len() == 1 {
         return Ok((named.keys().next().cloned().unwrap_or_default(), None));
     }
-    let made = kind_of(current, given, Path::new("/sys"))?;
+    let made = kind_of(current, given, Path::new("/sys"), !options.no_k3s)?;
     let Some((name, value)) = made.as_object().and_then(|made| made.iter().next()) else {
         return Err("no host kind for the server".to_owned());
     };
@@ -364,15 +364,22 @@ async fn registry_tls(
 /// The one host kind a one-host install with `current`, all its values, and `given` serves as: its
 /// backend, its devices, their groups, and its GPU memory, named for its backend, or on `ROCm`, for
 /// the family of this host's GPU under `sysfs`, which a `ROCm` build holds, with this host's render
-/// group and GPU memory where values give none.
-fn kind_of(current: &Value, given: &Value, sysfs: &Path) -> Result<Value, String> {
+/// group and GPU memory where values give none. The chart's default backend, `auto`, which a kind
+/// can't name, is the one this host reports, as `l8s join` makes it, when the install is `here`.
+fn kind_of(current: &Value, given: &Value, sysfs: &Path, here: bool) -> Result<Value, String> {
     let mut values = current.clone();
     merge(&mut values, given.clone());
-    let backend = values
+    let backend = match values
         .get("backend")
         .and_then(Value::as_str)
         .unwrap_or("vulkan")
-        .to_owned();
+    {
+        "auto" if here => Report::this(sysfs, None).backend,
+        "auto" => {
+            return Err("the release's backend is auto, which a host kind can't name, and with --no-k3s l8s can't read the server's hardware: set backend to vulkan or cpu in a values file, or switch on the K3s server".to_owned());
+        }
+        named => named.to_owned(),
+    };
     let devices = values
         .get("devices")
         .cloned()
@@ -635,24 +642,40 @@ mod tests {
      {
         let current = json!({"backend": "vulkan", "deviceGroups": [992], "gpuMemoryMiB": 64042});
         assert_eq!(
-            kind_of(&current, &json!({}), Path::new("/absent")).unwrap(),
+            kind_of(&current, &json!({}), Path::new("/absent"), true).unwrap(),
             json!({"vulkan": {"backend": "vulkan", "devices": {"amd.com/gpu": 1}, "deviceGroups": [992], "gpuMemoryMiB": 64042}})
         );
         let cpu = json!({"backend": "cpu", "devices": {"amd.com/gpu": 0}, "deviceGroups": null});
         assert_eq!(
-            kind_of(&cpu, &json!({}), Path::new("/absent")).unwrap(),
+            kind_of(&cpu, &json!({}), Path::new("/absent"), true).unwrap(),
             json!({"cpu": {"backend": "cpu", "devices": null}})
         );
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let rocm = json!({"backend": "rocm", "deviceGroups": [992]});
         assert_eq!(
-            kind_of(&rocm, &json!({}), &fixtures.join("sysfs-strix-halo")).unwrap(),
+            kind_of(&rocm, &json!({}), &fixtures.join("sysfs-strix-halo"), true).unwrap(),
             json!({"gfx1151": {"backend": "rocm", "family": "gfx1151", "devices": {"amd.com/gpu": 1}, "deviceGroups": [992], "gpuMemoryMiB": 64042}})
         );
         assert!(
-            kind_of(&rocm, &json!({}), &fixtures.join("sysfs-cpu"))
+            kind_of(&rocm, &json!({}), &fixtures.join("sysfs-cpu"), true)
                 .unwrap_err()
                 .contains("no GPU")
+        );
+    }
+
+    #[test]
+    fn a_host_on_the_chart_s_default_backend_takes_the_backend_it_reports() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let auto = json!({"backend": "auto", "deviceGroups": [992]});
+        let halo = kind_of(&auto, &json!({}), &fixtures.join("sysfs-strix-halo"), true).unwrap();
+        assert_eq!(halo["vulkan"]["backend"], "vulkan", "{halo}");
+        let cpu = kind_of(&auto, &json!({}), &fixtures.join("sysfs-cpu"), true).unwrap();
+        assert_eq!(cpu, json!({"cpu": {"backend": "cpu", "devices": null}}));
+        let refused =
+            kind_of(&auto, &json!({}), &fixtures.join("sysfs-strix-halo"), false).unwrap_err();
+        assert!(
+            refused.contains("set backend to vulkan or cpu"),
+            "{refused}"
         );
     }
 
