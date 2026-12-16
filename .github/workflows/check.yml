@@ -1182,7 +1182,7 @@ jobs:
           $pids = "$env:RUNNER_TEMP\background.pids"
           function Start-Background([string]$Name, [string[]]$Arguments) {
             $process = Start-Process $Arguments[0] -ArgumentList $Arguments[1..($Arguments.Length - 1)] -NoNewWindow -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\$Name.log" -RedirectStandardError "$env:RUNNER_TEMP\$Name.err.log"
-            Add-Content $pids $process.Id
+            Add-Content $pids "$($process.Id) $($process.StartTime.ToFileTimeUtc())"
             $process
           }
           # Each restart replaces Open WebUI's pod, so the port-forward starts again, as a person would start it.
@@ -1241,9 +1241,16 @@ jobs:
           EOF
           status=0
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/windows-apps.ps1" || status=$?
-          # The port-forwards hold the step's output open until they end.
+          # The port-forwards hold the step's output open until they end; a PID whose start time differs was reused by another process.
           if [ -f "$RUNNER_TEMP/background.pids" ]; then
-            while read -r pid; do taskkill //F //T //PID "${pid%$'\r'}" > /dev/null 2>&1 || true; done < "$RUNNER_TEMP/background.pids"
+            cat > "$RUNNER_TEMP/stop-background.ps1" <<'EOF'
+          foreach ($line in Get-Content "$env:RUNNER_TEMP\background.pids") {
+            $id, $start = $line -split ' '
+            $process = Get-Process -Id $id -ErrorAction Ignore
+            if ($process -and $process.StartTime.ToFileTimeUtc() -eq [long]$start) { taskkill /F /T /PID $id | Out-Null }
+          }
+          EOF
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/stop-background.ps1" || true
           fi
           exit "$status"
 
