@@ -748,13 +748,19 @@ impl Control {
         Ok((ready, unready))
     }
 
+    /// The ready engines the key's session may use for `model` now, as an open request whose
+    /// engine went reads them again, without opening another or writing an audit line.
+    pub fn ready_now(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
+        let holder = self.holder(key)?;
+        self.candidates(&holder, Some(model))
+            .map(|(ready, _)| ready)
+    }
+
     /// Whether `deployment` is still one of the ready engines the key's session may use for
     /// `model`, as a request waiting for its slot checks at each change, without opening another.
     pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
-        self.holder(key)
-            .ok()
-            .and_then(|holder| self.candidates(&holder, Some(model)).ok())
-            .is_some_and(|(ready, _)| ready.iter().any(|c| c.deployment == deployment))
+        self.ready_now(key, model)
+            .is_ok_and(|ready| ready.iter().any(|c| c.deployment == deployment))
     }
 
     /// The models the key's session may use now, without opening a request.
