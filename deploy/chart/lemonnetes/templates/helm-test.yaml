@@ -63,7 +63,7 @@ spec:
   {{- end }}
   containers:
     - name: test
-      image: {{ .Values.image }}
+      image: {{ include "l8s.lemonadeImage" (list . list) }}
       env:
         - name: GATEWAY
           value: https://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}

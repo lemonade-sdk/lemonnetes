@@ -1,7 +1,7 @@
 # Lemonade's server, from the release values.yaml pins, without the compiler and the rest of Ubuntu its image holds:
 # docker build -t l8s-lemonade deploy/lemonade
 # Lemonade's lemond, its CLI, and its resources, on Debian with what Lemonade runs (sh, tar, unzip, xz, and lscpu), what
-# the chart's scripts run (curl, Perl's JSON::PP, and coreutils), GCC's libatomic, which whisper.cpp's ROCm build
+# the chart's scripts run (curl, Perl's JSON::PP, awk, and coreutils), GCC's libatomic, which whisper.cpp's ROCm build
 # loads, and the Vulkan loader and Mesa's AMD driver, which llama.cpp's Vulkan builds load. Engines arrive as the builds
 # the download Job installs, so none is here.
 # One moment of Debian's snapshot archive, for both stages below.
@@ -74,7 +74,7 @@ RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.deb
       /opt/lemonade/.cache/huggingface /opt/lemonade/.cache/lemonade; \
     dpkg --purge apt libapt-pkg7.0 sqv debian-archive-keyring libseccomp2; \
     dpkg --purge --force-remove-essential --force-remove-protected --force-depends bash bsdutils diffutils hostname \
-      init-system-helpers sysvinit-utils mawk ncurses-bin ncurses-base login login.defs passwd mount libpam-modules \
+      init-system-helpers sysvinit-utils ncurses-bin ncurses-base login login.defs passwd mount libpam-modules \
       libpam-modules-bin libpam-runtime libpam0g libaudit1 libaudit-common libcap-ng0 libsemanage2 libsemanage-common \
       libsepol2 libdb5.3t64 libsqlite3-0 liblastlog2-2 libsystemd0 libudev1 liblz4-1 libxxhash0 libmount1 libblkid1 \
       libdebconfclient0 tzdata openssl openssl-provider-legacy; \

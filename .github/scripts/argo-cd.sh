@@ -7,7 +7,8 @@
 # must take over a Helm install of the chart the same way.
 set -euo pipefail
 
-image=${1:?usage: argo-cd.sh GATEWAY_IMAGE}
+image=${1:?usage: argo-cd.sh GATEWAY_IMAGE LEMONADE_IMAGE}
+lemonade=${2:?usage: argo-cd.sh GATEWAY_IMAGE LEMONADE_IMAGE}
 manifest=https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.6/manifests/core-install.yaml
 manifest_sha256=148cc5d3c84c8b6c3b12148f282bbf7e2e80798b6cc2f9d916268ecc01e5be6b
 argocd=quay.io/argoproj/argocd:v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
@@ -68,9 +69,9 @@ kubectl -n lemonade create secret generic lemonade-tls --type=kubernetes.io/tls 
 kubectl -n lemonade create secret generic lemonade-keys \
   --from-literal=api-key="$(openssl rand -hex 24)" --from-literal=admin-api-key="$(openssl rand -hex 24)" >/dev/null
 api=$(kubectl get endpointslice -n default kubernetes -o json | jq -c '{cidrs: [.endpoints[].addresses[] | "\(.)/32"], ports: [.ports[].port]}')
-yq -o=json tests/e2e/models.yaml | jq --arg node "$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')" --arg image "$image" --argjson api "$api" '{
+yq -o=json tests/e2e/models.yaml | jq --arg node "$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')" --arg image "$image" --arg lemonade "$lemonade" --argjson api "$api" '{
   models, engines: .engines[:1], devices: {}, backend: "cpu", service: {type: "ClusterIP"}, node: $node,
-  gateway: {image: $image, apiServer: $api}, tools: {enabled: false},
+  gateway: {image: $image, apiServer: $api}, slimImage: $lemonade, tools: {enabled: false},
   tls: {source: "existing", existingSecret: "lemonade-tls"}, apiKey: {existingSecret: "lemonade-keys"}}' > "$work/values.json"
 app() {
   jq -n --slurpfile values "$work/values.json" '{apiVersion: "argoproj.io/v1alpha1", kind: "Application",

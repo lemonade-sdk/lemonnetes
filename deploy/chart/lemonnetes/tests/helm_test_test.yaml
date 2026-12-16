@@ -5,6 +5,7 @@ release:
   name: lemonade
   namespace: lemonade
 set:
+  slimImage: l8s-lemonade:test
   devices: null
   gateway.enabled: true
   gateway.image: l8s-gateway:test

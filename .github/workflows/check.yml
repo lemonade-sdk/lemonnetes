@@ -1711,9 +1711,11 @@ jobs:
           (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
           block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
+          nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
+          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
+          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
           helm package -d "$work" deploy/chart/lemonnetes
           build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
           {
@@ -2042,7 +2044,9 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'one host'
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/load-image.sh k3d l8s-gateway:ci
+          bash .github/scripts/load-image.sh k3d l8s-lemonade:ci
           install -D -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/l8s"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -2072,7 +2076,7 @@ jobs:
           if [ "$CASE" = fresh ]; then
             several=(--several-hosts --yes)
           fi
-          l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci "${several[@]}" "${values[@]}"
+          l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci "${several[@]}" "${values[@]}"
           if [ "$CASE" = fresh ]; then
             [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade-k3d-l8s-server-0 ]
             [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
@@ -2289,8 +2293,12 @@ jobs:
           container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
           k -n kube-system create secret generic kept --from-literal=value=l8s-kept-value
           sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver' > "$RUNNER_TEMP/starts.txt"
-          "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci \
-            --image-archive "$RUNNER_TEMP/build/gateway.tar" --model "$MODEL"
+          # One archive with both images, which K3s imports as it starts.
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          docker save l8s-gateway:ci l8s-lemonade:ci -o "$RUNNER_TEMP/images.tar"
+          "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci \
+            --image-archive "$RUNNER_TEMP/images.tar" --model "$MODEL"
           args=$(systemctl show k3s -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
           while read -r flag; do
             grep -qF -- " $flag " <<< " $args " || { echo "::error::K3s runs without $flag"; exit 1; }
@@ -2792,8 +2800,10 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'Argo CD'
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/load-image.sh kind l8s-gateway:ci
-          bash .github/scripts/argo-cd.sh l8s-gateway:ci
+          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          bash .github/scripts/argo-cd.sh l8s-gateway:ci l8s-lemonade:ci
 
       - name: Cluster state
         if: ${{ !success() }}
