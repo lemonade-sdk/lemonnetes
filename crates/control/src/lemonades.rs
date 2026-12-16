@@ -1,7 +1,8 @@
 //! Each Lemonade pod kept in step with its `ConfigMap` without a restart: an annotation that names
 //! the `ConfigMap`'s version, whose change makes the kubelet deliver the new files at once rather
-//! than at its next sync, and a memory request resized in place to what the engines listed there
-//! need.
+//! than at its next sync, a memory request resized in place to what the engines listed there
+//! need, and an annotation with the memory the kubelet has given the pod so far, which its
+//! registrar waits for before it registers a new engine.
 
 use std::pin::pin;
 use std::time::Duration;
@@ -22,6 +23,9 @@ const LEMONADES: &str = "app.kubernetes.io/name=l8s,app.kubernetes.io/component=
 pub(crate) const DELIVERED: &str = "l8s.lemonade-server.ai/defaults";
 /// On a Lemonade `ConfigMap`: the memory request its engines need, in MiB.
 pub(crate) const MEMORY: &str = "l8s.lemonade-server.ai/memory-mib";
+/// On a Lemonade pod: the memory request its `lemonade` container runs with, in MiB, as the
+/// kubelet reports it once a resize is done.
+pub(crate) const ALLOCATED: &str = "l8s.lemonade-server.ai/memory-allocated";
 /// How often every pod is checked again besides at each change, so a failed write is retried.
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -67,7 +71,35 @@ pub(crate) async fn tend(client: Client, namespace: String) {
     }
 }
 
-/// Tells `pod` of its `ConfigMap`'s version, and resizes its memory request to the one there.
+/// A memory quantity as the API server or the kubelet writes one, in whole MiB, rounded down.
+pub(crate) fn mib(quantity: &str) -> Option<u64> {
+    let digits = quantity
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(quantity.len());
+    let (number, unit) = quantity.split_at(digits);
+    let bytes: f64 = match unit {
+        "" => 1.0,
+        "Ki" => 1024.0,
+        "Mi" => 1024.0 * 1024.0,
+        "Gi" => 1024.0 * 1024.0 * 1024.0,
+        "Ti" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        "k" => 1e3,
+        "M" => 1e6,
+        "G" => 1e9,
+        "T" => 1e12,
+        _ => return None,
+    };
+    let value: f64 = number.parse().ok()?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a pod's memory in MiB is far below 2^52, and never negative"
+    )]
+    Some((value * bytes / (1024.0 * 1024.0)).floor() as u64)
+}
+
+/// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
+/// and resizes its memory request to the one its `ConfigMap` names.
 async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namespace: &str) {
     if pod.metadata.deletion_timestamp.is_some() {
         return;
@@ -86,9 +118,34 @@ async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namesp
         return;
     };
     let name = pod.name_any();
+    let wanted = config_map
+        .annotations()
+        .get(MEMORY)
+        .and_then(|mib| mib.parse().ok())
+        .map(quantity);
+    let mut told = serde_json::Map::new();
     let version = config_map.resource_version();
-    if version.is_some() && pod.annotations().get(DELIVERED) != version.as_ref() {
-        let told = json!({"metadata": {"annotations": {DELIVERED: version}}});
+    if let Some(version) = version
+        && pod.annotations().get(DELIVERED) != Some(&version)
+    {
+        told.insert(DELIVERED.to_owned(), version.into());
+    }
+    let allocated = pod
+        .status
+        .as_ref()
+        .and_then(|s| s.container_statuses.as_ref())
+        .and_then(|statuses| statuses.iter().find(|c| c.name == "lemonade"))
+        .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
+        .and_then(|q| mib(&q.0))
+        .map(|mib| mib.to_string());
+    if wanted.is_some()
+        && let Some(allocated) = allocated
+        && pod.annotations().get(ALLOCATED) != Some(&allocated)
+    {
+        told.insert(ALLOCATED.to_owned(), allocated.into());
+    }
+    if !told.is_empty() {
+        let told = json!({"metadata": {"annotations": told}});
         if let Err(error) = pods
             .patch_metadata(&name, &PatchParams::default(), &Patch::Merge(told))
             .await
@@ -96,16 +153,11 @@ async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namesp
             tracing::event!(
                 tracing::Level::WARN,
                 { error.r#type = api_failure(&error), k8s.pod.name = name },
-                "telling Lemonade's pod of its ConfigMap failed"
+                "telling Lemonade's pod of its ConfigMap or its memory failed"
             );
         }
     }
-    let Some(wanted) = config_map
-        .annotations()
-        .get(MEMORY)
-        .and_then(|mib| mib.parse().ok())
-        .map(quantity)
-    else {
+    let Some(wanted) = wanted else {
         return;
     };
     let requested = spec
@@ -144,7 +196,7 @@ async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namesp
 
 #[cfg(test)]
 mod tests {
-    use super::quantity;
+    use super::{mib, quantity};
 
     #[test]
     fn a_size_is_written_as_the_api_server_writes_it() {
@@ -153,5 +205,24 @@ mod tests {
         assert_eq!(quantity(2048), "2Gi");
         assert_eq!(quantity(1 << 20), "1Ti");
         assert_eq!(quantity(0), "0");
+    }
+
+    #[test]
+    fn a_memory_quantity_is_read_in_whole_mib_in_each_form_a_status_may_give() {
+        for (written, read) in [
+            ("512Mi", Some(512)),
+            ("2Gi", Some(2048)),
+            ("1Ti", Some(1 << 20)),
+            ("1536Mi", Some(1536)),
+            ("1.5Gi", Some(1536)),
+            ("536870912", Some(512)),
+            ("1048576Ki", Some(1024)),
+            ("1G", Some(953)),
+            ("0", Some(0)),
+            ("lots", None),
+            ("1Xi", None),
+        ] {
+            assert_eq!(mib(written), read, "{written}");
+        }
     }
 }

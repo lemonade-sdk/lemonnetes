@@ -34,7 +34,8 @@
 memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. The pod starts at
 Lemonade's own, and control resizes it in place to its engines' need, from its ConfigMap, so a change of
 engines never restarts it. */}}
-{{- if include "l8s.memoryMiB" (list . $lemonade) }}
+{{- $sized := include "l8s.memoryMiB" (list . $lemonade) }}
+{{- if $sized }}
 {{- $_ := set $requests "memory" "512Mi" }}
 {{- end }}
 {{- /* With the gateway, a CPU request lifts Lemonade's CPU weight off the minimum that pods without one share. */}}
@@ -361,6 +362,11 @@ spec:
               readOnly: true
             - name: register
               mountPath: /tmp
+            {{- if $sized }}
+            - name: pod
+              mountPath: /etc/l8s-pod
+              readOnly: true
+            {{- end }}
         {{- end }}
       volumes:
         {{- if $lemonade.host }}
@@ -395,6 +401,15 @@ spec:
         {{- if .Values.gateway.enabled }}
         - name: register
           emptyDir: {}
+        {{- end }}
+        {{- if $sized }}
+        {{- /* The memory the kubelet has given Lemonade's container, as control reads it from the pod's status. */}}
+        - name: pod
+          downwardAPI:
+            items:
+              - path: memory-allocated
+                fieldRef:
+                  fieldPath: metadata.annotations['l8s.lemonade-server.ai/memory-allocated']
         {{- end }}
 {{- end }}
 {{- end }}

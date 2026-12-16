@@ -1147,10 +1147,23 @@ while :; do
       rm -f "$marked"
   done
   [ -e /etc/lemonade/engines.txt ] || continue
+  {{- /* Lemonade's container starts at its own memory, and control resizes it to its engines'; a new engine registers
+  only once the kubelet has given it that, as the pod's annotation from control says, so one that doesn't fit the
+  node waits rather than loads. */}}
+  wanted=$(cat /etc/lemonade/memory-mib 2>/dev/null || true)
+  allocated=$(cat /etc/l8s-pod/memory-allocated 2>/dev/null || true)
+  case $allocated in '' | *[!0-9]*) allocated=0 ;; esac
+  fits=yes
+  if [ -n "$wanted" ] && [ "$allocated" -lt "$wanted" ]; then
+    fits=
+    [ "$allocated $wanted" = "$(cat "$state/waited" 2>/dev/null)" ] ||
+      echo "l8s: Lemonade's container has $allocated MiB of the $wanted MiB its engines need, so a new engine registers once Kubernetes gives it the rest"
+    echo "$allocated $wanted" > "$state/waited"
+  fi
   while read -r engine engine_file model model_file; do
     if printf '%s\n' "$registered" | grep -qxF "$engine"; then
       grep -qxF "$engine" "$state/mine" || echo "$engine" >> "$state/mine"
-    elif [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ] && register "$engine_file"; then
+    elif [ -n "$fits" ] && [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ] && register "$engine_file"; then
       echo "$engine" >> "$state/mine"
       echo "l8s: registered $engine"
     fi

@@ -1661,7 +1661,10 @@ fn refused(patched: Result<Pod, kube::Error>) -> bool {
 
 /// Control's write of a `ConfigMap`'s version on a pod.
 fn told() -> Patch<Value> {
-    Patch::Merge(json!({"metadata": {"annotations": {"l8s.lemonade-server.ai/defaults": "1"}}}))
+    Patch::Merge(json!({"metadata": {"annotations": {
+        "l8s.lemonade-server.ai/defaults": "1",
+        "l8s.lemonade-server.ai/memory-allocated": "640",
+    }}}))
 }
 
 #[tokio::test]
@@ -1722,7 +1725,7 @@ async fn control_writes_only_its_annotation_and_memory_request_and_only_to_lemon
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn control_tells_lemonades_pod_of_its_config_map_and_resizes_it_in_place() {
+async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it_in_place() {
     let cluster = Cluster::connect().await;
     let mut installed = cluster.apply(RBAC).await;
     installed.extend(cluster.apply(ADMISSION).await);
@@ -1731,7 +1734,7 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_resizes_it_in_place()
         .control(impersonating(cluster.config.clone(), &account, &[]))
         .await;
 
-    let until = |version: String, memory: &'static str| {
+    let until = |version: String, memory: &'static str, mib: &'static str| {
         await_condition(cluster.api::<Pod>(), "lemonade", move |p: Option<&Pod>| {
             p.is_some_and(|p| {
                 let requested = p.spec.as_ref().and_then(|s| {
@@ -1743,17 +1746,27 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_resizes_it_in_place()
                         .get("memory")
                         .cloned()
                 });
+                // The kubelet's own report of the resize, which the registrar waits for.
+                let allocated = p
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.container_statuses.as_ref()?.first()?.resources.as_ref())
+                    .and_then(|r| r.requests.as_ref()?.get("memory").cloned());
                 p.annotations().get("l8s.lemonade-server.ai/defaults") == Some(&version)
                     && requested.is_some_and(|q| q.0 == memory)
+                    && allocated.is_some_and(|q| q.0 == memory)
+                    && p.annotations()
+                        .get("l8s.lemonade-server.ai/memory-allocated")
+                        == Some(&mib.to_owned())
             })
         })
     };
     tokio::time::timeout(
         SYNC_TIMEOUT,
-        until(config_map.resource_version().unwrap(), "640Mi"),
+        until(config_map.resource_version().unwrap(), "640Mi", "640"),
     )
     .await
-    .expect("control never told the pod of its ConfigMap, or resized it")
+    .expect("control never told the pod of its ConfigMap or its memory, or resized it")
     .unwrap();
     assert_eq!(
         pod.uid(),
@@ -1774,10 +1787,12 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_resizes_it_in_place()
         .unwrap();
     tokio::time::timeout(
         SYNC_TIMEOUT,
-        until(changed.resource_version().unwrap(), "2Gi"),
+        until(changed.resource_version().unwrap(), "2Gi", "2048"),
     )
     .await
-    .expect("control never told the pod of its ConfigMap's change, or resized it again")
+    .expect(
+        "control never told the pod of its ConfigMap's change or its memory, or resized it again",
+    )
     .unwrap();
     assert_eq!(
         pod.uid(),

@@ -1486,6 +1486,7 @@ tests:
             - {name: data, mountPath: /var/lib/lemonade, readOnly: true}
             - {name: defaults, mountPath: /etc/lemonade, readOnly: true}
             - {name: register, mountPath: /tmp}
+            - {name: pod, mountPath: /etc/l8s-pod, readOnly: true}
       - equal:
           path: spec.template.spec.containers[1].resources
           value:
@@ -1500,6 +1501,38 @@ tests:
       - contains:
           path: spec.template.spec.volumes
           content: {name: register, emptyDir: {}}
+
+  - it: registers a new engine only once Lemonade's container has the memory its engines need, as control annotates the pod and the ConfigMap says
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      devices: null
+      backend: cpu
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: pod
+            downwardAPI:
+              items:
+                - path: memory-allocated
+                  fieldRef: {fieldPath: "metadata.annotations['l8s.lemonade-server.ai/memory-allocated']"}
+        template: deployment.yaml
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\n *allocated=\$\(cat /etc/l8s-pod/memory-allocated 2>/dev/null \|\| true\)\n(.*\n){2} *if \[ -n "\$wanted" \] && \[ "\$allocated" -lt "\$wanted" \]; then\n *fits=\n'
+        template: deployment.yaml
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'elif \[ -n "\$fits" \] && \['
+        template: deployment.yaml
+      - matchRegex:
+          path: data["memory-mib"]
+          pattern: '^[0-9]+\n$'
+        template: configmap.yaml
 
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml
