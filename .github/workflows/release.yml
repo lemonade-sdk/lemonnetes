@@ -235,7 +235,10 @@ jobs:
           mkdir "$RUNNER_TEMP/image"
           docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
             --output "type=oci,dest=$RUNNER_TEMP/image/lemonade.tar,rewrite-timestamp=true" deploy/lemonade
-          tar -xOf "$RUNNER_TEMP/image/lemonade.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/lemonade-digest"
+          # One architecture: the archive names the image's manifest itself, not an index, which publish attests.
+          tar -xOf "$RUNNER_TEMP/image/lemonade.tar" index.json |
+            jq -e -r '.manifests | select(length == 1)[0] | select(.mediaType == "application/vnd.oci.image.manifest.v1+json" and .platform.architecture == "amd64") | .digest' \
+            > "$RUNNER_TEMP/image/lemonade-digest"
           echo "The slim Lemonade image is $LEMONADE_IMAGE@$(cat "$RUNNER_TEMP/image/lemonade-digest")." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
@@ -1276,8 +1279,8 @@ jobs:
             echo "::error::$LEMONADE_IMAGE:$VERSION is $pushed, not the chart's $DIGEST"
             exit 1
           fi
-          index=$(tar -xOf "$archive" "blobs/sha256/${DIGEST#sha256:}")
-          echo "amd64=$(jq -r '.manifests[] | select(.platform.architecture == "amd64") | .digest' <<< "$index")" >> "$GITHUB_OUTPUT"
+          # The image's own manifest, for amd64 alone, as the lemonade-image job checked.
+          echo "amd64=$DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Push the chart and the CRD chart
         id: push
