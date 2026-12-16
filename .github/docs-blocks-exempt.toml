@@ -76,3 +76,8 @@
 "l8s install --values ctx.yaml" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
 "gpu.yaml" = "Needs an AMD GPU"
 "k3s-killall.sh" = "Changes the host: stops K3s's pods, with sudo"
+
+["docs/playbooks/lemonade-on-kubernetes.md"."## Back up and restore"]
+"sudo tar -C /var/lib/rancher/k3s/server -czf" = "Stops K3s on the host. A K3s container's backup and restore of db and token was checked by hand"
+"sudo mv /var/lib/rancher/k3s/server" = "Replaces the K3s server's datastore. A K3s container's backup and restore of db and token was checked by hand"
+"kubectl -n lemonade delete sessions.l8s.lemonade-server.ai --all" = "Closes every key, which would end every other test's keys"
