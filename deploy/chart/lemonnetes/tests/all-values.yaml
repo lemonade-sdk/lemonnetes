@@ -1,3 +1,6 @@
+# Under RFC 2606's reserved domains, never a real registry, as the image scan skips it.
+slim: true
+slimImage: example.com/l8s-lemonade:dev
 backend: vulkan
 settings:
   ctx_size: 8192

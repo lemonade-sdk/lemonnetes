@@ -30,6 +30,12 @@
     "image": {
       "type": "string"
     },
+    "slim": {
+      "type": "boolean"
+    },
+    "slimImage": {
+      "type": "string"
+    },
     "backend": {
       "enum": ["auto", "vulkan", "rocm", "cuda", "cpu"]
     },

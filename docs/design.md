@@ -111,6 +111,10 @@ A model whose chat template takes `enable_thinking` starts with thinking off, an
 
 `backend: auto` lets Lemonade choose; on a Strix Halo it chooses Vulkan. Under Mesa's defaults, one process can read GPU local memory (LDS) that another left (CVE-2023-4969). `radv_clear_lds=true` clears it in the process that sets it, so the chart sets it in Lemonade's pod, at no detected decode cost ([findings](findings.md#on-a-strix-halo-the-gpu-leaks-its-on-chip-scratch-memory-between-processes-unless-every-writing-process-clears-it-and-no-decode-cost-of-clearing-it-was-detected)). ROCm has no such setting, and AMD's device plugin gives every GPU pod `/dev/kfd`; both are risks [security.md](security.md) states. ROCm's udmabuf path isn't used: it decoded 3.9% slower and once panicked a host on kernel 7.0 ([findings](findings.md#rocms-udmabuf-path-lets-kubernetes-see-gpu-memory-on-a-strix-halo-but-slowed-prefill-55-and-decode-39-and-once-crashed-the-host-on-kernel-70)).
 
+### Lemonade's image
+
+By default Lemonade's pods and Jobs run Lemonade's own image. With `slim`, they run Lemonnetes's image of the same release, built from [deploy/lemonade](../deploy/lemonade/Dockerfile): its `lemond`, CLI, and resources on Debian 13, with what Lemonade and the chart's scripts run and Mesa's Vulkan drivers, and no compiler or apt. Engine builds still come from the download Job. A pod with a vLLM engine runs `image` even so, since vLLM's Triton compiles at runtime. On v2026.50.10, it's 149 MB compressed against 268, with 223 vulnerability IDs, 28 of them HIGH or CRITICAL and none fixable, against 2,458 and 586. `slim` stays off until every end-to-end job passes with it.
+
 ### The recipes the chart accepts
 
 The models schema accepts seven recipes: `llamacpp`, `llamacpp-hrx`, `vllm`, `flm` (FastFlowLM, on the NPU), `whispercpp`, `kokoro`, and `sd-cpp`. Of the recipes in Lemonade v2026.50.10's backend table:

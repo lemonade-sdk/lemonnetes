@@ -126,6 +126,26 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{ include "l8s.chartLabels" . }}
 {{- end }}
 
+{{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
+but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for. */}}
+{{- define "l8s.lemonadeImage" -}}
+{{- $root := index . 0 }}
+{{- $image := $root.Values.image }}
+{{- if $root.Values.slim }}
+{{- $image = required "set slimImage with slim: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade" $root.Values.slimImage }}
+{{- $recipes := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $recipes .name .recipe }}
+{{- end }}
+{{- range index . 1 }}
+{{- if eq (get $recipes .model) "vllm" }}
+{{- $image = $root.Values.image }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $image }}
+{{- end }}
+
 {{- define "l8s.containerSecurityContext" -}}
 allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
