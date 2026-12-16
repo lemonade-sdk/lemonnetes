@@ -59,6 +59,9 @@ pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
 pub const RANCHER_DESKTOP_CONTEXT: &str = "rancher-desktop";
 /// How long Rancher Desktop may take to start, as CI allows it; its start can hang on Windows.
 pub const RANCHER_DESKTOP_START: Duration = Duration::from_mins(6);
+/// The oldest Helm with every flag l8s passes: `helm upgrade --reset-then-reuse-values` came in
+/// 3.14.0. CI's Helm 3 job runs this one.
+pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
 /// The device plugin's chart archive at `DEVICE_PLUGIN_VERSION`, as its Helm repository's index
 /// lists it.
@@ -384,7 +387,6 @@ impl Options {
         if dry_run {
             print!("{plan}");
         } else {
-            check_helm(&installed.helm)?;
             plan.run(&installed).await?;
             if upgrading {
                 eprintln!("l8s: upgraded {} with the values given.", installed.release);
@@ -500,20 +502,48 @@ pub fn check_rancher_desktop(settings: Option<&Value>) -> Result<(), String> {
     ))
 }
 
-/// Refuses an install whose Helm doesn't run, before any step changes the host: K3s and Rancher
-/// Desktop bring none of their own.
+/// Refuses a plan whose Helm doesn't run, or is older than [`HELM_MINIMUM`], before any step
+/// changes the host: K3s and Rancher Desktop bring none of their own.
 pub fn check_helm(helm: &Path) -> Result<(), String> {
-    match Command::new(helm).arg("version").output() {
-        Ok(output) if output.status.success() => Ok(()),
+    match Command::new(helm).args(["version", "--short"]).output() {
+        Ok(output) if output.status.success() => {
+            check_helm_version(String::from_utf8_lossy(&output.stdout).trim())
+        }
         Ok(output) => Err(format!(
-            "{} version failed: {}",
+            "{} version --short failed: {}",
             helm.display(),
             String::from_utf8_lossy(&output.stderr).trim()
         )),
         Err(e) => Err(format!(
-            "l8s install runs Helm, and {} doesn't start ({e}): install Helm, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM",
+            "l8s runs Helm, and {} doesn't start ({e}): install Helm, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM",
             helm.display()
         )),
+    }
+}
+
+/// Refuses `short`, what `helm version --short` printed, below [`HELM_MINIMUM`] or not a version,
+/// as Helm 2's `Client: v2.17.0+ga690bad` isn't.
+pub fn check_helm_version(short: &str) -> Result<(), String> {
+    match helm_version(short) {
+        Some(version) if version >= HELM_MINIMUM => Ok(()),
+        _ => {
+            let (major, minor, patch) = HELM_MINIMUM;
+            Err(format!(
+                "l8s needs Helm {major}.{minor}.{patch} or later; you have {short}: install a newer one, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM"
+            ))
+        }
+    }
+}
+
+/// The major, minor, and patch of a Helm version, such as `v3.22.1+g1234abc` or `v4.0.0`.
+pub fn helm_version(short: &str) -> Option<(u64, u64, u64)> {
+    let core = short.strip_prefix('v')?.split(['+', '-']).next()?;
+    let mut parts = core.split('.').map(|part| part.parse().ok());
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) => {
+            Some((major, minor, patch))
+        }
+        _ => None,
     }
 }
 
@@ -2383,6 +2413,34 @@ mod tests {
         }
         .unwrap_err();
         golden("install-no-helm", &format!("{refused}\n"));
+    }
+
+    #[test]
+    fn helm_versions_parse_from_helm_version_short() {
+        assert_eq!(helm_version("v3.22.1+g8cfa3c3"), Some((3, 22, 1)));
+        assert_eq!(helm_version("v4.3.2+g8346aaa"), Some((4, 3, 2)));
+        assert_eq!(helm_version("v3.14.0"), Some((3, 14, 0)));
+        assert_eq!(helm_version("v3.15.0-rc.1+gabc"), Some((3, 15, 0)));
+        assert_eq!(helm_version("3.14.0"), None);
+        assert_eq!(helm_version("v3.14"), None);
+        assert_eq!(helm_version("v3.14.0.1"), None);
+        assert_eq!(helm_version("v3.x.0"), None);
+        assert_eq!(helm_version(""), None);
+    }
+
+    #[test]
+    fn helm_below_the_minimum_stops_the_plan() {
+        for new_enough in ["v3.14.0+g3fc9f4b", "v3.22.1+g8cfa3c3", "v4.0.0+g99cd196"] {
+            assert_eq!(check_helm_version(new_enough), Ok(()));
+        }
+        let refused = [
+            "v3.13.3+gc8b9489",
+            "v3.0.0+ge29ce2a",
+            "Client: v2.17.0+ga690bad",
+        ]
+        .map(|old| check_helm_version(old).unwrap_err())
+        .join("\n");
+        golden("helm-too-old", &format!("{refused}\n"));
     }
 
     #[test]

@@ -2,6 +2,7 @@ Steps that need root (each runs through sudo):
   none
 
 Plan:
+  [check] helm version --short is v3.14.0 or later
   [check] stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs containerd with Kubernetes off or at 1.37.1
   [you]   rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --wait --wait-timeout=330s > 'C:/Users/alice/AppData/Local/l8s/rdctl-start.log' 2>&1, stopped after 6 min
   [write] C:/Users/alice/AppData/Roaming/l8s/config.json: {"context":"rancher-desktop","namespace":"lemonade","release":"lemonade","chart":"deploy/chart/lemonnetes","as":"alice","asGroups":["l8s:operators"]}

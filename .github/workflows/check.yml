@@ -351,23 +351,36 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The oldest Helm l8s takes
+        id: minimum
+        run: |
+          version=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const HELM_MINIMUM: (u64, u64, u64) = ([0-9, ]*)' | grep -o '([0-9, ]*)$' | tr -d '( )' | tr , .)
+          [ -n "$version" ]
+          echo "version=v$version" >> "$GITHUB_OUTPUT"
+
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.22.1
+          version: ${{ steps.minimum.outputs.version }}
           checksum-policy: required
 
       - name: Lint and render the chart with Helm 3
+        env:
+          MINIMUM: ${{ steps.minimum.outputs.version }}
         run: |
-          [ "$(helm version --template '{{.Version}}')" = v3.22.1 ]
+          [ "$(helm version --template '{{.Version}}')" = "$MINIMUM" ]
+          upgrade=$(helm upgrade --help)
+          for flag in reset-then-reuse-values set-json labels; do grep -q -- "--$flag " <<< "$upgrade"; done
           every=deploy/chart/lemonnetes/tests/all-values.yaml
-          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
-          helm lint --strict deploy/chart/lemonnetes -f "$every"
-          helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false >/dev/null
-          helm template lemonade deploy/chart/lemonnetes -f "$every" >/dev/null
+          # Helm 3's offline Kubernetes is older than the chart's kubeVersion, so these give the K3s the CLI installs.
+          k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
+          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --kube-version "$k3s"
+          helm lint --strict deploy/chart/lemonnetes -f "$every" --kube-version "$k3s"
+          helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --kube-version "$k3s" >/dev/null
+          helm template lemonade deploy/chart/lemonnetes -f "$every" --kube-version "$k3s" >/dev/null
           # Several hosts' templates too: each host's Lemonade and the admission policies that keep keys on the server.
           hosts=deploy/chart/lemonnetes/tests/hosts-values.yaml
-          helm lint --strict deploy/chart/lemonnetes -f "$hosts"
-          helm template lemonade deploy/chart/lemonnetes --namespace lemonade -f "$hosts" > "$RUNNER_TEMP/hosts.yaml"
+          helm lint --strict deploy/chart/lemonnetes -f "$hosts" --kube-version "$k3s"
+          helm template lemonade deploy/chart/lemonnetes --namespace lemonade -f "$hosts" --kube-version "$k3s" > "$RUNNER_TEMP/hosts.yaml"
           grep -qx '  name: lemonade-host-a' "$RUNNER_TEMP/hosts.yaml"
           grep -qx '  name: l8s-lemonade-lemonade-on-server-nodes' "$RUNNER_TEMP/hosts.yaml"
 
