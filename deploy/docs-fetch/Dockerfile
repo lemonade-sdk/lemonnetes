@@ -2,12 +2,13 @@
 # by hash. docker build -t l8s-docs-fetch deploy/docs-fetch
 # requirements.txt comes from: echo mcp-server-fetch==VERSION | uv pip compile - --universal --python-version 3.13
 #   --generate-hashes --no-header --no-annotate -o requirements.txt
-# Wheels only, chosen for the target's platform, so --platform linux/amd64,linux/arm64 builds both on either.
+# Wheels only, chosen for the target's platform, so --platform linux/amd64,linux/arm64 builds both on either. Each
+# download below is retried, as PyPI and snapshot.debian.org can be slow or refuse a burst, and still checked by hash.
 FROM --platform=$BUILDPLATFORM docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
 ARG TARGETARCH
 COPY requirements.txt /
 RUN case $TARGETARCH in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; esac; \
-    pip install --no-cache-dir --no-compile --disable-pip-version-check --root-user-action=ignore \
+    pip install --no-cache-dir --no-compile --disable-pip-version-check --root-user-action=ignore --retries 10 --timeout 60 \
       --require-hashes --only-binary=:all: --target /app \
       --python-version 3.13 --implementation cp --abi cp313 --abi abi3 --abi none \
       --platform "manylinux_2_17_$arch" --platform "manylinux_2_28_$arch" --platform "manylinux_2_34_$arch" \
@@ -28,8 +29,12 @@ RUN set -eu; \
     mkdir -p /debs/var/lib/dpkg/status.d; \
     while [ $# -gt 0 ]; do \
       deb=/${2##*/}_$TARGETARCH.deb; \
-      python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
-        "https://snapshot.debian.org/archive/debian-security/$2_$TARGETARCH.deb" "$deb"; \
+      for try in 1 2 3 4 5 6; do \
+        python3 -c 'import socket, sys, urllib.request; socket.setdefaulttimeout(60); urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+          "https://snapshot.debian.org/archive/debian-security/$2_$TARGETARCH.deb" "$deb" && break; \
+        [ "$try" != 6 ] || exit 1; \
+        sleep $((try * try * 5)); \
+      done; \
       echo "$1  $deb" | sha256sum -c -; \
       package=$(dpkg-deb -f "$deb" Package); \
       dpkg-deb -x "$deb" /debs; \
