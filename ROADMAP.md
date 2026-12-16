@@ -72,7 +72,8 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Windows hosts natively:** `k3s.exe` nodes running Lemonade as a HostProcess pod, then the GPU and NPU on Windows 11; when native K3s nodes on Windows pass CI ([#82](https://github.com/lemonade-sdk/lemonnetes/issues/82)).
 - **K3s's CIS hardening on Windows:** Rancher Desktop's K3s takes no flags from `l8s`; with native K3s nodes.
 - **macOS:** Lemonnetes in Rancher Desktop on a Mac, tested as on Windows; when a team brings Macs.
-- **Homebrew and winget:** `brew install` and `winget install` for `l8s`, from a formula and manifests each release writes; when the project can publish to a tap and to winget-pkgs.
+- **winget:** `winget install` for `l8s`, from manifests each release writes; when the project can publish to winget-pkgs.
+- **An apt and dnf repository:** `apt upgrade` and `dnf upgrade` for `l8s`, from a repository on GitHub Pages that a key in the `release` environment signs; when a team asks to update the CLI with its distribution's packages.
 - **More Windows Kubernetes distributions tested:** Docker Desktop, Podman Desktop, and minikube; when a team asks ([#83](https://github.com/lemonade-sdk/lemonnetes/issues/83)).
 
 ## Operations
