@@ -204,7 +204,7 @@ const SESSIONS_PER_KEY: usize = 16;
 
 /// What the gateway keeps for `/mcp`: agentgateway's URL, each key's running tool calls, and each
 /// MCP session's key, so no other key uses the session.
-pub struct Tools {
+pub(crate) struct Tools {
     url: String,
     calls: Mutex<HashMap<KeyHash, Arc<Semaphore>>>,
     /// By the SHA-256 of the session's ID: its key, and when it was last used.
@@ -212,7 +212,7 @@ pub struct Tools {
 }
 
 impl Tools {
-    pub fn new(url: String) -> Self {
+    pub(crate) fn new(url: String) -> Self {
         Self {
             url,
             calls: Mutex::default(),

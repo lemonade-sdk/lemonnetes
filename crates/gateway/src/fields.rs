@@ -75,7 +75,7 @@ impl Route {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Route::ChatCompletions => "chat_completions",
             Route::Responses => "responses",
@@ -141,7 +141,7 @@ const SPEECH_SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=4.0;
 
 /// The deepest a body's arrays and objects may nest, since deep nesting can exhaust an engine's
 /// parser; real requests, tool schemas included, nest far less.
-pub const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// The most alternatives per token a request may ask for: `OpenAI`'s maximum `top_logprobs`, since
 /// each alternative costs the engine memory until the answer ends.
@@ -170,19 +170,19 @@ pub struct Checked<'a> {
     route: Route,
     body: Body<'a>,
     pub model: String,
-    pub tools: bool,
+    pub(crate) tools: bool,
 }
 
 /// The tokens an answer reports, or a streamed event: each count is the total so far, as a
 /// stream's later events repeat it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Usage {
-    pub prompt: Option<u64>,
-    pub completion: Option<u64>,
+    pub(crate) prompt: Option<u64>,
+    pub(crate) completion: Option<u64>,
 }
 
 impl Usage {
-    pub fn update(&mut self, later: Usage) {
+    pub(crate) fn update(&mut self, later: Usage) {
         self.prompt = later.prompt.or(self.prompt);
         self.completion = later.completion.or(self.completion);
     }

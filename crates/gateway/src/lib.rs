@@ -15,10 +15,10 @@
 )]
 
 pub mod fields;
-pub mod label;
-pub mod metrics;
-pub mod progress;
-pub mod refusal;
+mod label;
+mod metrics;
+mod progress;
+mod refusal;
 pub mod server;
 pub mod sources;
 pub mod tls;
