@@ -137,7 +137,7 @@ jobs:
           done <<EOF
           /gpuMemoryMiB|gpuMemoryMiB=-1
           /gpuMemoryMiB|gpuMemoryMiB=64042.5
-          /hosts/0/gpuMemoryMiB|hosts=[{"node": "host-a", "gpuMemoryMiB": -1}]
+          /hostKinds/gpu/gpuMemoryMiB|hostKinds={"gpu": {"gpuMemoryMiB": -1}}
           /engineOverheadMiB|engineOverheadMiB=-1
           /engines/0/thinking|engines=[{"name": "q", "model": "m", "tags": [], "thinking": "on"}]
           /models/0/ctxSize|models=[$model, "ctxSize": 256}]
