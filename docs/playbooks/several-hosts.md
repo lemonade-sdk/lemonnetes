@@ -13,7 +13,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 ## Set up the hosts
 
-1. On the K3s server, install as the README's [Try it](../../README.md#try-it) does, with `l8s install`. It serves on that host alone, and sets it up for hosts that join later: before K3s starts, it makes the registry's CA, whose key it keeps in `~/.config/l8s`, off the cluster, and writes K3s's `registries.yaml`, naming the registry at the host's address on its default route, or at `--registry-host`, a name or address every host reaches.
+1. On the K3s server, install as the README's [Try it](../../README.md#try-it) does, with `l8s install`. It serves on that host alone, and sets it up for hosts that join later: before K3s starts, it makes the registry's CA, whose key it keeps in `~/.config/l8s`, off the cluster, and adds its entries to K3s's `registries.yaml`, naming the registry at the host's address on its default route, or at `--registry-host`, a name or address every host reaches. Entries already in the file stay; l8s keeps a copy of the file as it was in `registries.yaml.before-l8s`, and records the entries it wrote in `registries.l8s.json`, beside it. `l8s join` does the same on each host.
 
 2. Add each host on the K3s server, naming it, and each tag whose data its owner may see:
 

@@ -27,7 +27,7 @@ use crate::install::{
     K3S_PID_CAP, Os, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks, render_gid,
 };
 use crate::plan::{Input, Plan, Run, Step};
-use crate::registry::{REGISTRIES, REGISTRY_CA, registries_yaml};
+use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
 const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
@@ -575,13 +575,15 @@ impl NewHost {
 
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
 /// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
-/// networks, and its ports from `lan`, the hosts' LAN.
+/// networks, and its ports from `lan`, the hosts' LAN; the registry's entries go into `registries`,
+/// registries.yaml as it is here.
 pub fn plan(
     token: &JoinToken,
     name: &str,
     time_server: Option<&str>,
     lan: Option<&str>,
     report: &Report,
+    registries: &Existing,
     settings: &Settings,
 ) -> Result<Plan, String> {
     let server = registry_host(&token.registry)?;
@@ -591,31 +593,22 @@ pub fn plan(
         Step::Run(run)
     };
     let registry = &token.registry;
-    let mut before = vec![
-        install(
-            REGISTRY_CA,
-            "0644",
-            token.registry_ca.clone().into_bytes(),
-            format!(
-                "the registry's CA, SHA-256 {}",
-                hex::encode(digest(&SHA256, token.registry_ca.as_bytes()))
-            ),
+    let mut before = vec![install(
+        REGISTRY_CA,
+        "0644",
+        token.registry_ca.clone().into_bytes(),
+        format!(
+            "the registry's CA, SHA-256 {}",
+            hex::encode(digest(&SHA256, token.registry_ca.as_bytes()))
         ),
-        install(
-            REGISTRIES,
-            "0644",
-            registries_yaml(registry).into_bytes(),
-            format!(
-                "registries.yaml: pull from the other hosts, then from {registry} with that CA"
-            ),
-        ),
-        install(
-            TOKEN_FILE,
-            "0600",
-            token.token.clone().into_bytes(),
-            "K3s's token, from the join token".to_owned(),
-        ),
-    ];
+    )];
+    before.extend(registries_steps(registries, registry)?);
+    before.push(install(
+        TOKEN_FILE,
+        "0600",
+        token.token.clone().into_bytes(),
+        "K3s's token, from the join token".to_owned(),
+    ));
     if let Some(time_server) = time_server {
         before.push(install(
             TIMESYNCD,
@@ -734,7 +727,16 @@ pub async fn join(
     } else {
         None
     };
-    let plan = plan(&token, name, time_server, lan.as_deref(), &report, settings)?;
+    let registries = Existing::this()?;
+    let plan = plan(
+        &token,
+        name,
+        time_server,
+        lan.as_deref(),
+        &report,
+        &registries,
+        settings,
+    )?;
     if dry_run {
         print!("{plan}");
         return Ok(());
@@ -864,6 +866,7 @@ mod tests {
             None,
             None,
             &halo(),
+            &Existing::default(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -880,6 +883,7 @@ mod tests {
             Some("server.example.lan"),
             Some("192.168.1.0/24"),
             &halo(),
+            &Existing::default(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -898,6 +902,7 @@ mod tests {
             None,
             Some("192.168.1.0/24"),
             &halo(),
+            &Existing::default(),
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -912,6 +917,7 @@ mod tests {
                 None,
                 None,
                 &halo(),
+                &Existing::default(),
                 &settings(Flags::default())
             )
             .is_ok()
@@ -935,6 +941,7 @@ mod tests {
             None,
             None,
             &halo(),
+            &Existing::default(),
             &settings(Flags::default()),
         )
         .unwrap();

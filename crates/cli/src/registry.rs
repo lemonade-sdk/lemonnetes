@@ -1,6 +1,7 @@
 //! The registry several hosts pull from: its CA, which `l8s install` makes on the K3s server and
 //! keeps off the cluster, its certificate, and K3s's registries.yaml that trusts it.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -10,6 +11,10 @@ use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, date_time_ymd,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::plan::{Input, Run, Step};
 
 /// Where every host keeps the registry's configuration and CA, as several-hosts.md step 2 writes
 /// them on the K3s server.
@@ -31,6 +36,173 @@ pub fn registries_yaml(registry: &str) -> String {
     format!(
         "mirrors:\n  \"*\":\n  \"{registry}\":\nconfigs:\n  \"{registry}\":\n    tls:\n      ca_file: {REGISTRY_CA}\n"
     )
+}
+
+/// Which entries of registries.yaml l8s wrote, beside it, so `l8s uninstall` removes those alone.
+pub const REGISTRIES_OWNED: &str = "/etc/rancher/k3s/registries.l8s.json";
+/// registries.yaml as it was before l8s first added its entries to it.
+pub const REGISTRIES_BACKUP: &str = "/etc/rancher/k3s/registries.yaml.before-l8s";
+const SECTIONS: [&str; 2] = ["mirrors", "configs"];
+
+/// The entries of registries.yaml l8s wrote, by registry, in each of its sections.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owned {
+    pub mirrors: BTreeSet<String>,
+    pub configs: BTreeSet<String>,
+}
+
+impl Owned {
+    fn section(&self, section: &str) -> &BTreeSet<String> {
+        if section == "mirrors" {
+            &self.mirrors
+        } else {
+            &self.configs
+        }
+    }
+
+    fn section_mut(&mut self, section: &str) -> &mut BTreeSet<String> {
+        if section == "mirrors" {
+            &mut self.mirrors
+        } else {
+            &mut self.configs
+        }
+    }
+}
+
+/// registries.yaml on this host, as l8s finds it before writing its own entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Existing {
+    /// The file's text, if it's there.
+    pub text: Option<String>,
+    /// The entries l8s wrote, as `REGISTRIES_OWNED` records them.
+    pub owned: Owned,
+    /// `REGISTRIES_BACKUP` is there already.
+    pub backed_up: bool,
+}
+
+impl Existing {
+    pub fn this() -> Result<Self, String> {
+        let read = |path: &str| match fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!(
+                "{path}: {e}: l8s adds its entries to the file as it is, so it reads it first; let your user read it, such as with sudo chmod 644 {path}"
+            )),
+        };
+        let owned = match read(REGISTRIES_OWNED)? {
+            Some(text) => {
+                serde_json::from_str(&text).map_err(|e| format!("{REGISTRIES_OWNED}: {e}"))?
+            }
+            None => Owned::default(),
+        };
+        Ok(Self {
+            text: read(REGISTRIES)?,
+            owned,
+            backed_up: Path::new(REGISTRIES_BACKUP).exists(),
+        })
+    }
+}
+
+/// registries.yaml with `registry`'s entries in `existing`'s, and the entries l8s then owns: those it
+/// adds, and those it wrote before, which it replaces, or removes if it writes them no longer. An
+/// entry it didn't write stays, and one for `registry` unlike its own is refused; the other hosts'
+/// mirror, `*`, stays as it is.
+fn merged(existing: &Existing, registry: &str) -> Result<(String, Owned), String> {
+    let ours_text = registries_yaml(registry);
+    let ours: Value = serde_saphyr::from_str(&ours_text).map_err(|e| e.to_string())?;
+    let mut file: Value = match existing
+        .text
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        Some(text) => serde_saphyr::from_str(text).map_err(|e| format!("{REGISTRIES}: {e}"))?,
+        None => Value::Null,
+    };
+    if file.is_null() {
+        file = Value::Object(Map::new());
+    }
+    let mut owned = Owned::default();
+    for section in SECTIONS {
+        let wanted = ours
+            .get(section)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let entries = file
+            .as_object_mut()
+            .ok_or_else(|| format!("{REGISTRIES} isn't a mapping"))?
+            .entry(section)
+            .or_insert_with(|| Value::Object(Map::new()));
+        if entries.is_null() {
+            *entries = Value::Object(Map::new());
+        }
+        let entries = entries
+            .as_object_mut()
+            .ok_or_else(|| format!("{REGISTRIES}'s {section} isn't a mapping"))?;
+        for gone in existing.owned.section(section) {
+            if !wanted.contains_key(gone) {
+                entries.remove(gone);
+            }
+        }
+        for (key, value) in wanted {
+            match entries.get(&key) {
+                Some(present) if !existing.owned.section(section).contains(&key) => {
+                    if *present != value && key != "*" {
+                        return Err(format!(
+                            "{REGISTRIES} already has a {section} entry for {key}, unlike the one l8s writes for its registry: remove that entry, and l8s writes its own beside the file's others"
+                        ));
+                    }
+                }
+                _ => {
+                    entries.insert(key.clone(), value);
+                    owned.section_mut(section).insert(key);
+                }
+            }
+        }
+    }
+    if file == ours {
+        return Ok((ours_text, owned));
+    }
+    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    Ok((format!("{text}\n"), owned))
+}
+
+/// The steps that write registries.yaml for `registry` into `existing`'s, as `merged` says: a copy
+/// of the file as it was, the first time l8s changes it, then the file, and which entries l8s owns.
+pub fn registries_steps(existing: &Existing, registry: &str) -> Result<Vec<Step>, String> {
+    let (text, owned) = merged(existing, registry)?;
+    let install = |path: &str, bytes: Vec<u8>, shown: String| {
+        let mut run = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", path]);
+        run.stdin = Some(Input::Bytes { bytes, shown });
+        Step::Run(run)
+    };
+    let mut steps = Vec::new();
+    let others = existing.text.as_deref().filter(|before| {
+        *before != text && !before.trim().is_empty() && *before != registries_yaml(registry)
+    });
+    if let Some(before) = others.filter(|_| !existing.backed_up) {
+        steps.push(install(
+            REGISTRIES_BACKUP,
+            before.as_bytes().to_vec(),
+            format!("a copy of {REGISTRIES} as it is, before l8s adds its entries"),
+        ));
+    }
+    steps.push(install(
+        REGISTRIES,
+        text.into_bytes(),
+        if others.is_some() {
+            format!("registries.yaml: its entries as they are, and l8s's: pull from the other hosts, then from {registry} with that CA")
+        } else {
+            format!("registries.yaml: pull from the other hosts, then from {registry} with that CA")
+        },
+    ));
+    let record = serde_json::to_string(&owned).map_err(|e| e.to_string())?;
+    steps.push(install(
+        REGISTRIES_OWNED,
+        format!("{record}\n").into_bytes(),
+        format!("the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {record}"),
+    ));
+    Ok(steps)
 }
 
 /// Makes `params` valid from yesterday, for clocks a little behind, until `days` from now.
@@ -127,6 +299,118 @@ mod tests {
 
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+
+    const OTHERS: &str = "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\nconfigs:\n  \"mirror.example.lan:5000\":\n    auth:\n      username: alice\n      password: \"0123\"\n    tls:\n      insecure_skip_verify: false\n";
+
+    fn written(steps: &[Step], path: &str) -> Option<String> {
+        steps.iter().find_map(|step| match step {
+            Step::Run(Run {
+                argv,
+                stdin: Some(Input::Bytes { bytes, .. }),
+                ..
+            }) if argv.last().map(String::as_str) == Some(path) => {
+                Some(String::from_utf8(bytes.clone()).unwrap())
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn l8s_adds_its_entries_to_a_registries_yaml_already_there_and_keeps_a_copy() {
+        let existing = Existing {
+            text: Some(OTHERS.to_owned()),
+            ..Existing::default()
+        };
+        let steps = registries_steps(&existing, "server.example.lan:30500").unwrap();
+        assert_eq!(written(&steps, REGISTRIES_BACKUP).unwrap(), OTHERS);
+        let merged = written(&steps, REGISTRIES).unwrap();
+        let parsed: Value = serde_saphyr::from_str(&merged).unwrap();
+        let before: Value = serde_saphyr::from_str(OTHERS).unwrap();
+        assert_eq!(
+            parsed["mirrors"]["docker.io"],
+            before["mirrors"]["docker.io"]
+        );
+        assert_eq!(
+            parsed["configs"]["mirror.example.lan:5000"],
+            before["configs"]["mirror.example.lan:5000"]
+        );
+        assert_eq!(
+            parsed["configs"]["mirror.example.lan:5000"]["auth"]["password"],
+            "0123"
+        );
+        assert_eq!(
+            crate::join::registry_of(&merged).unwrap(),
+            "server.example.lan:30500"
+        );
+        assert_eq!(
+            written(&steps, REGISTRIES_OWNED).unwrap(),
+            "{\"mirrors\":[\"*\",\"server.example.lan:30500\"],\"configs\":[\"server.example.lan:30500\"]}\n"
+        );
+        let again = Existing {
+            text: Some(merged.clone()),
+            owned: serde_json::from_str(&written(&steps, REGISTRIES_OWNED).unwrap()).unwrap(),
+            backed_up: true,
+        };
+        let steps = registries_steps(&again, "server.example.lan:30500").unwrap();
+        assert_eq!(written(&steps, REGISTRIES).unwrap(), merged);
+        assert_eq!(written(&steps, REGISTRIES_BACKUP), None);
+    }
+
+    #[test]
+    fn l8s_keeps_another_mirror_for_every_registry_and_refuses_to_replace_an_entry_it_didn_t_write()
+    {
+        let theirs = "mirrors:\n  \"*\":\n    endpoint: [\"https://mirror.example.lan:5000\"]\n";
+        let existing = Existing {
+            text: Some(theirs.to_owned()),
+            ..Existing::default()
+        };
+        let (merged, owned) = merged(&existing, "server.example.lan:30500").unwrap();
+        let parsed: Value = serde_saphyr::from_str(&merged).unwrap();
+        assert_eq!(
+            parsed["mirrors"]["*"]["endpoint"][0],
+            "https://mirror.example.lan:5000"
+        );
+        assert!(!owned.mirrors.contains("*"));
+        let unlike = "configs:\n  \"server.example.lan:30500\":\n    tls:\n      insecure_skip_verify: true\n";
+        let refused = super::merged(
+            &Existing {
+                text: Some(unlike.to_owned()),
+                ..Existing::default()
+            },
+            "server.example.lan:30500",
+        )
+        .unwrap_err();
+        assert!(refused.contains("remove that entry"), "{refused}");
+    }
+
+    #[test]
+    fn l8s_replaces_the_entries_it_wrote_for_an_older_address_and_writes_its_own_file_as_it_was() {
+        let old = registries_yaml("192.0.2.10:30500");
+        let owned: Owned = serde_json::from_str(
+            "{\"mirrors\":[\"*\",\"192.0.2.10:30500\"],\"configs\":[\"192.0.2.10:30500\"]}",
+        )
+        .unwrap();
+        let existing = Existing {
+            text: Some(old.clone()),
+            owned,
+            backed_up: false,
+        };
+        let steps = registries_steps(&existing, "server.example.lan:30500").unwrap();
+        assert_eq!(
+            written(&steps, REGISTRIES).unwrap(),
+            registries_yaml("server.example.lan:30500")
+        );
+        let unchanged = Existing {
+            text: Some(registries_yaml("server.example.lan:30500")),
+            ..Existing::default()
+        };
+        let steps = registries_steps(&unchanged, "server.example.lan:30500").unwrap();
+        assert_eq!(written(&steps, REGISTRIES_BACKUP), None);
+        assert_eq!(
+            written(&steps, REGISTRIES).unwrap(),
+            registries_yaml("server.example.lan:30500")
+        );
+    }
 
     #[test]
     fn the_registry_s_ca_is_made_once_with_its_key_yours_alone_and_signs_its_certificate() {

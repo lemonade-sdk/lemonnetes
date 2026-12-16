@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
 use crate::plan::{Input, Kube, Plan, Run, Step};
-use crate::registry::{CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, registries_yaml};
+use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -77,6 +77,8 @@ pub struct Host {
     pub gpu_memory_mib: Option<u64>,
     /// The address other hosts reach this one at, where l8s installs K3s: its route's source.
     pub address: Option<String>,
+    /// K3s's registries.yaml here, where l8s installs K3s, which l8s adds its entries to.
+    pub registries: Existing,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -300,6 +302,11 @@ impl Host {
         } else {
             None
         };
+        let registries = if os == Os::Linux && !options.no_k3s {
+            Existing::this()?
+        } else {
+            Existing::default()
+        };
         Ok(Self {
             os,
             login,
@@ -308,6 +315,7 @@ impl Host {
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
             address,
+            registries,
         })
     }
 }
@@ -632,18 +640,11 @@ fn before_k3s(host: &Host, options: &Options, settings: &Settings) -> Result<Vec
     );
     let mut ca = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRY_CA]);
     ca.stdin = Some(Input::File(settings.dirs.config.join(CA_CERT)));
-    let mut registries = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRIES]);
-    registries.stdin = Some(Input::Bytes {
-        bytes: registries_yaml(&registry).into_bytes(),
-        shown: format!(
-            "registries.yaml: pull from the other hosts, then from {registry} with that CA"
-        ),
-    });
     let mut steps = vec![
         Step::RegistryCa(settings.dirs.config.clone()),
         Step::Run(ca),
-        Step::Run(registries),
     ];
+    steps.extend(registries_steps(&host.registries, &registry)?);
     if let Some(archive) = &options.image_archive {
         let mut import = Run::root([
             "install",
@@ -1025,6 +1026,7 @@ mod tests {
             render_gid: Some(992),
             gpu_memory_mib: Some(64_042),
             address: Some("192.0.2.10".to_owned()),
+            registries: Existing::default(),
         }
     }
 
@@ -1383,6 +1385,7 @@ mod tests {
             render_gid: None,
             gpu_memory_mib: None,
             address: None,
+            registries: Existing::default(),
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1548,6 +1551,7 @@ mod tests {
             render_gid: None,
             gpu_memory_mib: None,
             address: None,
+            registries: Existing::default(),
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],

@@ -1,6 +1,7 @@
 Steps that need root (each runs through sudo):
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < /home/alice/.config/l8s/registry-ca.crt
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30500 with that CA]
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","192.0.2.10:30500"],"configs":["192.0.2.10:30500"]}]
   sudo install -D -m 0600 /dev/stdin /var/lib/rancher/k3s/agent/images/l8s-gateway.tar < gateway.tar
   sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg=pod-max-pids=4096 --cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10' INSTALL_K3S_FORCE_RESTART=true sh -s - < /home/alice/.cache/l8s/k3s-install.sh
   (umask 077; sudo cat /etc/rancher/k3s/k3s.yaml > /home/alice/.config/l8s/kubeconfig)
@@ -11,6 +12,7 @@ Plan:
   [write] /home/alice/.config/l8s/registry-ca.crt: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < /home/alice/.config/l8s/registry-ca.crt
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30500 with that CA]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","192.0.2.10:30500"],"configs":["192.0.2.10:30500"]}]
   [sudo]  sudo install -D -m 0600 /dev/stdin /var/lib/rancher/k3s/agent/images/l8s-gateway.tar < gateway.tar
   [check] sha256 /home/alice/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked
   [sudo]  sudo env INSTALL_K3S_VERSION=v1.37.2+k3s1 'INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg=pod-max-pids=4096 --cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10' INSTALL_K3S_FORCE_RESTART=true sh -s - < /home/alice/.cache/l8s/k3s-install.sh
