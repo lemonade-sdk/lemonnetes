@@ -904,6 +904,9 @@ jobs:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
 
+      - name: The host before Try it, which l8s uninstall leaves it as again
+        run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
+
       - name: Try it's steps as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
         timeout-minutes: 40
         run: |
@@ -1039,6 +1042,41 @@ jobs:
           [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
           # The playbook's port-forward holds the step's output open until it ends.
           pkill -f 'port-forward svc/lemonade 13308'
+
+      - name: Uninstall as written, keeping K3s, leaves only what the playbook says it keeps, and a reinstall serves alice's key again; then all of it leaves the host as before Try it
+        timeout-minutes: 20
+        env:
+          INSTALL: l8s install --cpu --image-archive gateway.tar
+        run: |
+          source .github/scripts/annotate-failures.sh "Uninstall"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1
+          grep -qx 'l8s uninstall' "$RUNNER_TEMP/uninstall/1.sh"
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          export L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz KUBECONFIG=$HOME/.config/l8s/kubeconfig
+          key=$(l8s key create --user alice --expires 1h)
+          l8s uninstall --keep-k3s
+          # Nothing of the release's stays, cluster-wide or in another namespace; in lemonade, only the volume, the
+          # certificate, and the keys.
+          labeled=(-l app.kubernetes.io/instance=lemonade -o jsonpath='{range .items[*]}{.metadata.namespace}/{.kind}/{.metadata.name}{"\n"}{end}')
+          left=$( {
+            kubectl get "$(kubectl api-resources --verbs=list --namespaced=false -o name | paste -sd, -)" "${labeled[@]}"
+            kubectl get "$(kubectl api-resources --verbs=list --namespaced=true -o name | paste -sd, -)" -A "${labeled[@]}" | grep -v '^lemonade/' || true
+            kubectl -n lemonade get "$(kubectl api-resources --verbs=list --namespaced=true -o name | grep -vxE 'events|events.events.k8s.io' | paste -sd, -)" -o name |
+              grep -vxE 'persistentvolumeclaim/lemonade-models|secret/lemonade-gateway-tls|configmap/kube-root-ca.crt|serviceaccount/default|(user|session)\.l8s\.lemonade-server\.ai/.*' || true
+          } )
+          [ -z "$left" ] || { echo "::error::l8s uninstall --keep-k3s left $(paste -sd ' ' <<< "$left")"; exit 1; }
+          kubectl get crd users.l8s.lemonade-server.ai sessions.l8s.lemonade-server.ai
+          $INSTALL
+          eval "$(L8S_KEY=$key l8s env)"
+          code=$(printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-all-errors --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models")
+          echo "After l8s uninstall --keep-k3s and a reinstall, alice's key from before gets $code."
+          [ "$code" = 200 ]
+          bash -euo pipefail "$RUNNER_TEMP/uninstall/1.sh"
+          bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-after.txt"
+          diff "$RUNNER_TEMP/host-before.txt" "$RUNNER_TEMP/host-after.txt" ||
+            { echo "::error::l8s uninstall left the host other than it was before Try it"; exit 1; }
+          # A second run finds its work done.
+          l8s uninstall
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -1539,6 +1577,19 @@ jobs:
           Get-Job | Stop-Job
           EOF
           CHART_VERSION=$version powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/no-gateway.ps1"
+
+      - name: l8s uninstall on Rancher Desktop keeps Rancher Desktop, and in lemonade only the volume, the certificate, and the keys
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 10
+        run: |
+          source .github/scripts/annotate-failures.sh "l8s uninstall on Rancher Desktop"
+          l8s=$(cygpath -u "$LOCALAPPDATA")/Programs/l8s/l8s.exe
+          said=$("$l8s" uninstall 2>&1) || { echo "$said"; exit 1; }
+          echo "$said"
+          grep -qF 'Rancher Desktop and its Kubernetes' <<< "$said"
+          left=$(kubectl -n lemonade get "$(kubectl api-resources --verbs=list --namespaced=true -o name | tr -d '\r' | grep -vxE 'events|events.events.k8s.io' | paste -sd, -)" -o name | tr -d '\r' |
+            grep -vxE 'persistentvolumeclaim/lemonade-models|secret/lemonade-gateway-tls|configmap/kube-root-ca.crt|serviceaccount/default|(user|session)\.l8s\.lemonade-server\.ai/.*' || true)
+          [ -z "$left" ] || { echo "::error::l8s uninstall left $(paste -sd ' ' <<< "$left")"; exit 1; }
 
       - name: Run it from a clone's Windows steps as written, in a clone of this commit, then an answer through the gateway they built
         if: matrix.doc == 'CONTRIBUTING.md'
