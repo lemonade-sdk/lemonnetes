@@ -28,6 +28,12 @@ securityContext:
   capabilities:
     drop: [ALL]
   readOnlyRootFilesystem: true
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
 volumes:
   - name: tmp
     emptyDir: {}

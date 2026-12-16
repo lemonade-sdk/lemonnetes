@@ -41,6 +41,12 @@ spec:
           ports:
             - name: https
               containerPort: 8443
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
           readinessProbe:
             tcpSocket:
               port: https
