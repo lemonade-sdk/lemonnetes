@@ -123,6 +123,47 @@ impl Entry {
         text
     }
 
+    /// What one engine of it takes on a GPU host, as the chart counts it, for l8s models show; with
+    /// `context`, at its default context.
+    fn gpu_lines(&self, catalog: &Catalog, context: bool) -> String {
+        let mut text = String::new();
+        let (weights, parallel) = (self.weights, catalog.parallel);
+        if self.recipe == "kokoro" {
+            let _ = writeln!(
+                text,
+                "  On a GPU host, it runs on the CPU, so it adds to Lemonade's memory request as above, and takes none of the GPU's memory"
+            );
+            return text;
+        }
+        let overhead = catalog.overhead;
+        let tokens = self.ctx_size.unwrap_or(DEVICE_CONTEXT);
+        let (least, cache, size) = match self.gpu_mib(tokens, parallel, overhead) {
+            Some([_, kv, _]) => (
+                "",
+                format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv)),
+                kv,
+            ),
+            None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
+        };
+        let _ = writeln!(
+            text,
+            "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB",
+            if context {
+                format!(
+                    "an engine of {parallel} slots of {} tokens, its default,",
+                    thousands(tokens)
+                )
+            } else {
+                "an engine".to_owned()
+            },
+            thousands(weights + size + overhead),
+            thousands(weights),
+            if context { cache } else { String::new() },
+            thousands(overhead),
+        );
+        text
+    }
+
     /// The KV cache of one engine of `parallel` slots of `context` tokens, in MiB, rounded up as
     /// templates/deployment.yaml's memory request rounds it; `None` where the catalog has no
     /// size for it.
@@ -304,16 +345,20 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
             || "not measured".to_owned(),
             |parts| gib(model.weights + parts.iter().sum::<u64>()),
         );
-        let gpu = model
-            .gpu_mib(
-                model.ctx_size.unwrap_or(DEVICE_CONTEXT),
-                catalog.parallel,
-                catalog.overhead,
-            )
-            .map_or_else(
-                || format!("over {}", gib(model.weights + catalog.overhead)),
-                |parts| gib(parts.iter().sum()),
-            );
+        let gpu = if model.recipe == "kokoro" {
+            "on the CPU".to_owned()
+        } else {
+            model
+                .gpu_mib(
+                    model.ctx_size.unwrap_or(DEVICE_CONTEXT),
+                    catalog.parallel,
+                    catalog.overhead,
+                )
+                .map_or_else(
+                    || format!("over {}", gib(model.weights + catalog.overhead)),
+                    |parts| gib(parts.iter().sum()),
+                )
+        };
         rows.push([
             model.name.clone(),
             model.recipe.clone(),
@@ -404,32 +449,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             "  On the CPU, not measured, so the chart serves it only on a GPU, or once you measure it, as docs/playbooks/models.md shows"
         ),
     };
-    let overhead = catalog.overhead;
-    let tokens = model.ctx_size.unwrap_or(DEVICE_CONTEXT);
-    let (least, cache, size) = match model.gpu_mib(tokens, parallel, overhead) {
-        Some([_, kv, _]) => (
-            "",
-            format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv)),
-            kv,
-        ),
-        None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
-    };
-    let _ = writeln!(
-        text,
-        "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB",
-        if context {
-            format!(
-                "an engine of {parallel} slots of {} tokens, its default,",
-                thousands(tokens)
-            )
-        } else {
-            "an engine".to_owned()
-        },
-        thousands(weights + size + overhead),
-        thousands(weights),
-        if context { cache } else { String::new() },
-        thousands(overhead),
-    );
+    text.push_str(&model.gpu_lines(catalog, context));
     Ok(text)
 }
 
@@ -1366,6 +1386,15 @@ mod tests {
         ] {
             assert!(thinking.contains(part), "{thinking}");
         }
+        let speech = show(&repository_s(), "kokoro-v1").unwrap();
+        assert!(
+            speech.ends_with("  On a GPU host, it runs on the CPU, so it adds to Lemonade's memory request as above, and takes none of the GPU's memory\n"),
+            "{speech}"
+        );
+        assert!(
+            !speech.contains("of the GPU's memory, as the chart counts it"),
+            "{speech}"
+        );
         assert!(
             show(&repository_s(), "gpt-oss-20b-mxfp4-GGUF")
                 .unwrap()
@@ -1417,6 +1446,9 @@ mod tests {
             all.lines().take_while(|l| !l.is_empty()).count(),
             catalog.models.len() + 1
         );
+        // Kokoro runs on the CPU beside a GPU, so it takes none of the GPU's memory.
+        let speech = all.lines().find(|l| l.starts_with("kokoro-v1 ")).unwrap();
+        assert!(speech.contains("  on the CPU  "), "{speech}");
     }
 
     fn pod(name: &str, node: &str, phase: &str) -> Pod {
