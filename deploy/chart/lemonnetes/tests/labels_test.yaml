@@ -43,16 +43,76 @@ tests:
   - it: labels every object on several hosts, one with ROCm, and with tools
     values:
       - hosts-values.yaml
-    set:
-      hosts:
-        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
-        - {node: host-c, backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+    set: &rocm
+      hostKinds:
+        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        halo: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
       engines:
-        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
-        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: gpu}
+        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: halo}
       tools.enabled: true
       clusterDNS.serviceIP: 10.43.0.10
+    kubernetesProvider: &rocmCluster
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy":
+          gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}
+          namespaced: false
+      objects:
+        # A list of a kind registers only once the provider holds one of it.
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: coredns, namespace: kube-system}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: lemonade}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: coredns-0, namespace: kube-system}
+          spec: {nodeName: server-a}
+        - apiVersion: v1
+          kind: Secret
+          metadata: {name: l8s-registry-tls, namespace: lemonade}
+          data: {ca.crt: Q0E=, tls.crt: Q0VSVA==, tls.key: S0VZ}
+        - apiVersion: v1
+          kind: Secret
+          metadata: {name: l8s-registry-rocm-push, namespace: lemonade}
+          data: {username: bDhzLXJvY20tcHVzaA==, password: cHVzaA==}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-c, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: halo}}
     asserts: *labelled
+  - it: renders the ROCm build Job among the objects it labels, so their check isn't empty
+    values:
+      - hosts-values.yaml
+    set: *rocm
+    kubernetesProvider: *rocmCluster
+    asserts:
+      - containsDocument:
+          kind: Job
+          apiVersion: batch/v1
+          name: lemonade-build-rocm-gfx1151
+        documentSelector: {path: metadata.name, value: lemonade-build-rocm-gfx1151}
   - it: labels every object without the gateway
     set:
       deviceGroups: [992]

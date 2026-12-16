@@ -5,7 +5,7 @@
 {{- $only = append $only .model }}
 {{- end }}
 {{- end }}
-{{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+{{- $files := include "l8s.files" (dict "root" $ "engines" $lemonade.engines "only" $only "backend" $lemonade.backend "host" $lemonade.host) | fromJson }}
 {{- if $lemonade.engines }}
 {{- with include "l8s.memoryMiB" (list $ $lemonade) }}
 {{- /* The registrar registers a new engine only once Lemonade's container has this much memory. */}}

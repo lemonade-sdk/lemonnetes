@@ -123,6 +123,47 @@ impl Entry {
         text
     }
 
+    /// What one engine of it takes on a GPU host, as the chart counts it, for l8s models show; with
+    /// `context`, at its default context.
+    fn gpu_lines(&self, catalog: &Catalog, context: bool) -> String {
+        let mut text = String::new();
+        let (weights, parallel) = (self.weights, catalog.parallel);
+        if self.recipe == "kokoro" {
+            let _ = writeln!(
+                text,
+                "  On a GPU host, it runs on the CPU, so it adds to Lemonade's memory request as above, and takes none of the GPU's memory"
+            );
+            return text;
+        }
+        let overhead = catalog.overhead;
+        let tokens = self.ctx_size.unwrap_or(DEVICE_CONTEXT);
+        let (least, cache, size) = match self.gpu_mib(tokens, parallel, overhead) {
+            Some([_, kv, _]) => (
+                "",
+                format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv)),
+                kv,
+            ),
+            None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
+        };
+        let _ = writeln!(
+            text,
+            "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB",
+            if context {
+                format!(
+                    "an engine of {parallel} slots of {} tokens, its default,",
+                    thousands(tokens)
+                )
+            } else {
+                "an engine".to_owned()
+            },
+            thousands(weights + size + overhead),
+            thousands(weights),
+            if context { cache } else { String::new() },
+            thousands(overhead),
+        );
+        text
+    }
+
     /// The KV cache of one engine of `parallel` slots of `context` tokens, in MiB, rounded up as
     /// templates/deployment.yaml's memory request rounds it; `None` where the catalog has no
     /// size for it.
@@ -304,16 +345,20 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
             || "not measured".to_owned(),
             |parts| gib(model.weights + parts.iter().sum::<u64>()),
         );
-        let gpu = model
-            .gpu_mib(
-                model.ctx_size.unwrap_or(DEVICE_CONTEXT),
-                catalog.parallel,
-                catalog.overhead,
-            )
-            .map_or_else(
-                || format!("over {}", gib(model.weights + catalog.overhead)),
-                |parts| gib(parts.iter().sum()),
-            );
+        let gpu = if model.recipe == "kokoro" {
+            "on the CPU".to_owned()
+        } else {
+            model
+                .gpu_mib(
+                    model.ctx_size.unwrap_or(DEVICE_CONTEXT),
+                    catalog.parallel,
+                    catalog.overhead,
+                )
+                .map_or_else(
+                    || format!("over {}", gib(model.weights + catalog.overhead)),
+                    |parts| gib(parts.iter().sum()),
+                )
+        };
         rows.push([
             model.name.clone(),
             model.recipe.clone(),
@@ -404,32 +449,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             "  On the CPU, not measured, so the chart serves it only on a GPU, or once you measure it, as docs/playbooks/models.md shows"
         ),
     };
-    let overhead = catalog.overhead;
-    let tokens = model.ctx_size.unwrap_or(DEVICE_CONTEXT);
-    let (least, cache, size) = match model.gpu_mib(tokens, parallel, overhead) {
-        Some([_, kv, _]) => (
-            "",
-            format!("{} MiB of KV cache and per-slot buffers, ", thousands(kv)),
-            kv,
-        ),
-        None => ("at least ", "KV cache of an unknown size, ".to_owned(), 0),
-    };
-    let _ = writeln!(
-        text,
-        "  On a GPU, {} takes {least}{} MiB of the GPU's memory, as the chart counts it: {} MiB of weights, a copy per engine, {}and {} MiB beyond them, engineOverheadMiB",
-        if context {
-            format!(
-                "an engine of {parallel} slots of {} tokens, its default,",
-                thousands(tokens)
-            )
-        } else {
-            "an engine".to_owned()
-        },
-        thousands(weights + size + overhead),
-        thousands(weights),
-        if context { cache } else { String::new() },
-        thousands(overhead),
-    );
+    text.push_str(&model.gpu_lines(catalog, context));
     Ok(text)
 }
 
@@ -513,8 +533,8 @@ fn engine_name(model: &str, tags: &[String]) -> String {
 /// Adds `names` to the release's `values`, keeping the models and engines it has, and upgrades
 /// it as l8s install --values does: a Job downloads the new ones while Lemonade is stopped. With
 /// engines in `values`, or `tags`, each new model gets an engine for `tags`, as one already served
-/// gets one for new tags, on the release's host if `hosts` lists one, and refused if it lists
-/// several; otherwise the chart's default engines serve each chat model, for no tags.
+/// gets one for new tags, which with several hosts runs on every host its tags trust; otherwise
+/// the chart's default engines serve each chat model, for no tags.
 pub fn add(
     settings: &Settings,
     version: Option<&str>,
@@ -550,7 +570,6 @@ pub fn add(
         format!("models={}", Value::Array(models)),
     ];
     if !engines.is_empty() || !tags.is_empty() {
-        let hosts = array(values, "hosts");
         let mut tags = tags.to_vec();
         tags.sort();
         tags.dedup();
@@ -576,21 +595,7 @@ pub fn add(
                     settings.release
                 ));
             }
-            let host = match hosts.as_slice() {
-                [] => None,
-                [host] => host.get("node").cloned(),
-                _ => {
-                    return Err(format!(
-                        "release {} runs on several hosts, so an engine for {name} must name one; add the model and its engines, each with its host, to the release's values file, and upgrade with helm upgrade -f, as docs/playbooks/several-hosts.md shows",
-                        settings.release
-                    ));
-                }
-            };
-            let mut engine = json!({"name": engine, "model": name, "tags": tags});
-            if let (Some(host), Some(fields)) = (host, engine.as_object_mut()) {
-                fields.insert("host".to_owned(), host);
-            }
-            engines.push(engine);
+            engines.push(json!({"name": engine, "model": name, "tags": tags}));
         }
         set.extend([
             "--set-json".to_owned(),
@@ -1240,32 +1245,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn add_puts_a_new_engine_on_the_only_host_and_refuses_with_several() {
-        let engine = json!({"name": "qwen-1", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 8192, "host": "host-2"});
-        let one = json!({
-            "hosts": [{"node": "host-2", "backend": "vulkan"}],
+    fn add_leaves_a_new_engine_to_the_hosts_its_tags_trust_with_several_hosts() {
+        let values = json!({
+            "hostKinds": {"radeon-780m": {"backend": "vulkan"}},
             "models": ["Qwen3-4B-Instruct-2507-GGUF"],
-            "engines": [engine]
+            "engines": [{"name": "qwen", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 8192}]
         });
         let names = ["Qwen3-0.6B-GGUF".to_owned()];
-        let plan = add(&released(), None, &one, &repository_s(), &names, &[])
-            .unwrap()
-            .0
-            .to_string();
+        let plan = add(
+            &released(),
+            None,
+            &values,
+            &repository_s(),
+            &names,
+            &["finance".to_owned()],
+        )
+        .unwrap()
+        .0
+        .to_string();
         assert!(
             plan.contains(
-                r#"{"host":"host-2","model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf","tags":[]}]"#
+                r#"{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#
             ),
             "{plan}"
-        );
-        let several = json!({
-            "hosts": [{"node": "host-2"}, {"node": "host-3"}],
-            "models": ["Qwen3-4B-Instruct-2507-GGUF"],
-            "engines": [engine]
-        });
-        assert_eq!(
-            add(&released(), None, &several, &repository_s(), &names, &[]).unwrap_err(),
-            "release lemonade runs on several hosts, so an engine for Qwen3-0.6B-GGUF must name one; add the model and its engines, each with its host, to the release's values file, and upgrade with helm upgrade -f, as docs/playbooks/several-hosts.md shows"
         );
     }
 
@@ -1384,6 +1386,15 @@ mod tests {
         ] {
             assert!(thinking.contains(part), "{thinking}");
         }
+        let speech = show(&repository_s(), "kokoro-v1").unwrap();
+        assert!(
+            speech.ends_with("  On a GPU host, it runs on the CPU, so it adds to Lemonade's memory request as above, and takes none of the GPU's memory\n"),
+            "{speech}"
+        );
+        assert!(
+            !speech.contains("of the GPU's memory, as the chart counts it"),
+            "{speech}"
+        );
         assert!(
             show(&repository_s(), "gpt-oss-20b-mxfp4-GGUF")
                 .unwrap()
@@ -1435,6 +1446,9 @@ mod tests {
             all.lines().take_while(|l| !l.is_empty()).count(),
             catalog.models.len() + 1
         );
+        // Kokoro runs on the CPU beside a GPU, so it takes none of the GPU's memory.
+        let speech = all.lines().find(|l| l.starts_with("kokoro-v1 ")).unwrap();
+        assert!(speech.contains("  on the CPU  "), "{speech}");
     }
 
     fn pod(name: &str, node: &str, phase: &str) -> Pod {

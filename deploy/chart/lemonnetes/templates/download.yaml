@@ -1,10 +1,18 @@
 {{- if .Values.models }}
-{{- $files := include "l8s.files" (dict "root" . "engines" (ternary (list) (first (include "l8s.lemonades" . | fromJsonArray)).engines (not (empty .Values.hosts))) "only" nil "backend" .Values.backend) | fromJson }}
+{{- /* With hostKinds, an upgrade runs this Job, which pushes as l8s-push, before it applies that credential. */}}
+{{- if and .Release.IsUpgrade .Values.hostKinds (not (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push")) }}
+{{- fail "this release predates the download Job's own registry credential, as one that gave registry.existingSecret does, and an upgrade runs that Job before it creates the credential: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade says" }}
+{{- end }}
+{{- $engines := list }}
+{{- if not .Values.hostKinds }}
+{{- $engines = (first (include "l8s.lemonades" . | fromJsonArray)).engines }}
+{{- end }}
+{{- $files := include "l8s.files" (dict "root" . "engines" $engines "only" nil "backend" .Values.backend) | fromJson }}
 {{- $builds := include "l8s.builds" . | fromJson }}
-{{- /* With hosts, the Job runs beside the registry, with no devices, and installs each host's build; on one host, it
-installs the builds under their key beside a serving Lemonade, holding its devices, while Lemonade is stopped, only
-for builds that Lemonade picks by the devices it sees. */}}
-{{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hosts) $builds.changed) }}
+{{- /* With hostKinds, the Job runs beside the registry, with no devices, and installs each host's builds but ROCm's;
+on one host, it installs the builds under their key beside a serving Lemonade, holding its devices, while Lemonade is
+stopped, only for builds that Lemonade picks by the devices it sees. */}}
+{{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hostKinds) $builds.changed) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
 {{- $requests := (.Values.resources).requests | default dict }}
 {{- /* Argo CD runs these once per sync, in wave 1: after zot, with the models' volume, and before Lemonade. */}}
@@ -22,7 +30,7 @@ metadata:
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/sync-wave: "1"
 data:
-  {{- if .Values.hosts }}
+  {{- if .Values.hostKinds }}
   {{- $images := include "l8s.images" . | fromJson }}
   {{- $list := list }}
   {{- range $k, $repo := keys $images.models | sortAlpha }}
@@ -30,10 +38,11 @@ data:
   {{- $list = append $list (printf "model %s %s image-%d.sha256\n" $image.path $image.dir $k) }}
   {{- $_ := set $files (printf "image-%d.sha256" $k) $image.pins }}
   {{- end }}
-  {{- range $build, $image := $images.builds }}
-  {{- $line := printf "build %s %s\n" $image.path (join "," $image.dirs) }}
-  {{- if hasPrefix "rocm-" $build }}
-  {{- $_ := set $files (printf "build-%s.txt" $build) $line }}
+  {{- range $images.builds }}
+  {{- $line := printf "build %s %s\n" .path .dir }}
+  {{- if .family }}
+  {{- $name := printf "build-rocm-%s.txt" .family }}
+  {{- $_ := set $files $name (printf "%s%s" (get $files $name | default "") $line) }}
   {{- else }}
   {{- $list = append $list $line }}
   {{- end }}
@@ -54,6 +63,10 @@ data:
   {{- end }}
   {{- end }}
   {{- $_ := set $files "available.txt" (join "" $available) }}
+  {{- /* For the ROCm build Jobs on hosts, whose node may read every Secret its pods mount, so not zot's key beside it. */}}
+  {{- with dig "data" "ca.crt" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-tls" | default dict) }}
+  {{- $_ := set $files "registry-ca.crt" (b64dec .) }}
+  {{- end }}
   {{- end }}
   {{- omit $files "defaults.json" | toYaml | nindent 2 }}
 ---
@@ -150,7 +163,7 @@ spec:
       {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
       {{- . | nindent 6 }}
       {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       initContainers:
       {{- else }}
       containers:
@@ -172,10 +185,10 @@ spec:
                 { echo "l8s: Lemonade didn't start"; exit 1; }
               {{- /* Before the imports: importing an flm model runs FastFlowLM's own download, from its build. On one host,
               each key's builds go in a directory of their own, so a serving engine keeps its own until Lemonade restarts. */}}
-              {{- if not .Values.hosts }}
+              {{- if not .Values.hostKinds }}
               if [ ! -e "$LEMONADE_CACHE_DIR/l8s-installed" ]; then
               {{- end }}
-              {{- if or .Values.hosts (not $builds.devices) $builds.changed }}
+              {{- if or .Values.hostKinds (not $builds.devices) $builds.changed }}
               for build in {{ $builds.list | join " " }}; do
                 recipe=${build%%:*}
                 backend=${build#*:}
@@ -186,7 +199,7 @@ spec:
                   exit 1
                 }
               done
-              {{- if not .Values.hosts }}
+              {{- if not .Values.hostKinds }}
               touch "$LEMONADE_CACHE_DIR/l8s-installed"
               {{- end }}
               {{- else }}
@@ -195,7 +208,7 @@ spec:
                 echo "l8s: this revision's engine builds, key {{ $builds.key }}, are no longer on the models' volume, and installing them needs Lemonade's devices, which this run doesn't hold, so Lemonade keeps running its own. Upgrade with this revision's values instead, which installs them again."
                 exit 1
               {{- end }}
-              {{- if not .Values.hosts }}
+              {{- if not .Values.hostKinds }}
               fi
               {{- /* This key's builds, the key Lemonade's pod runs, as Helm reads it, and the newest other key whose
               download finished, which a Lemonade still stopping may run; with none finished, the newest other. */}}
@@ -272,10 +285,10 @@ spec:
               mv /var/lib/lemonade/l8s/undeclared.new /var/lib/lemonade/l8s/undeclared
               rm -rf "$aside" "$aside.txt"
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
-              {{- if not .Values.hosts }}
+              {{- if not .Values.hostKinds }}
               touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
               {{- end }}
-              {{- if .Values.hosts }}
+              {{- if .Values.hostKinds }}
               {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}
               {{- end }}
           env:
@@ -284,7 +297,7 @@ spec:
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/download.json
             {{- include "l8s.proxyEnv" . | nindent 12 }}
-            {{- if not .Values.hosts }}
+            {{- if not .Values.hostKinds }}
             - name: LEMONADE_CACHE_DIR
               value: /var/lib/lemonade/builds/{{ $builds.key }}
             {{- end }}
@@ -303,20 +316,24 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
-            {{- if .Values.hosts }}
+            {{- if .Values.hostKinds }}
             - name: registry-ca
               mountPath: /etc/l8s-registry
               readOnly: true
             {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       containers:
-        {{- include "l8s.pushContainer" . | nindent 8 }}
+        {{- $pushed := list }}
+        {{- $images := include "l8s.images" . | fromJson }}
+        {{- range $images.models }}{{ $pushed = append $pushed .path }}{{ end }}
+        {{- range $images.builds }}{{ if not .family }}{{ $pushed = append $pushed .path }}{{ end }}{{ end }}
+        {{- include "l8s.pushContainer" (list . "l8s-push" $pushed) | nindent 8 }}
       {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-models
-        {{- if .Values.hosts }}
+        {{- if .Values.hostKinds }}
         - name: registry-ca
           secret:
             secretName: l8s-registry-tls
@@ -325,7 +342,7 @@ spec:
                 path: ca.crt
         - name: registry-push
           secret:
-            secretName: {{ .Values.registry.existingSecret | default "l8s-registry-push" }}
+            secretName: l8s-registry-push
             items:
               - key: password
                 path: password

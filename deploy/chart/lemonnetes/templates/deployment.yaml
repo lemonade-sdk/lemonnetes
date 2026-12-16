@@ -1,5 +1,5 @@
 {{- $images := dict }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- $images = include "l8s.images" . | fromJson }}
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
@@ -14,12 +14,15 @@
 {{- $sizes := list }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
+{{- /* Kokoro, and a recipe whose model sets its CPU build, run on the CPU, so they count below in host memory. */}}
+{{- if not (or (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $size := add (required (printf "model %s needs weightsMiB, its files' size: the check against gpuMemoryMiB counts engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB) $.Values.engineOverheadMiB }}
 {{- if $engine.ctxSize }}
 {{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: the check against gpuMemoryMiB counts engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) (mul (.kvCacheMiBPerSlot | default 0) $.Values.engineParallel) }}
 {{- end }}
 {{- $total = add $total $size }}
 {{- $sizes = append $sizes (printf "%s %d MiB" $engine.name $size) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if gt (int $total) (int $lemonade.gpuMemoryMiB) }}
@@ -44,7 +47,11 @@ engines never restarts it. */}}
 {{- end }}
 {{- $repos := dict }}
 {{- $only := list }}
+{{- $mounted := list }}
 {{- if $lemonade.host }}
+{{- range $lemonade.builds }}
+{{- $mounted = append $mounted (get $images.builds .) }}
+{{- end }}
 {{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $models .name . }}
@@ -94,7 +101,7 @@ spec:
         {{- end }}
       annotations:
         {{- /* With the gateway, Lemonade's pod registers engines as they change, so only its settings restart it. */}}
-        {{- $files := include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+        {{- $files := include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend "host" $lemonade.host) | fromJson }}
         checksum/defaults: {{ ternary (get $files "defaults.json") (toJson $files) .Values.gateway.enabled | sha256sum }}
         {{- with $builds.key }}
         {{- /* A change of builds restarts Lemonade once, onto the builds the download Job installed under this key. */}}
@@ -143,7 +150,7 @@ spec:
                 perl -MJSON::PP -0777 -ne 'print join(" ", map { $_->{family} } @{decode_json($_)->{devices}{amd_gpu} // []})')
               for family in ${families:-none}; do
                 [ "$family" = {{ trimPrefix "rocm-" $lemonade.build }} ] || {
-                  echo "l8s: this pod's GPUs are ${families:-none Lemonade sees}, but host {{ $lemonade.node }}'s family in values is {{ trimPrefix "rocm-" $lemonade.build }}, whose ROCm build it mounts; a ROCm host's GPUs must all be of one family"
+                  echo "l8s: this pod's GPUs are ${families:-none Lemonade sees}, but host {{ $lemonade.node }}'s kind, {{ $lemonade.kind }}, has the family {{ trimPrefix "rocm-" $lemonade.build }} in hostKinds, whose ROCm builds it mounts; a ROCm host's GPUs must all be of one family"
                   exit 2
                 }
               done
@@ -167,7 +174,7 @@ spec:
               {{- toYaml $limits | nindent 14 }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
-            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- include "l8s.imageMounts" (list $repos $mounted) | nindent 12 }}
       {{- else if and (not .Values.gateway.enabled) .Values.models }}
       {{- /* Without the gateway, clients reach every registered model, so each is checked before Lemonade starts. */}}
       initContainers:
@@ -313,7 +320,7 @@ spec:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             - name: config
               mountPath: /var/lib/lemonade-config
-            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- include "l8s.imageMounts" (list $repos $mounted) | nindent 12 }}
             {{- else }}
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
             {{- end }}
@@ -360,7 +367,7 @@ spec:
               mountPath: /var/lib/lemonade
               readOnly: {{ empty $lemonade.host }}
             {{- if $lemonade.host }}
-            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- include "l8s.imageMounts" (list $repos $mounted) | nindent 12 }}
             {{- end }}
             - name: defaults
               mountPath: /etc/lemonade
@@ -384,10 +391,12 @@ spec:
             reference: {{ (get $repos $repo).ref }}
             pullPolicy: IfNotPresent
         {{- end }}
-        - name: build
+        {{- range $mounted }}
+        - name: build-{{ .recipe }}
           image:
-            reference: {{ printf "%s/%s" .Values.registry.address (get $images.builds $lemonade.build).path }}
+            reference: {{ .ref }}
             pullPolicy: IfNotPresent
+        {{- end }}
         {{- else }}
         - name: data
           persistentVolumeClaim:

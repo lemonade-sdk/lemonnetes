@@ -1,0 +1,38 @@
+{
+  "OS Version": "Linux-7.0.0-34-generic (Ubuntu 26.04)",
+  "Processor": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "devices": {
+    "amd_gpu": [
+      {
+        "available": true,
+        "family": "gfx1151",
+        "integrated": true,
+        "name": "Radeon 8060S Graphics (gfx1151)",
+        "virtual_mem_gb": 61.3,
+        "vram_gb": 0.5
+      }
+    ],
+    "amd_npu": {
+      "available": true,
+      "family": "XDNA2",
+      "name": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+      "power_mode": "DEFAULT",
+      "tops_max_int": 58,
+      "utilization": 0.0
+    },
+    "cpu": {
+      "available": true,
+      "cores": 16,
+      "family": "x86_64",
+      "name": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+      "threads": 32
+    },
+    "nvidia_gpu": [
+      {
+        "available": false,
+        "error": "No NVIDIA discrete GPU found",
+        "name": ""
+      }
+    ]
+  }
+}

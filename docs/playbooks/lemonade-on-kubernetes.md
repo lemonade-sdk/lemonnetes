@@ -350,14 +350,14 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 
 `helm -n lemonade uninstall lemonade` removes Lemonnetes and its keys. It leaves these:
 
-- **Helm's hook objects:** the download, stop, and start Jobs, the ROCm build Jobs with hosts, and the objects they use: `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'`.
+- **Helm's hook objects:** the download, stop, and start Jobs, the ROCm build Jobs with several hosts, and the objects they use: `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'`.
 - **With the gateway, the first copy of the policy on control's pod writes,** a hook too: `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first`.
 - **The models' volume,** so a reinstall doesn't download them again. The download Job's pod holds it, so delete the hook objects first: `kubectl -n lemonade delete pvc lemonade-models`.
 - **The policy that admits Prometheus,** if you made it: `kubectl -n lemonade delete networkpolicy lemonade-metrics`.
-- **With hosts, zot's volume:** `kubectl -n lemonade delete pvc lemonade-pvc-l8s-registry-0`.
-- **With hosts, the registry-status Job** and the objects it uses: `kubectl -n lemonade delete job,networkpolicy,serviceaccount,role,rolebinding -l app.kubernetes.io/component=registry-status`.
-- **With hosts, your `l8s-registry-tls` Secret:** `kubectl -n lemonade delete secret l8s-registry-tls`.
-- **With hosts, each host's image copies:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
+- **With several hosts, zot's volume:** `kubectl -n lemonade delete pvc lemonade-pvc-l8s-registry-0`.
+- **With several hosts, the registry-status Job** and the objects it uses: `kubectl -n lemonade delete job,networkpolicy,serviceaccount,role,rolebinding -l app.kubernetes.io/component=registry-status`.
+- **With several hosts, your `l8s-registry-tls` Secret:** `kubectl -n lemonade delete secret l8s-registry-tls`.
+- **With several hosts, each host's image copies:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
 - **With tools, agent-sandbox** and its namespace, `agent-sandbox-system`: `kubectl delete -f agent-sandbox.yaml`. The uninstall removes the sandboxes' own namespace.
 - **With the gateway, the custom resource definitions,** and the Users and keys made from them: `helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl delete -f -`.
 - **The certificate apps trust,** so apps keep working after a reinstall. With cert-manager, it's the install's CA: `kubectl -n lemonade delete secret lemonade-gateway-ca`. Without it, it's the chart's own certificate: `kubectl -n lemonade delete secret lemonade-gateway-tls`.

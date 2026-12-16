@@ -1,6 +1,6 @@
 {{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
 download's pod can hold its devices; the Deployment's own count starts it again on an upgrade, and a Job
-after an install or a rollback. With hosts, the download needs no host's devices, so only a host that
+after an install or a rollback. With hostKinds, the download needs no host's devices, so only a host that
 builds for its GPU family stops. Argo CD runs a Helm hook marked post-install at the end of every sync
 as well, so Argo CD's own annotation makes the stop run once per sync, before it. */}}
 {{- define "l8s.scaleJob" -}}
@@ -69,7 +69,7 @@ spec:
 later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it.
 On one host, Lemonade stops only for an install that needs its devices, and only when its builds change. */}}
 {{- $stop := ternary $lemonades (list) (include "l8s.builds" . | fromJson).changed }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- $stop = list }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}
 {{- $stop = append $stop .builder }}

@@ -11,6 +11,27 @@ capabilities:
   minorVersion: "37"
 values:
   - hosts-values.yaml
+kubernetesProvider:
+  scheme:
+    "v1/Node":
+      gvr: {version: v1, resource: nodes}
+      namespaced: false
+    "apps/v1/Deployment":
+      gvr: {group: apps, version: v1, resource: deployments}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: coredns, namespace: kube-system}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: host-b, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
 tests:
   - it: gives the download Job a push password, and zot only its hash
     template: registry.yaml
@@ -52,6 +73,46 @@ tests:
           data: {password: a2VwdA==}
         - kind: Secret
           apiVersion: v1
+          metadata: {name: l8s-registry-rocm-push, namespace: lemonade}
+          data: {password: cm9jbQ==}
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-htpasswd, namespace: lemonade}
+          data: {htpasswd: bDhzLXB1c2g6aGFzaApsOHMtcm9jbS1wdXNoOmhhc2gy}
+    asserts:
+      - equal:
+          path: data.password
+          value: a2VwdA==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-push
+      - equal:
+          path: data.password
+          value: cm9jbQ==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-rocm-push
+      - equal:
+          path: data.htpasswd
+          value: bDhzLXB1c2g6aGFzaApsOHMtcm9jbS1wdXNoOmhhc2gyCg==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-htpasswd
+
+  - it: adds the ROCm build Jobs' credential, which writes only ROCm builds, on an upgrade from a release without it, keeping the push password
+    template: registry.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-push, namespace: lemonade}
+          data: {password: a2VwdA==}
+        - kind: Secret
+          apiVersion: v1
           metadata: {name: l8s-registry-htpasswd, namespace: lemonade}
           data: {htpasswd: bDhzLXB1c2c6aGFzaA==}
     asserts:
@@ -62,8 +123,56 @@ tests:
           path: metadata.name
           value: l8s-registry-push
       - equal:
+          path: data.username
+          value: bDhzLXJvY20tcHVzaA==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-rocm-push
+      - matchRegex:
           path: data.htpasswd
-          value: bDhzLXB1c2c6aGFzaAo=
+          pattern: '^l8s-push:\$2a\$10\$[^\n]+\nl8s-rocm-push:\$2a\$10\$[^\n]+\n$'
+          decodeBase64: true
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-htpasswd
+
+  - it: hashes both passwords again, keeping them, when zot's htpasswd lacks the ROCm build Jobs' user
+    template: registry.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-push, namespace: lemonade}
+          data: {password: a2VwdA==}
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-rocm-push, namespace: lemonade}
+          data: {password: cm9jbQ==}
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-htpasswd, namespace: lemonade}
+          data: {htpasswd: bDhzLXB1c2g6aGFzaA==}
+    asserts:
+      - equal:
+          path: data.password
+          value: a2VwdA==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-push
+      - equal:
+          path: data.password
+          value: cm9jbQ==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-rocm-push
+      - matchRegex:
+          path: data.htpasswd
+          pattern: '^l8s-push:\$2a\$10\$[^\n]+\nl8s-rocm-push:\$2a\$10\$[^\n]+\n$'
+          decodeBase64: true
         documentSelector:
           path: metadata.name
           value: l8s-registry-htpasswd
@@ -130,16 +239,40 @@ tests:
       - failedTemplate:
           errorPattern: "registry.clients.0.*does not match pattern"
 
-  - it: refuses zot without hosts
+  - it: runs zot on one host too, on the server by its Node's name, so the first upgrade with hostKinds finds it there to push to
+    set:
+      hostKinds: null
+      engines: []
+      deviceGroups: [992]
+    asserts:
+      - notFailedTemplate: {}
+        template: registry.yaml
+      - equal:
+          path: data.username
+          value: bDhzLXB1c2g=
+        template: registry.yaml
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-push
+      # On one host, the download Job pushes nothing; the next, with hostKinds, does.
+      - equal:
+          path: spec.template.spec.containers[*].name
+          value: download
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
+
+  - it: refuses zot on one host unless it's pinned to the server's Node by name
     template: registry.yaml
     set:
-      hosts: []
+      hostKinds: null
       engines: []
       node: node-a
       deviceGroups: [992]
     asserts:
       - failedTemplate:
-          errorPattern: "zot holds the images hosts mount"
+          errorPattern: "pin zot to the node registry.address names by its Node's name, .*values: \\[node-a\\]"
 
   - it: lists each repository's image and each host's build for the download Job to pack
     template: download.yaml
@@ -346,29 +479,6 @@ tests:
             lemonade-qwen3-0.6b-884e502f l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a
             lemonade-gemma-3-4b-eebda62e l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597
 
-  - it: makes no push Secret, and mounts yours, with registry.existingSecret
-    set:
-      registry.existingSecret: my-push
-    asserts:
-      - hasDocuments:
-          count: 2
-        template: registry.yaml
-      - notExists:
-          path: data
-        template: registry.yaml
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: registry-push
-            secret:
-              secretName: my-push
-              items:
-                - {key: password, path: password}
-        template: download.yaml
-        documentSelector:
-          path: kind
-          value: Job
-
   - it: gives zot a ServiceAccount of its own with no token
     template: registry.yaml
     documentSelector: {path: kind, value: ServiceAccount}
@@ -383,7 +493,7 @@ tests:
   - it: makes nothing of the registry on one host
     template: registry.yaml
     set:
-      hosts: null
+      hostKinds: null
       engines: null
       deviceGroups: [992]
       zot.enabled: false

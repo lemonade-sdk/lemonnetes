@@ -16,12 +16,17 @@
 
 mod config;
 mod connect;
+mod grow;
+mod hardware;
 mod install;
 mod join;
+mod kinds;
 mod live;
 mod models;
+mod node;
 mod people;
 mod plan;
+mod registry;
 mod status;
 #[cfg(test)]
 mod test_support;
@@ -34,7 +39,7 @@ use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
-use crate::install::{Options, Os, Panic};
+use crate::install::{Options, Os, Panic, SeveralHosts};
 use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
@@ -123,6 +128,24 @@ enum Command {
         /// release, l8s only upgrades it with these files, keeping its other settings.
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
+        /// The name or address other hosts reach this K3s server and its registry at [default:
+        /// this host's address on its default route].
+        #[arg(long, value_name = "HOST")]
+        registry_host: Option<String>,
+        /// The host kind this K3s server takes when values first add hosts to a one-host install
+        /// [default: hostKinds' one kind].
+        #[arg(long, value_name = "KIND")]
+        server_kind: Option<String>,
+        /// Run as several hosts from the start, this host the first, so hosts join later with no
+        /// pause in serving. It costs: a second copy of the models, in the registry, the
+        /// registry's memory, its port, 30500, open to the LAN, and its certificate, which lasts
+        /// 825 days, for the CA l8s keeps here to sign again. On an install that runs on one host,
+        /// it switches now, with two pauses in serving, after asking.
+        #[arg(long)]
+        several_hosts: bool,
+        /// Switch to several hosts without asking.
+        #[arg(long, requires = "several_hosts")]
+        yes: bool,
         /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
         /// sets the kernel to reboot as it starts, and a unit sets it back.
         #[arg(long)]
@@ -132,7 +155,7 @@ enum Command {
         #[arg(long)]
         allow_removal: bool,
     },
-    /// On the K3s server, make join tokens for new hosts.
+    /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
     Node(NodeCommand),
     /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
@@ -223,6 +246,30 @@ struct Join {
 
 #[derive(Subcommand)]
 enum NodeCommand {
+    /// Add a host: print l8s join's command for it, with a token for this one Node, wait for it to
+    /// join through it, trust it for the tags given, and serve on it.
+    Add {
+        /// The new host's Node name.
+        name: String,
+        /// A tag whose data the host may see; give it again for more. Without one, the host serves
+        /// only untagged engines.
+        #[arg(long = "trust", value_name = "TAG")]
+        trust: Vec<String>,
+        /// How long the token works.
+        #[arg(long, default_value = "30m", value_parser = join::ttl)]
+        ttl: SignedDuration,
+    },
+    /// Trust a host for a tag's data, and place that tag's engines there.
+    Trust { name: String, tag: String },
+    /// Stop trusting a host for a tag's data: the gateway stops sending it that tag's requests at
+    /// once, and the upgrade after removes those engines.
+    Untrust { name: String, tag: String },
+    /// Stop serving on a host: the gateway sends it no request from then on, and the upgrade after
+    /// removes its Lemonade; its K3s agent stays, for you to remove.
+    Remove { name: String },
+    /// Admit a host that joined with l8s join, through a token of l8s node token, and serve
+    /// untagged engines on it; l8s node add admits the hosts it adds.
+    Admit { name: String },
     /// Print a join token for l8s join: K3s's own, bundled with this K3s server's registry, the
     /// registry's CA, and the K3s version the server runs.
     Token {
@@ -407,6 +454,10 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             image_archive,
             device_groups,
             values,
+            registry_host,
+            server_kind,
+            several_hosts,
+            yes,
             no_panic_reboot,
             allow_removal,
             ..
@@ -419,6 +470,13 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 image_archive,
                 device_groups,
                 values,
+                registry_host,
+                server_kind,
+                several_hosts: match (several_hosts, yes) {
+                    (false, _) => SeveralHosts::No,
+                    (true, false) => SeveralHosts::Ask,
+                    (true, true) => SeveralHosts::Yes,
+                },
                 panic: if no_panic_reboot {
                     Panic::Hang
                 } else {
@@ -501,6 +559,17 @@ impl Command {
 impl NodeCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
+            NodeCommand::Add { name, trust, ttl } => {
+                node::add(settings, &name, &trust, ttl, dry_run).await
+            }
+            NodeCommand::Trust { name, tag } => {
+                node::trust(settings, &name, &tag, false, dry_run).await
+            }
+            NodeCommand::Untrust { name, tag } => {
+                node::trust(settings, &name, &tag, true, dry_run).await
+            }
+            NodeCommand::Remove { name } => node::remove(settings, &name, dry_run).await,
+            NodeCommand::Admit { name } => node::admit_joined(settings, &name, dry_run).await,
             NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
         }
     }

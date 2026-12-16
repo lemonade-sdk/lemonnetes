@@ -10,6 +10,7 @@ settings: {}
 models: []
 
 # The engines the gateway routes to, each a model served to keys of one set of tags. Empty: one per chat model, for no tags.
+# With hostKinds, each runs on every host trusted for all its tags, and with hostKind, only on hosts of that kind.
 engines: []
 
 # Requests each engine works on at once, and a llama.cpp engine's slots, each of the engine's ctxSize.
@@ -24,7 +25,7 @@ engineMemoryMiB: 1024
 drainSeconds: 60
 
 # The GPU memory the engines on Lemonade's host may take together, in MiB: GTT on an APU, such as a Strix
-# Halo, else VRAM. l8s install sets it. With hosts, each host's own applies, and this is ignored. 0: no check.
+# Halo, else VRAM. l8s install sets it. With hostKinds, each kind's own applies, and this is ignored. 0: no check.
 gpuMemoryMiB: 0
 
 # The GPU memory each engine takes beyond its weights and KV cache, in MiB, which the check against
@@ -34,19 +35,24 @@ engineOverheadMiB: 1536
 # With the gateway, the PriorityClass value of its pod and Lemonade's, which never preempts. 0: none.
 priority: 100000
 
-# The Node for Lemonade and its engines, or with hosts, the server's. Empty: the cluster's only Node.
+# The Node for Lemonade and its engines, or with hostKinds, the server's. Empty: the cluster's only Node.
 node: ""
 
-# Several hosts, each with a Lemonade of its own: docs/playbooks/several-hosts.md. Empty: one host.
-hosts: []
+# Several hosts, each with a Lemonade of its own: each kind of host, by name, with its backend (vulkan,
+# cpu, or rocm), a rocm kind's GPU family, its devices and deviceGroups, as below, and its gpuMemoryMiB, as above. A Node a cluster
+# admin labels node-restriction.kubernetes.io/l8s-host-kind=<name> is a host from the next helm upgrade:
+# docs/playbooks/several-hosts.md. Empty: one host.
+hostKinds: {}
+
+# With hostKinds, render where Helm can't read the cluster's Nodes, as helm template does, with no host,
+# for checks only; otherwise the chart refuses, since such a render serves no engine.
+renderWithoutCluster: false
 
 registry:
-  # With hosts, the registry's host:port, as each node's registries.yaml names it.
+  # With hostKinds, the registry's host:port, as each node's registries.yaml names it.
   address: ""
   # Addresses zot serves pulls to, such as the hosts' subnet; its NetworkPolicy admits these and its Jobs only.
   clients: []
-  # A Secret with the push password, password, and its htpasswd line, in place of the chart's; name it in zot.externalSecrets too.
-  existingSecret: ""
   # ORAS, which pushes the images the download and ROCm build Jobs pack.
   oras:
     image: ghcr.io/oras-project/oras:v1.5.0@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
@@ -76,7 +82,9 @@ zot:
   mountConfig: true
   # A layer is a model file or a build, up to tens of GB, so a push or a pull gets an hour, not zot's default minute.
   # Each repository keeps the tag the chart's Jobs last checked, which is the current release's, and
-  # the last two pushed, for a rollback; zot's hourly collection deletes the rest.
+  # the last two pushed, for a rollback; zot's hourly collection deletes the rest. l8s-push, which the
+  # server's Jobs hold, writes every repository; l8s-rocm-push, which ROCm build Jobs on hosts hold,
+  # only ROCm builds, so a builder's root can't touch the models or the other builds.
   configFiles:
     config.json: |-
       {
@@ -107,6 +115,10 @@ zot:
               "**": {
                 "anonymousPolicy": ["read"],
                 "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update"]}]
+              },
+              "l8s/builds/*/rocm-*": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push", "l8s-rocm-push"], "actions": ["read", "create", "update"]}]
               }
             }
           }
@@ -131,8 +143,7 @@ zot:
     capabilities:
       drop:
         - ALL
-  # With hosts, the node that runs the registry, which registry.address names, such as
-  # kubernetes.io/hostname: <node>; or affinity in its place.
+  # Empty with hostKinds, which pins zot in affinity by its Node's name: docs/playbooks/several-hosts.md.
   nodeSelector: {}
   # zot streams each layer to disk: through a 2 GiB push and its pulls, it held 34 MB besides the page cache.
   resources:

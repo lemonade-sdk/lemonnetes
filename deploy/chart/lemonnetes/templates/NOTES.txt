@@ -14,7 +14,7 @@ l8s install sets up for you; a member of the group leaves that line out:
 
 Lemonade serves only declared models: declare some, then upgrade.
 {{- end }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- with include "l8s.mirrorPods" . | trim }}
 
 These pods are mirrors of hosts' static pods, from before the no-node-pods policy, which refuses them

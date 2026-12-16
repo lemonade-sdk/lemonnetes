@@ -2369,6 +2369,7 @@ mod tests {
                 engine_service: Some(ServiceRef {
                     name: "lemonade-lemonade".to_owned(),
                 }),
+                host_kind: None,
             },
             status: None,
         };
