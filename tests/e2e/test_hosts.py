@@ -243,6 +243,32 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
         check=False,
     )
     namespace = f"l8s-pin-{os.urandom(3).hex()}"
+
+    def restricted(name: str, spec: dict) -> str:
+        """kubectl run's override for a pod `name` that restricted Pod Security, which K3s enforces in
+        a namespace with no level of its own, admits, with `spec`'s fields too."""
+        return json.dumps(
+            {
+                "spec": {
+                    **spec,
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 65534,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [
+                        {
+                            "name": name,
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                        }
+                    ],
+                }
+            }
+        )
+
     try:
         assert spoof.returncode == 0, spoof.stderr
         subprocess.run(["kubectl", "create", "namespace", namespace], check=True)
@@ -266,6 +292,8 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                     f"holder-{n}",
                     "--restart=Never",
                     f"--image={pinned('docker.io/library/busybox')}",
+                    "--override-type=strategic",
+                    f"--overrides={restricted(f'holder-{n}', {})}",
                     "--",
                     "sleep",
                     "600",
@@ -303,7 +331,8 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                 "named",
                 "--restart=Never",
                 f"--image={pinned('docker.io/library/busybox')}",
-                f'--overrides={{"spec":{{"nodeName":"{UNTRUSTED}"}}}}',
+                "--override-type=strategic",
+                f"--overrides={restricted('named', {'nodeName': UNTRUSTED})}",
                 "--",
                 "sleep",
                 "600",
