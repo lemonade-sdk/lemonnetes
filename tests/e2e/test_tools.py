@@ -190,42 +190,40 @@ def test_the_tools_logs_and_the_gateways_metrics_hold_no_code_output_or_key(
     assert not leaked, leaked
 
 
-def every_log(namespace: str) -> str:
-    """Every container's log in a namespace, init containers' too, current and previous.
+def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
+    """Each pod's log in a namespace, every container's, init containers' too, current and previous.
 
     Args:
         namespace: The namespace.
+        pods: The pods, as `pod/<name>`; by default, every pod there now.
 
     Returns:
-        The logs, one after another.
+        Each pod's logs, by pod. A `kubectl logs` that fails fails the test, but for a previous
+        log a container that never restarted doesn't have.
     """
-    pods = subprocess.run(
-        ["kubectl", "-n", namespace, "get", "pods", "-o", "name"],
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-    ).stdout.split()
-    logs = []
+    if pods is None:
+        pods = subprocess.run(
+            ["kubectl", "-n", namespace, "get", "pods", "-o", "name"],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout.split()
+    logs = {}
     for pod in pods:
+        read = []
         for previous in ["false", "true"]:
-            # A container that never restarted has no previous log, and kubectl says so on stderr.
-            logs.append(
-                subprocess.run(
-                    [
-                        "kubectl",
-                        "-n",
-                        namespace,
-                        "logs",
-                        pod,
-                        "--all-containers",
-                        f"--previous={previous}",
-                    ],
-                    check=False,
-                    capture_output=True,
-                    encoding="utf-8",
-                ).stdout
+            got = subprocess.run(
+                ["kubectl", "-n", namespace, "logs", pod, "--all-containers"]
+                + [f"--previous={previous}"],
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
             )
-    return "\n".join(logs)
+            never_restarted = previous == "true" and "not found" in got.stderr
+            assert got.returncode == 0 or never_restarted, (pod, previous, got.stderr)
+            read.append(got.stdout)
+        logs[pod] = "\n".join(read)
+    return logs
 
 
 # Its inference would change the grants and cache metrics the gateway's and hosts' tests read as they run.
@@ -272,18 +270,39 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
     )
     assert status == 400, refused
     assert refused["error"]["code"] == "invalid_body", refused
-    result = ran(
-        Mcp(gateway, keys["finance"]).start().run("python", f"print('{canary}')")
-    )
+    # A sandbox is deleted with its call, so its log is read while the program still runs.
+    earlier = set(claimed_sandboxes())
+    mcp = Mcp(gateway, keys["finance"]).start()
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        running = pool.submit(
+            mcp.run,
+            "python",
+            f"import time\nprint('{canary}', flush=True)\ntime.sleep(8)",
+        )
+        ours = new_claims(earlier, 1)
+        sandbox_logs = every_log(SANDBOXES, [f"pod/{name}" for name in ours])
+        result = ran(running.result())
     assert result["stdout"] == f"{canary}\n", result
     fetch(
         Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}"
     )
 
     hidden = {"canary": canary} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
-    for namespace in ["lemonade", SANDBOXES]:
-        leaked = masked(every_log(namespace), hidden)
-        assert not leaked, (namespace, leaked)
+    # The waiting sandboxes ran nothing, and ones going away would fail the read, so only ours is read.
+    logs = every_log("lemonade") | sandbox_logs
+    # Each component the requests went through has a log to search: an empty one would pass for any.
+    for component in ["gateway", "lemonade", "code-runner", "docs-fetch"]:
+        named = kubectl(
+            "get",
+            "pods",
+            "-l",
+            f"app.kubernetes.io/component={component}",
+            "-o",
+            "name",
+        ).split()
+        assert named and all(logs[pod].strip() for pod in named), (component, named)
+    leaked = masked("\n".join(logs.values()), hidden)
+    assert not leaked, leaked
 
 
 def test_a_label_header_the_client_sends_changes_nothing(gateway, keys):
