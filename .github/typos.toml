@@ -1,3 +1,7 @@
+[default]
+# The engine builds' keys, 16 hex digits of a hash, which typos reads as words.
+extend-ignore-re = ["\\b[0-9a-f]{16}\\b"]
+
 [default.extend-identifiers]
 HSA_USE_UDMABUF = "HSA_USE_UDMABUF"
 mke2fs = "mke2fs"
