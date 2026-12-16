@@ -326,9 +326,9 @@ tests:
         documentSelector:
           path: kind
           value: Role
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: for target in lemonade-host-a:host-a lemonade-host-b:host-b; do
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [start, lemonade-host-a, lemonade-host-b]
         documentSelector:
           path: metadata.name
           value: lemonade-start

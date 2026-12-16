@@ -106,7 +106,7 @@ jobs:
           # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
           # renders, and a catalog changed to give any other is refused.
           names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
-          rendered=(--set gateway.enabled=false --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
+          rendered=(--set gateway.enabled=false --set gateway.image=example.com/l8s-gateway:test --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
             --set "gateway.apiServer.ports={6443}" --set-json "models=$names")
           helm template lemonade deploy/chart/lemonnetes "${rendered[@]}" > /dev/null
           for change in \

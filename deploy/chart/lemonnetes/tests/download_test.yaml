@@ -11,6 +11,7 @@ release:
   namespace: lemonade
 set:
   devices: null
+  gateway.image: example.com/l8s-gateway:test
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]
   models:
@@ -462,18 +463,14 @@ tests:
       - equal:
           path: spec.template.spec.serviceAccountName
           value: lemonade-scale
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: '"replicas":0'
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *call -G --data-urlencode "labelSelector=app\.kubernetes\.io/component=lemonade,app\.kubernetes\.io/instance=lemonade,app\.kubernetes\.io/name=l8s" \\\n *"https://\$host:\$KUBERNETES_SERVICE_PORT/api/v1/namespaces/lemonade/pods" \|\n *perl -MJSON::PP -0777 -ne ''exit !!@\{decode_json\(\$_\)->\{items\}\}''; do\n'
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: terminatingReplicas
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: example.com/l8s-gateway:test
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [stop, lemonade]
+      - notExists:
+          path: spec.template.spec.containers[0].command
 
   - it: under Argo CD, stops Lemonade once, before a sync, then downloads with the models' volume, then makes Lemonade
     templates:
@@ -510,14 +507,6 @@ tests:
           value: "3"
         template: deployment.yaml
 
-  - it: stops nothing when Lemonade's Deployment isn't there yet, as when a tool runs Helm's hooks before its resources
-    template: scale.yaml
-    documentIndex: 4
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: '\ncode=\$\(call -o /dev/null -w ''%\{http_code\}'' "\$api" 2>/dev/null\) \|\| \[ "\$code" = 404 \] \|\|\n *\{ echo "l8s: the API server answered \$code for lemonade"; exit 1; \}\n\[ "\$code" != 404 \] \|\| \{ echo "l8s: lemonade isn''t there yet, so nothing stops"; exit 0; \}\ncall -X PATCH '
-
   - it: starts Lemonade after an install or rollback, once its download is done; an upgrade's Deployment starts it
     template: scale.yaml
     documentIndex: 5
@@ -531,12 +520,9 @@ tests:
             helm.sh/hook: post-install,post-rollback
             helm.sh/hook-weight: "10"
             helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: '"replicas":1'
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: /pods
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [start, lemonade]
 
   - it: gives the stop and start Jobs small, fixed resources
     template: scale.yaml
@@ -956,9 +942,16 @@ tests:
           path: spec.template.spec.containers[0].env[0].value
           pattern: '"meta.helm.sh/release-name":"lemonade","meta.helm.sh/release-namespace":"lemonade"'
         documentIndex: 5
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: '409\) echo "l8s: the volume lemonade-models is there already"'
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: example.com/l8s-gateway:test
+        documentIndex: 5
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [volume]
+        documentIndex: 5
+      - notExists:
+          path: spec.template.spec.containers[0].command
         documentIndex: 5
       - equal:
           path: spec.validations[0].expression
