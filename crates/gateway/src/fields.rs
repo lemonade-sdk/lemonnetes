@@ -7,6 +7,7 @@
 //! in memory however it's shaped.
 
 use std::fmt;
+use std::marker::PhantomData;
 use std::path::Path;
 
 use bytes::Bytes;
@@ -422,6 +423,181 @@ impl<'de> Deserialize<'de> for SystemRole {
     }
 }
 
+/// Whether every item of a JSON array reads as `T` and is shaped as `Shaped` says, read one item at
+/// a time, so a long array isn't built.
+struct All<T>(bool, PhantomData<T>);
+
+/// A part of a chat request that llama-server would log whole, as it refused it, unless shaped.
+trait Shaped {
+    fn shaped(&self) -> bool;
+}
+
+impl<'de, T: Deserialize<'de> + Shaped> Deserialize<'de> for All<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Items<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de> + Shaped> Visitor<'de> for Items<T> {
+            type Value = All<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+                let mut all = true;
+                while let Some(item) = items.next_element::<&'de RawValue>()? {
+                    all &= serde_json::from_str::<T>(item.get()).is_ok_and(|item| item.shaped());
+                }
+                Ok(All(all, PhantomData))
+            }
+        }
+        deserializer.deserialize_seq(Items(PhantomData))
+    }
+}
+
+/// A chat message, as far as llama-server checks one: on a message that isn't an object, a missing
+/// role, content that's neither text, an array, nor null, a content part without a type, or a tool
+/// call without type function and a function with a name, it logs the whole message
+/// (common/chat.cpp's `common_chat_msgs_parse_oaicompat`), and Lemonade logs its error again.
+#[derive(Deserialize)]
+struct ChatMessage<'a> {
+    #[serde(borrow)]
+    role: Option<&'a RawValue>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+    tool_calls: Option<All<ChatToolCall>>,
+}
+
+impl Shaped for ChatMessage<'_> {
+    fn shaped(&self) -> bool {
+        let parts_typed = self.content.map(RawValue::get).is_none_or(|content| {
+            !content.starts_with('[')
+                || serde_json::from_str::<All<ContentPart>>(content).is_ok_and(|parts| parts.0)
+        });
+        self.role.is_some_and(|role| role.get().starts_with('"'))
+            && self
+                .content
+                .is_none_or(|c| c.get().starts_with(['"', '[']) || c.get() == "null")
+            && parts_typed
+            && self.tool_calls.as_ref().is_none_or(|calls| calls.0)
+    }
+}
+
+#[derive(Deserialize)]
+struct ContentPart<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<&'a RawValue>,
+}
+
+impl Shaped for ContentPart<'_> {
+    fn shaped(&self) -> bool {
+        self.kind.is_some()
+    }
+}
+
+#[derive(Deserialize)]
+struct ChatToolCall {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    function: Option<ChatFunction>,
+}
+
+#[derive(Deserialize)]
+struct ChatFunction {
+    name: Option<IgnoredAny>,
+}
+
+impl Shaped for ChatToolCall {
+    fn shaped(&self) -> bool {
+        self.kind.as_deref() == Some("function")
+            && self.function.as_ref().is_some_and(|f| f.name.is_some())
+    }
+}
+
+/// A chat request's tool, as far as llama-server checks one: on any field of another shape, a null
+/// among them, it logs every tool of the request (`common_chat_tools_parse_oaicompat`).
+#[derive(Deserialize)]
+struct ChatTool<'a>(#[serde(borrow)] &'a RawValue);
+
+impl Shaped for ChatTool<'_> {
+    fn shaped(&self) -> bool {
+        let Ok(tool) = top_level(self.0.get().as_bytes()) else {
+            return false;
+        };
+        let Some(function) = tool
+            .iter()
+            .find(|(k, _)| k == "function")
+            .and_then(|(_, f)| top_level(f.get().as_bytes()).ok())
+        else {
+            return false;
+        };
+        let switch = |fields: &[(String, &RawValue)], name: &str| {
+            fields
+                .iter()
+                .find(|(k, _)| k == name)
+                .is_none_or(|(_, v)| matches!(v.get(), "true" | "false"))
+        };
+        tool.iter()
+            .any(|(k, v)| k == "type" && v.get() == r#""function""#)
+            && switch(&tool, "defer_loading")
+            && switch(&function, "defer_loading")
+            && function
+                .iter()
+                .any(|(k, v)| k == "name" && v.get().starts_with('"'))
+            && function
+                .iter()
+                .find(|(k, _)| k == "description")
+                .is_none_or(|(_, v)| v.get().starts_with('"'))
+    }
+}
+
+/// A chat request's `tool_choice`, which llama-server logs whole unless it's a choice it knows.
+#[derive(Deserialize)]
+struct ToolChoice {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// Refuses chat messages, tools, or a tool choice of a shape llama-server would log whole as it
+/// refused it, so a request's text never reaches the engine's log.
+fn within_chat_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
+    let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
+    let shape = |what: &str| {
+        Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            format!("{what}, as llama-server reads them"),
+        )
+    };
+    if raw("messages").is_some_and(|messages| {
+        !serde_json::from_str::<All<ChatMessage>>(messages).is_ok_and(|all| all.0)
+    }) {
+        return Err(shape(
+            "messages is an array of objects, each with a role, content of text, an array of parts with a type, or null, and tool calls of type function with a named function",
+        ));
+    }
+    if raw("tools").is_some_and(|tools| {
+        tools != "null" && !serde_json::from_str::<All<ChatTool>>(tools).is_ok_and(|all| all.0)
+    }) {
+        return Err(shape(
+            "tools is an array of tools of type function, each with a function named by text, its description text, and defer_loading true or false",
+        ));
+    }
+    if let Some(choice) = raw("tool_choice") {
+        let known = match choice.chars().next() {
+            Some('"') => ["\"auto\"", "\"none\"", "\"required\""].contains(&choice),
+            Some('{') => serde_json::from_str::<ToolChoice>(choice)
+                .is_ok_and(|c| matches!(c.kind.as_deref(), Some("function" | "allowed_tools"))),
+            _ => false,
+        };
+        if !known {
+            return Err(shape(
+                "tool_choice is auto, none, required, or an object of type function or allowed_tools",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What a chat request asks beyond one answer with a few alternatives per token, if anything.
 fn beyond_one_answer<'a>(raw: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
     let alternatives = |value: &str| {
@@ -661,6 +837,9 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 }
             }
         }
+    }
+    if route == Route::ChatCompletions {
+        within_chat_shapes(&fields)?;
     }
     // Lemonade drops such a message; refused in these words, Claude Code sends it again without.
     let system = raw("messages")
@@ -1867,11 +2046,104 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_request_llama_server_would_log_whole_as_it_refused_it_is_refused_first() {
+        for (field, value) in [
+            ("messages", r#"["secret"]"#),
+            ("messages", r#"[{"content": "secret"}]"#),
+            ("messages", r#"[{"role": 1, "content": "secret"}]"#),
+            (
+                "messages",
+                r#"[{"role": "user", "content": {"text": "secret"}}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "user", "content": [{"text": "secret"}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": [{"function": {"name": "f", "arguments": "secret"}}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": [{"type": "code", "function": {"name": "f"}}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": [{"type": "function", "function": {"arguments": "secret"}}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": {"type": "function"}}]"#,
+            ),
+            ("messages", r#"{"role": "user", "content": "secret"}"#),
+            ("tools", r#"{"name": "secret"}"#),
+            (
+                "tools",
+                r#"[{"function": {"name": "f", "description": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "function": {"description": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "function": {"name": "f", "description": null}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "function": {"name": "f", "defer_loading": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "defer_loading": 1, "function": {"name": "f"}}]"#,
+            ),
+            ("tool_choice", r#""secret""#),
+            ("tool_choice", r#"{"type": "secret"}"#),
+            ("tool_choice", "7"),
+        ] {
+            let body = format!(r#"{{"model": "m", "messages": [], "{field}": {value}}}"#).replacen(
+                r#""messages": [], "messages""#,
+                r#""messages""#,
+                1,
+            );
+            assert_eq!(
+                refused(Route::ChatCompletions, &body),
+                "invalid_body",
+                "{body}"
+            );
+        }
+        let fine = json!({
+            "model": "m",
+            "messages": [
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "data:,"}}]},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "42"},
+            ],
+            "tools": [{"type": "function", "function": {"name": "f", "description": "d", "parameters": {"type": "object"}}}],
+            "tool_choice": "auto",
+        });
+        assert_eq!(refused(Route::ChatCompletions, &fine.to_string()), "");
+        for choice in [
+            json!("none"),
+            json!("required"),
+            json!({"type": "function", "function": {"name": "f"}}),
+        ] {
+            let body = json!({"model": "m", "messages": [], "tool_choice": choice});
+            assert_eq!(
+                refused(Route::ChatCompletions, &body.to_string()),
+                "",
+                "{body}"
+            );
+        }
+        // Lemonade converts the Messages API itself, and llama-server the Responses API.
+        let anthropic = r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": [{"type": "tool_result", "content": "x"}]}]}"#;
+        assert_eq!(refused(Route::Messages, anthropic), "");
+    }
+
+    #[test]
     fn a_body_of_many_small_values_takes_no_more_than_its_size_and_deep_nesting_is_refused() {
-        let numbers = format!(
-            r#"{{"model": "m", "messages": [{}0]}}"#,
-            "0,".repeat(4 << 20)
-        );
+        let numbers = format!(r#"{{"model": "m", "stop": [{}0]}}"#, "0,".repeat(4 << 20));
         let checked = check(Route::ChatCompletions, numbers.as_bytes()).unwrap();
         assert!(matches!(&checked.body, Body::Json(fields) if fields.len() == 2));
         assert!(checked.body_for("user.engine", None).len() < numbers.len() + 64);
