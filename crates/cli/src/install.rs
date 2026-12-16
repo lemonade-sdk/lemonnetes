@@ -700,6 +700,8 @@ impl Options {
                 );
                 return Ok(());
             }
+            // Removals::of's dry run meets Helm's own refusal of a pending release first.
+            check_release(settings)?;
             let plan = Removals::of(&plan, settings)?.allowed(plan, self.allow_removal)?;
             if self.run_plan(&plan, settings, dry_run).await? {
                 eprintln!("l8s: upgraded {} with the values given.", settings.release);
@@ -1455,10 +1457,12 @@ fn chart_steps(
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
-    // The version and the namespace's Pod Security first, so a cluster l8s refuses gets nothing.
+    // The version, a release Helm holds pending, and the namespace's Pod Security first, so a
+    // cluster l8s refuses gets nothing.
     let mut steps = vec![
         Step::Kube(Kube::WaitNode),
         Step::Kube(Kube::KubernetesVersion),
+        Step::Release,
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
     ];
     if device_groups.is_some() {
@@ -1470,7 +1474,6 @@ fn chart_steps(
         installed.chart_version.as_ref(),
     ));
     steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
-    steps.push(Step::Release);
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
@@ -1667,7 +1670,13 @@ pub fn upgrade_with(
             .display()
             .to_string();
     }
-    let mut steps = crd_steps(settings, &chart.reference, chart.version.as_ref()).to_vec();
+    // A release Helm holds pending first, before the definitions change.
+    let mut steps = vec![Step::Release];
+    steps.extend(crd_steps(
+        settings,
+        &chart.reference,
+        chart.version.as_ref(),
+    ));
     // The cluster, namespace, and release upgraded, an explicit --chart, named here or already in
     // config.json, and an explicit --version stay set after this upgrade, as after an install, so
     // later commands reach the same release with the same chart, not a saved or default one.
@@ -1703,7 +1712,6 @@ pub fn upgrade_with(
     );
     args.extend(values);
     let upgrade = helm(settings, args, &settings.namespace);
-    steps.push(Step::Release);
     steps.push(Step::Fits(Box::new(Fits::before(
         &upgrade,
         local_disk(settings),
@@ -2480,6 +2488,43 @@ mod tests {
             ..Options::default()
         };
         assert!(!days.serves_hosts_alone());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pending_release_stops_the_plan_before_it_changes_the_cluster() {
+        // What changes the cluster, or, as the check before the upgrade's dry run, meets Helm's
+        // own refusal of a pending release first.
+        let changes = |step: &Step| match step {
+            Step::Kube(
+                Kube::Namespace(_)
+                | Kube::Crds(_)
+                | Kube::ProxySecret { .. }
+                | Kube::DevicePlugin(_),
+            )
+            | Step::Fits(_)
+            | Step::HelmUpgrade(_) => true,
+            Step::Helm(run) => run.argv.get(1).is_some_and(|a| a == "upgrade"),
+            _ => false,
+        };
+        let (installing, _) = plan(
+            &linux(),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap();
+        let upgrading = upgrade_with(
+            &linux_settings(released()),
+            None,
+            std::iter::empty::<String>(),
+        )
+        .unwrap();
+        for planned in [&installing, &upgrading] {
+            let release = planned.0.iter().position(|s| matches!(s, Step::Release));
+            let change = planned.0.iter().position(changes);
+            assert!(release.is_some() && release < change, "{planned}");
+        }
     }
 
     #[test]

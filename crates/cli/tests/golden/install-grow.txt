@@ -7,10 +7,10 @@ Plan:
   [write] /home/alice/.cache/l8s/grow-hosts.json: hostKinds gfx1151, w7900, of the hosts' hardware
   [write] /home/alice/.cache/l8s/grow-first-values.json: node, zot, and registry, as your values set them
   [kube]  create Secret lemonade/l8s-registry-tls: zot's certificate for server.example.lan and its Service, signed by the CA in /home/alice/.config/l8s, and that CA, unless it's there
+  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0"}
-  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [check] helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-first-values.json --namespace lemonade --dry-run=server -o json, then say what the download fetches, and stop unless the models' files fit the models' volume, and Lemonade's memory request fits a Node's allocatable memory
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-first-values.json --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
@@ -21,10 +21,10 @@ Plan:
   [kube]  label Node host-2 node-restriction.kubernetes.io/l8s-host-kind=gfx1151, while its UID is uid-of-host-2
   [kube]  label Node host-1 node-restriction.kubernetes.io/l8s-tag-finance=true
   [kube]  scale Deployment lemonade/lemonade to 0, and wait for its pods to go, for at most 5 min
+  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0"}
-  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [check] helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-hosts.json -f /home/alice/hosts.yaml --namespace lemonade --dry-run=server -o json, then say what the download fetches, and stop unless the models' files fit the models' volume, and Lemonade's memory request fits a Node's allocatable memory
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-hosts.json -f /home/alice/hosts.yaml --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has

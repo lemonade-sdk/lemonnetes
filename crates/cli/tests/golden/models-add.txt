@@ -3,10 +3,10 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [check] helm version --short is v3.14.0 or later
+  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}
-  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [check] helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF",{"name":"Qwen3-0.6B-GGUF","recipe":"llamacpp"},"Qwen3-30B-A3B-Instruct-2507-GGUF"]' --namespace lemonade --dry-run=server -o json, then say what the download fetches, and stop unless the models' files fit the models' volume, and Lemonade's memory request fits a Node's allocatable memory
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF",{"name":"Qwen3-0.6B-GGUF","recipe":"llamacpp"},"Qwen3-30B-A3B-Instruct-2507-GGUF"]' --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
