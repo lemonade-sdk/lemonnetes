@@ -944,6 +944,12 @@ pub fn upgrade(
     settings: &Settings,
     version: Option<&str>,
 ) -> Result<Plan, String> {
+    if options.panic == Panic::Hang {
+        return Err(format!(
+            "release {} exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic",
+            settings.release
+        ));
+    }
     if !options.models.is_empty()
         || options.cpu
         || options.gateway_image.is_some()
@@ -1844,6 +1850,15 @@ mod tests {
         golden(
             "install-values-upgrade",
             &upgrade(&options, &linux_settings(released()), None).unwrap(),
+        );
+        let hang = Options {
+            values: options.values.clone(),
+            panic: Panic::Hang,
+            ..Options::default()
+        };
+        assert_eq!(
+            upgrade(&hang, &linux_settings(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic"
         );
         let with_model = Options {
             models: vec!["Qwen3-0.6B-GGUF".to_owned()],
