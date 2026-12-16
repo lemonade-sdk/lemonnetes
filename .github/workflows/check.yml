@@ -589,6 +589,7 @@ jobs:
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
 
       - name: A node can't run a pod in Lemonnetes's namespaces, which the no-node-pods policy refuses, and can elsewhere
+        if: matrix.shard == 'read'
         run: |
           source .github/scripts/annotate-failures.sh "no-node-pods"
           node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
