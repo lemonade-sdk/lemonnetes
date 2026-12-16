@@ -5546,6 +5546,83 @@ data: {"type":"message_start","message":{"content":[]}}
         assert!(!given.contains("cache_n"), "{given}");
     }
 
+    #[test]
+    fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn_with_why() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // A carriage return left at the key's end, and a UTF-8 byte order mark before the line.
+            for header in [
+                format!("Authorization: Bearer {KEY}\r\r\n"),
+                format!("\u{feff}Authorization: Bearer {KEY}\r\n"),
+            ] {
+                let (control, _sessions, _engine) = control();
+                let gateway = Arc::new(Gateway::new(
+                    control,
+                    "lemonade-key".to_owned(),
+                    ROOMY,
+                    IDLE,
+                    PARALLEL,
+                ));
+                let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
+                let mut client = connector
+                    .connect(
+                        rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                        tokio::net::TcpStream::connect(address).await.unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let body = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
+                client
+                    .write_all(
+                        format!(
+                            "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:13308\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let mut given = Vec::new();
+                client.read_to_end(&mut given).await.unwrap();
+                let given = String::from_utf8(given).unwrap();
+                assert!(
+                    given.starts_with("HTTP/1.1 400 Bad Request\r\n")
+                        && given.contains("\r\nconnection: close\r\n")
+                        && given.contains("\r\ncontent-length: 0\r\n")
+                        && given.ends_with("\r\n\r\n"),
+                    "{given}"
+                );
+            }
+            for _ in 0..100 {
+                let lines = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+                if lines.lines().count() >= 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let lines = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        assert!(!lines.contains(KEY), "{lines}");
+        let warned: Vec<Value> = lines
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|line: &Value| line["level"] == "WARN")
+            .collect();
+        assert_eq!(warned.len(), 2, "{lines}");
+        for line in warned {
+            assert_eq!(
+                line["fields"]["error"], "invalid HTTP header parsed",
+                "{line}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engines_slot() {
         let (control, _sessions, engine) = control();

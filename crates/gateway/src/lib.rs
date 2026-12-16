@@ -70,7 +70,12 @@ pub async fn serve_tls(
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
         .serve_connection(TokioIo::new(tls), service);
-    if let Err(error) = watcher.watch(connection).await {
-        tracing::debug!(%error, "a connection ended with an error");
+    match watcher.watch(connection).await {
+        Err(error) if error.is_parse() => tracing::warn!(
+            %error,
+            "a client sent a request that isn't HTTP the gateway can read: it was answered with an error status and no body, and its connection closed"
+        ),
+        Err(error) => tracing::debug!(%error, "a connection ended with an error"),
+        Ok(()) => {}
     }
 }

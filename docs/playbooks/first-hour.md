@@ -117,7 +117,7 @@ printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" 
 
 ```powershell
 Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}'
-"Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "@-" -H "Content-Type: application/json" --data-binary "@hello-small.json"
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello-small.json"
 ```
 
 Its answer also has `reasoning_content`: asked with a `reasoning_effort`, Qwen3-0.6B-GGUF thinks aloud before it replies. Without one, it answers at once ([why](models.md#thinking-and-sampling)).
@@ -167,7 +167,7 @@ printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" 
 l8s user add bob --clearance legal
 $env:L8S_KEY = l8s key create --user bob --label legal
 l8s env | Invoke-Expression
-"Authorization: Bearer $env:OPENAI_API_KEY" | curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "@-" "$env:OPENAI_BASE_URL/models"
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
 ```
 
 The list is empty, since no engine serves `legal` yet:
