@@ -1273,6 +1273,8 @@ def loaded(model_name: str) -> bool:
 
 
 @pytest.mark.download_change
+# Past the long answers' own 900 s timeout, which a busy 4-core runner's 5 t/s nearly fills.
+@pytest.mark.timeout(960, method="thread")
 def test_removing_an_engine_waits_for_its_answers(
     tmp_path, gateway, finance_key, legal_key, settled
 ):
