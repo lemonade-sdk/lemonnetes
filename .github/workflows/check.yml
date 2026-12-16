@@ -504,6 +504,63 @@ jobs:
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
 
+  mutants:
+    name: Mutants (${{ matrix.shard }}/${{ inputs.full && 8 || 4 }})
+    # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
+    # summary. A pull request's own Rust; nightly, the whole tree, about 4.8 h of one runner, which main's pushes skip.
+    if: github.event_name == 'pull_request' || inputs.full
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.full && 120 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.full && '[0, 1, 2, 3, 4, 5, 6, 7]' || '[0, 1, 2, 3]') }}
+    env:
+      CARGO_INCREMENTAL: 0
+      SHARDS: ${{ inputs.full && 8 || 4 }}
+      BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            crates/target/
+          key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+
+      - name: Toolchain and cargo-mutants
+        working-directory: crates
+        run: |
+          rustup toolchain install
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/cargo-mutants.tar.gz" \
+            https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
+          echo "dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e  $RUNNER_TEMP/cargo-mutants.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: The guard refuses a diff with paths from the repository's root, which would select no mutant and pass
+        if: env.BASE && matrix.shard == 0
+        run: |
+          if git diff --quiet "$BASE...HEAD" -- 'crates/*.rs'; then
+            echo "This pull request changes no Rust, so there's nothing to guard."
+            exit 0
+          fi
+          git diff "$BASE...HEAD" -- crates/ > "$RUNNER_TEMP/root.diff"
+          if bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE" "$RUNNER_TEMP/root.diff"; then
+            echo "::error::mutants.sh took a diff with paths from the repository's root"
+            exit 1
+          fi
+
+      - name: Mutants
+        run: bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
+
   comment-slop:
     name: Comment check
     if: github.event_name == 'pull_request'
@@ -3364,7 +3421,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -117,6 +117,7 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 - the chart's lint and render with the oldest Helm `l8s` takes, `HELM_MINIMUM` in [install.rs](../crates/cli/src/install.rs), too;
 - the CLI natively on Windows, on x64 and Arm, and on macOS on Arm, with CI's Helm, and the crates' licenses, advisories, and notices.
 - a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), its JSON field rules, its multipart forms, its key and body-limit headers, its `/mcp` messages, and the engines' answers and event streams it reads and renames, from seeds its tests gave. Each must keep its invariants, such as a passed body passing again as the engine gets it, or a passed `tools/call` naming the tool control decided when serde_json reads it, as agentgateway does. A failure uploads the input that caused it.
+- [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in four shards, by [mutants.sh](scripts/mutants.sh); nightly, on all of it, in eight. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
 
 ### The end-to-end tests, on the CPU
 
