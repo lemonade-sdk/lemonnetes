@@ -37,11 +37,13 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it. bash prints `aimsb-clinical-diagnostic-assistant-0.2.3.tgz: OK`:
 
    ```bash
+   mkdir -p deploy/blueprints/clinical-diagnostic-assistant/chart/charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-clinical-diagnostic-assistant --version 0.2.3 -d deploy/blueprints/clinical-diagnostic-assistant/chart/charts
    (cd deploy/blueprints/clinical-diagnostic-assistant/chart/charts && echo "1686fb52e009897971d4335aa1adfadc556e59d43020aa35f67e0063f4af3c1c  aimsb-clinical-diagnostic-assistant-0.2.3.tgz" | sha256sum -c && tar -xzf aimsb-clinical-diagnostic-assistant-0.2.3.tgz)
    ```
 
    ```powershell
+   New-Item -ItemType Directory -Force deploy/blueprints/clinical-diagnostic-assistant/chart/charts | Out-Null
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-clinical-diagnostic-assistant --version 0.2.3 -d deploy/blueprints/clinical-diagnostic-assistant/chart/charts
    if ((Get-FileHash deploy/blueprints/clinical-diagnostic-assistant/chart/charts/aimsb-clinical-diagnostic-assistant-0.2.3.tgz).Hash -ne "1686fb52e009897971d4335aa1adfadc556e59d43020aa35f67e0063f4af3c1c") { throw "aimsb-clinical-diagnostic-assistant-0.2.3.tgz doesn't match its SHA-256" }
    tar -xzf deploy/blueprints/clinical-diagnostic-assistant/chart/charts/aimsb-clinical-diagnostic-assistant-0.2.3.tgz -C deploy/blueprints/clinical-diagnostic-assistant/chart/charts

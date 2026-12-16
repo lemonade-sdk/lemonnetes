@@ -1,0 +1,13 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-ai-report-generator
+    releaseName: rg
+    namespace: bp-report
+    valuesFile: values.yaml
+patches:
+  - target: {kind: Deployment, name: aimsb-ai-report-generator-rg}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"

@@ -23,7 +23,7 @@ The app's pod reaches the internet, so connect its namespace with `--internet`, 
 
 ## Models
 
-It needs a chat model that follows a fixed outline. Its default, gpt-oss-120b, took 61,055 MiB of a Strix Halo's 64,043 MiB of GPU memory ([findings](../../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)), so it can't share one with another engine. From the [catalog](../models.md#declare-models): Qwen3-30B-A3B-Instruct-2507-GGUF on a GPU, or Qwen3-4B-Instruct-2507-GGUF, which CI uses on the CPU. Name it in `llm.model`.
+It needs a chat model that follows a fixed outline. [chart/values.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. AMD's default for Instinct GPUs, gpt-oss-120b, took 61,055 MiB of a Strix Halo's 64,043 MiB of GPU memory ([findings](../../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)), so it can't share one with another engine. Qwen3-30B-A3B-Instruct-2507-GGUF ran it under [Measured](#measured), and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install.
 
 - **Models that think first** work too, more slowly, since the app sets no token limit. With Qwen3.6-35B-A3B, 2 of 2 analyses took 78 and 85 seconds, and each answer about 36, with nothing on the page while it thought. With Qwen3-30B-A3B-Instruct-2507, under [Measured](#measured), they took 20 and 25 seconds, and the answers 3 and 5.
 - **gpt-oss-20b,** the default's smaller sibling, wasn't tried.
@@ -42,37 +42,45 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    $ns = "bp-stocks"
    ```
 
-2. Download the blueprint's chart, and check its SHA-256. bash prints `aimsb-financial-stock-intelligence-0.6.1.tgz: OK`:
+2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it. bash prints `aimsb-financial-stock-intelligence-0.6.1.tgz: OK`:
 
    ```bash
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1
-   echo "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10  aimsb-financial-stock-intelligence-0.6.1.tgz" | sha256sum -c
+   cd deploy/blueprints/financial-stock-intelligence/chart
+   mkdir -p charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1 -d charts
+   echo "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10  charts/aimsb-financial-stock-intelligence-0.6.1.tgz" | sha256sum -c
+   tar -xzf charts/aimsb-financial-stock-intelligence-0.6.1.tgz -C charts
+   cd - >/dev/null
    ```
 
    ```powershell
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1
-   if ((Get-FileHash aimsb-financial-stock-intelligence-0.6.1.tgz).Hash -ne "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10") { throw "aimsb-financial-stock-intelligence-0.6.1.tgz doesn't match its SHA-256" }
+   Push-Location deploy/blueprints/financial-stock-intelligence/chart
+   New-Item -ItemType Directory -Force charts | Out-Null
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1 -d charts
+   if ((Get-FileHash charts/aimsb-financial-stock-intelligence-0.6.1.tgz).Hash -ne "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10") { throw "aimsb-financial-stock-intelligence-0.6.1.tgz doesn't match its SHA-256" }
+   tar -xzf charts/aimsb-financial-stock-intelligence-0.6.1.tgz -C charts
+   Pop-Location
    ```
 
-3. Install it with the model, patch its Deployment, and wait for it. The same lines run in either shell, with `$ns`:
+3. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   helm install fsi aimsb-financial-stock-intelligence-0.6.1.tgz --namespace "$ns" -f deploy/blueprints/financial-stock-intelligence.yaml --set llm.model=Qwen3-30B-A3B-Instruct-2507-GGUF
-   kubectl -n "$ns" patch deployment aimsb-financial-stock-intelligence-fsi --patch-file deploy/blueprints/financial-stock-intelligence-patch.yaml
+   kubectl kustomize --enable-helm deploy/blueprints/financial-stock-intelligence | kubectl -n "$ns" apply -f -
    kubectl -n "$ns" rollout status deployment/aimsb-financial-stock-intelligence-fsi --timeout=15m
    ```
 
-   Until the patch, the Deployment makes no pod, since restricted Pod Security refuses its pod. A `helm upgrade`, with Helm 4.3.2 or 3.22.1, keeps the settings the patch adds, since the chart doesn't set them, but puts back anything the patch removes. Run the patch again after one: it changes nothing if the upgrade kept it all. Each start installs the app's packages again, about 130 MB from PyPI.
+   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same two lines again. Each start installs the app's packages again, about 130 MB from PyPI.
 
-[financial-stock-intelligence.yaml](../../../deploy/blueprints/financial-stock-intelligence.yaml) sets:
+[The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence) sets, in [chart/values.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/kustomization.yaml):
 
-- **The model server:** `llm.existingService`, `llm.apiKeySecretRef`, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says.
+- **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
+- **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.
 - **The image,** Python 3.12's, by digest. The chart names it by tag alone, pulled at every start. The app's code comes from the chart.
 - **The volume** the chart mounts at `/workload`, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
 - **`HOME`, as `/tmp`.** Without root, pip installs the packages under `HOME`, which is otherwise `/`, where the app's user can't write.
 - **`GRADIO_ANALYTICS_ENABLED`, off.** Gradio otherwise reports to `api.gradio.app` as the app starts.
 
-[The patch](../../../deploy/blueprints/financial-stock-intelligence-patch.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
+[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
 
 ## Run an analysis
 
@@ -120,15 +128,11 @@ The chat answers about the analysis its session ran last, so both requests name 
 
 On a Strix Halo host, with an engine of Qwen3-30B-A3B-Instruct-2507 for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 16,384, with bob's key, the shell's analysis and question above, twice:
 
-- **Time:** 44 seconds from `helm install` to the rollout's end, most of it pip's. The analyses took 20 and 25 seconds, from the request to the report, 3 to 5 of them before the model's request, reading Yahoo Finance, and the answers 3 and 5.
+- **Time:** 44 seconds from the install to the rollout's end, most of it pip's. The analyses took 20 and 25 seconds, from the request to the report, 3 to 5 of them before the model's request, reading Yahoo Finance, and the answers 3 and 5.
 - **Requests:** 4 from bob's key, one per analysis and one per question, each to the same engine, with no 429s, while another key's requests shared it.
 - **The app's memory:** at most 292 MiB in use, and 84m of CPU, sampled every 10 seconds, through the two runs with Qwen3.6-35B-A3B. With pip's files in the page cache, the pod's peak was 1,012 MiB, of the chart's 4 GiB limit.
 - **GPU memory:** none added. The analyses shared the engine already serving its tag. The host's GPU memory in use stayed at 47.6 GiB throughout.
 
 ## Remove it
 
-Uninstall it, then close the key and delete the namespace with [Remove a blueprint](README.md#remove-a-blueprint):
-
-```bash
-helm -n "$ns" uninstall fsi
-```
+Close the key and delete the namespace, with everything the install made in it, as [Remove a blueprint](README.md#remove-a-blueprint) says.

@@ -1,0 +1,13 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-mri-analysis
+    releaseName: mri
+    namespace: bp-mri
+    valuesFile: values.yaml
+patches:
+  - target: {kind: Deployment, name: aimsb-mri-analysis-mri}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"

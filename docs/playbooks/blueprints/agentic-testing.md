@@ -43,11 +43,13 @@ You need `kubectl`, Helm, and the `l8s` CLI. Run these in a clone of the reposit
 2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it. bash prints `aimsb-agentic-testing-0.5.4.tgz: OK`:
 
    ```bash
+   mkdir -p deploy/blueprints/agentic-testing/chart/charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-testing --version 0.5.4 -d deploy/blueprints/agentic-testing/chart/charts
    (cd deploy/blueprints/agentic-testing/chart/charts && echo "17e04a1db3f7515293bdea70b29f20d40d4bd91c38a4c01cd1e2355b8096d63c  aimsb-agentic-testing-0.5.4.tgz" | sha256sum -c && tar -xzf aimsb-agentic-testing-0.5.4.tgz)
    ```
 
    ```powershell
+   New-Item -ItemType Directory -Force deploy/blueprints/agentic-testing/chart/charts | Out-Null
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-testing --version 0.5.4 -d deploy/blueprints/agentic-testing/chart/charts
    if ((Get-FileHash deploy/blueprints/agentic-testing/chart/charts/aimsb-agentic-testing-0.5.4.tgz).Hash -ne "17e04a1db3f7515293bdea70b29f20d40d4bd91c38a4c01cd1e2355b8096d63c") { throw "aimsb-agentic-testing-0.5.4.tgz doesn't match its SHA-256" }
    tar -xzf deploy/blueprints/agentic-testing/chart/charts/aimsb-agentic-testing-0.5.4.tgz -C deploy/blueprints/agentic-testing/chart/charts

@@ -39,11 +39,13 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it. bash prints `aimsb-pdf-to-podcast-0.3.0.tgz: OK`:
 
    ```bash
+   mkdir -p deploy/blueprints/pdf-to-podcast/chart/charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --version 0.3.0 -d deploy/blueprints/pdf-to-podcast/chart/charts
    (cd deploy/blueprints/pdf-to-podcast/chart/charts && echo "c0c4f441a4c839883a0107ad6b3b126c3f5ae570d9060a1a0aa819f64cde2233  aimsb-pdf-to-podcast-0.3.0.tgz" | sha256sum -c && tar -xzf aimsb-pdf-to-podcast-0.3.0.tgz)
    ```
 
    ```powershell
+   New-Item -ItemType Directory -Force deploy/blueprints/pdf-to-podcast/chart/charts | Out-Null
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --version 0.3.0 -d deploy/blueprints/pdf-to-podcast/chart/charts
    if ((Get-FileHash deploy/blueprints/pdf-to-podcast/chart/charts/aimsb-pdf-to-podcast-0.3.0.tgz).Hash -ne "c0c4f441a4c839883a0107ad6b3b126c3f5ae570d9060a1a0aa819f64cde2233") { throw "aimsb-pdf-to-podcast-0.3.0.tgz doesn't match its SHA-256" }
    tar -xzf deploy/blueprints/pdf-to-podcast/chart/charts/aimsb-pdf-to-podcast-0.3.0.tgz -C deploy/blueprints/pdf-to-podcast/chart/charts

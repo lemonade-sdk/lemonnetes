@@ -17,7 +17,7 @@ A scan reaches only the engines at the key's tags. At the empty label, as for bo
 
 ## Models
 
-It needs a vision model that answers without thinking first: from the [catalog](../models.md#declare-models), Gemma-3-4b-it-GGUF, which CI uses on the CPU. Name it in `llm.model`.
+It needs a vision model that answers without thinking first. [chart/values.yaml](../../../deploy/blueprints/mri-analysis/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. CI runs Gemma-3-4b-it-GGUF on the CPU, as under [Measured](#measured). To use another, change `llm.model` there before you install.
 
 - **Models that think first** fail it, such as Qwen3.6-35B-A3B, the catalog's other vision model. The app gives the report 2,048 tokens, and the thinking counts against them. On a Strix Halo host, Qwen3.6-35B-A3B used all 2,048 in both of 2 analyses of the sample scan below: one report stopped at its third heading, and the other came back empty, as the error `MRI Analysis Completed Successfully`. Without the limit, its 3 answers to the same request took 2,996 to 3,867 tokens.
 - **Models without an `mmproj` file** can't read the scan, and Lemonade refuses the request, as [security.md](../../security.md) says.
@@ -36,35 +36,43 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    $ns = "bp-mri"
    ```
 
-2. Download the blueprint's chart, and check its SHA-256. bash prints `aimsb-mri-analysis-0.4.1.tgz: OK`:
+2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it. bash prints `aimsb-mri-analysis-0.4.1.tgz: OK`:
 
    ```bash
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1
-   echo "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d  aimsb-mri-analysis-0.4.1.tgz" | sha256sum -c
+   cd deploy/blueprints/mri-analysis/chart
+   mkdir -p charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1 -d charts
+   echo "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d  charts/aimsb-mri-analysis-0.4.1.tgz" | sha256sum -c
+   tar -xzf charts/aimsb-mri-analysis-0.4.1.tgz -C charts
+   cd - >/dev/null
    ```
 
    ```powershell
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1
-   if ((Get-FileHash aimsb-mri-analysis-0.4.1.tgz).Hash -ne "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d") { throw "aimsb-mri-analysis-0.4.1.tgz doesn't match its SHA-256" }
+   Push-Location deploy/blueprints/mri-analysis/chart
+   New-Item -ItemType Directory -Force charts | Out-Null
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1 -d charts
+   if ((Get-FileHash charts/aimsb-mri-analysis-0.4.1.tgz).Hash -ne "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d") { throw "aimsb-mri-analysis-0.4.1.tgz doesn't match its SHA-256" }
+   tar -xzf charts/aimsb-mri-analysis-0.4.1.tgz -C charts
+   Pop-Location
    ```
 
-3. Install it with the model, patch its Deployment, and wait for it. The same lines run in either shell, with `$ns`:
+3. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   helm install mri aimsb-mri-analysis-0.4.1.tgz --namespace "$ns" -f deploy/blueprints/mri-analysis.yaml --set llm.model=Gemma-3-4b-it-GGUF
-   kubectl -n "$ns" patch deployment aimsb-mri-analysis-mri --patch-file deploy/blueprints/mri-analysis-patch.yaml
+   kubectl kustomize --enable-helm deploy/blueprints/mri-analysis | kubectl -n "$ns" apply -f -
    kubectl -n "$ns" rollout status deployment/aimsb-mri-analysis-mri --timeout=15m
    ```
 
-   Until the patch, the Deployment makes no pod, since restricted Pod Security refuses its pod. A `helm upgrade`, with Helm 4.3.2 or 3.22.1, keeps the settings the patch adds, since the chart doesn't set them, but puts back anything the patch removes. Run the patch again after one: it changes nothing if the upgrade kept it all.
+   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same two lines again.
 
-[mri-analysis.yaml](../../../deploy/blueprints/mri-analysis.yaml) sets:
+[The blueprint's folder](../../../deploy/blueprints/mri-analysis) sets, in [chart/values.yaml](../../../deploy/blueprints/mri-analysis/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/mri-analysis/chart/kustomization.yaml):
 
-- **The model server:** `llm.existingService`, `llm.apiKeySecretRef`, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says.
+- **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
+- **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.
 - **The image,** by digest. The chart names it by tag alone, pulled at every start.
 - **The volume** the chart mounts at `/workload`, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
 
-[The patch](../../../deploy/blueprints/mri-analysis-patch.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
+[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
 
 ## Analyze a scan
 
@@ -122,8 +130,4 @@ With Qwen3.6-35B-A3B on two Strix Halo hosts' GPUs, each with an engine for keys
 
 ## Remove it
 
-Uninstall it, then close the key and delete the namespace with [Remove a blueprint](README.md#remove-a-blueprint):
-
-```bash
-helm -n "$ns" uninstall mri
-```
+Close the key and delete the namespace, with everything the install made in it, as [Remove a blueprint](README.md#remove-a-blueprint) says.

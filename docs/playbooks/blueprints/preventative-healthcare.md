@@ -16,7 +16,7 @@ The prompts carry each matched patient's name, age, gender, condition, and diagn
 
 ## Models
 
-It needs a chat model that follows instructions and answers without thinking first: from the [catalog](../models.md#declare-models), Qwen3-30B-A3B-Instruct-2507-GGUF on a GPU, or Qwen3-4B-Instruct-2507-GGUF, which CI uses on the CPU. Name it in `llm.model`.
+It needs a chat model that follows instructions and answers without thinking first. [preventative-healthcare/chart/values.yaml](../../../deploy/blueprints/preventative-healthcare/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. Qwen3-30B-A3B-Instruct-2507-GGUF did, under [Measured](#measured), and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install.
 
 - **Models that think first** can fail it, such as Qwen3.6-35B-A3B. gpt-oss-20b reasons first too, and wasn't tried. The blueprint's code gives the criteria's fields 1,024 tokens, and AutoGen gives each agent's request 120 seconds. With Qwen3.6-35B-A3B, 1 of 3 campaigns finished: twice, its thinking used up the 1,024 tokens, and the campaign failed with `LLM did not return valid JSON for filter parameters`.
 - **Too small:** Qwen3-0.6B didn't pick an agent to speak, and returned no criteria.
@@ -35,40 +35,43 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    $ns = "bp-health"
    ```
 
-2. Download the blueprint's chart, and check its SHA-256. bash prints `aimsb-preventative-healthcare-0.3.1.tgz: OK`:
+2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it. bash prints `aimsb-preventative-healthcare-0.3.1.tgz: OK`:
 
    ```bash
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1
-   echo "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126  aimsb-preventative-healthcare-0.3.1.tgz" | sha256sum -c
+   cd deploy/blueprints/preventative-healthcare/chart
+   mkdir -p charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1 -d charts
+   echo "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126  charts/aimsb-preventative-healthcare-0.3.1.tgz" | sha256sum -c
+   tar -xzf charts/aimsb-preventative-healthcare-0.3.1.tgz -C charts
+   cd - >/dev/null
    ```
 
    ```powershell
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1
-   if ((Get-FileHash aimsb-preventative-healthcare-0.3.1.tgz).Hash -ne "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126") { throw "aimsb-preventative-healthcare-0.3.1.tgz doesn't match its SHA-256" }
+   Push-Location deploy/blueprints/preventative-healthcare/chart
+   New-Item -ItemType Directory -Force charts | Out-Null
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1 -d charts
+   if ((Get-FileHash charts/aimsb-preventative-healthcare-0.3.1.tgz).Hash -ne "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126") { throw "aimsb-preventative-healthcare-0.3.1.tgz doesn't match its SHA-256" }
+   tar -xzf charts/aimsb-preventative-healthcare-0.3.1.tgz -C charts
+   Pop-Location
    ```
 
-3. Install it with the model, patch its Deployment, and wait for it. The same lines run in either shell, with `$ns`:
+3. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   helm install ph aimsb-preventative-healthcare-0.3.1.tgz --namespace "$ns" -f deploy/blueprints/preventative-healthcare.yaml --set llm.model=Qwen3-30B-A3B-Instruct-2507-GGUF
-   kubectl -n "$ns" patch deployment aimsb-preventative-healthcare-ph --patch-file deploy/blueprints/preventative-healthcare-patch.yaml
+   kubectl kustomize --enable-helm deploy/blueprints/preventative-healthcare | kubectl -n "$ns" apply -f -
    kubectl -n "$ns" rollout status deployment/aimsb-preventative-healthcare-ph --timeout=15m
    ```
 
-   Until the patch, the Deployment makes no pod, since restricted Pod Security refuses its pod. A `helm upgrade`, with Helm 4.3.2 or 3.22.1, keeps the settings the patch adds, since the chart doesn't set them, but puts back anything the patch removes. Run the patch again after one: it changes nothing if the upgrade kept it all.
+   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same two lines again.
 
-[preventative-healthcare.yaml](../../../deploy/blueprints/preventative-healthcare.yaml) sets:
+[The blueprint's folder](../../../deploy/blueprints/preventative-healthcare) sets, in [chart/values.yaml](../../../deploy/blueprints/preventative-healthcare/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/preventative-healthcare/chart/kustomization.yaml):
 
-- **The model server:** `llm.existingService`, `llm.apiKeySecretRef`, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says.
-- **The image,** by digest. The chart names it by tag alone, pulled at every start.
+- **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
+- **The images,** by digest. The chart names them by tag alone, pulled at every start.
 - **The volume** for `/tmp`, where the app keeps each campaign, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
 - **No liveness probe.** The agents' chat blocks the app's server until it ends, so `/api/health` doesn't answer, and the chart's probe, 3 misses 10 seconds apart, restarts the app mid-campaign. The pod shows exit code 137, and the campaign is lost. The chat blocked it for about 250 seconds in the run under [Measured](#measured), and AutoGen can send each request again, so no shorter probe fits.
-
-[The patch](../../../deploy/blueprints/preventative-healthcare-patch.yaml):
-
-- **Removes the `wait-for-llm` init container,** which asks the gateway's `/v1/models` without the key, and so waits forever on 401.
-- **Runs the app as user 1000,** with the settings restricted Pod Security needs. The image runs as root otherwise.
-- **Starts it in `/tmp`,** where AutoGen can write its cache. Without root, it can't write it beside the code.
+- **The app starts in `/tmp`,** where AutoGen can write its cache. As user 1000, it can't write it beside the code.
+- **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`. The chart's `wait-for-llm` init container then waits on `/v1/models` with the key, and goes on once the gateway answers.
 
 ## Run a campaign
 
@@ -117,8 +120,4 @@ On two Strix Halo hosts, each with an engine of Qwen3.6-35B-A3B for keys with no
 
 ## Remove it
 
-Uninstall it, then close the key and delete the namespace with [Remove a blueprint](README.md#remove-a-blueprint):
-
-```bash
-helm -n "$ns" uninstall ph
-```
+Close the key and delete the namespace, with everything the install made in it, as [Remove a blueprint](README.md#remove-a-blueprint) says.

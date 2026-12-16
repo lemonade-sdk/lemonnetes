@@ -5,7 +5,6 @@ storage:
     storageClassName: ""
 livenessProbe: null
 llm:
-  existingService: https://lemonade.lemonade.svc:13308
-  apiKeySecretRef:
-    name: l8s-key
-    key: key
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+  model: Qwen3-VL-8B-Instruct-GGUF

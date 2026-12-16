@@ -1,0 +1,13 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-financial-stock-intelligence
+    releaseName: fsi
+    namespace: bp-stocks
+    valuesFile: values.yaml
+patches:
+  - target: {kind: Deployment, name: aimsb-financial-stock-intelligence-fsi}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
