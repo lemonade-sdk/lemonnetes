@@ -192,6 +192,17 @@ runs:
           kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
         fi
 
+    - name: A namespace admin upgrades a release on one host with l8s install --values, which reads nothing outside its namespace
+      if: inputs.install-as == 'namespace-admin' && inputs.gateway == 'true'
+      shell: bash
+      run: |
+        source .github/scripts/annotate-failures.sh 'namespace-admin upgrade'
+        echo 'settings: {ctx_size: 8192}' > "$RUNNER_TEMP/same-context.yaml"
+        # As the namespace admin, in Helm's requests and l8s's own, with a config.json of its own, so the steps after
+        # act as before.
+        HELM_KUBEASUSER=ci-namespace-admin L8S_AS=ci-namespace-admin L8S_CHART=deploy/chart/lemonnetes PATH="$RUNNER_TEMP/bin:$PATH" \
+          XDG_CONFIG_HOME="$RUNNER_TEMP/namespace-admin-config" l8s install --no-k3s --values "$RUNNER_TEMP/same-context.yaml"
+
     - name: Upgrade to this commit's chart with the playbook's CPU-only command and the test model declared, which keeps the base chart's download and the keys
       if: inputs.upgrade-from
       shell: bash

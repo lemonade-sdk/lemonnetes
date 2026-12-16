@@ -133,6 +133,22 @@ pub fn runs_on_hosts(settings: &Settings) -> Result<bool, String> {
     Ok(has_hosts(&all_values(settings)?))
 }
 
+/// Whether hosts are in play, so l8s looks for them, which reads Nodes and kube-system: `several`
+/// asks for them, or `given` values, or the release's, `current`, give `hostKinds`. An upgrade of a
+/// release on one host reads only its namespace, as a namespace admin may.
+fn in_play(several: SeveralHosts, given: &Value, current: &Value) -> bool {
+    several != SeveralHosts::No || has_hosts(given) || has_hosts(current)
+}
+
+/// Whether hosts are in play for `options` on the release `settings` name, as `in_play` says.
+pub fn hosts_in_play(options: &Options, settings: &Settings) -> Result<bool, String> {
+    Ok(in_play(
+        options.several_hosts,
+        &values_of(&options.values)?,
+        &all_values(settings)?,
+    ))
+}
+
 /// What serving on hosts needs, if anything: hosts that joined with no kind yet, values that give
 /// a one-host release hosts, or `--several-hosts` on one.
 pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>, String> {
@@ -687,6 +703,24 @@ mod tests {
         let given = json!({"engines": [{"name": "legal", "tags": ["legal"]}]});
         assert_eq!(engine_tags(&current, &given), ["legal"]);
         assert_eq!(engine_tags(&json!({}), &json!({})), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_one_host_upgrade_with_values_alone_looks_for_no_hosts() {
+        let one = json!({"backend": "vulkan", "hostKinds": {}});
+        let values = json!({"settings": {"ctx_size": 8192}});
+        assert!(!in_play(SeveralHosts::No, &values, &one));
+        assert!(in_play(SeveralHosts::Yes, &values, &one));
+        assert!(in_play(
+            SeveralHosts::No,
+            &json!({"hostKinds": {"cpu": {}}}),
+            &one
+        ));
+        assert!(in_play(
+            SeveralHosts::No,
+            &values,
+            &json!({"hostKinds": {"cpu": {}}})
+        ));
     }
 
     #[test]

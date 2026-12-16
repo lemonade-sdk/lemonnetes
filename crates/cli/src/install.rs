@@ -124,7 +124,8 @@ impl Options {
         let existing = self.serves_hosts_alone()
             && (self.no_k3s || settings.dirs.file().exists())
             && installed(settings)?;
-        if existing
+        let hosts = existing && crate::grow::hosts_in_play(self, settings)?;
+        if hosts
             && self.values.is_empty()
             && self.several_hosts == SeveralHosts::No
             && crate::grow::runs_on_hosts(settings)?
@@ -144,7 +145,7 @@ impl Options {
             );
             return Ok(());
         }
-        if existing && let Some(grow) = crate::grow::grow(self, settings).await? {
+        if hosts && let Some(grow) = crate::grow::grow(self, settings).await? {
             // Hosts that joined, labeled and served on, with nothing else to install.
             announce(&grow);
             if grow.switch && self.several_hosts != SeveralHosts::No && !dry_run {
