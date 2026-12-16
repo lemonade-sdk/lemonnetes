@@ -18,4 +18,4 @@ FROM docker.io/library/ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d5
 FROM docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 FROM docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
 # Coder's, which deploy/coder/values.yaml names by the same tag and digest, as the lint job checks.
-FROM ghcr.io/coder/coder:v2.40.1@sha256:6b9775ff95e561d6ed4777fc14be397682d0c5e91673e40e3e7c84eb31f06cf5
+FROM ghcr.io/coder/coder:v2.40.2@sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5

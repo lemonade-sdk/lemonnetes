@@ -44,7 +44,7 @@ The script keeps its files in `.demo`, including the CLIs and Coder's password. 
 
 1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads it from npm and checks its SHA-256 when you build.
 2. Installs Lemonnetes on the CPU, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. With `--release lemonade`, it adds its engine to the README's install instead. It replaces the install's models and engines. So run it on a test cluster, or before declaring your own. For a GPU, install Lemonnetes as the README does first.
-3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.1 from its chart, checked by its SHA-256, with path-based apps off, since they'd serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as whoever views them. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out. For a team, put the URL of a managed or operator-run database with backups, such as [CloudNativePG](https://cloudnative-pg.io)'s, in the `coder-db` Secret's `url`.
+3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2 from its chart, checked by its SHA-256, with path-based apps off, since they'd serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as whoever views them. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out. For a team, put the URL of a managed or operator-run database with backups, such as [CloudNativePG](https://cloudnative-pg.io)'s, in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives alice a Lemonnetes User.
 5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`. Without it, Claude Code assumes 1,000,000 tokens.
 6. Creates alice's workspace, `demo`, or updates it, keeping its home folder. It asks Claude Code to reply "pong", with a one-line system prompt and no tools, a check of the wiring rather than the model. It checks that the template's managed settings and the shell's startup files are in place and read-only, and that the workspace reaches the gateway, but not the internet or Lemonade's pod:
@@ -144,7 +144,7 @@ Git over `coder ssh` brings a repository in from your clone, and the agent's com
    coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com
    ```
 
-   Pass both values. Without `--always-prompt`, Coder's CLI 2.40.1 keeps the last start's; with it, it asks for any left out. `--parameter permissions=agentic` sets the mode.
+   Pass both values. Without `--always-prompt`, Coder's CLI 2.40.2 keeps the last start's; with it, it asks for any left out. `--parameter permissions=agentic` sets the mode.
 3. Open Claude Code in the repository:
 
    ```bash
