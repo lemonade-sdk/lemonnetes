@@ -825,6 +825,15 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     )
     assert status == 400, refused.get("error")
     assert refused["error"]["code"] == "operator_field", refused["error"]
+    # A Responses function tool llama-server would log whole, every tool's description with it.
+    tool = {"type": "function", "name": 1, "description": nonce}
+    status, refused, _ = gateway.call(
+        "/v1/responses",
+        {"model": model, "input": "hi", "tools": [tool]},
+        key=keys["finance"],
+    )
+    assert status == 400, refused.get("error")
+    assert refused["error"]["code"] == "invalid_body", refused["error"]
     # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
     # it, and Lemonade logs its error on a stream, which marks this test's span of its log.
     status, _, refused = gateway.send(

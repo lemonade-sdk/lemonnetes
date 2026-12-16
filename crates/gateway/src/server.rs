@@ -3149,11 +3149,7 @@ mod tests {
                 let body = format!(
                     r#"{{"model": "Qwen3-0.6B", "messages": [{{"role": "user", "content": "{canary}"}}]}}"#
                 );
-                let request = Request::post("/v1/chat/completions")
-                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                    .body(Full::new(Bytes::from(body)))
-                    .unwrap();
-                let call = tokio::spawn(gateway.handle(request));
+                let call = tokio::spawn(gateway.handle(sized(KEY, body)));
                 let (mut socket, _) = engine.accept().await.unwrap();
                 received(&mut socket).await;
                 socket
@@ -3169,27 +3165,31 @@ mod tests {
                 let response = call.await.unwrap().unwrap();
                 _ = response.into_body().collect().await;
             }
-            // Refused before the engine: a field the operator sets, and a message llama-server
-            // would log whole.
-            let (control, _sessions, _engine) = control();
-            let gateway = Arc::new(Gateway::new(
-                control,
-                "lemonade-key".to_owned(),
-                ROOMY,
-                IDLE,
-                PARALLEL,
-            ));
-            for (body, code) in [
+            // Refused before the engine: a field the operator sets, and a message or a Responses
+            // tool llama-server would log whole.
+            let (control, _sessions, engine) = control();
+            let (gateway, _engine) = gateway_and_engine(control, engine);
+            let chat = "/v1/chat/completions";
+            for (path, body, code) in [
                 (
+                    chat,
                     format!(r#"{{"model": "Qwen3-0.6B", "messages": [], "id_slot": "{canary}"}}"#),
                     "operator_field",
                 ),
                 (
+                    chat,
                     format!(r#"{{"model": "Qwen3-0.6B", "messages": [{{"content": "{canary}"}}]}}"#),
                     "invalid_body",
                 ),
+                (
+                    "/v1/responses",
+                    format!(
+                        r#"{{"model": "Qwen3-0.6B", "input": "hi", "tools": [{{"type": "function", "name": 1, "description": "{canary}"}}]}}"#
+                    ),
+                    "invalid_body",
+                ),
             ] {
-                let request = Request::post("/v1/chat/completions")
+                let request = Request::post(path)
                     .header(AUTHORIZATION, format!("Bearer {KEY}"))
                     .body(Full::new(Bytes::from(body)))
                     .unwrap();
