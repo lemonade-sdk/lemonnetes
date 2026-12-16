@@ -3161,16 +3161,11 @@ mod tests {
                         .expect("the request reached the engine")
                         .unwrap();
                 received(&mut socket).await;
-                socket
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 {status}\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
-                            answer.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .await
-                    .unwrap();
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                );
+                socket.write_all(reply.as_bytes()).await.unwrap();
                 let response = call.await.unwrap().unwrap();
                 _ = response.into_body().collect().await;
             }
