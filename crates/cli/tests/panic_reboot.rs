@@ -15,6 +15,22 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Whether this host has what a test `needs`, which CI's runner always has.
+fn runs_here(needs: &str, here: bool) -> bool {
+    if !here {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI's runner lacks what this test needs: {needs}"
+        );
+        eprintln!("skipped: this test needs {needs}");
+    }
+    here
+}
+
+fn systemd() -> bool {
+    Path::new("/run/systemd/system").exists()
+}
+
 fn dry_run(dir: &Path, args: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
         .args(args)
@@ -50,8 +66,7 @@ fn assert_hangs(plan: &str, hang: bool) {
 
 #[test]
 fn install_takes_no_panic_reboot() {
-    if !Path::new("/run/systemd/system").exists() {
-        eprintln!("skipped: --no-panic-reboot needs systemd");
+    if !runs_here("systemd", systemd()) {
         return;
     }
     let dir = scratch("install-panic");
@@ -69,8 +84,13 @@ fn install_takes_no_panic_reboot() {
 
 #[test]
 fn join_takes_no_panic_reboot() {
-    if Path::new("/var/lib/rancher/k3s").exists() || !Path::new("/run/systemd/system").exists() {
-        eprintln!("skipped: l8s join plans only on a host without K3s, and with systemd");
+    // As NewHost::this looks for K3s.
+    if !runs_here(
+        "a host with systemd and without K3s",
+        systemd()
+            && !Path::new("/var/lib/rancher/k3s").exists()
+            && !Path::new("/usr/local/bin/k3s").exists(),
+    ) {
         return;
     }
     let dir = scratch("join-panic");
