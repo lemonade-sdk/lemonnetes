@@ -23,6 +23,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 #[cfg(not(all(test, feature = "shuttle")))]
 use parking_lot::Mutex;
+use policy::Denial;
 use serde_json::{Value, json};
 #[cfg(all(test, feature = "shuttle"))]
 use shuttle_parking_lot::Mutex;
@@ -383,6 +384,19 @@ impl Drop for Waiting<'_> {
 
 /// A key's share of the body budget, and its reads in flight.
 type KeyShare = (Arc<Semaphore>, Arc<Semaphore>);
+
+/// Where `dispatched` left a request.
+enum Dispatched {
+    /// On an engine, as dispatch authorized it, with its place in the engine's admission and its
+    /// slot.
+    Running {
+        engine: Candidate,
+        place: OwnedSemaphorePermit,
+        slot: OwnedSemaphorePermit,
+    },
+    /// Nowhere, since every engine was full, and why.
+    Full(String),
+}
 
 /// Where a request's candidates left it.
 enum Placed {
@@ -984,6 +998,89 @@ impl Gateway {
         }
     }
 
+    /// Admits the opened request to one of its engines, waits for that engine's slot for at most
+    /// the slot wait, and dispatches it there. An upgrade may replace the engine, or it may go
+    /// unready, while the request waits: the request then opens again, authorized afresh, among
+    /// the engines that stand, within the same slot wait.
+    async fn dispatched(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        opened: &mut RequestOpened,
+        guard: &mut Opened,
+    ) -> Result<Dispatched, Refusal> {
+        let not_ready = || {
+            Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "not_ready",
+                "the model's engine for this key isn't ready; try again shortly",
+            )
+        };
+        let until = Instant::now() + self.slot_wait;
+        loop {
+            let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
+            {
+                Placed::Nowhere => return Err(not_ready()),
+                Placed::Busy => {
+                    return Ok(Dispatched::Full(format!(
+                        "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
+                        self.engine_parallel
+                    )));
+                }
+                Placed::Admitted {
+                    candidate,
+                    place,
+                    running,
+                } => (candidate, place, running),
+            };
+            let waiting = Waiting::begin(self, &candidate.deployment);
+            let Ok(Ok(slot)) = tokio::time::timeout_at(until, running.acquire_owned()).await else {
+                drop(waiting);
+                tracing::warn!(
+                    deployment = candidate.deployment,
+                    seconds = self.slot_wait.as_secs(),
+                    "a request waited the slot wait for an engine that stayed full"
+                );
+                return Ok(Dispatched::Full(format!(
+                    "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                    self.slot_wait.as_secs(),
+                    self.engine_parallel
+                )));
+            };
+            drop(waiting);
+            let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
+            // The engine as dispatch authorized it, which may have changed since the request opened.
+            match self.control.dispatch(key, guard.request, &deployment) {
+                Ok(engine) => {
+                    return Ok(Dispatched::Running {
+                        engine,
+                        place,
+                        slot,
+                    });
+                }
+                Err(ErrorReply {
+                    denial:
+                        Some(
+                            Denial::UnknownDeployment
+                            | Denial::DeploymentNotReady { .. }
+                            | Denial::NodeNotReady { .. },
+                        ),
+                    ..
+                }) => {
+                    drop((place, slot));
+                    *opened = self.open_held(key, model).await?;
+                    *guard = Opened {
+                        control: self.control.clone(),
+                        key: *key,
+                        request: opened.request,
+                        open: true,
+                    };
+                }
+                Err(reply) => return Err(reply.into()),
+            }
+        }
+    }
+
     /// Sends the request to its engine, and counts each answer it gives; a refusal it returns is
     /// counted by `handle`.
     async fn forward<B>(
@@ -1028,8 +1125,8 @@ impl Gateway {
                 )
             })
             .inspect_err(audited)?;
-        let opened = self.open_held(&key, &model).await?;
-        let guard = Opened {
+        let mut opened = self.open_held(&key, &model).await?;
+        let mut guard = Opened {
             control: self.control.clone(),
             key,
             request: opened.request,
@@ -1050,39 +1147,17 @@ impl Gateway {
                 route == Route::Messages,
             )
         };
-        let (candidate, admitted, running) = match self.admit(&opened.session, &opened.candidates) {
-            Placed::Nowhere => return Err(not_ready()),
-            Placed::Busy => {
-                return Ok(busy(format!(
-                    "every engine serving {requested} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
-                    self.engine_parallel
-                )));
-            }
-            Placed::Admitted {
-                candidate,
+        let (engine, admitted, running) = match self
+            .dispatched(&key, &model, &mut opened, &mut guard)
+            .await?
+        {
+            Dispatched::Running {
+                engine,
                 place,
-                running,
-            } => (candidate, place, running),
+                slot,
+            } => (engine, place, slot),
+            Dispatched::Full(message) => return Ok(busy(message)),
         };
-        let waiting = Waiting::begin(self, &candidate.deployment);
-        let Ok(Ok(running)) = tokio::time::timeout(self.slot_wait, running.acquire_owned()).await
-        else {
-            drop(waiting);
-            tracing::warn!(
-                deployment = candidate.deployment,
-                seconds = self.slot_wait.as_secs(),
-                "a request waited the slot wait for an engine that stayed full"
-            );
-            return Ok(busy(format!(
-                "the engine serving {requested} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
-                self.slot_wait.as_secs(),
-                self.engine_parallel
-            )));
-        };
-        drop(waiting);
-        let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
-        // The engine as dispatch authorized it, which may have changed since the request opened.
-        let engine = self.control.dispatch(&key, guard.request, &deployment)?;
         self.remember(opened.session, engine.deployment.clone());
         let sent = Bytes::from(checked.body_for(
             &format!("user.{}", engine.deployment),
@@ -1754,11 +1829,12 @@ mod tests {
     }
 
     /// `control()` with its one engine's endpoint not ready, and the writer of its
-    /// `EndpointSlice` and the slice, for a test to make it ready.
+    /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s.
     fn unready() -> (
         Control,
         Writer<EndpointSlice>,
         EndpointSlice,
+        Writer<ModelDeployment>,
         std::net::TcpListener,
     ) {
         let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1812,7 +1888,7 @@ mod tests {
             engine.local_addr().unwrap().to_string(),
             Some(BTreeSet::from(["engine-finance".to_owned()])),
         )]);
-        (control, slices_writer, ready, engine)
+        (control, slices_writer, ready, deployments_writer, engine)
     }
 
     /// Control before its watches have listed anything, so it can't decide.
@@ -3555,7 +3631,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_engine_isnt_ready_waits_until_it_is() {
-        let (control, mut slices, ready, engine) = unready();
+        let (control, mut slices, ready, _deployments, engine) = unready();
         let (gateway, engine) = gateway_and_engine(control.clone(), engine);
         let call = tokio::spawn(gateway.handle(chat(KEY, "/v1/chat/completions", CHAT)));
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -3573,7 +3649,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_engine_stays_unready_through_the_hold_is_refused_as_not_ready() {
-        let (control, _slices, _ready, engine) = unready();
+        let (control, _slices, _ready, _deployments, engine) = unready();
         let (gateway, _engine) = gateway_and_engine(control, engine);
         let gateway = Arc::new(
             Arc::into_inner(gateway)
@@ -3590,6 +3666,69 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let refusal: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(refusal["error"]["code"], "not_ready");
+    }
+
+    #[tokio::test]
+    async fn a_request_waiting_for_a_slot_on_an_engine_an_upgrade_replaces_goes_to_its_replacement()
+    {
+        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let address = engine.local_addr().unwrap().to_string();
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control.clone(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        let holder = tokio::spawn(gateway.clone().handle(chat(
+            KEY,
+            "/v1/chat/completions",
+            streamed,
+        )));
+        let (mut first, _) = engine.accept().await.unwrap();
+        received(&mut first).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        let holder = holder.await.unwrap().unwrap();
+        let streaming = tokio::spawn(holder.into_body().collect());
+        let queued = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!queued.is_finished(), "waits for the engine's one slot");
+
+        // The upgrade's new engine, under a new name, and the old one deleted.
+        let (_, _, _, old, _, _) = objects(0);
+        let mut new = old.clone();
+        new.metadata = meta("engine-finance-2");
+        deployments.apply_watcher_event(&watcher::Event::Apply(new.clone()));
+        deployments.apply_watcher_event(&watcher::Event::Delete(old));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+        control.registrations([(
+            address,
+            Some(BTreeSet::from(["engine-finance-2".to_owned()])),
+        )]);
+        first
+            .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+        streaming.await.unwrap().unwrap();
+
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the queued request reaches the replacement")
+            .unwrap();
+        let sent = received(&mut socket).await;
+        assert!(sent.contains("user.engine-finance-2"), "{sent}");
+        answer(queued, socket).await;
     }
 
     #[tokio::test]
