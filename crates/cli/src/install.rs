@@ -238,15 +238,15 @@ fn announce(grow: &crate::grow::Grow) {
         return;
     }
     eprintln!(
-        "l8s: {server} serves alone, so l8s upgrades twice to run it as several hosts: first with the registry on {server}, then with {server} a host of kind {kind}{trusted}. Requests pause twice, while the first upgrade restarts its Lemonade, as every one-host upgrade does, and while its host's own Lemonade loads its models{rocm}. Hosts that join after that join with no pause.",
+        "l8s: {server} serves alone, so l8s upgrades twice to run it as several hosts: first with the registry on {server}, then with {server} a host of kind {kind}{tags}. Requests pause twice, while the first upgrade restarts its Lemonade, as every one-host upgrade does, and while its host's own Lemonade loads its models{rocm}. Hosts that join after that join with no pause.",
         server = grow.server,
         kind = grow.kind,
-        trusted = if grow.trusted.is_empty() {
+        tags = if grow.server_tags.is_empty() {
             String::new()
         } else {
             format!(
                 ", trusted for {}, whose engines it serves now",
-                grow.trusted.join(", ")
+                grow.server_tags.join(", ")
             )
         },
         rocm = if grow.rocm {

@@ -41,9 +41,9 @@ pub struct Grow {
     /// Each Node to label a host, and its kind: joined hosts no kind labels yet, and when
     /// switching, the server.
     pub labels: Vec<(String, String)>,
-    /// When switching, the tags of the engines the server served alone, which it's trusted for, so
+    /// When switching, the tags of the engines the server served alone, which it's labeled for, so
     /// it serves them still.
-    pub trusted: Vec<String>,
+    pub server_tags: Vec<String>,
     /// The host kinds l8s makes, of joined hosts' reports, and when switching with values that
     /// give none, the server's, which the last upgrade takes.
     pub hosts: Option<Value>,
@@ -192,7 +192,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
     }
     let mut added = joined.kinds;
     let mut labels = joined.labels;
-    let (kind, trusted) = if switch {
+    let (kind, server_tags) = if switch {
         let kind = server_kind(options, &named, &current, &given, &added)?;
         if let Some((name, value)) = kind.1 {
             added.insert(name, value);
@@ -234,7 +234,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         kind,
         switch,
         labels,
-        trusted,
+        server_tags,
         hosts: (!added.is_empty()).then(|| json!({"hostKinds": added})),
         rocm: backend == "rocm",
         values: Value::Object(values),
@@ -543,7 +543,7 @@ pub fn plan(
             value: kind.clone(),
         })
     }));
-    steps.extend(grow.trusted.iter().map(|tag| {
+    steps.extend(grow.server_tags.iter().map(|tag| {
         Step::Kube(Kube::LabelNode {
             node: grow.server.clone(),
             label: format!("{TAG}{tag}"),
@@ -607,7 +607,7 @@ mod tests {
                 ("host-1".to_owned(), "w7900".to_owned()),
                 ("host-2".to_owned(), "gfx1151".to_owned()),
             ],
-            trusted: vec!["finance".to_owned()],
+            server_tags: vec!["finance".to_owned()],
             rocm: true,
             values: json!({"node": "host-1"}),
             first: json!({}),
@@ -670,7 +670,7 @@ mod tests {
             kind: "cpu".to_owned(),
             switch: true,
             labels: vec![("host-1".to_owned(), "cpu".to_owned())],
-            trusted: Vec::new(),
+            server_tags: Vec::new(),
             rocm: false,
             values: json!({}),
             first: json!({}),
