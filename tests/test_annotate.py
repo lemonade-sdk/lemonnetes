@@ -14,6 +14,9 @@ STEP_SCRIPT = SCRIPTS / "annotate-failures.sh"
 ANNOTATE = SCRIPTS / "annotate.sh"
 
 KEY = "l8s-" + "7e6d9d2e3f8d" + "4b1c" * 9 + "5ec7847069a30c8e24d248f0715927"
+# As l8s key create makes one: l8s- and 32 random bytes in lowercase hex.
+MINTED = "l8s-" + "c0ffee5a" * 2 + "9d1e4b7f" * 4 + "a3c5e7f1" * 2
+OBJECTS = 'MountVolume.SetUp failed for volume "ca" : configmap "l8s-ca" not found; secret "l8s-key" not found'
 
 FAILURE = f"""gateway = <conftest.Lemonade object at 0x000001C1239E1E20>
 keys = {{'finance': '{KEY[:16]}...{KEY[-30:]}', 'legal': '<KEY_LEGAL>', ...}}
@@ -40,6 +43,16 @@ def test_an_annotation_holds_no_part_of_a_key_even_cut_short(monkeypatch, capsys
     for hex_run in re.findall(r"[0-9a-fA-F]{8,}", KEY):
         for part in (hex_run[i : i + 8] for i in range(len(hex_run) - 7)):
             assert part not in shown, part
+
+
+def test_an_annotation_masks_a_minted_key_and_keeps_object_names(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    annotate("a test", f"refused {MINTED} after {OBJECTS}")
+
+    shown = capsys.readouterr().out
+    assert MINTED[4:12] not in shown
+    assert f"refused <redacted> after {OBJECTS}" in shown
 
 
 @pytest.mark.parametrize("environment", ["false", ""])
@@ -208,4 +221,16 @@ def test_a_cluster_warning_escapes_its_title_and_masks_its_lines():
         "Authorization: Bearer <redacted>\n"
         "request with api_key=<redacted> refused\n"
         "<redacted>"
+    )
+
+
+@needs_bash
+def test_a_warning_masks_a_minted_key_and_keeps_object_names():
+    (annotation,) = annotations(
+        f'bash "{ANNOTATE.as_posix()}" warning "Its last events"',
+        given=f"{OBJECTS}\nloaded {MINTED}\ncut short: {MINTED[:40]}\n",
+    )
+
+    assert annotation["message"] == (
+        f"{OBJECTS}\nloaded <redacted>\ncut short: <redacted>"
     )

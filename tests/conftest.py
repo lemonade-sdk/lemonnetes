@@ -332,10 +332,10 @@ def pytest_collection_modifyitems(
 
 
 ANNOTATIONS = {"left": 10}
-# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: any
-# run of 8 hex digits, and whatever follows l8s-.
+# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: a key, l8s- and
+# 64 hex digits, and any run of 8 hex digits. Names such as l8s-ca stay.
 KEYLIKE = re.compile(
-    r"l8s[-_][^\s'\"]*|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
+    r"l8s[-_][0-9a-fA-F]{8,}|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
     r"|(?i:api[-_]?key)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+"
 )
 # The arguments pytest prints for a failing frame, one name = value per line, such as the keys.
