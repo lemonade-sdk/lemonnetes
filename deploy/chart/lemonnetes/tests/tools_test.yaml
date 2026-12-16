@@ -259,6 +259,15 @@ tests:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
       - matchRegex:
+          path: spec.podTemplate.spec.containers[0].startupProbe.exec.command[2]
+          pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].startupProbe.exec.command[2]
+          pattern: create_connection\(target, timeout=2\)
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.timeoutSeconds
+          value: 6
+      - matchRegex:
           path: spec.podTemplate.spec.containers[0].readinessProbe.exec.command[2]
           pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
       - matchRegex:
@@ -267,6 +276,18 @@ tests:
       - equal:
           path: spec.podTemplate.spec.containers[0].readinessProbe.timeoutSeconds
           value: 6
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.periodSeconds
+          value: 1
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.failureThreshold
+          value: 120
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.periodSeconds
+          value: 30
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.failureThreshold
+          value: 1
       - matchRegex:
           path: spec.podTemplate.spec.containers[0].image
           pattern: "@sha256:[0-9a-f]{64}$"
