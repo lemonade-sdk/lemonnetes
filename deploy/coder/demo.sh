@@ -315,10 +315,10 @@ if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
 fi
 if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
-  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 30d --secret "agents/l8s-key-$alice_id"
+  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d --secret "agents/l8s-key-$alice_id"
 elif [ -f .demo/key-exposed ]; then
   echo "== Replacing alice's key, which a host off the K3s server could read, and restarting the workspaces with the new one"
-  "$l8s" -n "$namespace" key rotate --as l8s-demo --as-group l8s:operators --secret "agents/l8s-key-$alice_id" --expires 30d
+  "$l8s" -n "$namespace" key rotate --as l8s-demo --as-group l8s:operators --secret "agents/l8s-key-$alice_id" --expires 7d
   for deployment in $(kubectl -n agents get deployment -o name); do
     kubectl -n agents rollout restart "$deployment"
     kubectl -n agents rollout status "$deployment" --timeout=5m
