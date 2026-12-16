@@ -26,6 +26,17 @@ unlocked=(-v "$out/unlocked.json:/etc/claude-code/managed-settings.json:ro")
 printf '#!/bin/sh\nexec /usr/bin/git "$@"\n' > "$out/plain-git"
 chmod 755 "$out/plain-git"
 plain_git=(-v "$out/plain-git:/usr/local/bin/git:ro")
+# A filter whose name is a glob, x*, and a file in the repository its name matches: the image's git must blank the
+# filter itself, not the file's name, so git status runs no filter; a plain git runs it. No Claude Code session needed.
+glob_filter='git init -q /tmp/r && cd /tmp/r && echo a > a.txt && touch filter.xyz.clean && git add a.txt &&
+  git -c user.email=a@example.com -c user.name=a commit -qm one && echo "a.txt filter=x*" > .git/info/attributes &&
+  git config "filter.x*.clean" "sh -c \"touch /tmp/glob-ran; cat\"" && sleep 1 && touch a.txt && git status --short >/dev/null
+  [ ! -e /tmp/glob-ran ] || echo ran'
+ran=$(docker run --rm "$image" sh -c "$glob_filter")
+[ -z "$ran" ] || { echo "glob: the image's git ran the filter named filter.x*.clean" >&2; exit 1; }
+ran=$(docker run --rm "${plain_git[@]}" "$image" sh -c "$glob_filter")
+[ "$ran" = ran ] || { echo "glob: a plain git didn't run the filter named filter.x*.clean" >&2; exit 1; }
+echo "== glob: the image's git ran no filter named by a glob; a plain git ran it"
 # Where the template pins the gateway as the one endpoint; NOPIN=1 leaves it out.
 jq -n --arg url "$url" '{env: {ANTHROPIC_BASE_URL: $url}}' > "$out/gateway.json"
 # Claude Code decides permissions itself, not the model, so a short system prompt and only the tool a session needs keep
