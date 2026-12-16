@@ -700,6 +700,15 @@ impl Control {
         Ok((ready, unready))
     }
 
+    /// Whether `deployment` is still one of the ready engines the key's session may use for
+    /// `model`, as a request waiting for its slot checks at each change, without opening another.
+    pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
+        self.holder(key)
+            .ok()
+            .and_then(|holder| self.candidates(&holder, Some(model)).ok())
+            .is_some_and(|(ready, _)| ready.iter().any(|c| c.deployment == deployment))
+    }
+
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
