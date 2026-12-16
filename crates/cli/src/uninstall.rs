@@ -256,7 +256,7 @@ impl Options {
                 .collect();
             if !agents.is_empty() {
                 return Err(format!(
-                    "hosts joined this cluster as K3s agents: {}. Run l8s uninstall on each first, then here; or pass --force-agents to remove K3s here anyway, which leaves them with no server",
+                    "hosts joined this cluster as K3s agents: {}. For each, run l8s node remove <name> here, which stops it serving, then l8s uninstall on it, then kubectl delete node <name> here; then run l8s uninstall here again. Or pass --force-agents to remove K3s here anyway, which leaves them with no server",
                     agents.join(", ")
                 ));
             }

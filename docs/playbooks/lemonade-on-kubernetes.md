@@ -348,7 +348,7 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 
 ## Uninstall
 
-On each host that joined with `l8s join`, then on the host that ran `l8s install`:
+For each host that joined with `l8s join`, run `l8s node remove <name>` on the server, which stops it serving, then on that host, and last on the host that ran `l8s install`:
 
 ```bash
 l8s uninstall
