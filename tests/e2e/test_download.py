@@ -1156,7 +1156,8 @@ def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
         return {
             "status": status,
             "whole": status == 200
-            and all(c.get("finish_reason") for c in answered.get("choices", [])),
+            and bool(choices := answered.get("choices"))
+            and all(c.get("finish_reason") for c in choices),
             "answer": answered,
             "ended": time.monotonic(),
         }
