@@ -1581,10 +1581,29 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'elif \[ "\$result" != 2 \]; then\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *tag "\$model" "\$\{path##\*/\}" > "\$state/failed/\$model"'
+          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *tag "\$model" "\$\{path##\*/\}" > "\$state/failed/\$model"'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'
+
+  - it: keeps a loaded engine serving while its model's files are only missing, as the download Job moves them aside, and unloads it for a file that differs
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'grep -v '': OK\$'' "\$state/sums" >> "\$state/differ"\n *grep -q '': FAILED\$'' "\$state/sums" \|\| missing=\$snapshot\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *return 3\n *\}\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'
 
   - it: counts a model checked only when its files' tag is the same after the check as before it
     template: deployment.yaml

@@ -1072,14 +1072,21 @@ precheck() {
     [ "$id" = "$1" ] || continue
     repo=$(awk -v role="$role" '$1 == role { print $2 }' "$state/repositories")
     passed=
+    missing=
     : > "$state/differ"
     for snapshot in "$hub/$repo"/snapshots/*; do
       [ -d "$snapshot" ] || continue
       (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
       grep -v ': OK$' "$state/sums" >> "$state/differ"
+      grep -q ': FAILED$' "$state/sums" || missing=$snapshot
     done
     [ -n "$passed" ] || {
       cat "$state/differ"
+      {{- /* As while the download Job moves them aside to download them again. */}}
+      [ -z "$missing" ] || {
+        echo "l8s: $1's $role files are missing from $missing, and none there differs from its pin"
+        return 3
+      }
       echo "l8s: $1 differs from its pins: its $role files match them in no snapshot of $hub/$repo. Check them; each upgrade downloads a file that differs from its pin again."
       return 2
     }
@@ -1132,8 +1139,8 @@ while :; do
         exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
         lemonade delete "$model" < /dev/null
     fi
-    {{- /* 2 for files that differ from their pins; 1 when Lemonade didn't register or answer, which the next pass tries
-    again, since only the first can't pass unchanged. */}}
+    {{- /* 2 for files that differ from their pins, 3 for files missing, and 1 when Lemonade didn't register or answer,
+    which the next pass tries again, since only the others can't pass unchanged. */}}
     result=0
     precheck "$model" "$path" || result=$?
     [ "$result" != 0 ] || register "${path##*/}" || result=1
@@ -1145,19 +1152,22 @@ while :; do
       rm -f "$state/unverified/$model"
     elif [ "$result" = 0 ]; then
       echo "l8s: $model's files changed while they were checked, or it just registered, so the next pass checks them again"
-    elif [ "$result" != 2 ]; then
+    elif [ "$result" != 2 ] && [ "$result" != 3 ]; then
       echo "l8s: $model's check didn't finish, so the next pass tries again"
     else
       tag "$model" "${path##*/}" > "$state/failed/$model"
       {{- /* Lemonade can't unregister an engine, so one whose model's files changed after their check takes Lemonade out of
-      rotation, by its readiness, until they match again. */}}
+      rotation, by its readiness, until they match again. A loaded engine keeps the files it opened, so one whose files
+      are only missing serves on, rather than reload and find them gone. */}}
       serving=$(awk -v model="$model" '$3 == model { print $1 }' /etc/lemonade/engines.txt 2>/dev/null | grep -xFf "$state/mine")
-      if [ -n "$serving" ]; then
+      if [ -n "$serving" ] && [ "$result" = 2 ]; then
         touch "$state/unverified/$model"
         for engine in $serving; do
           curl -q -sf -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$engine\"}" "$api/api/v1/unload"
         done
         echo "l8s: $model's files changed since their check, so Lemonade takes no requests until they match their pins again"
+      elif [ -n "$serving" ]; then
+        echo "l8s: $model's engines serve on with the files they opened, and its files are checked again once they change"
       else
         echo "l8s: $model and its engines stay unregistered until its files or pins change"
       fi
