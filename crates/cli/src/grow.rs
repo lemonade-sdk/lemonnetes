@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::config::Settings;
 use crate::hardware::{Report, one_family};
 use crate::install::render_gid;
-use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
+use crate::install::{Options, Removals, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
 use crate::kinds::joined;
 use crate::live::gpu_memory_mib;
@@ -58,6 +58,8 @@ pub struct Grow {
     /// Where the cluster lacks Secret `REGISTRY_TLS`, the step that makes it as the plan runs, from
     /// the CA l8s install keeps here.
     pub tls: Option<Kube>,
+    /// What the last upgrade removes of the release's models and engines, as your values drop them.
+    pub removals: Removals,
 }
 
 /// Merges `over` into `base` as Helm merges values files: maps key by key, anything else replaced.
@@ -222,11 +224,10 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
                 .is_some_and(|clients| !clients.is_empty())
         });
     // With --no-k3s, the cluster isn't this host's K3s, so its registries.yaml, if any, isn't the cluster's.
-    let here = if options.no_k3s {
-        None
-    } else {
-        crate::registry::read_root(REGISTRIES)?
-    };
+    let here = (!options.no_k3s)
+        .then(|| crate::registry::read_root(REGISTRIES))
+        .transpose()?
+        .flatten();
     let (values, registries) = server_values(&server, clients, here.as_deref())?;
     let first: Map<String, Value> = ["node", "zot", "registry"]
         .into_iter()
@@ -252,6 +253,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         values: Value::Object(values),
         first: Value::Object(first),
         tls,
+        removals: Removals::dropped(&current, &given),
     }))
 }
 
@@ -630,6 +632,7 @@ mod tests {
                 host: "server.example.lan".to_owned(),
                 namespace: "lemonade".to_owned(),
             }),
+            removals: Removals::default(),
         };
         golden(
             "install-grow",
@@ -707,6 +710,7 @@ mod tests {
             values: json!({}),
             first: json!({}),
             tls: None,
+            removals: Removals::default(),
         };
         let plan = plan(&grow, &Options::default(), &settings, None).unwrap();
         let saved = plan

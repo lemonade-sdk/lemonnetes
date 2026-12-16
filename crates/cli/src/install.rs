@@ -658,11 +658,14 @@ impl Options {
         }
         if hosts && let Some(grow) = crate::grow::grow(self, settings).await? {
             // Hosts that joined, labeled and served on, with nothing else to install.
+            let plan = grow.removals.clone().allowed(
+                crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?,
+                self.allow_removal,
+            )?;
             announce(&grow);
             if grow.switch && self.several_hosts != SeveralHosts::No && !dry_run {
                 confirm(self.several_hosts == SeveralHosts::Yes)?;
             }
-            let plan = crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?;
             if self.run_plan(&plan, settings, dry_run).await? {
                 eprintln!("l8s: serving on {}.", hosts_of(&grow));
             }
@@ -1655,6 +1658,41 @@ impl Removals {
         removed.engines.sort();
         removed.engines.dedup();
         Ok(removed)
+    }
+
+    /// The models and engines in `current`, a release's values, that `given` values drop, by name,
+    /// since Helm replaces a list a values file gives, as the grow's last upgrade takes them.
+    pub fn dropped(current: &Value, given: &Value) -> Self {
+        let names = |values: &Value, key: &str| -> Vec<String> {
+            values
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    item.as_str()
+                        .or_else(|| item.get("name").and_then(Value::as_str))
+                })
+                .map(str::to_owned)
+                .collect()
+        };
+        let dropped = |key: &str| -> Vec<String> {
+            if given.get(key).is_none() {
+                return Vec::new();
+            }
+            let kept = names(given, key);
+            let mut gone: Vec<String> = names(current, key)
+                .into_iter()
+                .filter(|name| !kept.contains(name))
+                .collect();
+            gone.sort();
+            gone.dedup();
+            gone
+        };
+        Self {
+            models: dropped("models"),
+            engines: dropped("engines"),
+        }
     }
 
     /// `plan`, saying what it removes, if `allow`; otherwise refuses a plan that removes anything.
@@ -3114,6 +3152,39 @@ mod tests {
         assert_eq!(
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
+        );
+    }
+
+    #[test]
+    fn a_grow_with_values_that_drop_models_or_engines_says_so_and_needs_allow_removal() {
+        let current = json!({
+            "models": ["Qwen3-0.6B-GGUF", {"name": "Whisper-Tiny", "recipe": "whispercpp"}],
+            "engines": [{"name": "public"}, {"name": "finance"}],
+        });
+        let given = json!({"models": ["Qwen3-0.6B-GGUF"], "hostKinds": {"cpu": {}}});
+        let dropped = Removals::dropped(&current, &given);
+        assert_eq!(
+            dropped,
+            Removals {
+                models: vec!["Whisper-Tiny".to_owned()],
+                engines: Vec::new(),
+            }
+        );
+        let refused = dropped
+            .clone()
+            .allowed(Plan(Vec::new()), false)
+            .unwrap_err();
+        assert!(refused.contains("removes models Whisper-Tiny"), "{refused}");
+        let allowed = dropped.allowed(Plan(Vec::new()), true).unwrap();
+        assert!(
+            matches!(allowed.0.first(), Some(Step::Removes(_))),
+            "{allowed}"
+        );
+        let engines = Removals::dropped(&current, &json!({"engines": [{"name": "public"}]}));
+        assert_eq!(engines.engines, ["finance"]);
+        assert_eq!(
+            Removals::dropped(&current, &json!({"hostKinds": {}})),
+            Removals::default()
         );
     }
 
