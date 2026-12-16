@@ -72,7 +72,7 @@ pub(crate) async fn tend(client: Client, control: Control) {
             pod_store
                 .state()
                 .iter()
-                .filter_map(|pod| pod.status.as_ref()?.pod_ip.clone())
+                .filter_map(|pod| endpoint(pod))
                 .collect(),
         );
         for pod in pod_store.state() {
@@ -108,9 +108,34 @@ pub(crate) fn mib(quantity: &str) -> Option<u64> {
     Some((value * bytes / (1024.0 * 1024.0)).floor() as u64)
 }
 
+/// The address and port Lemonade answers at in `pod`, as an engine's endpoint names them.
+fn endpoint(pod: &Pod) -> Option<String> {
+    let address = pod.status.as_ref()?.pod_ip.as_ref()?;
+    let port = pod
+        .spec
+        .as_ref()?
+        .containers
+        .iter()
+        .find(|c| c.name == "lemonade")?
+        .ports
+        .iter()
+        .flatten()
+        .find(|p| p.name.as_deref() == Some("http"))?
+        .container_port;
+    Some(if address.contains(':') {
+        format!("[{address}]:{port}")
+    } else {
+        format!("{address}:{port}")
+    })
+}
+
 /// Whether `loaded` has an engine that `config_map`'s `engines.txt`, the list its memory request
-/// is sized to, doesn't name.
-fn holds_unlisted(config_map: &ConfigMap, loaded: &BTreeSet<String>) -> bool {
+/// is sized to, doesn't name; or may, while what Lemonade holds is unknown, as after the gateway
+/// restarts.
+fn holds_unlisted(config_map: &ConfigMap, loaded: Option<&BTreeSet<String>>) -> bool {
+    let Some(loaded) = loaded else {
+        return true;
+    };
     let listed: BTreeSet<&str> = config_map
         .data
         .as_ref()
@@ -177,7 +202,7 @@ async fn step(
     let mut draining = false;
     if let Some(address) = pod.status.as_ref().and_then(|s| s.pod_ip.as_ref()) {
         let short = wanted_mib.is_some_and(|w| allocated_mib.unwrap_or(0) < w);
-        draining = holds_unlisted(&config_map, &control.memory_short(address, short));
+        draining = holds_unlisted(&config_map, control.memory_short(address, short).as_ref());
     }
     if wanted.is_some()
         && let Some(allocated) = allocated
@@ -258,14 +283,19 @@ mod tests {
         ));
         assert!(holds_unlisted(
             &listed,
-            &loaded(&["lemonade-finance-1", "lemonade-finance-2"])
+            Some(&loaded(&["lemonade-finance-1", "lemonade-finance-2"]))
         ));
-        assert!(!holds_unlisted(&listed, &loaded(&["lemonade-finance-2"])));
-        assert!(!holds_unlisted(&listed, &loaded(&[])));
+        assert!(!holds_unlisted(
+            &listed,
+            Some(&loaded(&["lemonade-finance-2"]))
+        ));
+        assert!(!holds_unlisted(&listed, Some(&loaded(&[]))));
         assert!(holds_unlisted(
             &config_map(None),
-            &loaded(&["lemonade-finance-1"])
+            Some(&loaded(&["lemonade-finance-1"]))
         ));
+        // A new gateway hasn't yet asked Lemonade what it holds.
+        assert!(holds_unlisted(&listed, None));
     }
 
     #[test]

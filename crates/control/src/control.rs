@@ -80,7 +80,7 @@ struct Inner {
     /// The addresses of the Lemonade pods the kubelet hasn't yet given the memory their engines
     /// need, as `lemonades` reads them.
     short: watch::Sender<BTreeSet<String>>,
-    /// The addresses of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
+    /// The endpoint of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
     lemonades: watch::Sender<BTreeSet<String>>,
 }
 
@@ -1021,7 +1021,10 @@ impl Control {
                     .into_iter()
                     .filter_map(|(endpoint, names)| {
                         let names = names.or_else(|| {
-                            self.on_a_lemonade(&endpoint)
+                            self.inner
+                                .lemonades
+                                .borrow()
+                                .contains(&endpoint)
                                 .then(|| held.get(&endpoint).cloned())
                                 .flatten()
                         })?;
@@ -1039,45 +1042,28 @@ impl Control {
         }
     }
 
-    /// Records the addresses of every Lemonade pod, a stopping one's included.
-    pub fn lemonade_pods(&self, addresses: BTreeSet<String>) {
-        self.inner.lemonades.send_replace(addresses);
-    }
-
-    /// Whether `endpoint` is on a Lemonade pod `lemonade_pods` last recorded.
-    fn on_a_lemonade(&self, endpoint: &str) -> bool {
-        endpoint.rsplit_once(':').is_some_and(|(host, _)| {
-            self.inner
-                .lemonades
-                .borrow()
-                .contains(host.trim_matches(['[', ']']))
-        })
+    /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
+    pub fn lemonade_pods(&self, endpoints: BTreeSet<String>) {
+        self.inner.lemonades.send_replace(endpoints);
     }
 
     /// The endpoints whose Lemonade the gateway asks which engines it has registered and loaded:
-    /// each engine's, and each that a running Lemonade pod last said had an engine loaded, which
-    /// may still be answering after its deployment went; `None` while the caches can't be decided
-    /// from.
+    /// each engine's, and each Lemonade pod's, which may still be answering through an engine whose
+    /// deployment went; `None` while the caches can't be decided from.
     pub fn lemonade_endpoints(&self) -> Option<BTreeSet<String>> {
         let mut endpoints: BTreeSet<String> = self
             .engine_endpoints()?
             .into_iter()
             .map(|(_, endpoint)| endpoint)
             .collect();
-        endpoints.extend(
-            self.inner
-                .loaded
-                .borrow()
-                .iter()
-                .filter(|(endpoint, names)| !names.is_empty() && self.on_a_lemonade(endpoint))
-                .map(|(endpoint, _)| endpoint.clone()),
-        );
+        endpoints.extend(self.inner.lemonades.borrow().iter().cloned());
         Some(endpoints)
     }
 
     /// Records whether the Lemonade pod at `address` has less memory than its engines need, and
-    /// returns the engines, by name, each endpoint of that address has loaded.
-    pub fn memory_short(&self, address: &str, short: bool) -> BTreeSet<String> {
+    /// returns the engines, by name, each endpoint of that address has loaded, or `None` while no
+    /// endpoint there has said, as after the gateway starts.
+    pub fn memory_short(&self, address: &str, short: bool) -> Option<BTreeSet<String>> {
         let changed = {
             self.inner.short.send_if_modified(|held| {
                 if short {
@@ -1091,17 +1077,17 @@ impl Control {
             self.inner.registered.send_modify(|_| {});
             self.inner.updates.send_modify(|count| *count += 1);
         }
-        self.inner
-            .loaded
-            .borrow()
+        let loaded = self.inner.loaded.borrow();
+        let mut at = loaded
             .iter()
             .filter(|(endpoint, _)| {
                 endpoint
                     .rsplit_once(':')
                     .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
             })
-            .flat_map(|(_, names)| names.iter().cloned())
-            .collect()
+            .peekable();
+        at.peek()?;
+        Some(at.flat_map(|(_, names)| names.iter().cloned()).collect())
     }
 
     /// Changes each time the engines Lemonade has registered change.

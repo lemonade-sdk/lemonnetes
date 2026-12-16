@@ -1062,7 +1062,7 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
     )]);
     assert_eq!(
         world.control.memory_short(ENDPOINT_ADDRESS, true),
-        BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])
+        Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()]))
     );
     assert_eq!(
         ready(&world),
@@ -1086,14 +1086,14 @@ async fn a_running_lemonade_s_loads_stand_through_an_unanswered_query_and_after_
     let both = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
     world
         .control
-        .lemonade_pods(BTreeSet::from([ENDPOINT_ADDRESS.to_owned()]));
+        .lemonade_pods(BTreeSet::from([ENDPOINT.to_owned()]));
     world
         .control
         .loads([(ENDPOINT.to_owned(), Some(both.clone()))]);
     world.control.loads([(ENDPOINT.to_owned(), None)]);
     assert_eq!(
         world.control.memory_short(ENDPOINT_ADDRESS, false),
-        both,
+        Some(both.clone()),
         "a health query that failed forgets nothing"
     );
 
@@ -1114,17 +1114,53 @@ async fn a_running_lemonade_s_loads_stand_through_an_unanswered_query_and_after_
     world
         .control
         .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
-    assert_eq!(world.control.lemonade_endpoints(), Some(BTreeSet::new()));
+    assert_eq!(
+        world.control.memory_short(ENDPOINT_ADDRESS, false),
+        Some(BTreeSet::new())
+    );
 
-    // Once its pod is gone, an unanswered query forgets it.
+    // Once its pod is gone, an unanswered query forgets it, and its loads are unknown.
     world
         .control
         .loads([(ENDPOINT.to_owned(), Some(both.clone()))]);
     world.control.lemonade_pods(BTreeSet::new());
     world.control.loads([(ENDPOINT.to_owned(), None)]);
+    assert_eq!(world.control.memory_short(ENDPOINT_ADDRESS, false), None);
+}
+
+#[tokio::test]
+async fn a_restarted_gateway_asks_each_lemonade_pod_though_no_deployment_names_it() {
+    let mut world = World::new();
+    // A new gateway, which has read no loads yet, after the upgrade deleted every engine's deployment.
+    remove(
+        &mut world.deployments,
+        deployment(DEPLOYMENT, NODE, &["finance"]),
+    );
+    remove(
+        &mut world.deployments,
+        deployment(OTHER_DEPLOYMENT, OTHER_NODE, &["finance"]),
+    );
+    world
+        .control
+        .lemonade_pods(BTreeSet::from([ENDPOINT.to_owned()]));
+    assert_eq!(
+        world.control.lemonade_endpoints(),
+        Some(BTreeSet::from([ENDPOINT.to_owned()]))
+    );
     assert_eq!(
         world.control.memory_short(ENDPOINT_ADDRESS, false),
-        BTreeSet::new()
+        None,
+        "what it holds is unknown until it answers"
+    );
+    world.control.loads([(ENDPOINT.to_owned(), None)]);
+    assert_eq!(world.control.memory_short(ENDPOINT_ADDRESS, false), None);
+    world.control.loads([(
+        ENDPOINT.to_owned(),
+        Some(BTreeSet::from([DEPLOYMENT.to_owned()])),
+    )]);
+    assert_eq!(
+        world.control.memory_short(ENDPOINT_ADDRESS, false),
+        Some(BTreeSet::from([DEPLOYMENT.to_owned()]))
     );
 }
 
