@@ -126,6 +126,35 @@ tests:
       - hasDocuments:
           count: 5
 
+  - it: places an engine on no host whose tag label is set to anything but true
+    template: engines.yaml
+    set:
+      engines:
+        - {name: legal, model: Qwen3-0.6B, tags: [legal], ctxSize: 4096}
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-c
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu, node-restriction.kubernetes.io/l8s-tag-legal: "yes"}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-d
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu, node-restriction.kubernetes.io/l8s-tag-legal: "true"}
+    asserts:
+      # The Model, and one ModelDeployment, on host-d.
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.node
+          value: host-d
+        documentSelector:
+          path: kind
+          value: ModelDeployment
+          matchMany: true
+
   - it: places an engine with a hostKind only on hosts of that kind
     template: engines.yaml
     set:
