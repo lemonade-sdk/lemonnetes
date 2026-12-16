@@ -349,6 +349,58 @@ tests:
           path: spec.template.spec.nodeSelector
           value: {kubernetes.io/arch: amd64}
 
+  - it: gives the download Job alone a Hugging Face token, as a file from the Secret huggingFace.existingSecret names
+    template: download.yaml
+    documentIndex: 2
+    set:
+      huggingFace.existingSecret: hf
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HF_TOKEN_PATH
+            value: /etc/l8s-huggingface/token
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: huggingface
+            mountPath: /etc/l8s-huggingface
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: huggingface
+            secret:
+              secretName: hf
+              items:
+                - key: token
+                  path: token
+
+  - it: sends no Hugging Face token without huggingFace.existingSecret
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HF_TOKEN_PATH
+            value: /etc/l8s-huggingface/token
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "huggingface")]
+
+  - it: keeps the Hugging Face token out of Lemonade's pod, which never reaches the internet
+    template: deployment.yaml
+    set:
+      huggingFace.existingSecret: hf
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "huggingface")]
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HF_TOKEN_PATH
+            value: /etc/l8s-huggingface/token
+
   - it: runs on Lemonade's node, with its node selector, tolerations, and affinity
     template: download.yaml
     documentIndex: 2

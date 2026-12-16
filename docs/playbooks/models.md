@@ -104,6 +104,24 @@ On one host, what a change of engine builds costs depends on `backend`, and on e
 
 The second row lasts until Lemonade can install a ROCm or CUDA build for a named GPU; today it installs one only where it sees that GPU. `l8s install` leaves `backend` at `auto`; to sync without a stop, set `backend: vulkan` or `cpu` yourself.
 
+### Gated models
+
+A gated repository, such as Google's MedGemma, downloads only with a Hugging Face token from an account that accepted the repository's terms on its page. Put the token in a Secret in Lemonnetes's namespace, under the key `token`, and name the Secret in your values file:
+
+```yaml
+huggingFace:
+  existingSecret: hf-token
+```
+
+The token file `hf auth login` writes, `.cache/huggingface/token` in your home folder, can fill the Secret, in either shell:
+
+```bash
+kubectl -n lemonade create secret generic hf-token --from-file=token=$HOME/.cache/huggingface/token
+```
+
+- **Only the download Job gets it,** as a file, not as a variable, and Lemonade sends it to Hugging Face for each request there. Lemonade's pod, which serves the models, never mounts it.
+- **What's pinned:** Lemonade downloads a repository as its `main` branch stands when the Job runs, and can't fetch a chosen revision, in the release the chart runs or in Lemonade's main as of December 2026. A `llamacpp` model's files have SHA-256 pins, so a file that changed fails the download. A `vllm` model has none: nothing checks the files it downloads, so you approve its name, and whatever its owner puts on `main`.
+
 ## What Lemonade features work, and how to set them
 
 Apps use a person's key through the gateway, or [without it](lemonade-on-kubernetes.md#run-it-without-the-gateway), the `api-key` on Lemonade's Service. With the gateway, only operators should use it, since it skips the gateway's keys and labels:

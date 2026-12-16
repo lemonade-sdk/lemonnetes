@@ -301,6 +301,11 @@ spec:
             - name: LEMONADE_CACHE_DIR
               value: /var/lib/lemonade/builds/{{ $builds.key }}
             {{- end }}
+            {{- if .Values.huggingFace.existingSecret }}
+            # Lemonade reads the token from this file at each request to Hugging Face; it never enters the environment.
+            - name: HF_TOKEN_PATH
+              value: /etc/l8s-huggingface/token
+            {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- if or $requests $limits }}
@@ -316,6 +321,11 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
+            {{- if .Values.huggingFace.existingSecret }}
+            - name: huggingface
+              mountPath: /etc/l8s-huggingface
+              readOnly: true
+            {{- end }}
             {{- if .Values.hostKinds }}
             - name: registry-ca
               mountPath: /etc/l8s-registry
@@ -346,6 +356,14 @@ spec:
             items:
               - key: password
                 path: password
+        {{- end }}
+        {{- with .Values.huggingFace.existingSecret }}
+        - name: huggingface
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: token
+                path: token
         {{- end }}
         - name: defaults
           configMap:
