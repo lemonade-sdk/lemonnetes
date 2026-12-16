@@ -24,9 +24,14 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.mark.parametrize("template", ["deployment.yaml", "build.yaml"])
 def test_the_family_check_reads_each_amd_gpus_family_and_no_other_devices(template):
-    reader = re.findall(
-        r"perl -MJSON::PP -0777 -ne '([^']+)'", (TEMPLATES / template).read_text()
-    )
+    # The one reader of the GPUs' families; deployment.yaml has another, of the loaded models.
+    reader = [
+        program
+        for program in re.findall(
+            r"perl -MJSON::PP -0777 -ne '([^']+)'", (TEMPLATES / template).read_text()
+        )
+        if "{family}" in program
+    ]
     assert len(reader) == 1, reader
     families = subprocess.run(
         ["perl", "-MJSON::PP", "-0777", "-ne", reader[0]],
