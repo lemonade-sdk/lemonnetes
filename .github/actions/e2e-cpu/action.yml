@@ -231,7 +231,10 @@ runs:
         # The dashboards playbook's upgrade, with the build job's CLI and this pull request's chart in place of the
         # release's; the dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
         tr -d '\r' < docs/playbooks/dashboards.md | grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
-        kubectl create namespace monitoring
+        # As the playbook makes it on a cluster that enforces restricted Pod Security by default, as K3s here does.
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/monitoring" \
+          --language bash --containing 'kubectl create namespace monitoring' --count 1
+        bash -euo pipefail "$RUNNER_TEMP/monitoring/1.sh"
         PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
         kubectl -n lemonade get podmonitor/lemonade-gateway prometheusrule/lemonade-gateway
         kubectl -n monitoring get configmap/lemonade-dashboard

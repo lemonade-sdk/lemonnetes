@@ -24,8 +24,10 @@ if (-not ($listed -match '/podmonitors\.monitoring\.coreos\.com$')) { throw "Sel
 EOF
   L8S_CHART=deploy/chart/lemonnetes powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/dashboards.ps1"
 else
-  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/dashboards" --language bash --count 3
-  cat "$RUNNER_TEMP"/dashboards/{1,2,3}.sh > "$RUNNER_TEMP/dashboards.sh"
+  # The first block, the namespace a cluster enforcing restricted Pod Security needs, ran with the upgrade's monitor.
+  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/dashboards" --language bash --count 4
+  grep -qx 'kubectl create namespace monitoring' "$RUNNER_TEMP/dashboards/1.sh"
+  cat "$RUNNER_TEMP"/dashboards/{2,3,4}.sh > "$RUNNER_TEMP/dashboards.sh"
   grep -qxF "$upgrade" "$RUNNER_TEMP/dashboards.sh"
   PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
 fi
