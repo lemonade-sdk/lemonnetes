@@ -107,6 +107,13 @@ impl Waiting {
 
     /// Says why it still waits.
     pub fn update(&self, reason: &str) {
+        // A reason from a log or an event may hold a carriage return or a newline, which would
+        // break the line a terminal redraws.
+        let reason: String = reason
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let reason = reason.as_str();
         *lock(&self.0.seen) = Some(reason.to_owned());
         if let Shown::Lines { throttle, out } = &mut *lock(&self.0.shown) {
             let now = Instant::now();
@@ -194,14 +201,33 @@ fn clear(shown: &mut Shown) {
     }
 }
 
+/// The terminal's width: `COLUMNS`, which few shells export, else, on Unix, what `stty size` says
+/// of the terminal, else 80.
+fn width() -> usize {
+    let columns = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|columns| columns.parse::<usize>().ok());
+    #[cfg(unix)]
+    let columns = columns.or_else(|| {
+        let tty = std::fs::File::open("/dev/tty").ok()?;
+        let output = std::process::Command::new("stty")
+            .arg("size")
+            .stdin(tty)
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .nth(1)?
+            .parse::<usize>()
+            .ok()
+    });
+    columns.filter(|&c| c > 0).unwrap_or(80)
+}
+
 /// Redraws the line of the wait `inner` holds every `TICK`, cut to the terminal's width, until the
 /// wait ends.
 fn tick(inner: &Weak<Inner>) {
-    let width = std::env::var("COLUMNS")
-        .ok()
-        .and_then(|columns| columns.parse::<usize>().ok())
-        .unwrap_or(80)
-        .saturating_sub(1);
+    let width = width().saturating_sub(1);
     loop {
         std::thread::sleep(TICK);
         let Some(inner) = inner.upgrade() else {
@@ -534,6 +560,101 @@ pub async fn release_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_release_s_job_reads_as_its_pod_s_reason_unless_it_ended_before() {
+        use k8s_openapi::api::batch::v1::Job;
+        use k8s_openapi::api::core::v1::Namespace;
+        use kube::api::{DeleteParams, Patch, PatchParams};
+
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let namespace = "l8s-progress-test-release";
+        let apply = PatchParams::apply("l8s-progress-test").force();
+        let ns: Namespace =
+            serde_json::from_value(serde_json::json!({"metadata": {"name": namespace}})).unwrap();
+        Api::<Namespace>::all(client.clone())
+            .patch(namespace, &apply, &Patch::Apply(&ns))
+            .await
+            .unwrap();
+        // An image that doesn't exist, as a mistyped values file's would.
+        let job: Job = serde_json::from_value(serde_json::json!({
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {"name": "narrate-download"},
+            "spec": {
+                "backoffLimit": 0,
+                "template": {
+                    "metadata": {"labels": {"app.kubernetes.io/name": "l8s", "app.kubernetes.io/instance": "narrate"}},
+                    "spec": {
+                        "restartPolicy": "Never",
+                        "containers": [{"name": "download", "image": "registry.k8s.io/pause:l8s-no-such-tag"}]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        Api::<Job>::namespaced(client.clone(), namespace)
+            .patch("narrate-download", &apply, &Patch::Apply(&job))
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let mut said = None;
+        while started.elapsed() < Duration::from_secs(90) {
+            said = release_state(&client, namespace, "narrate", &BTreeSet::new()).await;
+            if said.as_deref().is_some_and(|s| {
+                s.contains("Failed to pull image") || s.contains("Back-off pulling image")
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        let pods: Api<Pod> = Api::namespaced(client.clone(), namespace);
+        let pod = pods
+            .list(&ListParams::default().labels("app.kubernetes.io/instance=narrate"))
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .next()
+            .and_then(|p| p.metadata.name)
+            .unwrap();
+        let ended = release_state(
+            &client,
+            namespace,
+            "narrate",
+            &BTreeSet::from([pod.clone()]),
+        )
+        .await;
+        Api::<Namespace>::all(client)
+            .delete(namespace, &DeleteParams::default())
+            .await
+            .unwrap();
+        let said = said.unwrap();
+        assert!(
+            said.starts_with(&format!("Job narrate-download, pod {pod}: download ")),
+            "{said}"
+        );
+        assert!(
+            said.contains("ErrImagePull") || said.contains("ImagePullBackOff"),
+            "{said}"
+        );
+        // The container's waiting message, or the kubelet's newest warning, names the image.
+        assert!(
+            said.contains("pulling image \"registry.k8s.io/pause:l8s-no-such-tag\"")
+                || said.contains("pull image \"registry.k8s.io/pause:l8s-no-such-tag\""),
+            "{said}"
+        );
+        assert_eq!(ended, None);
+    }
 
     #[test]
     fn sizes_and_rates_read_in_binary_units_to_a_tenth() {
