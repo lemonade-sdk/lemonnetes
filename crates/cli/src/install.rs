@@ -56,6 +56,11 @@ const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
 /// value never reaches the log; Leases, which every host and controller renews every few seconds,
 /// would crowd out the rest.
 const AUDIT_POLICY: &str = include_str!("k3s/audit.yaml");
+/// The days the audit log keeps by default.
+pub const AUDIT_DAYS: u32 = 14;
+/// The audit log an idle install writes a day, measured on K3s, and the size its files rotate at.
+const AUDIT_MB_A_DAY: u32 = 76;
+const AUDIT_FILE_MB: u32 = 100;
 const AUDIT_GATEWAY: &str = "system:serviceaccount:lemonade:lemonade-gateway";
 const AUDIT_NAMESPACES: &str = r#"namespaces: ["lemonade", ""]"#;
 /// Restricted Pod Security in every namespace that doesn't set its own, but kube-system, where
@@ -613,6 +618,8 @@ pub struct Options {
     pub server_kind: Option<String>,
     /// Run as several hosts, this one the first, from a fresh install, or from now on.
     pub several_hosts: SeveralHosts,
+    /// The days the K3s server keeps its API server's audit log; none keeps the last install's.
+    pub audit_days: Option<u32>,
 }
 
 /// Whether `l8s install` runs as several hosts, and whether it asks before switching an install that
@@ -743,6 +750,17 @@ impl Options {
     async fn next_steps(&self, installed: &Settings) -> String {
         let model = self.models.first().map(String::as_str);
         next_steps(Os::this(), model, has_gateway(installed).await)
+    }
+
+    /// The K3s server's flags, with its audit log kept `--audit-days`, else the last install's in
+    /// `settings`, else 14 days, which `file` records.
+    fn k3s_server_flags(&self, settings: &Settings, file: &mut File) -> Vec<String> {
+        let days = self
+            .audit_days
+            .or(settings.file.audit_days)
+            .unwrap_or(AUDIT_DAYS);
+        file.audit_days = Some(days);
+        k3s_server_flags(self.panic, days)
     }
 
     /// The cluster `installed` reaches, as the plan names it first.
@@ -1158,8 +1176,9 @@ pub fn plan(
         ..settings.file.clone()
     };
     if k3s {
+        let flags = options.k3s_server_flags(settings, &mut file);
         if host.k3s == K3sHere::Server {
-            steps.extend(k3s_here_steps(settings, options.panic));
+            steps.extend(k3s_here_steps(settings, flags.clone()));
         }
         let registry = options
             .registry_host
@@ -1172,6 +1191,7 @@ pub fn plan(
             options.panic,
             host,
             registry,
+            &flags,
         ));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -1308,6 +1328,9 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String
     }
     if options.panic == Panic::Hang && !k3s {
         return Err("--no-panic-reboot sets up the kubelet of the K3s l8s installs on Linux, and this install runs none".to_owned());
+    }
+    if options.audit_days.is_some() && !k3s {
+        return Err("--audit-days sets the audit log of the K3s l8s installs on Linux, and this install runs none".to_owned());
     }
     if options.image_archive.is_some() && !k3s {
         return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
@@ -1497,6 +1520,12 @@ pub fn upgrade(
     if options.panic == Panic::Hang {
         return Err(format!(
             "release {} exists, so l8s install {flag} {does} and leaves K3s as it is; run l8s install --no-panic-reboot without {flag} to keep the host from rebooting on a kernel panic",
+            settings.release
+        ));
+    }
+    if options.audit_days.is_some() {
+        return Err(format!(
+            "release {} exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --audit-days without --values to change how long the audit log keeps",
             settings.release
         ));
     }
@@ -2032,7 +2061,7 @@ pub fn k3s_steps(
 
 /// Reads the K3s server already here, through a copy of its own kubeconfig, and stops if K3s's
 /// installer, with the flags for `panic`, would change it past what it can take.
-fn k3s_here_steps(settings: &Settings, panic: Panic) -> [Step; 2] {
+fn k3s_here_steps(settings: &Settings, flags: Vec<String>) -> [Step; 2] {
     let here = settings.dirs.cache.join("k3s-here.yaml");
     let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
     copy.stdout = Some(here.clone());
@@ -2040,18 +2069,29 @@ fn k3s_here_steps(settings: &Settings, panic: Panic) -> [Step; 2] {
         Step::Run(copy),
         Step::K3sHere {
             kubeconfig: here,
-            flags: k3s_server_flags(panic),
+            flags,
         },
     ]
 }
 
-/// The flags K3s's installer gives the K3s server: its own, the kubelet's for `panic`, and the networks.
-fn k3s_server_flags(panic: Panic) -> Vec<String> {
+/// The flags K3s's installer gives the K3s server: its own, with an audit log kept `audit_days`,
+/// the kubelet's for `panic`, and the networks. The log keeps as many files as twice an idle
+/// install's days fill.
+fn k3s_server_flags(panic: Panic, audit_days: u32) -> Vec<String> {
+    let backups = (audit_days * AUDIT_MB_A_DAY * 2).div_ceil(AUDIT_FILE_MB);
     K3S_SERVER_ARGS
         .lines()
-        .chain(panic.kubelet_flags().split(' '))
-        .chain(K3S_NETWORKS.split(' '))
-        .map(str::to_owned)
+        .map(|flag| {
+            if flag.starts_with("--kube-apiserver-arg=audit-log-maxage=") {
+                format!("--kube-apiserver-arg=audit-log-maxage={audit_days}")
+            } else if flag.starts_with("--kube-apiserver-arg=audit-log-maxbackup=") {
+                format!("--kube-apiserver-arg=audit-log-maxbackup={backups}")
+            } else {
+                flag.to_owned()
+            }
+        })
+        .chain(panic.kubelet_flags().split(' ').map(str::to_owned))
+        .chain(K3S_NETWORKS.split(' ').map(str::to_owned))
         .collect()
 }
 
@@ -2071,15 +2111,16 @@ fn audit_policy(settings: &Settings) -> String {
         )
 }
 
-/// K3s's install script, as root, for the K3s server, with `before` it, such as the registry's files
-/// and an image for K3s to import, and the files its kubelet and API server read; behind a proxy,
-/// K3s reaches `registry`, the registry's host, directly.
+/// K3s's install script, as root, for the K3s server with `flags`, with `before` it, such as the
+/// registry's files and an image for K3s to import, and the files its kubelet and API server read;
+/// behind a proxy, K3s reaches `registry`, the registry's host, directly.
 fn k3s_server_steps(
     settings: &Settings,
     before: Vec<Step>,
     panic: Panic,
     host: &Host,
     registry: &str,
+    flags: &[String],
 ) -> Vec<Step> {
     let server_files = [
         Step::Run(Run::root([
@@ -2113,7 +2154,7 @@ fn k3s_server_steps(
         // A K3s of the same version restarts only when forced, and its containerd reads
         // registries.yaml only as it starts.
         &[
-            format!("INSTALL_K3S_EXEC={}", k3s_server_flags(panic).join(" ")),
+            format!("INSTALL_K3S_EXEC={}", flags.join(" ")),
             "INSTALL_K3S_FORCE_RESTART=true".to_owned(),
         ],
         None,
@@ -2884,6 +2925,53 @@ mod tests {
     }
 
     #[test]
+    fn the_audit_log_keeps_14_days_by_default_or_the_days_given_and_reruns_keep_them() {
+        let flags = |days| k3s_server_flags(Panic::Reboot, days);
+        for line in K3S_SERVER_ARGS.lines() {
+            assert!(flags(AUDIT_DAYS).contains(&line.to_owned()), "{line}");
+        }
+        assert!(flags(AUDIT_DAYS).contains(&"--kube-apiserver-arg=audit-log-maxage=14".to_owned()));
+        assert!(
+            flags(AUDIT_DAYS).contains(&"--kube-apiserver-arg=audit-log-maxbackup=22".to_owned())
+        );
+        let thirty = flags(30);
+        assert!(thirty.contains(&"--kube-apiserver-arg=audit-log-maxage=30".to_owned()));
+        assert!(thirty.contains(&"--kube-apiserver-arg=audit-log-maxbackup=46".to_owned()));
+        let given = Options {
+            audit_days: Some(30),
+            ..Options::default()
+        };
+        let (thirty_days, installed) =
+            plan(&linux(), &given, &linux_settings(local_chart()), None).unwrap();
+        golden("install-linux-audit-days", &thirty_days);
+        assert_eq!(installed.file.audit_days, Some(30));
+        let rerun = Settings {
+            file: File {
+                audit_days: Some(30),
+                ..File::default()
+            },
+            ..linux_settings(local_chart())
+        };
+        let (kept, _) = plan(&linux(), &Options::default(), &rerun, None).unwrap();
+        assert!(kept.to_string().contains("audit-log-maxage=30 "), "{kept}");
+        let elsewhere = Options {
+            audit_days: Some(30),
+            no_k3s: true,
+            ..Options::default()
+        };
+        let refused = plan(&linux(), &elsewhere, &linux_settings(local_chart()), None).unwrap_err();
+        assert!(
+            refused.starts_with("--audit-days sets the audit log"),
+            "{refused}"
+        );
+        let upgrading = upgrade(&given, &linux_settings(released()), None).unwrap_err();
+        assert!(
+            upgrading.contains("l8s install --audit-days without --values"),
+            "{upgrading}"
+        );
+    }
+
+    #[test]
     fn the_audit_log_leaves_out_only_the_release_s_gateway_s_watches_of_what_it_may_read() {
         assert!(AUDIT_POLICY.contains(AUDIT_GATEWAY));
         assert!(AUDIT_POLICY.contains(AUDIT_NAMESPACES));
@@ -3111,7 +3199,7 @@ mod tests {
             steps[1],
             Step::K3sHere {
                 kubeconfig: here,
-                flags: k3s_server_flags(Panic::Reboot),
+                flags: k3s_server_flags(Panic::Reboot, AUDIT_DAYS),
             }
         );
         let (Plan(fresh), _) = plan_on(K3sHere::None).unwrap();
@@ -3136,7 +3224,7 @@ mod tests {
             traefik: !args.contains(&"--disable=traefik"),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         };
-        let flags = k3s_server_flags(Panic::Reboot);
+        let flags = k3s_server_flags(Panic::Reboot, AUDIT_DAYS);
         let foreign = server(
             "10.42.0.0/24",
             "10.43.0.0/16",

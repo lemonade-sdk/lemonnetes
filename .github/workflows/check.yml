@@ -2487,7 +2487,7 @@ jobs:
           [ -z "$(k get node host-7 --ignore-not-found -o name)" ]
           [ -z "$(k -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.host-6}')" ]
 
-      - name: kube-bench's K3s profile passes at least 73 checks on the server and 19 on host-3, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
+      - name: kube-bench's K3s profile passes at least 72 checks on the server and 19 on host-3, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "kube-bench and the audit log"
@@ -2497,13 +2497,13 @@ jobs:
           mkdir "$RUNNER_TEMP/kube-bench"
           tar -xzf "$RUNNER_TEMP/kube-bench.tar.gz" -C "$RUNNER_TEMP/kube-bench"
           # At least the passes each host had when this was written, so a run that checks less fails too; a new
-          # kube-bench may warn or inform more.
+          # kube-bench may warn or inform more. 1.2.17, unscored, warns: the audit log keeps 14 days, not 30.
           for host in server host-3; do
             targets=node
             passes=19
             if [ "$host" = server ]; then
               targets=master,etcd,controlplane,node,policies
-              passes=73
+              passes=72
             fi
             docker cp "$RUNNER_TEMP/kube-bench" "l8s-join-$host:/opt/kube-bench"
             docker exec -w /opt/kube-bench "l8s-join-$host" ./kube-bench run --targets "$targets" --benchmark k3s-cis-1.11 \

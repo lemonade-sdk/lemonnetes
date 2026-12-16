@@ -19,6 +19,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it), or [
   - Engines run on the CPU. WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods, and doesn't offer the NPU.
 - **macOS:** Lemonade ships for macOS, but a Lemonnetes host runs Linux on x86-64, or Windows through Rancher Desktop, and `l8s join` joins only Linux hosts.
 - **Helm:** 3.14.0 or later, the first with `helm upgrade --reset-then-reuse-values`, or Helm 4. `l8s` stops at an older one. We recommend 3.22.2 or 4.3.3 and later, since older ones have [advisories](https://github.com/helm/helm/security/advisories) that matter only for charts, repositories, and plugins you don't trust. Helm 4's `--wait` also waits for each ModelDeployment to be Ready, and Helm 4 names Helm 3's `--atomic` `--rollback-on-failure`.
+- **Disk for the audit log:** K3s's API server logs each request's metadata, about 0.076 GB a day on an idle install, and keeps 14 days of it, in at most 2.2 GB. To keep more, run `l8s install --audit-days 30`, or any number of days, each of which may take up to 0.15 GB; reruns keep the number.
 - **Port 13308:** Lemonnetes uses it, so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it, and either can take memory the other needs.
 - **Other distributions:** see [Run it on other distributions and Windows](other-distributions.md).
 

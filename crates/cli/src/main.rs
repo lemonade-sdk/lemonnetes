@@ -159,6 +159,11 @@ enum Command {
         /// otherwise refuses, naming them.
         #[arg(long)]
         allow_removal: bool,
+        /// The days the K3s server keeps its API server's audit log. Each day kept takes up to
+        /// 0.15 GB of its disk, twice an idle install's 0.076 GB [default: the last install's,
+        /// else 14].
+        #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=3650))]
+        audit_days: Option<u32>,
     },
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
@@ -467,6 +472,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             yes,
             no_panic_reboot,
             allow_removal,
+            audit_days,
             ..
         } => {
             Options {
@@ -490,6 +496,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                     Panic::Reboot
                 },
                 allow_removal,
+                audit_days,
             }
             .run(&settings, dry_run)
             .await?;
