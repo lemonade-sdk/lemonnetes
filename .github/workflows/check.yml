@@ -657,6 +657,10 @@ jobs:
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          # No analytics or telemetry, by the switches values.yaml sets.
+          telemetry=$(kubectl -n open-webui exec open-webui-0 -c open-webui -- printenv SCARF_NO_ANALYTICS DO_NOT_TRACK ANONYMIZED_TELEMETRY ENABLE_OTEL | paste -sd ' ')
+          echo "Open WebUI's SCARF_NO_ANALYTICS, DO_NOT_TRACK, ANONYMIZED_TELEMETRY, and ENABLE_OTEL: $telemetry"
+          [ "$telemetry" = "true true false false" ]
           # Open WebUI 0.14.0 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
             status=$(curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \

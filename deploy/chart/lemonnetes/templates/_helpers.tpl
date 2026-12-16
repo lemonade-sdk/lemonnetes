@@ -575,6 +575,9 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
+{{- if hasKey ($root.Values.settings | default dict) "telemetry" }}
+{{- fail "settings.telemetry is the chart's: Lemonade's telemetry exports each request's prompt and answer to an OTLP endpoint, so the chart keeps it off in every pod; the gateway's metrics and audit log cover what Lemonnetes records" }}
+{{- end }}
 {{- /* Lemonade's eviction unloads or shrinks idle models, past the engines the gateway loads and counts. */}}
 {{- $eviction := list "auto_evict" "auto_evict_threshold_pct" "evict_idle_timeout" "downsize_idle_timeout" "evict_weight_factor" "pinned" }}
 {{- range $key, $value := $root.Values.settings | default dict }}
@@ -606,7 +609,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- end }}
 {{- /* Lemonade's auto picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds even on the CPU. */}}
 {{- $cpu := ternary (dict "whispercpp" (dict "backend" "cpu") "sdcpp" (dict "backend" "cpu")) (dict) (eq .backend "cpu") }}
-{{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend) "telemetry" (dict "enabled" false)) }}
 {{- range $root.Values.hosts }}
 {{- if eq (.backend | default $root.Values.backend) "rocm" }}
 {{- $_ := set $defaults "rocm_install_method" "tarball" }}

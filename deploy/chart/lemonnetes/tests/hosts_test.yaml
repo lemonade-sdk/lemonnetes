@@ -158,6 +158,9 @@ tests:
               "sdcpp": {
                 "backend": "cpu"
               },
+              "telemetry": {
+                "enabled": false
+              },
               "whispercpp": {
                 "backend": "cpu"
               }

@@ -18,6 +18,15 @@ extraEnvVars:
     value: /etc/l8s-ca-bundle/ca.crt
   - name: OFFLINE_MODE
     value: "true"
+  # No analytics or telemetry: the image's own switches, kept if a later image drops them, and OpenTelemetry's.
+  - name: SCARF_NO_ANALYTICS
+    value: "true"
+  - name: DO_NOT_TRACK
+    value: "true"
+  - name: ANONYMIZED_TELEMETRY
+    value: "false"
+  - name: ENABLE_OTEL
+    value: "false"
   - name: ENABLE_PERSISTENT_CONFIG
     value: "false"
   # On the volume, since without root Open WebUI can't write it beside its code, the default.
