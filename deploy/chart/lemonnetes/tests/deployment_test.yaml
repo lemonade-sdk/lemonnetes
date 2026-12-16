@@ -1553,6 +1553,20 @@ tests:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'elif \[ -n "\$adding" \] && \[ -n "\$fits" \] && '
 
+  - it: finds a model that names no source in the cache of Lemonade's default_model_source
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+      settings: {default_model_source: modelscope}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: "MODEL=\\$1 SOURCE='modelscope' perl [^\\n]*\\n *my %prefix = \\(map\\(\\{ \\$_ => \"models--\" \\} \"hf\", \"huggingface\"\\), [^\\n]*\\n *my \\$prefix = \\$prefix\\{lc\\(\\$m->\\{source\\} \\|\\| \\$ENV\\{SOURCE\\}\\)\\} // exit;"
+
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml
     set:
@@ -1587,7 +1601,7 @@ tests:
           pattern: '(?s)touch "\$state/unverified/\$model".*/api/v1/unload'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'map\(\{ \$_ => "models--" \} "", "hf", "huggingface"\), map\(\{ \$_ => "modelscope--models--" \} "ms", "modelscope"\)'
+          pattern: 'map\(\{ \$_ => "models--" \} "hf", "huggingface"\), map\(\{ \$_ => "modelscope--models--" \} "ms", "modelscope"\)'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '\[ "\$\(cat "\$state/checked/\$model" "\$state/failed/\$model" 2>/dev/null\)" != "\$checked" \] \|\| continue'

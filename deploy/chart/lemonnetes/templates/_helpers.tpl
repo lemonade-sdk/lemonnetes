@@ -1030,11 +1030,12 @@ register() {
   }
 }
 {{- /* Each role of a model file and its repository's directory in Lemonade's cache, named as Lemonade names a Hugging Face
-or ModelScope repository's, by any of the names Lemonade takes for either; none for another source. */}}
+or ModelScope repository's, by any of the names Lemonade takes for either, and for a model that names no source, by
+Lemonade's default_model_source; none for another source. */}}
 repositories() {
-  MODEL=$1 perl -MJSON::PP -0777 -e 'open my $f, "<", $ENV{MODEL} or die; my $m = decode_json(do { local $/; <$f> });
-    my %prefix = (map({ $_ => "models--" } "", "hf", "huggingface"), map({ $_ => "modelscope--models--" } "ms", "modelscope"));
-    my $prefix = $prefix{lc($m->{source} // "")} // exit;
+  MODEL=$1 SOURCE={{ dig "default_model_source" "huggingface" (.Values.settings | default dict) | squote }} perl -MJSON::PP -0777 -e 'open my $f, "<", $ENV{MODEL} or die; my $m = decode_json(do { local $/; <$f> });
+    my %prefix = (map({ $_ => "models--" } "hf", "huggingface"), map({ $_ => "modelscope--models--" } "ms", "modelscope"));
+    my $prefix = $prefix{lc($m->{source} || $ENV{SOURCE})} // exit;
     for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role $prefix$repo\n" }'
 }
 {{- /* A model's files are checked again whenever its definition, its pins, the volume's download, or any file of its
