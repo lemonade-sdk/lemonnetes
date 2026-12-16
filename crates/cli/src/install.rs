@@ -640,13 +640,14 @@ pub enum SeveralHosts {
 
 impl Options {
     /// Whether this `l8s install` asks for nothing but what hosts need: no models, devices, CPU,
-    /// or images, which only a full install sets.
+    /// images, or audit log days, which only a full install sets.
     fn serves_hosts_alone(&self) -> bool {
         self.models.is_empty()
             && !self.cpu
             && self.gateway_image.is_none()
             && self.image_archive.is_none()
             && self.device_groups.is_empty()
+            && self.audit_days.is_none()
     }
 
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
@@ -2469,6 +2470,16 @@ mod tests {
             narrated[0].starts_with("helm upgrade --install lemonade "),
             "{narrated:?}"
         );
+    }
+
+    #[test]
+    fn audit_days_take_the_full_install_not_the_one_for_hosts_alone() {
+        assert!(Options::default().serves_hosts_alone());
+        let days = Options {
+            audit_days: Some(30),
+            ..Options::default()
+        };
+        assert!(!days.serves_hosts_alone());
     }
 
     #[test]
