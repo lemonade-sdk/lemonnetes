@@ -27,6 +27,13 @@ kubectl -n "$ns" apply -f deploy/blueprints/network-policy.yaml
 - **`l8s connect`** makes the namespace, with restricted Pod Security, the gateway's certificate in each new pod, a NetworkPolicy that lets its pods reach only cluster DNS, the gateway, and each other, and bob's key in the `l8s-key` Secret. [Apps in the cluster](../connect-apps.md#apps-in-the-cluster) says what each part does, and how to replace the key. For tags, add `--label`. For a blueprint that needs the internet, add `--internet`, which takes no `--label`.
 - **The certificate,** through `SSL_CERT_FILE` and its kin, reaches Python, curl, and Node, so blueprints need no CA setting of their own, and none has one.
 - **[network-policy.yaml](../../../deploy/blueprints/network-policy.yaml)** lets only the namespace's own pods reach its pods, since blueprints' apps have no sign-in. A port-forward bypasses it.
+- **Volumes** come from the storage class `local-path`, which K3s and Rancher Desktop have. On another distribution, make a class of that name from your default one, as CI does on kind, whose class `standard` runs the same provisioner:
+
+  ```bash
+  kubectl get storageclass standard -o json | jq '{apiVersion, kind, metadata: {name: "local-path"}, provisioner, reclaimPolicy, volumeBindingMode}' | kubectl apply -f -
+  ```
+
+- **amd64 nodes:** AMD's blueprint images, like Lemonade's, are built for amd64 alone, so the pods of each of AMD's blueprints run only on amd64 nodes, through [amd64](../../../deploy/blueprints/amd64/kustomization.yaml).
 
 ## Point a blueprint at the gateway
 
@@ -55,7 +62,7 @@ The gateway serves the models the install declares, to the engines for each key'
 
 ## The blueprints
 
-Each blueprint with a playbook ran on Lemonnetes, on Strix Halo hosts, and runs every night in CI, on kind on the CPU. The others' status comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
+Each blueprint with a playbook runs every night in CI, on kind on the CPU. Preventative healthcare, AI report generator, MRI analysis, and financial stock intelligence also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The others' status comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
 
 | Blueprint | Status | Why | Playbook |
 | --- | --- | --- | --- |
