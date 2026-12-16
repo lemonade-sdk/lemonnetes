@@ -1064,12 +1064,15 @@ precheck() {
     [ "$id" = "$1" ] || continue
     repo=$(awk -v role="$role" '$1 == role { print $2 }' "$state/repositories")
     passed=
+    : > "$state/differ"
     for snapshot in "$hub/$repo"/snapshots/*; do
-      [ -d "$snapshot" ] && (cd "$snapshot" && sha256sum --strict --quiet -c "/etc/lemonade/$pins" > /dev/null 2>&1) &&
-        passed=$snapshot && break
+      [ -d "$snapshot" ] || continue
+      (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
+      grep -v ': OK$' "$state/sums" >> "$state/differ"
     done
     [ -n "$passed" ] || {
-      echo "l8s: $1's $role files match their pins in no snapshot of $hub/$repo"
+      cat "$state/differ"
+      echo "l8s: $1 differs from its pins: its $role files match them in no snapshot of $hub/$repo. Check them; each upgrade downloads a file that differs from its pin again."
       return 2
     }
     echo "$role $passed" >> "$state/roots/$1"
