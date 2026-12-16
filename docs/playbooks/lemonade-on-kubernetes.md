@@ -348,30 +348,24 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 
 ## Uninstall
 
+On each host that joined with `l8s join`, then on the host that ran `l8s install`:
+
 ```bash
 l8s uninstall
 ```
 
-It uninstalls the release, then deletes what Helm leaves: the download, stop, and start Jobs, and the objects they use; with hosts, zot's volume, the registry-status Job, and your `l8s-registry-tls` Secret; the proxy's Secret; and the `lemonade-metrics` policy, if you made it. Where `l8s install` installed K3s on this host, it then removes the two files it wrote for K3s's kubelet, `/etc/sysctl.d/90-kubelet.conf` and, with `--no-panic-reboot`, the `l8s-no-panic-reboot` unit; sets `kernel.panic`, `kernel.panic_on_oops`, and `vm.overcommit_memory` back to the kernel's defaults; and runs K3s's [uninstall script](https://docs.k3s.io/installation/uninstall), which deletes all K3s stored, the models and keys included. `l8s uninstall --dry-run` prints each step. A run that stops partway finishes when you run it again.
+On a joined host, it removes K3s's agent and the files and ufw rules `l8s join` added, and sets the kernel's settings back, as below. Its Node stays on the server, NotReady, until `kubectl delete node <name>` there. While hosts are joined, the server's `l8s uninstall` refuses to remove K3s, and names them; `--force-agents` removes it anyway.
+
+On the host that ran `l8s install`, it uninstalls the release, then deletes what Helm leaves: the download, stop, and start Jobs, and the objects they use; with hosts, zot's volume, the registry-status Job, and your `l8s-registry-tls` Secret; the proxy's Secret; and the `lemonade-metrics` policy, if you made it. Where `l8s install` installed K3s, it then runs K3s's [uninstall script](https://docs.k3s.io/installation/uninstall), which deletes all K3s stored, the models and keys included, and deletes the registry's CA from l8s's config directory.
+
+On each host, it then removes the two files l8s wrote for K3s's kubelet, `/etc/sysctl.d/90-kubelet.conf` and, with `--no-panic-reboot`, the `l8s-no-panic-reboot` unit. It sets the kernel settings the kubelet changed back to what they were before `l8s install` or `l8s join` first changed them, as each recorded in `/etc/sysctl.d/90-kubelet.conf.before`, or without that record, to the distribution's own. If another kubelet that checks them, such as RKE2's, still runs on the host, it leaves them as they are, and says so. `l8s uninstall --dry-run` prints each step. A run that stops partway finishes when you run it again.
 
 On a cluster l8s didn't install, and with `--keep-k3s` on one it did, it keeps:
 
 - **The models' volume,** so a reinstall downloads nothing again. `--remove-models` deletes it.
 - **The Users and keys, and the gateway's certificate.** A reinstall serves them again, so every key that's still open keeps working, and apps keep trusting the gateway. Close keys with `l8s key close`. `--remove-keys` deletes the certificate and the custom resource definitions, with every User and key on the cluster, every install's; it asks first, unless you pass `--yes`.
-- **K3s,** with `--keep-k3s`, and the files its kubelet needs. It removes AMD's device plugin, which `l8s install` added there.
+- **K3s,** with `--keep-k3s`, and the files l8s wrote for it, the registry's CA among them, since K3s reads them. It removes AMD's device plugin and the load balancer's label on the server's Node, which `l8s install` added there.
 - **On Windows, Rancher Desktop.** Reset Kubernetes, on its Troubleshooting page, removes the rest.
 - **With tools, agent-sandbox,** and its namespace, `agent-sandbox-system`: `kubectl delete -f agent-sandbox.yaml`.
 
 With both `--remove-models` and `--remove-keys`, it deletes the `lemonade` namespace too.
-
-On each host that joined with `l8s join`, remove K3s and the two files, set the three settings back, and apply the distribution's own:
-
-```bash
-sudo k3s-agent-uninstall.sh
-sudo rm -f /etc/sysctl.d/90-kubelet.conf
-[ ! -e /etc/systemd/system/l8s-no-panic-reboot.service ] || sudo systemctl disable --now l8s-no-panic-reboot.service
-sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
-sudo systemctl daemon-reload
-sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
-sudo sysctl --system
-```
