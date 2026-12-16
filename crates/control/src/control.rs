@@ -80,6 +80,8 @@ struct Inner {
     /// The addresses of the Lemonade pods the kubelet hasn't yet given the memory their engines
     /// need, as `lemonades` reads them.
     short: watch::Sender<BTreeSet<String>>,
+    /// The addresses of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
+    lemonades: watch::Sender<BTreeSet<String>>,
 }
 
 /// What showed a kind failing: its watch, or a round-trip of control's own, each cleared only by
@@ -211,6 +213,7 @@ impl Control {
                 registered: watch::Sender::new(BTreeMap::new()),
                 loaded: watch::Sender::new(BTreeMap::new()),
                 short: watch::Sender::new(BTreeSet::new()),
+                lemonades: watch::Sender::new(BTreeSet::new()),
             }),
         }
     }
@@ -1008,10 +1011,23 @@ impl Control {
     }
 
     /// Records the engines each endpoint's Lemonade has loaded, by name without Lemonade's
-    /// `user.`, as the gateway reads them; a change updates the deployments' statuses.
-    pub fn loads(&self, loaded: BTreeMap<String, BTreeSet<String>>) {
+    /// `user.`, as the gateway reads them: `None` for one that didn't say, which keeps what it last
+    /// said while its pod runs, so a stopping engine's answers still count. Endpoints left out are
+    /// forgotten. A change updates the deployments' statuses.
+    pub fn loads(&self, answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>) {
         let changed = {
             self.inner.loaded.send_if_modified(|held| {
+                let loaded: BTreeMap<String, BTreeSet<String>> = answers
+                    .into_iter()
+                    .filter_map(|(endpoint, names)| {
+                        let names = names.or_else(|| {
+                            self.on_a_lemonade(&endpoint)
+                                .then(|| held.get(&endpoint).cloned())
+                                .flatten()
+                        })?;
+                        Some((endpoint, names))
+                    })
+                    .collect();
                 let changed = *held != loaded;
                 *held = loaded;
                 changed
@@ -1021,6 +1037,42 @@ impl Control {
             self.inner.registered.send_modify(|_| {});
             self.inner.updates.send_modify(|count| *count += 1);
         }
+    }
+
+    /// Records the addresses of every Lemonade pod, a stopping one's included.
+    pub fn lemonade_pods(&self, addresses: BTreeSet<String>) {
+        self.inner.lemonades.send_replace(addresses);
+    }
+
+    /// Whether `endpoint` is on a Lemonade pod `lemonade_pods` last recorded.
+    fn on_a_lemonade(&self, endpoint: &str) -> bool {
+        endpoint.rsplit_once(':').is_some_and(|(host, _)| {
+            self.inner
+                .lemonades
+                .borrow()
+                .contains(host.trim_matches(['[', ']']))
+        })
+    }
+
+    /// The endpoints whose Lemonade the gateway asks which engines it has registered and loaded:
+    /// each engine's, and each that a running Lemonade pod last said had an engine loaded, which
+    /// may still be answering after its deployment went; `None` while the caches can't be decided
+    /// from.
+    pub fn lemonade_endpoints(&self) -> Option<BTreeSet<String>> {
+        let mut endpoints: BTreeSet<String> = self
+            .engine_endpoints()?
+            .into_iter()
+            .map(|(_, endpoint)| endpoint)
+            .collect();
+        endpoints.extend(
+            self.inner
+                .loaded
+                .borrow()
+                .iter()
+                .filter(|(endpoint, names)| !names.is_empty() && self.on_a_lemonade(endpoint))
+                .map(|(endpoint, _)| endpoint.clone()),
+        );
+        Some(endpoints)
     }
 
     /// Records whether the Lemonade pod at `address` has less memory than its engines need, and

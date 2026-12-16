@@ -68,6 +68,13 @@ pub(crate) async fn tend(client: Client, control: Control) {
         ticks,
     ));
     while changes.next().await.is_some() {
+        control.lemonade_pods(
+            pod_store
+                .state()
+                .iter()
+                .filter_map(|pod| pod.status.as_ref()?.pod_ip.clone())
+                .collect(),
+        );
         for pod in pod_store.state() {
             step(&pods, &pod, &config_map_store, &namespace, &control).await;
         }

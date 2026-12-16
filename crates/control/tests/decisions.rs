@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use common::{
@@ -1056,10 +1056,10 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
         )
     };
     // A rollback adds back an engine whose registration Lemonade kept, while the pod is short.
-    world.control.loads(BTreeMap::from([(
+    world.control.loads([(
         ENDPOINT.to_owned(),
-        BTreeSet::from([OTHER_DEPLOYMENT.to_owned()]),
-    )]));
+        Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])),
+    )]);
     assert_eq!(
         world.control.memory_short(ENDPOINT_ADDRESS, true),
         BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])
@@ -1077,6 +1077,55 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
     candidates.sort();
     assert_eq!(candidates, [OTHER_DEPLOYMENT, DEPLOYMENT]);
     assert_eq!(unready, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_running_lemonade_s_loads_stand_through_an_unanswered_query_and_after_its_last_deployment_goes()
+ {
+    let mut world = World::new();
+    let both = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    world
+        .control
+        .lemonade_pods(BTreeSet::from([ENDPOINT_ADDRESS.to_owned()]));
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(both.clone()))]);
+    world.control.loads([(ENDPOINT.to_owned(), None)]);
+    assert_eq!(
+        world.control.memory_short(ENDPOINT_ADDRESS, false),
+        both,
+        "a health query that failed forgets nothing"
+    );
+
+    // An upgrade deletes the engines' deployments while their answers run.
+    remove(
+        &mut world.deployments,
+        deployment(DEPLOYMENT, NODE, &["finance"]),
+    );
+    remove(
+        &mut world.deployments,
+        deployment(OTHER_DEPLOYMENT, OTHER_NODE, &["finance"]),
+    );
+    assert_eq!(
+        world.control.lemonade_endpoints(),
+        Some(BTreeSet::from([ENDPOINT.to_owned()])),
+        "the gateway still asks the Lemonade that holds them"
+    );
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
+    assert_eq!(world.control.lemonade_endpoints(), Some(BTreeSet::new()));
+
+    // Once its pod is gone, an unanswered query forgets it.
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(both.clone()))]);
+    world.control.lemonade_pods(BTreeSet::new());
+    world.control.loads([(ENDPOINT.to_owned(), None)]);
+    assert_eq!(
+        world.control.memory_short(ENDPOINT_ADDRESS, false),
+        BTreeSet::new()
+    );
 }
 
 #[tokio::test]

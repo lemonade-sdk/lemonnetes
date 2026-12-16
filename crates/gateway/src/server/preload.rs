@@ -63,31 +63,34 @@ impl Gateway {
     }
 
     pub(super) async fn preload_once(self: &Arc<Self>) {
-        let Some(found) = self.control.engine_endpoints() else {
+        let Some(endpoints) = self.control.lemonade_endpoints() else {
             return;
         };
-        let endpoints: BTreeSet<String> = found.into_iter().map(|(_, endpoint)| endpoint).collect();
         let mut answers = Vec::new();
+        let mut loads = Vec::new();
         let mut held = BTreeMap::new();
         for endpoint in endpoints {
             let registered = self.registered_at(&endpoint).await;
-            if let Some(names) = self.loaded_at(&endpoint).await {
-                // Lemonade lists a registered model without its `user.` prefix.
-                let names: BTreeSet<String> = names
+            // Lemonade lists a registered model without its `user.` prefix.
+            let names: Option<BTreeSet<String>> = self.loaded_at(&endpoint).await.map(|names| {
+                names
                     .into_iter()
                     .map(|n| {
                         n.strip_prefix("user.")
                             .map_or_else(|| n.clone(), str::to_owned)
                     })
-                    .collect();
-                held.insert(endpoint.clone(), names);
+                    .collect()
+            });
+            if let Some(names) = &names {
+                held.insert(endpoint.clone(), names.clone());
             }
+            loads.push((endpoint.clone(), names));
             answers.push((endpoint, registered));
         }
         self.control.registrations(answers);
         // Control keeps an engine its Lemonade hasn't loaded from work while the pod is short of
         // memory, and the pod's request from shrinking while one it no longer lists is loaded.
-        self.control.loads(held.clone());
+        self.control.loads(loads);
         let Some(ready) = self.control.ready_engines() else {
             return;
         };
