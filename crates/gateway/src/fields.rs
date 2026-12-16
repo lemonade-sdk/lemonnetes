@@ -282,14 +282,14 @@ fn field_not_served(field: &str, served: &[&str]) -> Refusal {
     )
 }
 
-/// An object's top-level fields, or why they were refused.
-struct TopLevel<'a>(Result<Vec<(String, &'a RawValue)>, Refusal>);
+/// An object's top-level fields, at most `MOST`, or why they were refused.
+struct TopLevel<'a, const MOST: usize = MAX_FIELDS>(Result<Vec<(String, &'a RawValue)>, Refusal>);
 
-impl<'de> Deserialize<'de> for TopLevel<'de> {
+impl<'de, const MOST: usize> Deserialize<'de> for TopLevel<'de, MOST> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Fields;
-        impl<'de> Visitor<'de> for Fields {
-            type Value = TopLevel<'de>;
+        struct Fields<const MOST: usize>;
+        impl<'de, const MOST: usize> Visitor<'de> for Fields<MOST> {
+            type Value = TopLevel<'de, MOST>;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a JSON object")
@@ -301,11 +301,11 @@ impl<'de> Deserialize<'de> for TopLevel<'de> {
                 while let Some(key) = map.next_key::<String>()? {
                     if refused.is_some() {
                         map.next_value::<IgnoredAny>()?;
-                    } else if fields.len() == MAX_FIELDS {
+                    } else if fields.len() == MOST {
                         refused = Some(Refusal::new(
                             StatusCode::BAD_REQUEST,
                             "too_many_fields",
-                            format!("a body has at most {MAX_FIELDS} fields"),
+                            format!("a body has at most {MOST} fields"),
                         ));
                         map.next_value::<IgnoredAny>()?;
                     } else if fields.iter().any(|(k, _)| *k == key) {
@@ -322,7 +322,7 @@ impl<'de> Deserialize<'de> for TopLevel<'de> {
                 Ok(TopLevel(refused.map_or(Ok(fields), Err)))
             }
         }
-        deserializer.deserialize_map(Fields)
+        deserializer.deserialize_map(Fields::<MOST>)
     }
 }
 
@@ -993,13 +993,81 @@ struct Reasoning {
     effort: String,
 }
 
+/// `body`, a JSON body as `Checked::body_for` gives it, for an engine of a model whose thinking is
+/// optional: a chat or Responses request gets its card's sampling in `switch`, in the fields it
+/// leaves out, for the mode its engine will use; a reasoning effort that picks it also sets
+/// `enable_thinking`, as llama-server turns thinking off for an effort but never on. `None` if
+/// `body` isn't one `body_for` gave.
+pub fn with_thinking(route: Route, body: &[u8], switch: &ThinkingSwitch) -> Option<Vec<u8>> {
+    // `body_for` adds `store` to a Responses body that may already hold the most fields.
+    let Ok(TopLevel(Ok(fields))) = serde_json::from_slice::<TopLevel<'_, { MAX_FIELDS + 1 }>>(body)
+    else {
+        return None;
+    };
+    let raw = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.get())
+    };
+    let effort = match route {
+        Route::ChatCompletions => {
+            raw("reasoning_effort").and_then(|value| serde_json::from_str::<String>(value).ok())
+        }
+        Route::Responses => raw("reasoning")
+            .and_then(|value| serde_json::from_str::<Reasoning>(value).ok())
+            .map(|reasoning| reasoning.effort),
+        _ => None,
+    };
+    // Lemonade drops a Messages request's chat template arguments, so they pick no mode there.
+    let asked = raw("chat_template_kwargs")
+        .filter(|_| route != Route::Messages)
+        .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
+        .and_then(|kwargs| kwargs.enable_thinking);
+    // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
+    // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
+    // none or off, over the template switch (server-common.cpp).
+    let flag = |name: &str| raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok());
+    let lemonade_off = route == Route::ChatCompletions
+        && match (flag("enable_thinking"), flag("thinking")) {
+            (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
+            (None, Some(Value::Object(thinking))) => {
+                thinking.get("type").and_then(Value::as_str) == Some("disabled")
+            }
+            _ => false,
+        };
+    let effort_off = effort
+        .as_deref()
+        .is_some_and(|effort| matches!(effort, "none" | "off"));
+    let from_effort = effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
+    let on = if lemonade_off || effort_off {
+        Some(false)
+    } else {
+        asked.or(from_effort)
+    };
+    let mut set = Vec::new();
+    if let Some(on) = on {
+        if asked.is_none() {
+            set.push((
+                "chat_template_kwargs",
+                Some(format!(r#"{{"enable_thinking":{on}}}"#)),
+            ));
+        }
+        let sampling = if on { &switch.on } else { &switch.off };
+        set.extend(
+            sampling
+                .iter()
+                .filter(|(field, _)| raw(field).is_none())
+                .map(|(field, value)| (field.as_str(), Some(value.to_string()))),
+        );
+    }
+    Some(object(&fields, &set).into_bytes())
+}
+
 impl Checked<'_> {
     /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
-    /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a chat or
-    /// Responses request gets its card's sampling, in the fields it leaves out, for the mode its
-    /// engine will use; a reasoning effort that picks it also sets `enable_thinking`, as
-    /// llama-server turns thinking off for an effort but never on.
-    pub fn body_for(&self, engine_model: &str, thinking: Option<&ThinkingSwitch>) -> Vec<u8> {
+    /// Responses API nothing stored.
+    pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
                 let mut set = vec![(
@@ -1008,66 +1076,6 @@ impl Checked<'_> {
                 )];
                 if self.route == Route::Responses {
                     set.push(("store", Some("false".to_owned())));
-                }
-                let raw = |name: &str| {
-                    fields
-                        .iter()
-                        .find(|(key, _)| key == name)
-                        .map(|(_, value)| value.get())
-                };
-                let effort = match self.route {
-                    Route::ChatCompletions => raw("reasoning_effort")
-                        .and_then(|value| serde_json::from_str::<String>(value).ok()),
-                    Route::Responses => raw("reasoning")
-                        .and_then(|value| serde_json::from_str::<Reasoning>(value).ok())
-                        .map(|reasoning| reasoning.effort),
-                    _ => None,
-                };
-                // Lemonade drops a Messages request's chat template arguments, so they pick no mode there.
-                let asked = raw("chat_template_kwargs")
-                    .filter(|_| self.route != Route::Messages)
-                    .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
-                    .and_then(|kwargs| kwargs.enable_thinking);
-                // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
-                // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
-                // none or off, over the template switch (server-common.cpp).
-                let flag = |name: &str| {
-                    raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok())
-                };
-                let lemonade_off = self.route == Route::ChatCompletions
-                    && match (flag("enable_thinking"), flag("thinking")) {
-                        (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
-                        (None, Some(Value::Object(thinking))) => {
-                            thinking.get("type").and_then(Value::as_str) == Some("disabled")
-                        }
-                        _ => false,
-                    };
-                let effort_off = effort
-                    .as_deref()
-                    .is_some_and(|effort| matches!(effort, "none" | "off"));
-                let from_effort =
-                    effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
-                let on = if lemonade_off || effort_off {
-                    Some(false)
-                } else {
-                    asked.or(from_effort)
-                };
-                if let Some(switch) = thinking
-                    && let Some(on) = on
-                {
-                    if asked.is_none() {
-                        set.push((
-                            "chat_template_kwargs",
-                            Some(format!(r#"{{"enable_thinking":{on}}}"#)),
-                        ));
-                    }
-                    let sampling = if on { &switch.on } else { &switch.off };
-                    set.extend(
-                        sampling
-                            .iter()
-                            .filter(|(field, _)| raw(field).is_none())
-                            .map(|(field, value)| (field.as_str(), Some(value.to_string()))),
-                    );
                 }
                 object(fields, &set).into_bytes()
             }
@@ -1263,7 +1271,7 @@ mod tests {
     fn sent(route: Route, body: &Value) -> Value {
         let bytes = body.to_string();
         let checked = check(route, bytes.as_bytes()).unwrap();
-        serde_json::from_slice(&checked.body_for("user.engine", None)).unwrap()
+        serde_json::from_slice(&checked.body_for("user.engine")).unwrap()
     }
 
     /// What reaches an engine of a model whose thinking is optional, with Qwen3.6's card's sampling.
@@ -1280,7 +1288,8 @@ mod tests {
         };
         let bytes = body.to_string();
         let checked = check(route, bytes.as_bytes()).unwrap();
-        serde_json::from_slice(&checked.body_for("user.engine", Some(&switch))).unwrap()
+        let sent = checked.body_for("user.engine");
+        serde_json::from_slice(&with_thinking(route, &sent, &switch).unwrap()).unwrap()
     }
 
     #[test]
@@ -1499,7 +1508,7 @@ mod tests {
             "x".repeat(15 << 20)
         );
         let checked = check(Route::Responses, body.as_bytes()).unwrap();
-        let sent = checked.body_for("user.engine", None);
+        let sent = checked.body_for("user.engine");
         assert_eq!(
             sent,
             br#"{"model":"user.engine","input":"hi","store":false}"#.to_vec()
@@ -1900,7 +1909,7 @@ mod tests {
             .unwrap();
         assert_eq!(checked.model, "Whisper-Tiny");
         assert_eq!(checked.content_type(), content_type);
-        let sent = checked.body_for("user.engine", None);
+        let sent = checked.body_for("user.engine");
         let mut read = multer::Multipart::new(
             futures::stream::once(
                 async move { Ok::<_, std::convert::Infallible>(Bytes::from(sent)) },
@@ -2046,6 +2055,18 @@ mod tests {
     }
 
     #[test]
+    fn a_responses_body_of_the_most_fields_takes_its_cards_sampling_after_store_is_added() {
+        let mut body = json!({"model": "m", "reasoning": {"effort": "high"}});
+        for i in 2..MAX_FIELDS {
+            body[format!("f{i}")] = json!(0);
+        }
+        let sent = sent_switching(Route::Responses, &body);
+        assert_eq!(sent.as_object().unwrap().len(), MAX_FIELDS + 5);
+        assert_eq!(sent["store"], json!(false));
+        assert_eq!(sent["temperature"], json!(1.0));
+    }
+
+    #[test]
     fn a_chat_request_llama_server_would_log_whole_as_it_refused_it_is_refused_first() {
         for (field, value) in [
             ("messages", r#"["secret"]"#),
@@ -2146,7 +2167,7 @@ mod tests {
         let numbers = format!(r#"{{"model": "m", "stop": [{}0]}}"#, "0,".repeat(4 << 20));
         let checked = check(Route::ChatCompletions, numbers.as_bytes()).unwrap();
         assert!(matches!(&checked.body, Body::Json(fields) if fields.len() == 2));
-        assert!(checked.body_for("user.engine", None).len() < numbers.len() + 64);
+        assert!(checked.body_for("user.engine").len() < numbers.len() + 64);
         let items = format!(
             r#"{{"model": "m", "input": [{}{{"role": "user"}}]}}"#,
             r#"{"role": "user"},"#.repeat(1 << 18)
@@ -2322,7 +2343,7 @@ mod tests {
     fn a_field_the_gateway_doesnt_read_goes_on_raw_even_past_f64s_range() {
         let checked = check(Route::ChatCompletions, br#"{"model":"m","store":[5e2207]}"#).unwrap();
         assert_eq!(
-            checked.body_for("user.engine", None),
+            checked.body_for("user.engine"),
             br#"{"model":"user.engine","store":[5e2207]}"#
         );
     }

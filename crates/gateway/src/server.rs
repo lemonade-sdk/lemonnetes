@@ -58,6 +58,9 @@ pub const SLOT_WAIT: Duration = Duration::from_secs(300);
 /// the engine's slot frees once the engine is done though its client isn't, on top of hyper's
 /// buffer and the socket's.
 const TAIL: usize = 256 << 10;
+/// Room in a request's charge for what `fields::with_thinking` adds once its engine is known:
+/// `chat_template_kwargs` and a model card's five sampling numbers, under 300 bytes.
+const THINKING_ROOM: usize = 512;
 /// How often a Messages API stream gets a ping while its engine is silent between events.
 const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
@@ -1136,14 +1139,12 @@ impl Gateway {
                 running,
             } => (candidate, place, running),
         };
-        // Built before the wait, so a body padded with whitespace holds only what goes on.
-        let sent = checked.body_for(
-            &format!("user.{}", candidate.deployment),
-            candidate.thinking.as_ref(),
-        );
+        // Built before the wait, so a body padded with whitespace holds only what goes on; its
+        // model's sampling goes in after the wait, as dispatch finds the model then.
+        let sent = checked.body_for(&format!("user.{}", candidate.deployment));
+        let thinks = matches!(route, Route::ChatCompletions | Route::Responses);
         // What it holds is its allocation, which may be more than its length.
-        let held = sent.capacity().max(1);
-        let sent = Bytes::from(sent);
+        let held = sent.capacity() + if thinks { THINKING_ROOM } else { 0 };
         let sent_type = checked.content_type();
         drop(checked);
         drop(json);
@@ -1162,6 +1163,20 @@ impl Gateway {
         };
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
+        let sent = match &engine.thinking {
+            Some(switch) if thinks => {
+                fields::with_thinking(route, &sent, switch).ok_or_else(|| {
+                    Refusal::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal_error",
+                        "the gateway couldn't read the body it built",
+                    )
+                    .audited()
+                })?
+            }
+            _ => sent,
+        };
+        let sent = Bytes::from(sent);
         self.remember(opened.session, engine.deployment.clone());
         // The route's own path, however the client reached it.
         let path = PATHS
@@ -1748,8 +1763,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use control::crd::{
-        Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
-        SessionSpec, Tool, User, UserSpec,
+        Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Sampling, ServiceRef,
+        Session, SessionSpec, Thinking, Tool, User, UserSpec,
     };
     use control::{DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, Stores};
     use futures::stream::{self, StreamExt};
@@ -1841,14 +1856,22 @@ mod tests {
     /// session under `KEY`, and engine-finance serves model Qwen3-0.6B to finance, ready behind
     /// Service lemonade-lemonade on node-a, at the returned listener's address.
     fn control() -> (Control, Writer<Session>, std::net::TcpListener) {
-        let (control, sessions, mut engines) = hosts(1);
+        let (control, sessions, _models, mut engines) = hosts(1);
         (control, sessions, engines.remove(0))
     }
 
     /// `control()` over `count` hosts: from the second on, engine-finance-1 and onward serve the
     /// same model to finance on node-1 and onward, each behind a Service of its own at its own
-    /// listener, and alice holds a second finance session, under `OTHER_KEY`.
-    fn hosts(count: usize) -> (Control, Writer<Session>, Vec<std::net::TcpListener>) {
+    /// listener, and alice holds a second finance session, under `OTHER_KEY`; with the writers of
+    /// its sessions and models.
+    fn hosts(
+        count: usize,
+    ) -> (
+        Control,
+        Writer<Session>,
+        Writer<Model>,
+        Vec<std::net::TcpListener>,
+    ) {
         let engines: Vec<std::net::TcpListener> = (0..count)
             .map(|_| {
                 let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1918,7 +1941,7 @@ mod tests {
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         control.observe::<Tool>(&Ok(watcher::Event::InitDone));
-        (control, sessions_writer, engines)
+        (control, sessions_writer, models_writer, engines)
     }
 
     /// Control with an engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a,
@@ -2189,6 +2212,69 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_request_that_waited_for_a_slot_goes_on_with_its_models_sampling_as_it_is_then() {
+        let (control, _sessions, mut models, mut engines) = hosts(1);
+        let engine = tokio::net::TcpListener::from_std(engines.remove(0)).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let chat = |body: &'static str| {
+            tokio::spawn(
+                gateway.clone().handle(
+                    Request::post("/v1/chat/completions")
+                        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                        .body(Full::new(Bytes::from_static(body.as_bytes())))
+                        .unwrap(),
+                ),
+            )
+        };
+        let first = chat(r#"{"model": "Qwen3-0.6B", "messages": []}"#);
+        let (mut running, _) = engine.accept().await.unwrap();
+        received(&mut running).await;
+        let waiting =
+            chat(r#"{"model": "Qwen3-0.6B", "messages": [], "reasoning_effort": "high"}"#);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // While it waits, the operator makes the model's thinking optional, with sampling for each mode.
+        let (_, _, mut model, _, _, _) = objects(0);
+        model.spec.thinking = Some(Thinking::Optional);
+        model.spec.thinking_sampling = Some(Sampling {
+            temperature: Some(0.6),
+            top_p: None,
+            top_k: Some(20),
+            min_p: None,
+            presence_penalty: None,
+        });
+        put(&mut models, model);
+        let answer = r#"{"model": "x", "choices": []}"#;
+        running
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let response = first.await.unwrap().unwrap();
+        response.into_body().collect().await.unwrap();
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let sent = received(&mut socket).await;
+        assert!(
+            sent.contains(r#""chat_template_kwargs":{"enable_thinking":true}"#)
+                && sent.contains(r#""temperature":0.6"#)
+                && sent.contains(r#""top_k":20"#),
+            "{sent}"
+        );
+        drop(socket);
+        waiting.abort();
+    }
+
     /// Sends a chat request under `key` and returns the call, and on `engines`, which engine took
     /// it and its open socket.
     async fn chat_on(
@@ -2240,7 +2326,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_label_on_two_hosts_takes_the_idler_engine_and_keeps_each_session_on_its_own() {
-        let (control, _sessions, engines) = hosts(2);
+        let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
@@ -2270,7 +2356,7 @@ mod tests {
 
     #[tokio::test]
     async fn admission_moves_on_when_the_chosen_engine_has_no_place_left() {
-        let (control, _sessions, _engines) = hosts(2);
+        let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
         let candidates = gateway
             .control
@@ -2338,7 +2424,7 @@ mod tests {
 
     #[tokio::test]
     async fn sessions_that_start_one_at_a_time_while_both_engines_are_idle_take_one_each() {
-        let (control, _sessions, engines) = hosts(2);
+        let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
@@ -2473,7 +2559,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_session_takes_the_idler_engine_and_a_loaded_one_only_among_equals() {
-        let (control, _sessions, _engines) = hosts(2);
+        let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
         let candidates = gateway
             .control
@@ -2522,7 +2608,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_leaves_its_engine_for_a_free_slot_elsewhere_or_when_it_admits_no_more() {
-        let (control, _sessions, _engines) = hosts(2);
+        let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
         let candidates = gateway
             .control
@@ -4591,7 +4677,7 @@ mod tests {
             .await
             .expect("the padded requests didn't wait for a slot");
             let held = (128 << 20) - gateway.body_budget.available_permits();
-            assert!(held < 1024, "{waiters} waiting hold {held} bytes");
+            assert!(held < 4 << 10, "{waiters} waiting hold {held} bytes");
             let victim = tokio::spawn(gateway.clone().handle(chat(
                 "l8s-b",
                 "/v1/chat/completions",
@@ -5799,7 +5885,7 @@ data: {"type":"message_start","message":{"content":[]}}
 
     #[tokio::test(start_paused = true)]
     async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys() {
-        let (control, _sessions, _engines) = hosts(2);
+        let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
             "lemonade-key".to_owned(),
