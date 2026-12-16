@@ -1744,7 +1744,7 @@ jobs:
             echo "::error::l8s install went ahead on a cluster outside its networks"; exit 1
           fi
           cat "$RUNNER_TEMP/refused.txt"
-          grep -q "already runs here, and l8s install would move its pods from 10.42.0.0/24 and its Services from 10.43.0.0/16" "$RUNNER_TEMP/refused.txt"
+          grep -q "already runs here, and l8s install would move .*its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17" "$RUNNER_TEMP/refused.txt"
           grep -q "To install Lemonnetes on it as it is, run l8s install --no-k3s" "$RUNNER_TEMP/refused.txt"
           [ "$(sudo sha256sum /etc/systemd/system/k3s.service)" = "$before" ]
           [ ! -e /etc/sysctl.d/90-kubelet.conf ] && [ ! -e ~/.cache/l8s/k3s-here.yaml ] && [ ! -e ~/.config/l8s ]

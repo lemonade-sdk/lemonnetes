@@ -466,10 +466,15 @@ impl K3sServer {
                 .flat_map(|spec| spec.cidrs.iter().flatten())
                 .map(String::as_str)
                 .collect();
+            // A Node has no pod network for a moment after it's Ready.
+            let moved: Vec<String> = [("pods", pods), ("Services", services)]
+                .into_iter()
+                .filter(|(_, ranges)| !ranges.is_empty())
+                .map(|(what, ranges)| format!("its {what} from {}", ranges.join(", ")))
+                .collect();
             changes.push(format!(
-                "move its pods from {} and its Services from {} to {} and {}, which K3s can't do to a running cluster",
-                pods.join(", "),
-                services.join(", "),
+                "move {} to {} and {}, which K3s can't do to a running cluster",
+                moved.join(" and "),
                 k3s_network("--cluster-cidr"),
                 k3s_network("--service-cidr")
             ));
@@ -2150,6 +2155,18 @@ mod tests {
         assert_eq!(
             foreign,
             "K3s v1.36.4+k3s1 already runs here, and l8s install would move its pods from 10.42.0.0/24 and its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which K3s can't do to a running cluster; take it from v1.36.4+k3s1 to v1.37.2+k3s1; remove Traefik; drop its flags --tls-san=k3s.example.lan. To install Lemonnetes on it as it is, run l8s install --no-k3s; to let l8s install set K3s up, remove it and all it runs with sudo k3s-uninstall.sh, and run l8s install again"
+        );
+        let mut unassigned = server(
+            "10.42.0.0/24",
+            "10.43.0.0/16",
+            "v1.37.2+k3s1",
+            &["--disable=traefik"],
+        );
+        unassigned.nodes = vec![serde_json::from_value(json!({"spec": {}})).unwrap()];
+        let refused = unassigned.check(&flags).unwrap_err();
+        assert!(
+            refused.contains("would move its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which"),
+            "{refused}"
         );
         let ours = [
             "--disable=traefik",
