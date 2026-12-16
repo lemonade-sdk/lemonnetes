@@ -924,16 +924,22 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
     try:
         upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
         assert placed()["legal"] == {TRUSTED, UNTRUSTED}
-        status, answer, _ = gateway.call(
-            "/v1/chat/completions",
-            {
-                "model": "Qwen3-0.6B",
-                "messages": [{"role": "user", "content": "Say yes."}],
-                "max_tokens": 4,
-            },
-            key=os.environ["KEY_LEGAL"],
-            timeout=300,
-        )
+        # Control may not yet see the new engines ready just after the rollout.
+        deadline = time.monotonic() + 30
+        while True:
+            status, answer, _ = gateway.call(
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen3-0.6B",
+                    "messages": [{"role": "user", "content": "Say yes."}],
+                    "max_tokens": 4,
+                },
+                key=os.environ["KEY_LEGAL"],
+                timeout=300,
+            )
+            if status == 200 or time.monotonic() > deadline:
+                break
+            time.sleep(1)
         assert status == 200, answer
         # Removing the label stops requests to the host at once, before the upgrade that removes its engine.
         kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
