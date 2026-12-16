@@ -14,6 +14,7 @@ An error's `error.code` says why. On `/v1/messages`, the error has Anthropic's s
 | 400 | `field_out_of_range` | Chat: one answer a request, with at most 20 alternatives per token. Images: one a request, at most 1024x1024 pixels, its sides multiples of 64, in 1 to 50 steps. Speech: at most 4,096 characters, at a speed from 0.25 to 4. Send each field as the number or text it is |
 | 400 | `prompt_control` | Take `sd_cpp_extra_args` out of the image's prompt. It would set stable-diffusion.cpp's settings past the gateway's bounds |
 | 400 | `system_role` | On `/v1/messages`, put system text in the top-level `system` field, not `messages`. Claude Code's retry does this itself |
+| 400 | none, and no body | The request isn't HTTP the gateway can read, such as a header line with a stray carriage return or a byte order mark. Fix how the client writes its headers. The gateway's log says why, at warn |
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
 | 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
