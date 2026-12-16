@@ -49,16 +49,16 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-translation.tar,rewrite-timestamp=true,name=l8s-bp-agentic-translation:0.8.10 deploy/blueprints/agentic-translation/image
-   tar -xOf l8s-bp-agentic-translation.tar index.json | jq -e '.manifests[0].digest == "sha256:ca70ed81e55fc2514f0a99148f71a28f46babffde1eae59813cd63cdb6325717"'
+   tar -xOf l8s-bp-agentic-translation.tar index.json | jq -e '.manifests[0].digest == "sha256:0c4fce153ae814f30c587b1d39f73587119bd89358f5f7e9966f6afa9aace89c"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-translation.tar,rewrite-timestamp=true,name=l8s-bp-agentic-translation:0.8.10 deploy/blueprints/agentic-translation/image
-   if ((tar -xOf l8s-bp-agentic-translation.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:ca70ed81e55fc2514f0a99148f71a28f46babffde1eae59813cd63cdb6325717") { throw "l8s-bp-agentic-translation.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-agentic-translation.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:0c4fce153ae814f30c587b1d39f73587119bd89358f5f7e9966f6afa9aace89c") { throw "l8s-bp-agentic-translation.tar isn't the image this playbook names" }
    ```
 
-   The first build downloads about 350 MiB: AMD's 216 MiB image, 97 MiB of Python packages, and 36 MB of Debian packages. It writes a 331 MiB archive, and took 1 minute 25 seconds here.
+   The first build downloads about 350 MiB: AMD's 216 MiB image, 97 MiB of Python packages, and 36 MB of Debian packages. It writes a 331 MiB archive, and took 1 minute 29 seconds here.
 
 4. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 

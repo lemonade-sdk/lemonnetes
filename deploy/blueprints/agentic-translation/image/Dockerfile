@@ -10,7 +10,7 @@ FROM docker.io/amdenterpriseai/image-aimsb-agentic-translation-application:0.8.1
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one Debian snapshot, with its security fixes, so a rebuild installs the same versions, and apt
 # checks the snapshot's signature. Move the date when a scan finds a fixed vulnerability.
-RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261215T000000Z|' \
+RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T000000Z|' \
       /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot \
   && apt-get update \

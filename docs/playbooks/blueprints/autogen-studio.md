@@ -47,16 +47,16 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:e3a0010e6ed31d6d4b7594f863a7e22c57e7baadb61f69ef158a236b87b5fec5"'
+   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:92647108c0d190b8fa19d5fa894a07fd247cd609e221ba598084ff5a6352ccd2"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:e3a0010e6ed31d6d4b7594f863a7e22c57e7baadb61f69ef158a236b87b5fec5") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:92647108c0d190b8fa19d5fa894a07fd247cd609e221ba598084ff5a6352ccd2") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
    ```
 
-   The first build downloads about 1.5 GiB: the 363 MiB `python:3.12-bookworm`, Playwright's 886 MiB image for its Chromium, 216 MiB of Python packages, and 97 MB of Debian packages. It writes a 963 MiB archive, and took 2 minutes 25 seconds here.
+   The first build downloads about 1.5 GiB: the 363 MiB `python:3.12-bookworm`, Playwright's 886 MiB image for its Chromium, 216 MiB of Python packages, and 99 MB of Debian packages. It writes a 965 MiB archive, and took 2 minutes 24 seconds here.
 
 4. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
