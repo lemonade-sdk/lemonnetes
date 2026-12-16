@@ -16,7 +16,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it), or [
   - Install WSL with `wsl --install` in a PowerShell opened as administrator, and restart. Then install Rancher Desktop, and open a new PowerShell to find its `rdctl`, `kubectl`, and `helm`.
   - Rancher Desktop runs on x64 only. On Arm, the Windows CLI, `l8s-windows-arm64.exe`, manages a cluster elsewhere: install with `--no-k3s` on the cluster its kubeconfig reaches.
   - Engines run on the CPU. WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods, and doesn't offer the NPU.
-- **Helm:** 3.14.0 or later, the first with `helm upgrade --reset-then-reuse-values`, or Helm 4. `l8s` stops at an older one. Helm 4's `--wait` also waits for each ModelDeployment to be Ready, and Helm 4 names Helm 3's `--atomic` `--rollback-on-failure`.
+- **Helm:** 3.14.0 or later, the first with `helm upgrade --reset-then-reuse-values`, or Helm 4. `l8s` stops at an older one. We recommend 3.22.2 or 4.3.3 and later, since older ones have [advisories](https://github.com/helm/helm/security/advisories) that matter only for charts, repositories, and plugins you don't trust. Helm 4's `--wait` also waits for each ModelDeployment to be Ready, and Helm 4 names Helm 3's `--atomic` `--rollback-on-failure`.
 - **Port 13308:** Lemonnetes uses it, so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it, and either can take memory the other needs.
 - **Other distributions:** see [Run it on other distributions and Windows](other-distributions.md).
 

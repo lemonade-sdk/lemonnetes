@@ -79,8 +79,8 @@ Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull requ
 **On Linux,** you need `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
 
 ```bash
-curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
-echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz" | sha256sum -c
+curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tar.gz" | sha256sum -c
 tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
 sudo install helm /usr/local/bin/
 ```

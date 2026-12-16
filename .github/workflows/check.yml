@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HELM_VERSION: v4.3.2
+  HELM_VERSION: v4.3.3
   MODEL: Qwen3-0.6B-GGUF
   RUFF_VERSION: 0.17.6
 
