@@ -13,6 +13,7 @@ from conftest import Lemonade, engine_cache, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
+UNTRUSTED = "k3d-l8s-agent-1"
 REGISTRY = f"{SERVER}:30500"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
@@ -302,6 +303,99 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     assert {layer: zot_gets(layer, address) for layer in layers} == fetched, (
         "the host fetched the model from the other host, not from zot"
     )
+
+
+@pytest.mark.smoke
+def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label(
+    gateway,
+):
+    """A host's kubelet may set its own kubernetes.io/hostname label to the server's, so the chart
+    pins key-holding pods by the server's Node name."""
+    spoof = subprocess.run(
+        [
+            "docker",
+            "exec",
+            UNTRUSTED,
+            "kubectl",
+            "--kubeconfig",
+            "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+            "label",
+            "node",
+            UNTRUSTED,
+            f"kubernetes.io/hostname={SERVER}",
+            "--overwrite",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    namespace = f"l8s-pin-{os.urandom(3).hex()}"
+    try:
+        assert spoof.returncode == 0, spoof.stderr
+        subprocess.run(["kubectl", "create", "namespace", namespace], check=True)
+        subprocess.run(
+            [
+                "kubectl",
+                "label",
+                "namespace",
+                namespace,
+                "l8s.lemonade-server.ai/on-server=true",
+            ],
+            check=True,
+        )
+        for n in range(6):
+            subprocess.run(
+                [
+                    "kubectl",
+                    "-n",
+                    namespace,
+                    "run",
+                    f"holder-{n}",
+                    "--restart=Never",
+                    f"--image={pinned('docker.io/library/busybox')}",
+                    "--",
+                    "sleep",
+                    "600",
+                ],
+                check=True,
+                capture_output=True,
+            )
+        deadline = time.monotonic() + 120
+        while True:
+            placed_on = subprocess.run(
+                [
+                    "kubectl",
+                    "-n",
+                    namespace,
+                    "get",
+                    "pods",
+                    "-o",
+                    "jsonpath={.items[*].spec.nodeName}",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()
+            if len(placed_on) == 6 or time.monotonic() > deadline:
+                break
+            time.sleep(2)
+        assert placed_on == [SERVER] * 6, placed_on
+    finally:
+        subprocess.run(
+            [
+                "kubectl",
+                "label",
+                "node",
+                UNTRUSTED,
+                f"kubernetes.io/hostname={UNTRUSTED}",
+                "--overwrite",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["kubectl", "delete", "namespace", namespace, "--wait=false"],
+            check=False,
+        )
 
 
 def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):

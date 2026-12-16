@@ -364,6 +364,7 @@ spec:
 ---
 # With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its
 # workspaces' are, hold people's keys, so they run on the server, never on a workstation whose root reads them.
+# They're pinned by the Node's name: a kubelet may set its own kubernetes.io/hostname label to the server's.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -379,11 +380,28 @@ spec:
         resources: [pods]
   failurePolicy: Fail
   reinvocationPolicy: Never
+{{- $term := "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
+{{- $pin := printf "%s.matchFields{key: \"metadata.name\", operator: \"In\", values: [%s]}" $term (.Values.node | quote) }}
+{{- $own := "object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
+{{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]})}" $own $term $pin }}
+{{- $alone := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: [%s{matchFields: [%s]}]}" $term $pin }}
   mutations:
-    # A pod's nodeSelector is one atomic map, so this replaces it.
+    # Required node affinity is one atomic struct, so these replace it, keeping the rest of the pod's affinity.
+    # Each of the pod's own required terms, which the scheduler ORs, gains the pin, which each term ANDs.
     - patchType: JSONPatch
       jsonPatch:
-        expression: '[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": {{ .Values.node | quote }}}}]'
+        expression: >-
+          !has(object.spec.affinity)
+          ? [JSONPatch{op: "add", path: "/spec/affinity", value: Object.spec.affinity{nodeAffinity:
+              Object.spec.affinity.nodeAffinity{requiredDuringSchedulingIgnoredDuringExecution: {{ $alone }}}}}]
+          : !has(object.spec.affinity.nodeAffinity)
+          ? [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity", value:
+              Object.spec.affinity.nodeAffinity{requiredDuringSchedulingIgnoredDuringExecution: {{ $alone }}}}]
+          : !has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution)
+          ? [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution",
+              value: {{ $alone }}}]
+          : [JSONPatch{op: "replace", path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution",
+              value: {{ $required }}}]
 {{- range $i, $labels := list (dict "l8s.lemonade-server.ai/gateway-ca" "true") (dict "l8s.lemonade-server.ai/on-server" "true") }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

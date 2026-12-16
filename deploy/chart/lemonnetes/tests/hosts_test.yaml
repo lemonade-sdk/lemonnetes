@@ -375,15 +375,18 @@ tests:
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
 
-  - it: puts pods that hold people's keys on the server, in a namespace l8s connect labels or one labeled on-server
+  - it: puts pods that hold people's keys on the server by its Node's name, in a namespace l8s connect labels or one labeled on-server
     template: cluster.yaml
     asserts:
-      - equal:
-          path: spec.mutations
-          value:
-            - patchType: JSONPatch
-              jsonPatch:
-                expression: '[JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": "server-a"}}]'
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: 'matchFields\{key: "metadata.name", operator: "In", values: \["server-a"\]\}'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - notMatchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '/spec/nodeSelector|kubernetes\.io/hostname'
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server
