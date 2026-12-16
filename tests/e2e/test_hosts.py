@@ -3,6 +3,7 @@ hosts takes the idler one and keeps each session on its own, and each host gets 
 builds from the registry or another host, checked against their pins."""
 
 import base64
+import datetime
 import json
 import os
 import pathlib
@@ -45,10 +46,13 @@ def keys() -> tuple[str, str]:
     return os.environ["KEY_PUBLIC"], os.environ["KEY_PUBLIC_OTHER"]
 
 
-def grants(label: str = "") -> list[dict]:
-    """The gateway's grants for `label`, by default the public one, oldest first, from control's audit."""
+def grants(since: str, label: str = "") -> list[dict]:
+    """The gateway's grants for `label`, by default the public one, from `since` on, oldest first,
+    from control's audit."""
     found = []
-    for line in kubectl("logs", "deploy/lemonade-gateway", "--tail=5000").splitlines():
+    for line in kubectl(
+        "logs", "deploy/lemonade-gateway", f"--since-time={since}"
+    ).splitlines():
         try:
             fields = json.loads(line).get("fields", {})
         except json.JSONDecodeError:
@@ -60,7 +64,7 @@ def grants(label: str = "") -> list[dict]:
 
 def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     """Asks the public label's model once, and returns the answer and the node granted."""
-    before = len(grants())
+    since = datetime.datetime.now(datetime.UTC).isoformat()
     status, answer, _ = gateway.call(
         "/v1/chat/completions",
         {
@@ -73,7 +77,7 @@ def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
         timeout=300,
     )
     assert status == 200, answer
-    granted = grants()[before:]
+    granted = grants(since)
     assert len(granted) == 1, granted
     return answer, granted[0]["k8s.node.name"]
 
@@ -604,10 +608,10 @@ def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_ow
         },
         key=first,
     )
-    before = len(grants())
+    since = datetime.datetime.now(datetime.UTC).isoformat()
     with urllib.request.urlopen(holding, timeout=300, context=gateway.context) as held:
         held.readline()
-        held_on = grants()[before]["k8s.node.name"]
+        held_on = grants(since)[0]["k8s.node.name"]
         _, other_on = ask(gateway, second, "Say yes.")
         assert other_on != held_on, "the other session takes the idle host"
     # Both hosts idle again: each session goes back to its own engine.
@@ -1030,7 +1034,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
                 break
             assert time.monotonic() < deadline, ready
             time.sleep(1)
-        before = len(grants("legal"))
+        since = datetime.datetime.now(datetime.UTC).isoformat()
         for _ in range(4):
             status, answer, _ = gateway.call(
                 "/v1/chat/completions",
@@ -1043,7 +1047,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
                 timeout=300,
             )
             assert status == 200, answer
-        granted = grants("legal")[before:]
+        granted = grants(since, "legal")
         assert len(granted) == 4, granted
         assert {g["k8s.node.name"] for g in granted} == {TRUSTED}, granted
     finally:
