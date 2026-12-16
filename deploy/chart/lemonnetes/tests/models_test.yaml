@@ -87,6 +87,13 @@ tests:
               value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
+            - name: LEMONADE_CACHE_DIR
+              value: /var/lib/lemonade/builds/561c0aaf3e0253a3
+      - equal:
+          path: spec.template.spec.containers[0].env[4]
+          value:
+            name: LEMONADE_CACHE_DIR
+            value: /var/lib/lemonade/builds/561c0aaf3e0253a3
       - equal:
           path: spec.template.spec.initContainers[0].volumeMounts
           value:

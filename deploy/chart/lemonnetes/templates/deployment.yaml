@@ -204,6 +204,10 @@ spec:
               value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
+            {{- with $builds.key }}
+            - name: LEMONADE_CACHE_DIR
+              value: /var/lib/lemonade/builds/{{ . }}
+            {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- with .Values.resources }}
