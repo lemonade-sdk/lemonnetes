@@ -1,28 +1,5 @@
 # Only scan.yml's pull-request gate reads this; the weekly scan still reports every entry.
 vulnerabilities:
-  - id: CVE-2026-140044
-    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
-    statement: >-
-      ghcr.io/oras-project/oras:v1.4.0, Alpine's busybox 1.37.0-r31, fixed in 1.37.0-r32, which no oras release carries yet.
-      The CVE is BusyBox httpd's default document root when busybox-extras-openrc starts it; the image has no httpd
-      applet, no busybox-extras, and no OpenRC, and the push script runs only BusyBox's sh, find, head, cat, and rm.
-    expired_at: 2027-01-02
-  - id: CVE-2026-107494
-    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
-    statement: >-
-      ghcr.io/oras-project/oras:v1.4.0, Alpine's libcrypto3 and libssl3 3.5.9-r0, fixed in 3.5.10-r0. Checked 2026-12-16:
-      v1.4.0 is oras's newest release, and its tag's digest is unchanged. The CVE is in OpenSSL's QUIC stack; oras is a
-      static Go binary that loads no OpenSSL, and only BusyBox's ssl_client, for wget, links it, which the push script
-      never calls.
-    expired_at: 2027-01-15
-  - id: CVE-2026-124709
-    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
-    statement: >-
-      ghcr.io/oras-project/oras:v1.4.0, Alpine's libcrypto3 and libssl3 3.5.9-r0, fixed in 3.5.9-r2. Checked 2026-12-16:
-      v1.4.0 is oras's newest release, and its tag's digest is unchanged. The CVE is in OpenSSL's QUIC stack; oras is a
-      static Go binary that loads no OpenSSL, and only BusyBox's ssl_client, for wget, links it, which the push script
-      never calls.
-    expired_at: 2027-01-15
   - id: CVE-2026-136270
     purls: ["pkg:deb/debian/libc6"]
     statement: >-
