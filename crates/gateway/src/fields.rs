@@ -351,6 +351,30 @@ struct InputItem<'a> {
     role: Option<IgnoredAny>,
     #[serde(borrow)]
     tool_calls: Option<&'a RawValue>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+    #[serde(borrow)]
+    output: Option<&'a RawValue>,
+}
+
+/// A Responses API content part, as far as its image goes: llama-server makes an `input_image`'s
+/// `image_url` the URL of a chat part's image.
+#[derive(Deserialize)]
+struct ResponsesImage<'a> {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(borrow)]
+    image_url: Option<&'a RawValue>,
+}
+
+impl Shaped for ResponsesImage<'_> {
+    fn shaped(&self) -> bool {
+        self.kind.as_deref() != Some("input_image")
+            || self
+                .image_url
+                .and_then(|url| serde_json::from_str::<String>(url.get()).ok())
+                .is_none_or(|url| inline(&url))
+    }
 }
 
 /// The first input item that names stored state, a type that isn't served, or tool calls of a
@@ -374,7 +398,13 @@ impl<'de> Deserialize<'de> for InputItems {
                         serde_json::from_str::<All<ChatToolCall>>(calls.get())
                             .is_ok_and(|all| all.0)
                     });
+                    let media_inline = [item.content, item.output].iter().flatten().all(|parts| {
+                        !parts.get().starts_with('[')
+                            || serde_json::from_str::<All<Entry<ResponsesImage>>>(parts.get())
+                                .is_ok_and(|all| all.0)
+                    });
                     let problem = match (item.kind.as_deref(), item.role.is_some()) {
+                        _ if !media_inline => Some(not_inline()),
                         _ if !calls_shaped => Some(Refusal::new(
                             StatusCode::BAD_REQUEST,
                             "invalid_body",
@@ -636,6 +666,93 @@ struct ResponsesNamed<'a> {
     name: Option<&'a RawValue>,
 }
 
+/// A chat content part, as far as llama-server reads its media: from an address, it fetches the
+/// media and logs the address, and from a data URL of another than an image's, audio's, or a
+/// video's type, it names the URL's start in its error.
+#[derive(Deserialize)]
+struct MediaPart<'a> {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(borrow)]
+    image_url: Option<&'a RawValue>,
+    #[serde(borrow)]
+    input_audio: Option<&'a RawValue>,
+    #[serde(borrow)]
+    input_video: Option<&'a RawValue>,
+    #[serde(borrow)]
+    video_url: Option<&'a RawValue>,
+}
+
+/// Where a content part's media comes from: llama-server reads `data` before `url`, when it's text.
+#[derive(Deserialize)]
+struct MediaSource<'a> {
+    #[serde(borrow)]
+    url: Option<&'a RawValue>,
+    #[serde(borrow)]
+    data: Option<&'a RawValue>,
+}
+
+/// Whether media llama-server reads from `source` comes inline: a data URL of an image's, audio's,
+/// or a video's type, or base64, not an address.
+fn inline(source: &str) -> bool {
+    match source.strip_prefix("data:") {
+        Some(rest) => ["image/", "audio/", "video/"]
+            .iter()
+            .any(|kind| rest.starts_with(kind)),
+        None => !source.starts_with("http") && !source.starts_with("file:"),
+    }
+}
+
+impl Shaped for MediaPart<'_> {
+    fn shaped(&self) -> bool {
+        let text =
+            |raw: Option<&RawValue>| raw.and_then(|r| serde_json::from_str::<String>(r.get()).ok());
+        let source = |raw: Option<&RawValue>, data_first: bool| {
+            raw.and_then(|r| serde_json::from_str::<MediaSource>(r.get()).ok())
+                .and_then(|s| {
+                    data_first
+                        .then(|| text(s.data))
+                        .flatten()
+                        .or_else(|| text(s.url))
+                })
+                .is_none_or(|source| inline(&source))
+        };
+        match self.kind.as_deref() {
+            Some("image_url") => source(self.image_url, false),
+            Some("input_audio") => source(self.input_audio, true),
+            Some("input_video") => source(self.input_video, true),
+            Some("video_url") => source(self.video_url, true),
+            _ => true,
+        }
+    }
+}
+
+/// A chat message's content, as far as llama-server reads its media.
+#[derive(Deserialize)]
+struct MediaMessage<'a> {
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+impl Shaped for MediaMessage<'_> {
+    fn shaped(&self) -> bool {
+        self.content.is_none_or(|content| {
+            !content.get().starts_with('[')
+                || serde_json::from_str::<All<Entry<MediaPart>>>(content.get())
+                    .is_ok_and(|all| all.0)
+        })
+    }
+}
+
+/// The refusal of media from anywhere but inline.
+fn not_inline() -> Refusal {
+    Refusal::new(
+        StatusCode::BAD_REQUEST,
+        "unsupported_input",
+        "send images, audio, and video inline, as a data URL of an image's, audio's, or video's type, or base64: the engines reach no address, so media from a URL can't load",
+    )
+}
+
 /// The names of the functions of chat `tools`, as llama-server reads them.
 fn chat_tool_names(tools: Option<&str>) -> Vec<String> {
     tools
@@ -659,6 +776,11 @@ fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Re
             format!("{what}, as llama-server reads them"),
         )
     };
+    if raw("messages").is_some_and(|messages| {
+        serde_json::from_str::<All<Entry<MediaMessage>>>(messages).is_ok_and(|all| !all.0)
+    }) {
+        return Err(not_inline());
+    }
     if raw("messages").is_some_and(|messages| {
         !serde_json::from_str::<All<ChatMessage>>(messages).is_ok_and(|all| all.0)
     }) {
@@ -2468,6 +2590,87 @@ mod tests {
     }
 
     #[test]
+    fn media_from_anywhere_but_inline_is_refused() {
+        let chat =
+            |part: Value| json!({"model": "m", "messages": [{"role": "user", "content": [part]}]});
+        let responses =
+            |part: Value| json!({"model": "m", "input": [{"role": "user", "content": [part]}]});
+        let output = |part: Value| json!({"model": "m", "input": [{"type": "function_call_output", "call_id": "1", "output": [part]}]});
+        for fine in [
+            chat(json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}})),
+            chat(json!({"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}})),
+            chat(
+                json!({"type": "input_audio", "input_audio": {"data": "data:audio/wav;base64,AA=="}}),
+            ),
+            chat(json!({"type": "video_url", "video_url": {"url": "data:video/mp4;base64,AA=="}})),
+            chat(json!({"type": "text", "text": "https://example.com"})),
+            responses(json!({"type": "input_image", "image_url": "data:image/jpeg;base64,AA=="})),
+            output(json!({"type": "input_image", "image_url": "data:image/jpeg;base64,AA=="})),
+        ] {
+            let route = if fine["messages"].is_null() {
+                Route::Responses
+            } else {
+                Route::ChatCompletions
+            };
+            assert_eq!(refused(route, &fine.to_string()), "", "{fine}");
+        }
+        for (route, body) in [
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "image_url", "image_url": {"url": "https://example.com/secret.png"}}),
+                ),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(json!({"type": "image_url", "image_url": {"url": "data:secret,AA=="}})),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(json!({"type": "image_url", "image_url": {"url": "file:///secret"}})),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "input_audio", "input_audio": {"url": "http://example.com/secret.wav"}}),
+                ),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "input_audio", "input_audio": {"data": 7, "url": "http://example.com/secret.wav"}}),
+                ),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "input_video", "input_video": {"url": "https://example.com/secret.mp4"}}),
+                ),
+            ),
+            (
+                Route::Responses,
+                responses(
+                    json!({"type": "input_image", "image_url": "https://example.com/secret.png"}),
+                ),
+            ),
+            (
+                Route::Responses,
+                output(json!({"type": "input_image", "image_url": "data:secret,AA=="})),
+            ),
+            (
+                Route::Responses,
+                json!({"model": "m", "input": "hi", "extra_params": {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.com/secret.png"}}]}]}}),
+            ),
+        ] {
+            assert_eq!(
+                refused(route, &body.to_string()),
+                "unsupported_input",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
     fn a_response_format_of_a_type_llama_server_would_name_in_its_error_is_refused() {
         for format in [
             json!(null),
@@ -2654,7 +2857,7 @@ mod tests {
             "model": "m",
             "messages": [
                 {"role": "system", "content": "Be brief."},
-                {"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "data:,"}}]},
+                {"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]},
                 {"role": "assistant", "content": null, "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
                 {"role": "tool", "tool_call_id": "1", "content": "42"},
             ],

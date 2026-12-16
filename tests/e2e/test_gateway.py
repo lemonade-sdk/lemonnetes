@@ -898,6 +898,17 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         error = refused["error"]
         code = error.get("code") or error["message"].split(":")[0]
         assert (status, code) == (400, "invalid_body"), (path, error)
+    # llama-server fetches media from an address, and logs the address.
+    picture = {
+        "type": "image_url",
+        "image_url": {"url": f"https://example.com/{nonce}"},
+    }
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions",
+        {**chat, "messages": [{"role": "user", "content": [picture]}]},
+        key=keys["finance"],
+    )
+    assert (status, refused["error"]["code"]) == (400, "unsupported_input"), refused
     status, refused, _ = gateway.call(
         "/v1/chat/completions", {**chat, "ctx_size": 4096}, key=keys["finance"]
     )
