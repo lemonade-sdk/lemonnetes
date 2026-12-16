@@ -867,7 +867,7 @@ impl Checked<'_> {
                     if asked.is_none() {
                         set.push((
                             "chat_template_kwargs",
-                            format!(r#"{{"enable_thinking":{on}}}"#),
+                            Some(format!(r#"{{"enable_thinking":{on}}}"#)),
                         ));
                     }
                     let sampling = if on { &switch.on } else { &switch.off };
@@ -875,7 +875,7 @@ impl Checked<'_> {
                         sampling
                             .iter()
                             .filter(|(field, _)| raw(field).is_none())
-                            .map(|(field, value)| (field.as_str(), value.to_string())),
+                            .map(|(field, value)| (field.as_str(), Some(value.to_string()))),
                     );
                 }
                 object(fields, &set).into_bytes()
@@ -1319,9 +1319,11 @@ mod tests {
                 let body = format!(r#"{{"model": "m", "input": "hi", "extra_params": {extra}}}"#);
                 assert_eq!(refused(route, &body), code, "{extra}");
             }
+            // A template argument other than enable_thinking is refused for itself.
+            let kwargs = r#"{"model": "m", "input": "hi", "chat_template_kwargs": {"id_slot": 0}}"#;
+            assert_eq!(refused(route, kwargs), "template_argument");
             // llama-server reads these only at the top level, or in extra_params.
             for nested in [
-                r#""chat_template_kwargs": {"id_slot": 0, "cache_prompt": false}"#,
                 r#""messages": [{"role": "user", "content": "hi", "id_slot": 0}]"#,
                 r#""metadata": {"n_cmpl": 2}"#,
                 r#""stream_options": {"cache_prompt": false}"#,
