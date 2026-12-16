@@ -361,6 +361,11 @@ spec:
       {{- toYaml $selector | nindent 6 }}
 {{- end }}
 {{- if .Values.hosts }}
+{{- with include "l8s.mirrorPods" . | trim }}
+{{- if lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" (printf "%s-no-node-pods" $name) }}
+{{- fail (printf "these pods are mirrors of hosts' static pods, which the no-node-pods policy refuses only as they're created, so they keep the labels NetworkPolicy trusts: %s. Delete each, such as with kubectl -n <namespace> delete pod <name>; the policy keeps its kubelet from creating it again, and its static pod, which runs on, has no Pod for NetworkPolicy to admit" (splitList "\n" . | join ", ")) }}
+{{- end }}
+{{- end }}
 ---
 # With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its
 # workspaces' are, hold people's keys, and K3s's local-path provisioner a token that creates pods reading them,
