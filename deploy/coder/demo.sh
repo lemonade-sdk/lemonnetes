@@ -221,6 +221,15 @@ engine=$(jq -b -c '.engines[0]' <<< "$values")
 gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$values")
 
 echo "== PostgreSQL, the agents namespace, and Coder"
+off_server() {
+  kubectl -n "$1" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
+    awk -v server="$server" 'NF == 2 && $2 != server { print $1 " on " $2 }'
+}
+# Before Coder's upgrade can replace them: a host that ran a pod here could read alice's key, or Coder's token,
+# which starts pods that read it, so the key is replaced below, and the marker kept until it is.
+if [ -n "$server" ] && [ -n "$(off_server coder)$(off_server agents)" ]; then
+  : > .demo/key-exposed
+fi
 curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.tgz
 echo "6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
@@ -249,15 +258,10 @@ kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 # With several hosts, the chart's policy puts a pod in coder or agents on the K3s server only as the pod is
 # created, so pods from before their namespace's label, or before several hosts, are replaced.
-off_server() {
-  kubectl -n "$1" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
-    awk -v server="$server" 'NF == 2 && $2 != server { print $1 " on " $2 }'
-}
 if [ -n "$server" ]; then
   for ns in coder agents; do
     [ -n "$(off_server "$ns")" ] || continue
     echo "== Replacing $ns's pods off the K3s server, $server: $(off_server "$ns" | paste -sd, -)"
-    # That host's root could read alice's key, or Coder's token, which starts pods that read it: replaced below.
     : > .demo/key-exposed
     kubectl -n "$ns" rollout restart deployment
     for deployment in $(kubectl -n "$ns" get deployment -o name); do
