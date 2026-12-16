@@ -371,6 +371,12 @@ pub enum Step {
         path: PathBuf,
         file: Box<File>,
     },
+    /// Writes `text` to `path`, a file only you may read, which the plan prints as `shown`.
+    Private {
+        path: PathBuf,
+        text: String,
+        shown: String,
+    },
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
@@ -386,7 +392,7 @@ impl Step {
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
             Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks => "check",
-            Step::Write { .. } => "write",
+            Step::Write { .. } | Step::Private { .. } => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -406,6 +412,7 @@ impl fmt::Display for Step {
                 path.display(),
                 serde_json::to_string(file).map_err(|_| fmt::Error)?
             ),
+            Step::Private { path, shown, .. } => write!(f, "{}: {shown}", path.display()),
             Step::Kube(kube) => write!(f, "{kube}"),
             Step::RancherDesktop => write!(
                 f,
@@ -465,6 +472,7 @@ impl Plan {
                 Step::Run(run) | Step::Helm(run) => run.run()?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
+                Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }

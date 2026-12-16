@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -164,6 +164,158 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
     )
 }
 
+/// Where K3s's installer reads the proxy from, and so K3s and its containerd, as K3s's docs say.
+const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
+/// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
+/// and other hosts, as K3s's docs advise; l8s's pod and Service networks; and Services by name.
+const DIRECT: [&str; 9] = [
+    "localhost",
+    "127.0.0.0/8",
+    "::1",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    ".svc",
+    ".cluster.local",
+];
+
+/// The proxy a host reaches the internet through, from its shell's `HTTPS_PROXY`, `HTTP_PROXY`, and
+/// `NO_PROXY`, or their lowercase names, as curl and Helm read them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proxy {
+    pub https: String,
+    pub http: Option<String>,
+    pub no: Vec<String>,
+    /// What `https`'s host resolves to, which the chart's Jobs may reach.
+    pub addresses: Vec<IpAddr>,
+}
+
+impl Proxy {
+    /// This shell's proxy, if `HTTPS_PROXY` names one.
+    pub fn from_env() -> Option<Self> {
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// The proxy `env` gives, if its `HTTPS_PROXY` names one, with its host's addresses.
+    fn from_vars(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let var = |name: &str| {
+            [name.to_owned(), name.to_lowercase()]
+                .iter()
+                .find_map(|name| env(name).filter(|value| !value.is_empty()))
+        };
+        let https = var("HTTPS_PROXY")?;
+        let authority = https
+            .split_once("://")
+            .map_or(https.as_str(), |(_, rest)| rest);
+        let authority = authority.split('/').next().unwrap_or_default();
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        let addresses = (host, 0)
+            .to_socket_addrs()
+            .or_else(|_| host.to_socket_addrs())
+            .map_or_else(
+                |_| Vec::new(),
+                |found| found.map(|address| address.ip()).collect(),
+            );
+        Some(Self {
+            addresses,
+            https,
+            http: var("HTTP_PROXY"),
+            no: var("NO_PROXY")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+
+    /// `NO_PROXY`: `DIRECT`, then `direct`, such as the registry's host, then the shell's own.
+    pub fn no_proxy(&self, direct: &[&str]) -> String {
+        let mut entries: Vec<&str> = Vec::new();
+        for entry in DIRECT
+            .iter()
+            .chain(direct)
+            .copied()
+            .chain(self.no.iter().map(String::as_str))
+        {
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        entries.join(",")
+    }
+
+    /// The chart's `proxy` values, for its download and build Jobs, in `path`, a file only you may
+    /// read.
+    pub fn chart_values(&self, path: PathBuf) -> Step {
+        let values = |https: &str| {
+            json!({"proxy": {
+                "https": https,
+                "noProxy": self.no,
+                "cidrs": self.addresses.iter().map(|address| match address {
+                    IpAddr::V4(_) => format!("{address}/32"),
+                    IpAddr::V6(_) => format!("{address}/128"),
+                }).collect::<Vec<_>>(),
+            }})
+            .to_string()
+        };
+        Step::Private {
+            path,
+            text: values(&self.https),
+            shown: values(&without_password(&self.https)),
+        }
+    }
+
+    /// Root writes the proxy for K3s's installer to pass to K3s, with `direct` reached directly too.
+    pub fn k3s_env(&self, direct: &[&str]) -> Step {
+        let quoted = |value: &str| format!("'{}'", value.replace('\'', r"'\''"));
+        let mut lines = vec![("HTTPS_PROXY", self.https.as_str())];
+        if let Some(http) = &self.http {
+            lines.push(("HTTP_PROXY", http));
+        }
+        let no = self.no_proxy(direct);
+        lines.push(("NO_PROXY", &no));
+        let text = lines
+            .iter()
+            .map(|(name, value)| format!("{name}={}\n", quoted(value)))
+            .collect::<Vec<_>>()
+            .concat();
+        let shown = lines
+            .iter()
+            .map(|(name, value)| match *name {
+                "NO_PROXY" => format!("{name}={value}"),
+                _ => format!("{name}={}", without_password(value)),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        root_file(
+            K3S_PROXY_ENV,
+            "0600",
+            text,
+            format!("the proxy for K3s: {shown}"),
+        )
+    }
+}
+
+/// `url` with any password in it replaced, for a plan to print.
+pub fn without_password(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    match authority.rsplit_once('@') {
+        Some((credentials, host)) => {
+            let user = credentials.split(':').next().unwrap_or_default();
+            format!("{scheme}://{user}:***@{host}{path}")
+        }
+        None => url.to_owned(),
+    }
+}
+
 /// What the plan depends on about this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
@@ -176,6 +328,8 @@ pub struct Host {
     pub panic_unit: bool,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
     pub gpu_memory_mib: Option<u64>,
+    /// The proxy this host reaches the internet through, if any.
+    pub proxy: Option<Proxy>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -252,6 +406,7 @@ impl Host {
             gpu_memory_mib: local_gpu
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
+            proxy: Proxy::from_env(),
         })
     }
 }
@@ -522,12 +677,7 @@ pub fn plan(
             Step::Run(import)
         });
         steps.push(Step::K3sNetworks);
-        steps.extend(k3s_server_steps(
-            settings,
-            import,
-            options.panic,
-            host.panic_unit,
-        ));
+        steps.extend(k3s_server_steps(settings, import, options.panic, host));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(kubeconfig.clone());
@@ -551,10 +701,17 @@ pub fn plan(
         file: file.clone(),
         ..settings.clone()
     };
+    // The proxy K3s's pods reach the internet through, as this host does.
+    let proxy_values = host.proxy.as_ref().filter(|_| k3s).map(|proxy| {
+        let path = settings.dirs.cache.join("proxy-values.json");
+        steps.push(proxy.chart_values(path.clone()));
+        path
+    });
     steps.extend(chart_steps(
         &installed,
         chart,
         options,
+        proxy_values.as_deref(),
         (!cpu).then(|| {
             if options.device_groups.is_empty() {
                 host.render_gid.filter(|_| k3s).into_iter().collect()
@@ -570,11 +727,13 @@ pub fn plan(
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
-/// `gpu_memory_mib` is the GPU memory the chart checks the engines against.
+/// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy_values`, a
+/// values file Helm reads first.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
+    proxy_values: Option<&Path>,
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
@@ -653,9 +812,9 @@ fn chart_steps(
         set("backend", json!("cpu"));
     }
     chart_args.extend(
-        options
-            .values
-            .iter()
+        proxy_values
+            .into_iter()
+            .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
     steps.push(Step::Helm(helm(
@@ -843,13 +1002,15 @@ fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
 
 /// K3s's install script at `K3S_VERSION`, downloaded, then the steps `before` it, such as an image
 /// for K3s to import as it starts, then the script checked and passed to root with `variables`,
-/// such as `INSTALL_K3S_EXEC`, installing K3s `version`; with `deadline`, stopped after it.
+/// such as `INSTALL_K3S_EXEC`, installing K3s `version`; with `deadline`, stopped after it; with
+/// `proxy`, the proxy and what to reach directly, which the script passes on to K3s.
 pub fn k3s_steps(
     settings: &Settings,
     version: &str,
     before: impl IntoIterator<Item = Step>,
     variables: &[String],
     deadline: Option<(Duration, &'static str)>,
+    proxy: Option<(&Proxy, &[&str])>,
 ) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
     let mut steps = vec![Step::Run(Run::new([
@@ -861,11 +1022,23 @@ pub fn k3s_steps(
         format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
     ]))];
     steps.extend(before);
+    let shell = match proxy {
+        Some((proxy, direct)) => {
+            steps.push(proxy.k3s_env(direct));
+            // The proxy's settings reach the script from a file only root reads, never the command line.
+            vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                format!("set -a && . {K3S_PROXY_ENV} && set +a && exec sh -s -"),
+            ]
+        }
+        None => ["sh", "-s", "-"].map(str::to_owned).to_vec(),
+    };
     let mut run = Run::root(
         ["env".to_owned(), format!("INSTALL_K3S_VERSION={version}")]
             .into_iter()
             .chain(variables.iter().cloned())
-            .chain(["sh", "-s", "-"].map(str::to_owned)),
+            .chain(shell),
     );
     run.stdin = Some(Input::File(script));
     run.stdin_sha256 = Some(K3S_INSTALL_SH_SHA256);
@@ -880,7 +1053,7 @@ fn k3s_server_steps(
     settings: &Settings,
     before: Option<Step>,
     panic: Panic,
-    unit_here: bool,
+    host: &Host,
 ) -> Vec<Step> {
     let kubelet = panic.kubelet_flags();
     let server_files = [
@@ -910,13 +1083,14 @@ fn k3s_server_steps(
         K3S_VERSION,
         before
             .into_iter()
-            .chain(panic.steps("k3s", unit_here))
+            .chain(panic.steps("k3s", host.panic_unit))
             .chain(server_files),
         &[format!(
             "INSTALL_K3S_EXEC={} {kubelet} {K3S_NETWORKS}",
             K3S_SERVER_ARGS.lines().collect::<Vec<_>>().join(" ")
         )],
         None,
+        host.proxy.as_ref().map(|proxy| (proxy, &[][..])),
     )
 }
 
@@ -983,6 +1157,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
+            proxy: None,
             gpu_memory_mib: Some(64_042),
         }
     }
@@ -1178,6 +1353,128 @@ mod tests {
             !Panic::Hang
                 .kubelet_flags()
                 .contains("protect-kernel-defaults")
+        );
+    }
+
+    fn proxy() -> Proxy {
+        Proxy {
+            https: "http://alice:s3cret@proxy.example.lan:3128".to_owned(),
+            http: None,
+            no: vec!["corp.example".to_owned(), "localhost".to_owned()],
+            addresses: vec!["10.1.2.3".parse().unwrap()],
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn behind_a_proxy_k3s_gets_it_from_a_file_only_root_reads_and_the_plan_hides_its_password() {
+        let host = Host {
+            proxy: Some(proxy()),
+            ..linux()
+        };
+        let options = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        let planned = plan(&host, &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-proxy", &planned);
+        assert!(!planned.to_string().contains("s3cret"), "{planned}");
+        let written = planned
+            .0
+            .iter()
+            .find_map(|step| match step {
+                Step::Run(Run {
+                    argv,
+                    stdin: Some(Input::Bytes { bytes, .. }),
+                    ..
+                }) if argv.last().map(String::as_str) == Some(K3S_PROXY_ENV) => {
+                    Some((argv.clone(), String::from_utf8(bytes.clone()).unwrap()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(written.0[..4], ["install", "-D", "-m", "0600"]);
+        assert_eq!(
+            written.1,
+            "HTTPS_PROXY='http://alice:s3cret@proxy.example.lan:3128'\nNO_PROXY='localhost,127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,198.18.0.0/15,.svc,.cluster.local,corp.example'\n"
+        );
+    }
+
+    #[test]
+    fn the_proxy_comes_from_either_case_of_each_variable_with_its_address() {
+        let env = |vars: &[(&str, &str)]| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect();
+            move |name: &str| {
+                vars.iter()
+                    .find(|(given, _)| given == name)
+                    .map(|(_, value)| value.clone())
+            }
+        };
+        assert_eq!(Proxy::from_vars(env(&[("NO_PROXY", "a")])), None);
+        assert_eq!(Proxy::from_vars(env(&[("HTTPS_PROXY", "")])), None);
+        assert_eq!(
+            Proxy::from_vars(env(&[
+                ("https_proxy", "http://bob:pw@10.1.2.3:3128/"),
+                ("no_proxy", " corp.example, ,.lan ")
+            ])),
+            Some(Proxy {
+                https: "http://bob:pw@10.1.2.3:3128/".to_owned(),
+                http: None,
+                no: vec!["corp.example".to_owned(), ".lan".to_owned()],
+                addresses: vec!["10.1.2.3".parse().unwrap()],
+            })
+        );
+        let upper = Proxy::from_vars(env(&[
+            ("HTTPS_PROXY", "http://[fd00::3]:3128"),
+            ("https_proxy", "http://ignored:1"),
+            ("HTTP_PROXY", "http://[fd00::3]:3128"),
+        ]))
+        .unwrap();
+        assert_eq!(upper.https, "http://[fd00::3]:3128");
+        assert_eq!(upper.http.as_deref(), Some("http://[fd00::3]:3128"));
+        assert_eq!(upper.addresses, ["fd00::3".parse::<IpAddr>().unwrap()]);
+    }
+
+    #[test]
+    fn a_proxy_url_s_password_never_reaches_a_plan() {
+        for (url, shown) in [
+            (
+                "http://alice:s3cret@proxy.example.lan:3128",
+                "http://alice:***@proxy.example.lan:3128",
+            ),
+            (
+                "http://alice:p@ss@proxy:3128/",
+                "http://alice:***@proxy:3128/",
+            ),
+            (
+                "http://proxy.example.lan:3128",
+                "http://proxy.example.lan:3128",
+            ),
+            ("proxy:3128", "proxy:3128"),
+        ] {
+            assert_eq!(without_password(url), shown);
+        }
+        let quoted = Proxy {
+            https: "http://bob:it's@proxy:3128".to_owned(),
+            ..proxy()
+        }
+        .k3s_env(&[]);
+        let Step::Run(Run {
+            stdin: Some(Input::Bytes { bytes, .. }),
+            ..
+        }) = quoted
+        else {
+            unreachable!()
+        };
+        assert!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .starts_with(r"HTTPS_PROXY='http://bob:it'\''s@proxy:3128'")
         );
     }
 
@@ -1624,6 +1921,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            proxy: None,
             gpu_memory_mib: None,
         };
         let options = Options {
@@ -1789,6 +2087,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            proxy: None,
             gpu_memory_mib: None,
         };
         let options = Options {
