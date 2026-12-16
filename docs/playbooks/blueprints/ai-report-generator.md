@@ -69,7 +69,8 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
 - **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.
-- **The image,** by digest. The chart names it by tag alone, pulled at every start.
+- **The image,** by digest, pulled only when the node lacks it. The chart names it by tag alone, pulled at every start.
+- **Memory:** 256 MiB requested, and 1 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and 2 CPUs, which it reserves whether the app uses them or not. The app's peak under [Measured](#measured) was 150 MiB.
 - **No storage class.** An empty `storage.ephemeral.storageClassName` gives the pod an `emptyDir`, in place of a 20 GiB volume from `mlstorage`, AMD's own class. The app writes nothing to it.
 - **No liveness probe.** While the app waits for each answer from the model, its API answers nothing, `/health` included. The chart's probe, 3 misses 30 seconds apart, then restarts the app mid-report. On the CPU, with Qwen3-4B-Instruct-2507, it did so 97 seconds into a report: the pod showed exit code 137, and the report was lost.
 

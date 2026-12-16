@@ -41,3 +41,7 @@ patches:
             envsubst < /mnt/config/default-gallery.json > /tmp/default-gallery.json
             sqlite-utils insert --pk id /app/autogen04202.db gallery /tmp/default-gallery.json --replace
             exec autogenstudio ui --appdir /app --host 0.0.0.0 --port 8081
+      # The chart requests 2 GiB; the app's measured peak was 312 MiB, and the code it runs and its browser take more.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 2Gi}}

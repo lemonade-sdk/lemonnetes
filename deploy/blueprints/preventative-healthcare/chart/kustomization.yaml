@@ -18,3 +18,7 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/workingDir
         value: /tmp
+      # The chart's helper reserves at least 4 GiB and a CPU; the app's measured peak was 122 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

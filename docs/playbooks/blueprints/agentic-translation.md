@@ -74,6 +74,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
 - **The image,** `l8s-bp-agentic-translation:0.8.10`, which step 3 builds from AMD's, by digest, with `imagePullPolicy: Never`, so Kubernetes never pulls it: a node without it shows `ErrImageNeverPull`. It adds tiktoken's `cl100k_base` encoding, which the app downloads otherwise to count and split the text, and fixes for the vulnerabilities a scan finds in AMD's image: Debian's updates, and newer Python packages, among them LangChain 1.7.0 and Transformers 5.27.1.
+- **Memory:** 256 MiB requested, and 1 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and a CPU, which it reserves whether the app uses them or not. The app's peak under [Measured](#measured) was 207 MiB.
 - **`HF_HUB_OFFLINE=1`,** so the app's look-up of the model's tokenizer on Hugging Face fails at once, and it counts with `cl100k_base` instead.
 - **The volume** from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own.
 - **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.

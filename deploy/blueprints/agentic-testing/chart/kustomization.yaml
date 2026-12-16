@@ -21,3 +21,21 @@ patches:
       - op: add
         path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
         value: "true"
+      # The chart requests 2 GiB; the UI's measured peak was 164 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+  - target:
+      kind: Deployment
+      name: aimsb-agentic-testing-at-playwright-mcp
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe
+        value: {tcpSocket: {port: http}, periodSeconds: 10}
+      - op: add
+        path: /spec/template/spec/containers/0/livenessProbe
+        value: {tcpSocket: {port: http}, periodSeconds: 20, failureThreshold: 3}
+      # The chart requests 2 GiB; the browser's measured peak was 456 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 2Gi}}

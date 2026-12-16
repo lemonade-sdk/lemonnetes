@@ -68,7 +68,8 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 [The blueprint's folder](../../../deploy/blueprints/preventative-healthcare) sets, in [chart/values.yaml](../../../deploy/blueprints/preventative-healthcare/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/preventative-healthcare/chart/kustomization.yaml):
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
-- **The images,** by digest. The chart names them by tag alone, pulled at every start.
+- **The images,** by digest, pulled only when the node lacks them. The chart names them by tag alone, pulled at every start.
+- **Memory:** 256 MiB requested, and 1 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and a CPU, which it reserves whether the app uses them or not. The app's peak under [Measured](#measured) was 122 MiB.
 - **The volume** for `/tmp`, where the app keeps each campaign, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
 - **No liveness probe.** The agents' chat blocks the app's server until it ends, so `/api/health` doesn't answer, and the chart's probe, 3 misses 10 seconds apart, restarts the app mid-campaign. The pod shows exit code 137, and the campaign is lost. The chat blocked it for about 250 seconds in the run under [Measured](#measured), and AutoGen can send each request again, so no shorter probe fits.
 - **The app starts in `/tmp`,** where AutoGen can write its cache. As user 1000, it can't write it beside the code.

@@ -70,7 +70,8 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
 - **The key sidecar** in the app's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.
-- **The image,** by digest. The chart names it by tag alone, pulled at every start.
+- **The image,** by digest, pulled only when the node lacks it. The chart names it by tag alone, pulled at every start.
+- **Memory:** 256 MiB requested, and 1 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and half a CPU, which it reserves whether the app uses them or not. The app's peak under [Measured](#measured) was 207 MiB.
 - **The volume** the chart mounts at `/workload`, from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own. Name your cluster's class. An empty one makes the chart render a volume Kubernetes refuses.
 
 [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) runs the app as user 1000, with the settings restricted Pod Security needs. The image runs as root otherwise.
