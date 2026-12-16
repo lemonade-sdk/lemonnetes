@@ -538,6 +538,9 @@ def entry(
             size += length
             if role == "main":
                 largest = max(largest, (length, sha256))
+        # Lemonade registers a GGUF only with a variant, though its own list may name none.
+        if ":" not in checkpoint and all(p.lower().endswith(".gguf") for p in files):
+            checkpoint = f"{repo}:{next(iter(files))}"
         pinned[role] = {"checkpoint": checkpoint, "files": files}
     written: dict = {
         "name": name,
