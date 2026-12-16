@@ -23,7 +23,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
    It prints a command for `host-2`: run it there, as a user who may sudo. It joins `host-2` as `l8s join` does, with a token that works for 30 minutes and for that name alone: K3s's agent at the server's version, the registry's files, K3s's networks and ports through ufw if it's on, and a report of the host's hardware on its own Node. `l8s node add` waits for `host-2` to register, through that token, then trusts it for `finance`, labels its kind, made from its report, and serves on it. Hosts of the same hardware share a kind, named for its GPU's product or family.
 
-   A host's report, which its root can write, decides only its kind, and so which untagged engines it serves, and how big. Only `l8s node add` and `l8s node trust` trust a host for a tag, by labels under `node-restriction.kubernetes.io/`, which K3s's NodeRestriction keeps a host from setting on its own Node. A token used to join as another name trusts that host for nothing.
+   A host's report, which its root can write, decides only its kind, and so which untagged engines it serves, and how big. Only `l8s node add` and `l8s node trust` trust a host for a tag, by labels under `node-restriction.kubernetes.io/`, which K3s's NodeRestriction keeps a host from setting on its own Node. A host that joins any other way, such as under another name with someone's token, isn't admitted, so it serves nothing, and `l8s install` and `l8s status` name it. Whoever holds a token can still claim its name before its host does, so keep the token as secret as a password.
 
    The first host added switches the server to several hosts, in two upgrades: the first runs the registry, zot, on the server; the second labels the server a host too, and its download Job packs the server's models into zot while its Lemonade serves, before Helm replaces that Lemonade with its host's own, which mounts them from zot. Models, keys, and Users stay. Requests pause twice: while the first upgrade restarts the server's Lemonade, as every one-host upgrade does, and while its host's Lemonade loads its models; on a ROCm server, the first pause lasts through its build. Hosts added later, and removed, pause nothing.
 
@@ -51,7 +51,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 - **Trust a host for another tag:** `l8s node trust host-2 legal`, which upgrades to place that tag's engines there.
 - **Stop trusting a host for a tag:** `l8s node untrust host-2 finance`. The gateway stops sending that tag's requests to the host at once, and withholds the answers it hasn't yet streamed from there, since control checks the labels at each decision; the upgrade then removes those engines.
 - **Remove a host:** `l8s node remove host-2`, which stops sending it requests at once, then upgrades, removing its Lemonade. Then take it out of the cluster with `sudo /usr/local/bin/k3s-agent-uninstall.sh` on it, and `kubectl delete node host-2` on the server. Removing the last host leaves the server serving as several hosts, with one.
-- **A host that joined with `l8s node token`:** a plain `l8s install` on the server labels it, and every host that reports its hardware and has no kind yet, then serves on it; trust it with `l8s node trust`.
+- **A host that joined with `l8s node token`:** `l8s node admit host-2` admits it, gives it a kind of its hardware, and serves untagged engines on it; trust it with `l8s node trust`.
 
 ## Override with values
 

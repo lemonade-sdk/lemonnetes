@@ -99,7 +99,14 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
         live::queues(client.clone(), settings)
     );
     let lemonades = lemonades?;
-    let (hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
+    let (mut hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
+    if let Some(note) = crate::node::unadmitted_note(&crate::kinds::unadmitted(
+        &nodes,
+        &crate::node::admitted(client.clone()).await?,
+    )) {
+        hosts.push_str(&note);
+        hosts.push_str(".\n");
+    }
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
     let (engines, engines_ready) = engines(client.clone(), settings, &lemonades, &queues).await?;
     let certificate = match gateway_secret(client, settings).await {

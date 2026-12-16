@@ -252,6 +252,9 @@ enum NodeCommand {
     /// Stop serving on a host: the gateway sends it no request from then on, and the upgrade after
     /// removes its Lemonade; its K3s agent stays, for you to remove.
     Remove { name: String },
+    /// Admit a host that joined with l8s join, through a token of l8s node token, and serve
+    /// untagged engines on it; l8s node add admits the hosts it adds.
+    Admit { name: String },
     /// Print a join token for l8s join: K3s's own, bundled with this K3s server's registry, the
     /// registry's CA, and the K3s version the server runs.
     Token {
@@ -543,6 +546,7 @@ impl NodeCommand {
                 node::trust(settings, &name, &tag, true, dry_run).await
             }
             NodeCommand::Remove { name } => node::remove(settings, &name, dry_run).await,
+            NodeCommand::Admit { name } => node::admit_joined(settings, &name, dry_run).await,
             NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
         }
     }

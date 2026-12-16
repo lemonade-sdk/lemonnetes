@@ -1,31 +1,38 @@
 //! Host kinds made from what joined hosts report: hosts of the same hardware share a kind, named
 //! for its GPU's product, else its family, else `cpu`.
 
+use std::collections::BTreeMap;
+
 use k8s_openapi::api::core::v1::Node;
 use serde_json::{Map, Value, json};
 
 use crate::grow::HOST_KIND;
 use crate::hardware::{HARDWARE, Report};
+use crate::join::JOIN_ID;
 
 /// The device plugin's resources, `amd.com/gpu`, or with its product naming, such as
 /// `amd.com/gpu-pro-w7900`.
 const GPU_RESOURCE: &str = "amd.com/gpu";
 
 /// What joined hosts that no kind labels yet need: their kinds, by name, new or `existing`, and
-/// each one's Node and kind.
+/// each one's Node and kind; and the Nodes that joined but no cluster admin admitted, which serve
+/// nothing.
 #[derive(Debug, Default, PartialEq)]
 pub struct Joined {
     pub kinds: Map<String, Value>,
     pub labels: Vec<(String, String)>,
+    pub unadmitted: Vec<String>,
 }
 
-/// The host kinds and labels for each of `nodes`, but `server`, that reports its hardware and has
-/// no kind yet: a kind of `existing`, hostKinds as the release has them, if one is the same,
+/// The host kinds and labels for each of `nodes`, but `server`, that reports its hardware, has no
+/// kind yet, and was admitted, its join ID in `admitted`, by Node name: a kind of `existing`,
+/// hostKinds as the release has them, if one is the same,
 /// else a new one.
 pub fn joined(
     nodes: &[Node],
     server: &str,
     existing: &Map<String, Value>,
+    admitted: &BTreeMap<String, String>,
 ) -> Result<Joined, String> {
     let mut found = Joined::default();
     let mut named: Map<String, Value> = existing.clone();
@@ -41,6 +48,10 @@ pub fn joined(
             continue;
         };
         if labels.contains_key(HOST_KIND) {
+            continue;
+        }
+        if !is_admitted(node, admitted) {
+            found.unadmitted.push(name.to_owned());
             continue;
         }
         let report: Report = serde_json::from_str(text).map_err(|e| {
@@ -68,6 +79,38 @@ pub fn joined(
         found.labels.push((name.to_owned(), label));
     }
     Ok(found)
+}
+
+/// Whether `node` is admitted: `admitted` holds the join ID it reports.
+fn is_admitted(node: &Node, admitted: &BTreeMap<String, String>) -> bool {
+    let id = node
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(JOIN_ID));
+    id.is_some() && admitted.get(node.metadata.name.as_deref().unwrap_or_default()) == id
+}
+
+/// The Nodes that joined, reporting their hardware, with no kind and not admitted, by name.
+pub fn unadmitted(nodes: &[Node], admitted: &BTreeMap<String, String>) -> Vec<String> {
+    let mut names: Vec<String> = nodes
+        .iter()
+        .filter(|node| {
+            node.metadata
+                .annotations
+                .as_ref()
+                .is_some_and(|a| a.contains_key(HARDWARE))
+                && !node
+                    .metadata
+                    .labels
+                    .as_ref()
+                    .is_some_and(|l| l.contains_key(HOST_KIND))
+                && !is_admitted(node, admitted)
+        })
+        .filter_map(|node| node.metadata.name.clone())
+        .collect();
+    names.sort();
+    names
 }
 
 /// The kind a host of `report` on Node `name`, `node`, takes: its backend, the device plugin's
@@ -144,10 +187,19 @@ mod tests {
             labels.insert(HOST_KIND.to_owned(), json!(kind));
         }
         serde_json::from_value(json!({
-            "metadata": {"name": name, "annotations": {HARDWARE: report}, "labels": labels},
+            "metadata": {"name": name, "annotations": {HARDWARE: report, JOIN_ID: format!("id-{name}")}, "labels": labels},
             "status": {"allocatable": allocatable},
         }))
         .unwrap()
+    }
+
+    /// Every host but `except`, admitted with its own join ID.
+    fn admitted(except: &[&str]) -> BTreeMap<String, String> {
+        (2..=6)
+            .map(|n| format!("host-{n}"))
+            .filter(|name| !except.contains(&name.as_str()))
+            .map(|name| (name.clone(), format!("id-{name}")))
+            .collect()
     }
 
     const HALO: &str =
@@ -168,7 +220,7 @@ mod tests {
             ),
             node("host-6", HALO, &[("amd.com/gpu", "1")], Some("halo")),
         ];
-        let found = joined(&nodes, "server", &Map::new()).unwrap();
+        let found = joined(&nodes, "server", &Map::new(), &admitted(&[])).unwrap();
         assert_eq!(
             Value::Object(found.kinds),
             json!({
@@ -202,13 +254,28 @@ mod tests {
             node("host-2", HALO, &[("amd.com/gpu", "1")], None),
             node("host-3", smaller, &[("amd.com/gpu", "1")], None),
         ];
-        let found = joined(&nodes, "server", existing).unwrap();
+        let found = joined(&nodes, "server", existing, &admitted(&[])).unwrap();
         assert_eq!(found.kinds.keys().collect::<Vec<_>>(), ["gfx1151-32g"]);
         assert_eq!(
             found.labels,
             [("host-2", "halo"), ("host-3", "gfx1151-32g")]
                 .map(|(node, kind)| (node.to_owned(), kind.to_owned()))
         );
+    }
+
+    #[test]
+    fn a_host_no_cluster_admin_admitted_takes_no_kind_and_is_named() {
+        let nodes = [
+            node("host-2", HALO, &[("amd.com/gpu", "1")], None),
+            node("host-3", HALO, &[("amd.com/gpu", "1")], None),
+            node("host-4", HALO, &[("amd.com/gpu", "1")], None),
+        ];
+        // host-3 joined with host-2's token, under its own name; host-4 was never admitted.
+        let mut admitted = admitted(&["host-4"]);
+        admitted.insert("host-3".to_owned(), "id-host-2".to_owned());
+        let found = joined(&nodes, "server", &Map::new(), &admitted).unwrap();
+        assert_eq!(found.labels, [("host-2".to_owned(), "gfx1151".to_owned())]);
+        assert_eq!(found.unadmitted, ["host-3", "host-4"]);
     }
 
     #[test]
@@ -225,7 +292,7 @@ mod tests {
             (HALO, vec![("amd.com/gpu", "64")], "64 of amd.com/gpu"),
         ] {
             let nodes = [node("host-2", report, &gpus, None)];
-            let error = joined(&nodes, "server", &Map::new()).unwrap_err();
+            let error = joined(&nodes, "server", &Map::new(), &admitted(&[])).unwrap_err();
             assert!(error.contains(refused), "{error}");
             assert!(error.contains("host-2"), "{error}");
         }

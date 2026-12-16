@@ -1691,6 +1691,13 @@ jobs:
           echo "The public engine runs on: $nodes"
           [ "$nodes" = "$host k3d-l8s-server-0" ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
+          # agent-0, which holds the token's ID under another name, reports its hardware too, but no cluster admin admitted it.
+          kubectl annotate node k3d-l8s-agent-0 'l8s.lemonade-server.ai/hardware={"backend":"cpu"}'
+          l8s install --no-k3s 2> "$RUNNER_TEMP/install.err" || { cat "$RUNNER_TEMP/install.err"; exit 1; }
+          grep -F 'k3d-l8s-agent-0 joined, but no cluster admin admitted it, so it serves nothing' "$RUNNER_TEMP/install.err"
+          [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
+          { l8s status || true; } | grep -F 'k3d-l8s-agent-0 joined, but no cluster admin admitted it'
+          [ "$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath="{.data.$host}")" = "$id" ]
           sleep 30
 
       - name: Shrink, with l8s node remove
@@ -1702,6 +1709,7 @@ jobs:
           echo "shrunk $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
           [ -z "$(kubectl get node k3d-l8s-agent-1 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" ]
+          [ -z "$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.k3d-l8s-agent-1}')" ]
           sleep 30
           touch "$RUNNER_TEMP/stop"
           sleep 5

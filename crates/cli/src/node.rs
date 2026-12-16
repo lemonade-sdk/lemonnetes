@@ -3,7 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use k8s_openapi::api::core::v1::Node;
+use std::collections::BTreeMap;
+
+use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::Api;
 
@@ -17,6 +19,44 @@ use crate::plan::{Kube, Plan, Step};
 /// The label that trusts a host for a tag's data, under the prefix `NodeRestriction` keeps from its
 /// own kubelet.
 pub const TAG: &str = "node-restriction.kubernetes.io/l8s-tag-";
+/// The `ConfigMap`, in kube-system, which only cluster admins may write, of each admitted host's join
+/// ID, by Node name: l8s install gives a kind, and so engines, to those hosts alone.
+pub const ADMITTED: &str = "l8s-admitted-hosts";
+const ADMITTED_NAMESPACE: &str = "kube-system";
+
+/// The admitted hosts' join IDs, by Node name.
+pub async fn admitted(client: kube::Client) -> Result<BTreeMap<String, String>, String> {
+    Ok(Api::<ConfigMap>::namespaced(client, ADMITTED_NAMESPACE)
+        .get_opt(ADMITTED)
+        .await
+        .map_err(|e| format!("reading ConfigMap {ADMITTED_NAMESPACE}/{ADMITTED}: {e}"))?
+        .and_then(|map| map.data)
+        .unwrap_or_default())
+}
+
+/// What to say of `unadmitted`, Nodes that joined with no cluster admin admitting them, if any.
+pub fn unadmitted_note(unadmitted: &[String]) -> Option<String> {
+    let one = unadmitted.len() == 1;
+    (!unadmitted.is_empty()).then(|| {
+        format!(
+            "{} joined, but no cluster admin admitted {}, so {} nothing: l8s node admit <name> admits a host joined with a token of l8s node token",
+            unadmitted.join(", "),
+            if one { "it" } else { "them" },
+            if one { "it serves" } else { "they serve" },
+        )
+    })
+}
+
+/// A step that admits Node `name`, joined with `join_id`, or with none, no longer does.
+fn admit(name: &str, join_id: Option<&str>) -> Step {
+    Step::Kube(Kube::Admit {
+        namespace: ADMITTED_NAMESPACE.to_owned(),
+        config_map: ADMITTED.to_owned(),
+        node: name.to_owned(),
+        join_id: join_id.map(str::to_owned),
+    })
+}
+
 /// How long a host may take to join once its token expires: K3s's download and start.
 const JOIN_AFTER: Duration = Duration::from_mins(10);
 
@@ -138,6 +178,9 @@ pub async fn add(
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     eprintln!("l8s: {name} joined.");
+    Plan(vec![admit(name, Some(&token.join_id))])
+        .run(settings)
+        .await?;
     let mut steps: Vec<Step> = trust
         .iter()
         .map(|tag| {
@@ -233,6 +276,7 @@ pub async fn remove(settings: &Settings, name: &str, dry_run: bool) -> Result<()
             })
         })
         .collect();
+    steps.push(admit(name, None));
     steps.extend([HARDWARE, JOIN_ID].map(|annotation| {
         Step::Kube(Kube::UnannotateNode {
             node: name.to_owned(),
@@ -248,6 +292,45 @@ pub async fn remove(settings: &Settings, name: &str, dry_run: bool) -> Result<()
     plan.run(settings).await?;
     eprintln!(
         "l8s: {name} serves nothing now. To take it out of the cluster, on {name} run sudo /usr/local/bin/k3s-agent-uninstall.sh, then here kubectl delete node {name}."
+    );
+    Ok(())
+}
+
+/// Admits Node `name`, which joined with `l8s join` through a token of `l8s node token`, then gives
+/// it a kind and serves on it, as l8s install does; trust it for tags with `trust`.
+pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Result<(), String> {
+    let node = Api::<Node>::all(settings.client(false).await?)
+        .get_opt(name)
+        .await
+        .map_err(|e| format!("reading Node {name}: {e}"))?
+        .ok_or_else(|| format!("no Node {name}: kubectl get nodes lists them"))?;
+    let annotations = node.metadata.annotations.unwrap_or_default();
+    let (Some(join_id), true) = (annotations.get(JOIN_ID), annotations.contains_key(HARDWARE))
+    else {
+        return Err(format!(
+            "Node {name} didn't join with l8s join, which reports its hardware and its token's ID: join it with l8s node add, or give hostKinds in values and label it yourself"
+        ));
+    };
+    let admit = Plan(vec![admit(name, Some(join_id))]);
+    if dry_run {
+        print!("{admit}");
+        println!(
+            "\nThen l8s gives {name} a kind of its hardware and serves on it, as l8s install does."
+        );
+        return Ok(());
+    }
+    admit.run(settings).await?;
+    let options = Options::default();
+    let Some(grow) = crate::grow::grow(&options, settings).await? else {
+        return Err(format!(
+            "{name} is admitted, but l8s found no kind to make of it: run l8s install, which says why"
+        ));
+    };
+    crate::grow::plan(&grow, &options, settings, RELEASE_VERSION)?
+        .run(settings)
+        .await?;
+    eprintln!(
+        "l8s: {name} is admitted and serves untagged engines; trust it for a tag with l8s node trust {name} <tag>."
     );
     Ok(())
 }

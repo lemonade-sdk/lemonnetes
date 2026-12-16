@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
-use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
@@ -332,6 +332,13 @@ pub enum Kube {
         node: String,
         label: String,
     },
+    /// Sets, or with no ID removes, a Node's join ID in a `ConfigMap`, creating it if it isn't there.
+    Admit {
+        namespace: String,
+        config_map: String,
+        node: String,
+        join_id: Option<String>,
+    },
     /// Removes an annotation from a Node, as a cluster admin.
     UnannotateNode {
         node: String,
@@ -379,6 +386,24 @@ impl fmt::Display for Kube {
                 write!(f, "label Node {node} {label}={value}")
             }
             Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                join_id: Some(id),
+            } => write!(
+                f,
+                "admit Node {node}, joined with ID {id}, in ConfigMap {namespace}/{config_map}"
+            ),
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                join_id: None,
+            } => write!(
+                f,
+                "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
+            ),
             Kube::UnannotateNode { node, annotation } => {
                 write!(f, "remove Node {node}'s annotation {annotation}")
             }
@@ -563,6 +588,41 @@ impl Plan {
     }
 }
 
+/// Sets `node`'s join ID in `ConfigMap` `name` in `namespace`, or with none, removes it, creating
+/// the `ConfigMap` if it isn't there.
+async fn admit(
+    client: Client,
+    namespace: &str,
+    name: &str,
+    node: &str,
+    join_id: Option<&str>,
+) -> Result<(), String> {
+    let api: Api<ConfigMap> = Api::namespaced(client, namespace);
+    let failed = |e: kube::Error| format!("writing ConfigMap {namespace}/{name}: {e}");
+    if api.get_opt(name).await.map_err(failed)?.is_none() {
+        let created = ConfigMap {
+            metadata: ObjectMeta {
+                name: Some(name.to_owned()),
+                ..ObjectMeta::default()
+            },
+            ..ConfigMap::default()
+        };
+        match api
+            .create(&kube::api::PostParams::default(), &created)
+            .await
+        {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.code == 409 => {}
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    let patch = json!({"data": {node: join_id}});
+    api.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .map(drop)
+        .map_err(failed)
+}
+
 /// Writes `input`'s bytes to `path`, making its directory.
 fn save(path: &Path, input: &Input) -> Result<(), String> {
     let bytes = match input {
@@ -654,13 +714,14 @@ impl Kube {
                 label_node(client, node, label, json!(value)).await
             }
             Kube::UnlabelNode { node, label } => label_node(client, node, label, Value::Null).await,
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                join_id,
+            } => admit(client, namespace, config_map, node, join_id.as_deref()).await,
             Kube::UnannotateNode { node, annotation } => {
-                let patch = json!({"metadata": {"annotations": {annotation: null}}});
-                Api::<Node>::all(client)
-                    .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
-                    .await
-                    .map(drop)
-                    .map_err(|e| format!("removing Node {node}'s annotation {annotation}: {e}"))
+                unannotate_node(client, node, annotation).await
             }
             Kube::ScaleToZero {
                 namespace,
@@ -818,6 +879,16 @@ async fn enable_lb(client: Client) -> Result<(), String> {
         label_node(nodes.clone().into_client(), &name, ENABLE_LB, json!("true")).await?;
     }
     Ok(())
+}
+
+/// Removes `annotation` from Node `node`.
+async fn unannotate_node(client: Client, node: &str, annotation: &str) -> Result<(), String> {
+    let patch = json!({"metadata": {"annotations": {annotation: null}}});
+    Api::<Node>::all(client)
+        .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .map(drop)
+        .map_err(|e| format!("removing Node {node}'s annotation {annotation}: {e}"))
 }
 
 /// Sets `label` to `value` on Node `node`, or with null, removes it.

@@ -91,9 +91,9 @@ fn host_of(registry: &str) -> &str {
     registry.rsplit_once(':').map_or(registry, |(host, _)| host)
 }
 
-/// Whether the release runs as several hosts: its values give `hostKinds`.
-pub fn runs_on_hosts(settings: &Settings) -> Result<bool, String> {
-    let values: Value = serde_json::from_str(&helm_output(
+/// Every value the release has, its chart's defaults among them.
+fn all_values(settings: &Settings) -> Result<Value, String> {
+    serde_json::from_str(&helm_output(
         settings,
         &[
             "get",
@@ -104,35 +104,21 @@ pub fn runs_on_hosts(settings: &Settings) -> Result<bool, String> {
             "json",
         ],
     )?)
-    .map_err(|e| e.to_string())?;
-    Ok(has_hosts(&values))
+    .map_err(|e| e.to_string())
+}
+
+/// Whether the release runs as several hosts: its values give `hostKinds`.
+pub fn runs_on_hosts(settings: &Settings) -> Result<bool, String> {
+    Ok(has_hosts(&all_values(settings)?))
 }
 
 /// What serving on hosts needs, if anything: hosts that joined with no kind yet, values that give
 /// a one-host release hosts, or `--several-hosts` on one.
 pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>, String> {
     let given = values_of(&options.values)?;
-    let current: Value = serde_json::from_str(&helm_output(
-        settings,
-        &[
-            "get",
-            "values",
-            &settings.release,
-            "--all",
-            "--output",
-            "json",
-        ],
-    )?)
-    .map_err(|e| e.to_string())?;
+    let current = all_values(settings)?;
     let client = settings.client(false).await?;
-    let server = match given
-        .get("node")
-        .or_else(|| current.get("node"))
-        .and_then(Value::as_str)
-    {
-        Some(node) if !node.is_empty() => node.to_owned(),
-        _ => server_node(client.clone()).await?,
-    };
+    let server = server_of(client.clone(), &given, &current).await?;
     let mut kinds = current
         .get("hostKinds")
         .and_then(Value::as_object)
@@ -149,7 +135,15 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         .await
         .map_err(|e| format!("listing Nodes: {e}"))?
         .items;
-    let joined = joined(&nodes, &server, &kinds)?;
+    let joined = joined(
+        &nodes,
+        &server,
+        &kinds,
+        &crate::node::admitted(client.clone()).await?,
+    )?;
+    if let Some(note) = crate::node::unadmitted_note(&joined.unadmitted) {
+        eprintln!("l8s: {note}");
+    }
     let switch = !has_hosts(&current);
     if !switch && joined.labels.is_empty()
         || switch
@@ -385,6 +379,19 @@ fn tls_secret(dir: &Path, host: &str, namespace: &str) -> Result<Input, String> 
             dir.display()
         ),
     })
+}
+
+/// The K3s server's Node: `node`, as `given` values or the release's, `current`, name it, else the
+/// cluster's one control-plane Node, else its only Node.
+async fn server_of(client: kube::Client, given: &Value, current: &Value) -> Result<String, String> {
+    match given
+        .get("node")
+        .or_else(|| current.get("node"))
+        .and_then(Value::as_str)
+    {
+        Some(node) if !node.is_empty() => Ok(node.to_owned()),
+        _ => server_node(client).await,
+    }
 }
 
 /// The K3s server's Node: the cluster's one control-plane Node, else its only Node.
