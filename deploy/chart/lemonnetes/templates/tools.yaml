@@ -2,6 +2,10 @@
 {{- if not .Values.gateway.enabled }}
 {{- fail "tools need the gateway: set gateway.enabled" }}
 {{- end }}
+{{- /* Only against a cluster, which the API server's EndpointSlice shows; helm template and lint have no such capabilities. */}}
+{{- if and (lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "kubernetes") (not (.Capabilities.APIVersions.Has "extensions.agents.x-k8s.io/v1beta1/SandboxTemplate")) }}
+{{- fail "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate (extensions.agents.x-k8s.io/v1beta1) this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says, then install again, or set tools.enabled=false" }}
+{{- end }}
 {{- $agentgateway := printf "%s-agentgateway" .Release.Name }}
 {{- $runner := printf "%s-code-runner" .Release.Name }}
 {{- range list $agentgateway $runner }}

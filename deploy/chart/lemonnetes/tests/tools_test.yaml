@@ -512,3 +512,20 @@ tests:
     asserts:
       - notExists:
           path: spec.podTemplate.spec.affinity
+
+  - it: refuses tools on a cluster that doesn't serve agent-sandbox's SandboxTemplate, naming the playbook
+    template: tools.yaml
+    kubernetesProvider:
+      scheme:
+        "discovery.k8s.io/v1/EndpointSlice":
+          gvr: {group: discovery.k8s.io, version: v1, resource: endpointslices}
+          namespaced: true
+      objects:
+        - kind: EndpointSlice
+          apiVersion: discovery.k8s.io/v1
+          metadata: {name: kubernetes, namespace: default}
+          addressType: IPv4
+    asserts:
+      - failedTemplate:
+          errorPattern: "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate .* this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says"
+
