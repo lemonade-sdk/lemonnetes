@@ -1419,12 +1419,12 @@ jobs:
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/hello-again.ps1" 2>&1 |
             bash .github/scripts/redact-credentials.sh | sed -E 's/l8s[-_][0-9a-f]{16,}/<redacted>/g' || true
+          # No ::group:: sections: the run's page collapses them, and a copy of the page holds only their titles.
           for deploy in lemonade-gateway lemonade; do
             for previous in false true; do
-              echo "::group::deploy/$deploy's log, previous container: $previous"
+              echo "=== deploy/$deploy's log, previous container: $previous"
               kubectl -n lemonade logs "deploy/$deploy" --all-containers --previous="$previous" --timestamps 2>&1 |
                 bash .github/scripts/redact-credentials.sh || true
-              echo "::endgroup::"
             done
           done
 
