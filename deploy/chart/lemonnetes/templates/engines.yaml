@@ -57,7 +57,7 @@ metadata:
   labels:
     {{- include "l8s.labels" $ | nindent 4 }}
     {{- /* The engine each version is of, so control tells a retag, which cuts open answers, from a removal. */}}
-    l8s.lemonade-server.ai/engine: {{ .name }}
+    l8s.lemonade-server.ai/engine: {{ .name | quote }}
 spec:
   {{- include "l8s.deploymentSpec" (list $ .) | fromJson | toYaml | nindent 2 }}
 {{- end }}

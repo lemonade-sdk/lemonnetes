@@ -1633,3 +1633,20 @@ tests:
           path: metadata.labels["l8s.lemonade-server.ai/engine"]
           value: finance-legal
         documentSelector: {path: spec.trustedFor, value: [finance, legal]}
+
+  - it: labels an engine whose name reads as a number or a boolean with that name, as a string
+    template: engines.yaml
+    set:
+      models: [Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: "123", model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192}
+        - {name: "true", model: Qwen3-4B-Instruct-2507-GGUF, tags: [legal], ctxSize: 8192}
+    asserts:
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/engine"]
+          value: "123"
+        documentSelector: {path: spec.trustedFor, value: [finance]}
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/engine"]
+          value: "true"
+        documentSelector: {path: spec.trustedFor, value: [legal]}
