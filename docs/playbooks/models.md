@@ -155,7 +155,7 @@ kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<old model>
 
 ### On a GPU
 
-The gateway loads every engine at once, so the chart checks that each host's engines fit its `gpuMemoryMiB`. Each engine counts its model's `weightsMiB`, `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, `kvCacheMiBPerSlot` times `engineParallel`, and `engineOverheadMiB`, 1,536 by default, for its compute buffer and working memory, which no run at the chart's flags has measured yet. Past `gpuMemoryMiB`, Helm stops the install or upgrade before it changes the release:
+The gateway loads every engine at once, so the chart checks that each host's engines fit its `gpuMemoryMiB`. Each engine counts its model's `weightsMiB`, `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, `kvCacheMiBPerSlot` times `engineParallel`, and `engineOverheadMiB`, 1,536 by default, for its compute buffer and working memory, which no run at the chart's flags has measured yet. A `kokoro` engine, or one whose model sets its recipe's backend to `cpu`, runs on the CPU, so it counts in Lemonade's memory request, its `weightsMiB` twice and its `computeMiB`, not here. Past `gpuMemoryMiB`, Helm stops the install or upgrade before it changes the release:
 
 ```text
 the engines on host host-1 take 119096 MiB of GPU memory, more than its gpuMemoryMiB, 64042: qwen3-6-35b-a3b-gguf-98c881 29095 MiB, gpt-oss-120b-mxfp-gguf-07be7a 64619 MiB, qwen3-coder-30b-a3b-instruct-gguf-9378da 25382 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines

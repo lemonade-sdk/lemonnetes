@@ -14,12 +14,15 @@
 {{- $sizes := list }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
+{{- /* Kokoro, and a recipe whose model sets its CPU build, run on the CPU, so they count below in host memory. */}}
+{{- if not (or (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $size := add (required (printf "model %s needs weightsMiB, its files' size: the check against gpuMemoryMiB counts engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB) $.Values.engineOverheadMiB }}
 {{- if $engine.ctxSize }}
 {{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: the check against gpuMemoryMiB counts engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) (mul (.kvCacheMiBPerSlot | default 0) $.Values.engineParallel) }}
 {{- end }}
 {{- $total = add $total $size }}
 {{- $sizes = append $sizes (printf "%s %d MiB" $engine.name $size) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if gt (int $total) (int $lemonade.gpuMemoryMiB) }}
@@ -73,7 +76,25 @@ sizes: findings.md, section 1. */}}
 {{- $memory = add $memory . }}
 {{- end }}
 {{- else }}
-{{- $memory = add $memory (mul (len $lemonade.engines) .Values.engineMemoryMiB) }}
+{{- $models := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $_ := set $models .name . }}
+{{- end }}
+{{- $files := dict }}
+{{- range $engine := $lemonade.engines }}
+{{- $model := get $models $engine.model | default dict }}
+{{- if or (eq $model.recipe "kokoro") (eq (get ($model.recipeOptions | default dict) (printf "%s_backend" $model.recipe) | toString) "cpu") }}
+{{- /* On the CPU beside a device, as on the CPU above: its weights, its files once in the page cache, and the rest of its process. */}}
+{{- $weights := required (printf "model %s needs weightsMiB, its files' size: engine %s runs on the CPU, so Lemonade's memory request holds its weights. Name a catalog model, or see the models playbook's Size engines section" $model.name $engine.name) $model.weightsMiB }}
+{{- $_ := set $files $model.name $weights }}
+{{- $memory = add $memory $weights (required (printf "model %s needs computeMiB: engine %s runs on the CPU, so Lemonade's memory request holds what its process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" $model.name $engine.name) $model.computeMiB) }}
+{{- else }}
+{{- $memory = add $memory $.Values.engineMemoryMiB }}
+{{- end }}
+{{- end }}
+{{- range $files }}
+{{- $memory = add $memory . }}
+{{- end }}
 {{- end }}
 {{- $_ := set $requests "memory" (printf "%dMi" $memory) }}
 {{- end }}
