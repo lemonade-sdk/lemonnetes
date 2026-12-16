@@ -607,7 +607,13 @@ pub fn skew(nodes: &[Node], leases: &[Lease]) -> Vec<Problem> {
                 .managed_fields
                 .iter()
                 .flatten()
-                .filter(|f| f.manager.as_deref() == Some("kubelet"))
+                // The writer of renewTime, whatever its manager is called.
+                .filter(|f| {
+                    f.fields_v1
+                        .as_ref()
+                        .and_then(|owned| owned.0.get("f:spec")?.get("f:renewTime"))
+                        .is_some()
+                })
                 .filter_map(|f| Some(f.time.as_ref()?.0.as_second()))
                 .max()?;
             let ahead = renewed - written;
@@ -1045,8 +1051,10 @@ mod tests {
         let lease = |name: &str, renewed: &str, written: &str| -> Lease {
             serde_json::from_value(serde_json::json!({
                 "metadata": {"name": name, "namespace": "kube-node-lease", "managedFields": [
-                    {"manager": "kube-controller-manager", "operation": "Update", "time": "2026-12-16T09:00:00Z"},
-                    {"manager": "kubelet", "operation": "Update", "time": written}
+                    {"manager": "kube-controller-manager", "operation": "Update", "time": "2026-12-16T11:00:00Z",
+                     "fieldsType": "FieldsV1", "fieldsV1": {"f:metadata": {"f:ownerReferences": {}}}},
+                    {"manager": "k3s", "operation": "Update", "time": written,
+                     "fieldsType": "FieldsV1", "fieldsV1": {"f:spec": {"f:holderIdentity": {}, "f:renewTime": {}}}}
                 ]},
                 "spec": {"holderIdentity": name, "renewTime": renewed}
             }))
