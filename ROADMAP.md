@@ -85,7 +85,6 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Timings in the audit line:** when a slow request can't be placed.
 - **Token counts in the audit line:** each request's input and output tokens, so usage adds up per person.
 - **OTLP traces:** an in-cluster collector, with Lemonade's options that hide content forced on; when a team runs one.
-- **Backups and restore:** which volumes and Secrets to keep, a snapshot of K3s's datastore, and a restore that keeps revoked keys revoked. Velero's file-system backup takes K3s's default local volumes, not hostPath ones; when a team backs up a cluster.
 - **Air-gapped installs:** K3s, images, builds, and models from a mirror the team runs; when a team's hosts have no internet.
 - **Rights after their policy:** at an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace; when the chart can grant them after the policy loads.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
