@@ -1696,6 +1696,12 @@ jobs:
           l8s install --no-k3s 2> "$RUNNER_TEMP/install.err" || { cat "$RUNNER_TEMP/install.err"; exit 1; }
           grep -F 'k3d-l8s-agent-0 joined, but no cluster admin admitted it, so it serves nothing' "$RUNNER_TEMP/install.err"
           [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
+          # Nor does it run anything of the release's: no Lemonade, and no engine.
+          [ -z "$(kubectl -n lemonade get deploy lemonade-k3d-l8s-agent-0 --ignore-not-found -o name)" ]
+          if kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | grep -qx k3d-l8s-agent-0; then
+            echo "::error::an engine runs on agent-0, which no cluster admin admitted"
+            exit 1
+          fi
           { l8s status || true; } | grep -F 'k3d-l8s-agent-0 joined, but no cluster admin admitted it'
           [ "$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath="{.data.$host}")" = "$id" ]
           sleep 30
