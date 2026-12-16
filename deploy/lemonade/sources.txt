@@ -81,9 +81,6 @@ d375de2f743f112835fc0eef2a9c305c1109371954cf53e109b7f046fe58c1bc  https://snapsh
 ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379  https://snapshot.debian.org/archive/debian/20250227T210548Z/pool/main/libd/libdrm/libdrm_2.4.124.orig.tar.xz
 147fcfb0650ea0c667c91685da28b6eef0c20989ee1b34e1f00ff3f7f923cc7d  https://snapshot.debian.org/archive/debian/20250227T210548Z/pool/main/libd/libdrm/libdrm_2.4.124.orig.tar.xz.asc
 5f593aed87a1814068f8a29ab8b73c78630911a24ed8461d1d0e1c892c4b3c21  https://snapshot.debian.org/archive/debian/20250401T143957Z/pool/main/libd/libdrm/libdrm_2.4.124-2.debian.tar.xz
-1faea2073588dc3310133fb2dca5b9b6d3e759ae8653c2afefa1c802085cf544  https://snapshot.debian.org/archive/debian/20250117T150945Z/pool/main/libe/libedit/libedit_3.1-20250104-1.dsc
-23792701694550a53720630cd1cd6167101b5773adddcb4104f7345b73a568ac  https://snapshot.debian.org/archive/debian/20250117T150945Z/pool/main/libe/libedit/libedit_3.1-20250104.orig.tar.gz
-2720852d7c1bb1634b682ed24d700e0313167e5a5529a5b7cc95a5d0e24273fe  https://snapshot.debian.org/archive/debian/20250117T150945Z/pool/main/libe/libedit/libedit_3.1-20250104-1.debian.tar.xz
 af3327227dbbf12fff281f71b7feb90371d2dbe597f3129e38b93c3faadcea61  https://snapshot.debian.org/archive/debian/20250315T025205Z/pool/main/libi/libidn2/libidn2_2.3.8-2.dsc
 bbad1678d35d28e2c62e6a2577083829461402d9e47b908791c55314a5cb5e04  https://snapshot.debian.org/archive/debian/20250309T221933Z/pool/main/libi/libidn2/libidn2_2.3.8.orig.tar.gz
 8995cab7db361d9d6989eab26d9b521c74236960a5d78250121c8d369b013bd8  https://snapshot.debian.org/archive/debian/20250309T221933Z/pool/main/libi/libidn2/libidn2_2.3.8.orig.tar.gz.asc
@@ -129,16 +126,10 @@ d4a124405528eba3cf8794cc4fb8c4339ad74e79dd916fc0565b3a30c9fc1fe3  https://snapsh
 31a7abc4f129dcf6f27ae912c3eedcb94d25ad2e8f317f69df6eda0bc4e4f2f3  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5.orig.tar.gz
 0c7666da02d66ab785584cd16a6f9324f0d949555734e70b3b1385e525c7860b  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5.orig.tar.gz.asc
 7ec2e7da28c38723aa115ce2bd18389f7d73e716b0f50bec9e6e0d1b24f19954  https://snapshot.debian.org/archive/debian/20241119T143028Z/pool/main/libx/libxdmcp/libxdmcp_1.1.5-1.diff.gz
-04b1da890535b11e3db231f39114ee09e643badceff79441d749d0ca78efaaa5  https://snapshot.debian.org/archive/debian/20260609T203938Z/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3.dsc
-4fe913dec8b1ab89d13b489b419a8203176ea39e931eaa0d25b17eafb9c279e9  https://snapshot.debian.org/archive/debian/20240926T203024Z/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14.orig.tar.xz
-3b6d265f482d6a8fbe3c056d2006fb3b563b4a838f7258b388ac5f0b29206921  https://snapshot.debian.org/archive/debian/20260609T203938Z/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3.debian.tar.xz
 a0a5c9fb10a27f84ef2280bfa5885e01e1dbe8f68ff9236bb6f22c7abb2c4ad0  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3-1.dsc
 6233ccd9fa80198835efc3039cdf8086ab2b218b17e77ebdb0a19913fcee58d3  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3.orig.tar.gz
 38d8dea031c58aee780117d8c1ab17569580b7ee4de2876ce3753dc7526da67d  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3.orig.tar.gz.asc
 e84dfe14637642e84a5a6523f771d7b55b271cac5cb0532aaf36acf776c8e4a5  https://snapshot.debian.org/archive/debian/20250325T144304Z/pool/main/libx/libxshmfence/libxshmfence_1.3.3-1.diff.gz
-1559a483908ca0c8d4124448a551da5f87ab644771352a5335b1b01d07fe732f  https://snapshot.debian.org/archive/debian/20250314T145501Z/pool/main/l/llvm-toolchain-19/llvm-toolchain-19_19.1.7-3.dsc
-ae498f3bc58ae2d9f64ef5f0c035c4240152bf015a5b7738b15c22e93bdc97ce  https://snapshot.debian.org/archive/debian/20250116T144842Z/pool/main/l/llvm-toolchain-19/llvm-toolchain-19_19.1.7.orig.tar.xz
-bcbccbc6ae715ac84bd21bb7e1175fba483abc0993a6066aa49236c473bce7df  https://snapshot.debian.org/archive/debian/20250314T145501Z/pool/main/l/llvm-toolchain-19/llvm-toolchain-19_19.1.7-3.debian.tar.xz
 c3605bc68cd140db19523c1b80ecd4aa1d77d5b528f15902995ef9ddbbc8f07e  https://snapshot.debian.org/archive/debian/20260627T205430Z/pool/main/m/mesa/mesa_25.0.7-2+deb13u1.dsc
 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6  https://snapshot.debian.org/archive/debian/20250612T145057Z/pool/main/m/mesa/mesa_25.0.7.orig.tar.xz
 e997b2207447a4a92167941696c1ff2818161a8ad9df373ec0f1e5407a308df0  https://snapshot.debian.org/archive/debian/20250612T145057Z/pool/main/m/mesa/mesa_25.0.7.orig.tar.xz.asc
@@ -185,6 +176,3 @@ f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728  https://snapsh
 03b4da461e507338731b86183e989e0e9c3fa28f34d8739f0b30d8dd9b88bce8  https://snapshot.debian.org/archive/debian/20250220T025137Z/pool/main/w/wayland/wayland_1.23.1-3.dsc
 158ec49af498f2558c7fbf7e8b070d010d4e270cc6076003a18a6c813f87e244  https://snapshot.debian.org/archive/debian/20250128T025224Z/pool/main/w/wayland/wayland_1.23.1.orig.tar.gz
 f48a224e6d744d33ab00378b7a7f2b3ab6461706e30b722e320d047d880e70c8  https://snapshot.debian.org/archive/debian/20250220T025137Z/pool/main/w/wayland/wayland_1.23.1-3.diff.gz
-503d4e990e0d6e2012d4ef97e31ff6a7dcd8b0ead582e58be07c84dc6b6d0df3  https://snapshot.debian.org/archive/debian/20241105T084106Z/pool/main/z/z3/z3_4.13.3-1.dsc
-f59c9cf600ea57fb64ffeffbffd0f2d2b896854f339e846f48f069d23bc14ba0  https://snapshot.debian.org/archive/debian/20241105T084106Z/pool/main/z/z3/z3_4.13.3.orig.tar.gz
-25a36c2b45e85b24620da6dec8fbb2095d41cbe1b03b27b5da007ff9c922e9ca  https://snapshot.debian.org/archive/debian/20241105T084106Z/pool/main/z/z3/z3_4.13.3-1.debian.tar.xz
