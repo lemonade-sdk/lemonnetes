@@ -28,10 +28,17 @@ kubernetesProvider:
     "apps/v1/Deployment":
       gvr: {group: apps, version: v1, resource: deployments}
       namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
   objects:
     - apiVersion: apps/v1
       kind: Deployment
       metadata: {name: coredns, namespace: kube-system}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: l8s-registry-tls, namespace: lemonade}
+      data: {ca.crt: Q0E=, tls.crt: Q0VSVA==, tls.key: S0VZ}
     - apiVersion: v1
       kind: Node
       metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
@@ -399,3 +406,55 @@ tests:
         documentSelector:
           path: kind
           value: ConfigMap
+
+  - it: keeps the server's push password and zot's key off a ROCm builder host, whose node reads the Secrets its pods mount
+    template: build.yaml
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: registry-push
+            secret:
+              secretName: l8s-registry-rocm-push
+              items:
+                - {key: password, path: password}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: registry-ca
+            configMap:
+              name: lemonade-download
+              items:
+                - {key: registry-ca.crt, path: ca.crt}
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 6
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '--username l8s-rocm-push --password-stdin'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'case " l8s/builds/llamacpp/rocm-gfx1100:[0-9a-f]{64} l8s/builds/therock/rocm-gfx1100:[0-9a-f]{64} " in'
+
+  - it: gives the ROCm build Jobs the registry's CA alone, and has the download Job push only what it packs, as l8s-push
+    template: download.yaml
+    asserts:
+      - equal:
+          path: data["registry-ca.crt"]
+          value: CA
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '--username l8s-push --password-stdin'
+        documentSelector:
+          path: kind
+          value: Job
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'rocm-gfx'
+        documentSelector:
+          path: kind
+          value: Job

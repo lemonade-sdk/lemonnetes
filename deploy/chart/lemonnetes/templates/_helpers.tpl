@@ -347,6 +347,9 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if and (eq $backend "rocm") (or (has (printf "llamacpp/%s" $build) $builds) (has (printf "whispercpp/%s" $build) $builds) (has (printf "sd-cpp/%s" $build) $builds)) }}
 {{- $builds = concat $builds (list (printf "llamacpp/%s" $build) (printf "therock/%s" $build)) }}
 {{- end }}
+{{- if and (has (printf "therock/%s" $build) $builds) (not (dig "data" "ca.crt" "" (lookup "v1" "Secret" $.Release.Namespace "l8s-registry-tls" | default dict))) }}
+{{- fail (printf "host %s's ROCm build Job checks the registry's certificate against ca.crt in Secret l8s-registry-tls, which a builder gets alone, apart from zot's key, but it isn't there: create it as the several-hosts playbook's step 6 does" $host) }}
+{{- end }}
 {{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" $host "host" $suffix "kind" $kindName "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) $kind.deviceGroups (not $devices)) "backend" $backend "build" $build "builds" ($builds | uniq | sortAlpha) "gpuMemoryMiB" ($kind.gpuMemoryMiB | default 0) "engines" $on) }}
 {{- end }}
 {{- end }}
@@ -1265,12 +1268,12 @@ done < /etc/lemonade/{{ $list }}
 {{- end }}
 {{- end }}
 
-{{- /* The container that pushes each image a pack left in /pack, as the only holder of the push password, and deletes it. */}}
+{{- /* The container that pushes each image a pack left in /pack, as the only holder of user's push
+password, and deletes it: only the images in expected, the paths its Job packs. */}}
 {{- define "l8s.pushContainer" -}}
-{{- $images := include "l8s.images" . | fromJson }}
-{{- $expected := list }}
-{{- range $images.models }}{{ $expected = append $expected .path }}{{ end }}
-{{- range $images.builds }}{{ $expected = append $expected .path }}{{ end }}
+{{- $user := index . 1 }}
+{{- $expected := index . 2 }}
+{{- with index . 0 }}
 - name: push
   image: {{ .Values.registry.oras.image }}
   command:
@@ -1297,7 +1300,7 @@ done < /etc/lemonade/{{ $list }}
           layer=$((layer + 1))
         done
         {{- /* The created time is fixed, so a pack pushed twice keeps its digest. */}}
-        oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin \
+        oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin \
           --annotation org.opencontainers.image.created=1970-01-01T00:00:00Z \
           --config config.json:application/vnd.oci.image.config.v1+json "$ref" "$@" \
           < /etc/l8s-registry-push/password ||
@@ -1328,6 +1331,7 @@ done < /etc/lemonade/{{ $list }}
       readOnly: true
     - name: tmp
       mountPath: /tmp
+{{- end }}
 {{- end }}
 
 {{- /* With hostKinds, each GPU family whose ROCm builds the hosts lack, as JSON: built on the first host

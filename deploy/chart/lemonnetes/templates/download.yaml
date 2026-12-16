@@ -67,6 +67,10 @@ data:
   {{- end }}
   {{- end }}
   {{- $_ := set $files "available.txt" (join "" $available) }}
+  {{- /* For the ROCm build Jobs on hosts, whose node may read every Secret its pods mount, so not zot's key beside it. */}}
+  {{- with dig "data" "ca.crt" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-tls" | default dict) }}
+  {{- $_ := set $files "registry-ca.crt" (b64dec .) }}
+  {{- end }}
   {{- end }}
   {{- omit $files "defaults.json" | toYaml | nindent 2 }}
 ---
@@ -259,7 +263,11 @@ spec:
             {{- end }}
       {{- if .Values.hostKinds }}
       containers:
-        {{- include "l8s.pushContainer" . | nindent 8 }}
+        {{- $pushed := list }}
+        {{- $images := include "l8s.images" . | fromJson }}
+        {{- range $images.models }}{{ $pushed = append $pushed .path }}{{ end }}
+        {{- range $images.builds }}{{ if not .family }}{{ $pushed = append $pushed .path }}{{ end }}{{ end }}
+        {{- include "l8s.pushContainer" (list . "l8s-push" $pushed) | nindent 8 }}
       {{- end }}
       volumes:
         - name: data

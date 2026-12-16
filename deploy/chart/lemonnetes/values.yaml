@@ -75,7 +75,9 @@ zot:
   mountConfig: true
   # A layer is a model file or a build, up to tens of GB, so a push or a pull gets an hour, not zot's default minute.
   # Each repository keeps the tag the chart's Jobs last checked, which is the current release's, and
-  # the last two pushed, for a rollback; zot's hourly collection deletes the rest.
+  # the last two pushed, for a rollback; zot's hourly collection deletes the rest. l8s-push, which the
+  # server's Jobs hold, writes every repository; l8s-rocm-push, which ROCm build Jobs on hosts hold,
+  # only ROCm builds, so a builder's root can't touch the models or the other builds.
   configFiles:
     config.json: |-
       {
@@ -106,6 +108,10 @@ zot:
               "**": {
                 "anonymousPolicy": ["read"],
                 "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update"]}]
+              },
+              "l8s/builds/*/rocm-*": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push", "l8s-rocm-push"], "actions": ["read", "create", "update"]}]
               }
             }
           }

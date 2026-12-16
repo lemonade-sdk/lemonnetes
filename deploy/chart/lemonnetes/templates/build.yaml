@@ -108,7 +108,7 @@ spec:
               mountPath: /etc/l8s-registry
               readOnly: true
       containers:
-        {{- include "l8s.pushContainer" . | nindent 8 }}
+        {{- include "l8s.pushContainer" (list . "l8s-rocm-push" $paths) | nindent 8 }}
       volumes:
         {{- /* The builds, unpacked and packed, take twice their size here: about 26 GB for TheRock's. */}}
         - name: data
@@ -120,15 +120,17 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- /* Not zot's Secret, which also holds its key, nor the server's push password: a host's node reads
+        the Secrets its pods mount. */}}
         - name: registry-ca
-          secret:
-            secretName: l8s-registry-tls
+          configMap:
+            name: {{ .Release.Name }}-download
             items:
-              - key: ca.crt
+              - key: registry-ca.crt
                 path: ca.crt
         - name: registry-push
           secret:
-            secretName: l8s-registry-push
+            secretName: l8s-registry-rocm-push
             items:
               - key: password
                 path: password

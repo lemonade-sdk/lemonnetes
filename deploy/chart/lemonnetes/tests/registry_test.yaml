@@ -73,6 +73,46 @@ tests:
           data: {password: a2VwdA==}
         - kind: Secret
           apiVersion: v1
+          metadata: {name: l8s-registry-rocm-push, namespace: lemonade}
+          data: {password: cm9jbQ==}
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-htpasswd, namespace: lemonade}
+          data: {htpasswd: bDhzLXB1c2g6aGFzaApsOHMtcm9jbS1wdXNoOmhhc2gy}
+    asserts:
+      - equal:
+          path: data.password
+          value: a2VwdA==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-push
+      - equal:
+          path: data.password
+          value: cm9jbQ==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-rocm-push
+      - equal:
+          path: data.htpasswd
+          value: bDhzLXB1c2g6aGFzaApsOHMtcm9jbS1wdXNoOmhhc2gyCg==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-htpasswd
+
+  - it: adds the ROCm build Jobs' credential, which writes only ROCm builds, on an upgrade from a release without it, keeping the push password
+    template: registry.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata: {name: l8s-registry-push, namespace: lemonade}
+          data: {password: a2VwdA==}
+        - kind: Secret
+          apiVersion: v1
           metadata: {name: l8s-registry-htpasswd, namespace: lemonade}
           data: {htpasswd: bDhzLXB1c2c6aGFzaA==}
     asserts:
@@ -83,8 +123,15 @@ tests:
           path: metadata.name
           value: l8s-registry-push
       - equal:
+          path: data.username
+          value: bDhzLXJvY20tcHVzaA==
+        documentSelector:
+          path: metadata.name
+          value: l8s-registry-rocm-push
+      - matchRegex:
           path: data.htpasswd
-          value: bDhzLXB1c2c6aGFzaAo=
+          pattern: '^l8s-push:\$2a\$10\$[^\n]+\nl8s-rocm-push:\$2a\$10\$[^\n]+\n$'
+          decodeBase64: true
         documentSelector:
           path: metadata.name
           value: l8s-registry-htpasswd
