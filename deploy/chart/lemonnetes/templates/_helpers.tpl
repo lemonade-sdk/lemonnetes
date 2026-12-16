@@ -332,8 +332,9 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- if $fits }}
 {{- $recipe := get $recipes .model }}
-{{- if and (eq $recipe "kokoro") (ne $arch "amd64") }}
-{{- fail (printf "engine %s would run on host %s, which is %s, but Lemonade runs kokoro models on x86-64 only: set the engine's hostKind to a kind of x86-64 hosts" .name $host ($arch | default "of no architecture its labels name")) }}
+{{- /* Lemonade's Linux builds of these, for the CPU, Vulkan, and ROCm, are x86-64 only. */}}
+{{- if and (ne $arch "amd64") (has $recipe (list "kokoro" "whispercpp" "sd-cpp")) }}
+{{- fail (printf "engine %s would run on host %s, which is %s, but Lemonade's Linux builds of %s are x86-64 only: serve %s models on x86-64 hosts, which share an x86-64 server's architecture" .name $host ($arch | default "of no architecture its labels name") $recipe $recipe) }}
 {{- end }}
 {{- $builds = append $builds (printf "%s/%s" $recipe (ternary "cpu" $build (eq $recipe "kokoro"))) }}
 {{- $engine := merge (dict "node" $host "service" $service "hostKind" $kindName) (deepCopy .) }}
