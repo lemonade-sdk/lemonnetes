@@ -599,7 +599,8 @@ impl Shaped for ChatTool<'_> {
 
 /// A Responses API tool, which llama-server makes the function of a chat tool if its type is
 /// function: then a name that isn't text, or a description or `defer_loading` of another shape,
-/// logs every tool of the request, as a chat tool's would. A tool of another type it skips.
+/// logs every tool of the request, as a chat tool's would. A tool of another type it skips, logging
+/// the type as the request gave it.
 #[derive(Deserialize)]
 struct ResponsesTool<'a>(#[serde(borrow)] &'a RawValue);
 
@@ -612,8 +613,8 @@ impl Shaped for ResponsesTool<'_> {
         let function = field("type")
             .and_then(|kind| serde_json::from_str::<String>(kind).ok())
             .is_some_and(|kind| kind == "function");
-        !function
-            || (field("name").is_some_and(|name| name.starts_with('"'))
+        function
+            && (field("name").is_some_and(|name| name.starts_with('"'))
                 && field("description").is_none_or(|d| d.starts_with('"'))
                 && field("defer_loading").is_none_or(|d| matches!(d, "true" | "false")))
     }
@@ -1114,7 +1115,7 @@ fn within_responses_shapes<'a>(
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "invalid_body",
-            "tools is an array of tools, each of type function with a name of text, its description text, and defer_loading true or false, or of another type, as llama-server reads them",
+            "tools is an array of tools, each of type function with a name of text, its description text, and defer_loading true or false, as llama-server reads them: it serves no other type",
         ));
     }
     // The tool choice and response format go on as they came.
@@ -3181,6 +3182,9 @@ mod tests {
      {
         for (field, value) in [
             ("tools", r#"["secret"]"#),
+            // llama-server logs the type of a tool it skips, as the request gave it.
+            ("tools", r#"[{"type": "secret"}]"#),
+            ("tools", r#"[{"type": "web_search_preview"}]"#),
             (
                 "tools",
                 r#"[{"type": "function", "description": "secret"}]"#,
@@ -3240,7 +3244,6 @@ mod tests {
             ],
             "tools": [
                 {"type": "function", "name": "f", "description": "d", "parameters": {"type": "object"}, "strict": true, "defer_loading": false},
-                {"type": "web_search_preview"},
             ],
             "tool_choice": {"type": "function", "function": {"name": "f"}},
             "extra_params": {"min_p": 0.1},
