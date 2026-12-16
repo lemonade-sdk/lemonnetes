@@ -55,7 +55,7 @@ The operator is the controller of the people's data Lemonnetes holds, and owns i
 | The API server's audit log: who changed which object, naming Users and Sessions, never a body | 30 days, in at most 10 files of 100 MB, on the K3s server, set by K3s's `audit-log-maxage`, `audit-log-maxbackup`, and `audit-log-maxsize` | As root on the K3s server, in `/var/lib/rancher/k3s/server/logs/`; the files go with rotation |
 | Recent prompts, as cached tokens in their label's engine | In memory, while a slot keeps them | `kubectl -n lemonade rollout restart deploy/lemonade` clears every engine's |
 | Open WebUI's account and every chat, in plaintext | On its volume, with no expiry | The person exports or deletes their own chats in their account. Delete the install's namespace, with its volume, as [Open WebUI](playbooks/connect-apps.md#open-webui) says |
-| Coder's account, and a workspace's home volume, Claude Code's transcripts included | Until deleted | `coder delete <workspace>` deletes its volume, and `coder users delete <name>` the account. On local-path storage, a deleted volume's files stay on disk, not overwritten |
+| Coder's account, and a workspace's home volume, Claude Code's transcripts included | Until deleted; Claude Code deletes a transcript 30 days after its session's last use, its [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) default, in a sweep when a later session starts | `coder delete <workspace>` deletes its volume, and `coder users delete <name>` the account. On local-path storage, a deleted volume's files stay on disk, not overwritten |
 
 ## Who it defends against
 
