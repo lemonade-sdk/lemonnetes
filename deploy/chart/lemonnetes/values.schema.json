@@ -267,6 +267,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "drainSeconds": {
+      "type": "integer",
+      "minimum": 1
+    },
     "gpuMemoryMiB": {
       "type": "integer",
       "minimum": 0
@@ -302,6 +306,14 @@
           "minimum": 1
         },
         "headersTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "holdSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "drainSeconds": {
           "type": "integer",
           "minimum": 1
         },

@@ -28,10 +28,11 @@ l8s keeps its settings in `%APPDATA%\l8s\config.json`, such as the namespace and
 **With the gateway,** a cluster admin first applies the custom resource definitions and the chart's cluster-scoped objects:
 
 - the gateway's read of Nodes, the admission policy on Sessions, and the PriorityClass;
+- the gateway's writes to Lemonade's pods, in the release's namespace, beside the admission policy that keeps them to Lemonade's pods, the annotations control sets, and its memory request;
 - a ClusterRole that makes every namespace admin a full Lemonnetes operator in that namespace, Users and Sessions included;
 - with tools, the sandboxes' namespace, `lemonade-sandboxes`.
 
-That grants nothing new, since a namespace admin can already read Lemonade's key from its Secret. The cluster admin runs these, with the namespace admin's `values.yaml`:
+Apart from the pod writes, which come only with their policy, that grants nothing new, since a namespace admin can already read Lemonade's key from its Secret. The cluster admin runs these, with the namespace admin's `values.yaml`, and runs the first two again with each new chart version before the namespace admin upgrades:
 
 ```bash
 helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side -f -
@@ -55,5 +56,11 @@ GitOps tools such as Argo CD render the chart without reading the cluster, so se
 - `tls.source` to `cert-manager` or `existing`. They'd make the chart's own certificate again at each render.
 - `apiKey.existingSecret`.
 - `node`, the addresses apps use, and `gateway.apiServer`, from `kubectl get endpointslice -n default kubernetes`.
+- On the CPU, `devices: {}`. A null, as `--set devices=null` gives, doesn't survive in values a custom resource holds, such as Argo CD's `valuesObject`: the API server drops it, and the chart then asks for a GPU.
 - With tools, `tools.agentgateway.existingSecret`, and `clusterDNS.serviceIP`, from `kubectl -n kube-system get service -l k8s-app=kube-dns`.
-- With several hosts, the registry's push password, as [Upgrade, or move from one host](several-hosts.md#upgrade-or-move-from-one-host) says.
+
+Argo CD 3.6.6, checked on kind on the CPU with `backend: cpu` by every pull request's CI, makes the first install, and takes over a release Helm installed with the same values. Each later sync runs the download Job once; with no change, and with an engine's context changed, Lemonade's pod stays, and stays ready, and nothing stops it. Deleting the Application, even with its resources, leaves the models' volume and the models on it, as `helm uninstall` does. With a `backend` of `auto`, `rocm`, or `cuda`, each sync stops Lemonade while the download Job holds its devices ([engine builds, by backend](models.md#engine-builds-by-backend)); measured once on kind, a sync with no change and `auto` left Lemonade unready for 19 s of 50 s, and automated sync with self-heal started no sync in 3 minutes with nothing changed.
+
+Argo CD runs one host only. Install [several hosts](several-hosts.md) with Helm or `l8s`, and point no Argo CD Application at them: with prune, a sync could remove their Lemonades and engines.
+
+Enable prune, with `prune: true` under the Application's `syncPolicy.automated`, or `--prune` on `argocd app sync`. The chart names each ModelDeployment after its engine and a hash of its settings, so without prune, a changed or removed engine leaves its old ModelDeployment, and a removed model its Model, in the cluster, and the Application stays OutOfSync.

@@ -354,6 +354,7 @@ dependencies = [
  "policy",
  "schemars",
  "serde",
+ "serde-saphyr 3.0.0",
  "serde_json",
  "shuttle",
  "shuttle-parking_lot",

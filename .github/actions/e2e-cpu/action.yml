@@ -26,8 +26,9 @@ inputs:
   suites:
     description: >-
       What to run once Lemonnetes is installed: all; smoke, the tests marked smoke and the NetworkPolicy check; read, the suites
-      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download, the
-      download Job's tests; or none, for a job whose own steps come next.
+      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download-upgrade,
+      the download tests of failed upgrades, their recovery, and rollbacks; download-change, the download tests of changes
+      Lemonade takes without a restart, and of its pin checks; or none, for a job whose own steps come next.
     default: all
   engines:
     description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, only those whose recipe is llamacpp. A test marked with engines the install doesn't declare is deselected.
@@ -113,7 +114,7 @@ runs:
         AGENT_SANDBOX_SHA256: 1fe83dff2536a643edf7d001c4585d77155176f6d570204f408159d9ac9d0fe5
       run: |
         source .github/scripts/annotate-failures.sh 'agent-sandbox'
-        curl -fsSL -o "$RUNNER_TEMP/agent-sandbox.yaml" "$AGENT_SANDBOX"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/agent-sandbox.yaml" "$AGENT_SANDBOX"
         echo "$AGENT_SANDBOX_SHA256  $RUNNER_TEMP/agent-sandbox.yaml" | sha256sum -c
         sed -i 's#image: registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.12$#&@sha256:b0ee91a42129919179baf5f429979fee3ab1a3dac6855110b4648a6ff4b44103#' "$RUNNER_TEMP/agent-sandbox.yaml"
         kubectl apply --server-side -f "$RUNNER_TEMP/agent-sandbox.yaml"
@@ -163,7 +164,17 @@ runs:
           dns=$(kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.clusterIP}')
           values+=(--skip-crds --set clusterResources=false --set "gateway.apiServer.cidrs={${cidrs%,}}" --set "gateway.apiServer.ports={${ports%,}}" --set "clusterDNS.serviceIP=$dns" --kube-as-user ci-namespace-admin)
         fi
-        helm install lemonade "$CHART" --namespace lemonade "${values[@]}"
+        # Helm waits for the download hook; its default 5 m cut a slow runner's download short. Under every calling step's timeout, so Helm reports it.
+        # On one host, this chart's install downloads before Helm waits, so --wait ends with the engines Ready, as models.md says; with
+        # hosts, or the base chart, its download runs after Helm's wait, as troubleshooting.md says, so those install without it.
+        wait=()
+        [ -n "$UPGRADE_FROM" ] || [ "$HOSTS" = true ] || wait=(--wait)
+        helm install lemonade "$CHART" --namespace lemonade --timeout 20m "${wait[@]}" "${values[@]}"
+        if [ "${#wait[@]}" != 0 ] && [ "$GATEWAY" = true ]; then
+          # Helm 4's --wait returned, so each engine is Ready now, with nothing more to wait for.
+          kubectl -n lemonade get modeldeployments -o json |
+            jq -e '.items != [] and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))'
+        fi
         if [ "$INSTALL_AS" = namespace-admin ]; then
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain
@@ -199,6 +210,26 @@ runs:
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum -c "$RUNNER_TEMP/keys.sha256"
+
+    - name: Upgrades with Helm's --wait and --rollback-on-failure, with the engine builds unchanged and changed, end deployed with Lemonade serving
+      if: inputs.upgrade-from && contains(fromJSON('["all", "upgrade"]'), inputs.suites)
+      shell: bash
+      run: |
+        source .github/scripts/annotate-failures.sh 'upgrade with --wait'
+        # A llama.cpp backend setting changes the engine builds the download Job installs; null removes it, changing them back.
+        for change in "" "--set settings.llamacpp.backend=cpu" "--set settings.llamacpp.backend=null"; do
+          for mode in --wait --rollback-on-failure; do
+            read -ra extra <<< "$change"
+            echo "== helm upgrade ${change:-with the same values} $mode"
+            helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values "${extra[@]}" "$mode" --timeout 15m
+            status=$(helm -n lemonade status lemonade -o json | jq -r .info.status)
+            ready=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.status.readyReplicas}')
+            echo "The release is $status, with ${ready:-no} ready Lemonade."
+            [ "$status" = deployed ]
+            [ "$ready" = 1 ]
+            kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
+          done
+        done
 
     - name: Install the PodMonitor and PrometheusRule CRDs, then create the gateway's monitor, alerts, and dashboard with the dashboards playbook's command
       if: inputs.upgrade-from
@@ -436,12 +467,35 @@ runs:
         # A failing command rather than exit, so the failure's annotation shows the lines above.
         (exit "$status")
 
-    - name: The download Job, which takes turns with Lemonade; a wrong pin fails the upgrade, and an added model downloads before Lemonade serves it
-      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download"]'), inputs.suites)
+    - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
+      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download-upgrade", "download-change"]'), inputs.suites)
       shell: bash
+      env:
+        LOAD_BALANCER: ${{ inputs.load-balancer }}
+        SUITES: ${{ inputs.suites }}
       run: |
         source .github/scripts/annotate-failures.sh 'download tests'
-        python -m pytest tests/e2e/test_download.py --upgrades
+        export PATH="$RUNNER_TEMP/bin:$PATH" L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+        kubectl -n lemonade get user alice >/dev/null 2>&1 || l8s user add alice --clearance finance,legal
+        KEY_FINANCE=$(l8s key create --user alice --label finance --expires 2h)
+        KEY_LEGAL=$(l8s key create --user alice --label legal --expires 2h)
+        export KEY_FINANCE KEY_LEGAL
+        if [ "$LOAD_BALANCER" = true ]; then
+          kubectl -n lemonade wait --for=jsonpath='{.status.loadBalancer.ingress}' svc/lemonade --timeout=2m
+          eval "$(l8s env --shell sh)"
+          url=${OPENAI_BASE_URL%/v1}
+        else
+          l8s forward >"$RUNNER_TEMP/port-forward-download.log" 2>&1 &
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          url=https://localhost:13308
+        fi
+        export GATEWAY_CA=$L8S_CA
+        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+          { echo "the gateway didn't become ready at $url"; exit 1; }
+        # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
+        markers=()
+        [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
+        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}"
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()
@@ -462,3 +516,11 @@ runs:
         fi
         timeout 60 kubectl top node --request-timeout=30s || true
         timeout 60 kubectl top pod -A --request-timeout=30s || true
+
+    - name: Each request of the tests that serve under load, with how it ended
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: load-${{ github.job }}-${{ inputs.flavor }}-${{ inputs.install-as }}-${{ inputs.suites }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/load
+        if-no-files-found: ignore

@@ -106,7 +106,7 @@ jobs:
           # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
           # renders, and a catalog changed to give any other is refused.
           names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
-          rendered=(--set gateway.enabled=false --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
+          rendered=(--set gateway.enabled=false --set gateway.image=example.com/l8s-gateway:test --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
             --set "gateway.apiServer.ports={6443}" --set-json "models=$names")
           helm template lemonade deploy/chart/lemonnetes "${rendered[@]}" > /dev/null
           for change in \
@@ -339,6 +339,12 @@ jobs:
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false >/dev/null
           helm template lemonade deploy/chart/lemonnetes -f "$every" >/dev/null
+          # Helm 3 creates each resource, and fails on the volume a hook made first, so on one host with models its install
+          # downloads after Helm makes the release's resources, with no volume Job; Helm 4's server-side apply takes the volume over.
+          helm template lemonade deploy/chart/lemonnetes -f tests/e2e/models.yaml --set devices=null --set backend=cpu --set gateway.enabled=false --set gateway.image=example.com/l8s-gateway:test \
+            --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" > "$RUNNER_TEMP/models.yaml"
+          [ "$(grep -c '^    helm.sh/hook: post-install,pre-upgrade,pre-rollback$' "$RUNNER_TEMP/models.yaml")" -gt 0 ]
+          [ "$(grep -c -e 'pre-install' -e '^  name: lemonade-volume$' "$RUNNER_TEMP/models.yaml")" = 0 ]
 
   rust:
     name: Rust
@@ -486,7 +492,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download, apps]
+        shard: [read, upgrade, download-upgrade, download-change, apps]
     env:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
@@ -563,8 +569,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'Open WebUI'
           script=$RUNNER_TEMP/open-webui.sh
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 4
-          cat "$RUNNER_TEMP"/open-webui/{1,2,3,4}.sh > "$script"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 3
+          cat "$RUNNER_TEMP"/open-webui/{1,2,3}.sh > "$script"
           grep -qF 'helm install open-webui ' "$script" ||
             { echo "::error::Connect apps no longer installs Open WebUI as this job expects; update the job with it"; exit 1; }
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
@@ -655,8 +661,9 @@ jobs:
         if: matrix.shard == 'upgrade'
         run: |
           source .github/scripts/annotate-failures.sh 'upgrade again'
-          # The release's own values: the base's after the rollback, or this commit's, whose tools need the gateway.
-          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values
+          # The release's own values: the base's after the rollback, or this commit's, whose tools need the gateway. The base's name
+          # no gateway image, which this repository's chart, unlike a released one, doesn't pin, and its Jobs run.
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.image=l8s-gateway:ci
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
@@ -762,12 +769,13 @@ jobs:
           cp "$dir/key/1.yaml" engines.yaml
           source "$dir/key/1.sh"
           source "$dir/key/2.sh"
-          # The memory the playbook says Lemonade's pod asks for with its two engines, on Try it's CPU install.
+          # The memory the playbook says Lemonade's pod asks for with its two engines, on Try it's CPU install, which
+          # control resizes its pod to in place.
           said=$(grep -o 'asks Kubernetes for [0-9,]* MiB of memory for the two' docs/playbooks/lemonade-on-kubernetes.md | tr -dc 0-9)
-          asked=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[?(@.name=="lemonade")].resources.requests.memory}')
-          echo "With the two engines, Lemonade's pod asks for $asked, and the playbook says ${said:-nothing} MiB."
           [ -n "$said" ]
-          [ "$asked" = "${said}Mi" ]
+          kubectl -n lemonade wait pod -l app.kubernetes.io/component=lemonade --timeout=2m \
+            --for=jsonpath='{.spec.containers[0].resources.requests.memory}'="${said}Mi" ||
+            { echo "::error::Lemonade's pod asks for $(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.containers[0].resources.requests.memory}'), and the playbook says $said MiB"; exit 1; }
           key=$(bash -euo pipefail "$dir/key/3.sh")
           models=$(source "$dir/key/4.sh")
           echo "The gateway lists these models for alice's finance key: $(jq -c '[.data[].id]' <<< "$models")"
@@ -892,7 +900,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download, apps]
+        shard: [read, upgrade, download-upgrade, download-change, apps]
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -965,7 +973,6 @@ jobs:
             tar -xzf claude.tgz -C bin --strip-components=1 package/claude.exe
           )
           blocks=$RUNNER_TEMP/open-webui
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks" --count 1
           # The lines the playbook runs in either shell, and the port-forward without its bash ending, as it says for Windows.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
@@ -1004,7 +1011,6 @@ jobs:
           Start-Background 'port-forward-gateway' @((Get-Command l8s).Source, 'forward') | Out-Null
 
           . "$blocks\connect.ps1"
-          . "$blocks\1.ps1"
           . "$blocks\install.ps1"
           Test-OpenWebUI 'signup'
           $old = kubectl -n open-webui get secret l8s-key -o go-template='{{.data.key | base64decode}}'
@@ -1090,7 +1096,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Download Rancher Desktop
+      - &rancher-desktop-download
+        name: Download Rancher Desktop
         run: |
           source .github/scripts/annotate-failures.sh
           curl -fsSL -o rancher-desktop.msi \
@@ -1098,7 +1105,8 @@ jobs:
           echo "4d75ded96424bcf0429fa310cbf61fb057fbd7860f6376eecbc20ed2623372a393f5fb242efd6767ccb4b0091b096ee77e62c07097011864cc4be30014275ff0  rancher-desktop.msi" |
             sha512sum -c -
 
-      - name: Install Rancher Desktop
+      - &rancher-desktop-install
+        name: Install Rancher Desktop
         shell: pwsh
         run: |
           $log = "$env:RUNNER_TEMP\rancher-desktop-install.log"
@@ -1108,11 +1116,13 @@ jobs:
           # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
           "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      - name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
+      - &wsl-memory
+        name: Give WSL 10 GB, as the README's Windows steps say for a computer with 16 GB
         shell: pwsh
         run: Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=10GB')
 
-      - name: Start Kubernetes in Rancher Desktop
+      - &rancher-desktop-start
+        name: Start Kubernetes in Rancher Desktop
         id: start-rancher-desktop
         timeout-minutes: 20
         shell: pwsh
@@ -1120,7 +1130,8 @@ jobs:
           RD_LOGS_DIR: ${{ runner.temp }}/rd-logs
         run: ./.github/scripts/start-rancher-desktop.ps1
 
-      - name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
+      - &rancher-desktop-redact
+        name: Rancher Desktop's logs, without the runner's Docker credential, for its diagnostics
         id: redact-rancher-desktop-logs
         if: ${{ failure() || steps.start-rancher-desktop.outputs.retried == 'true' }}
         # Its failure skips the upload but leaves the job's result to the steps it diagnoses.
@@ -1146,11 +1157,12 @@ jobs:
             exit 1
           fi
 
-      - name: Rancher Desktop's diagnostics, when it failed to start or needed a second try
+      - &rancher-desktop-diagnostics
+        name: Rancher Desktop's diagnostics, when it failed to start or needed a second try
         if: ${{ !cancelled() && steps.redact-rancher-desktop-logs.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rancher-desktop-${{ github.job }}-${{ matrix.doc }}-${{ github.run_attempt }}
+          name: rancher-desktop-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rd-redacted
           retention-days: 7
 
@@ -1238,9 +1250,8 @@ jobs:
           python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file:///$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
           python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
-          # Open WebUI's steps 1 and 2: the lines it runs in either shell, and its chart's download.
+          # Open WebUI's steps 1 and 2, which run in either shell.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/chart" --count 1
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/first-hour.ps1" <<'EOF'
           $ProgressPreference = 'SilentlyContinue'
@@ -1262,7 +1273,6 @@ jobs:
           Set-Location "$env:RUNNER_TEMP\first-hour-folder"
           . "$blocks\browser\1.ps1"
           . "$blocks\connect.ps1"
-          . "$blocks\chart\1.ps1"
           # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
           try { . "$blocks\install.ps1" } catch {
             $pods = kubectl -n open-webui get pods -o wide 2>&1 | Out-String
@@ -1339,7 +1349,8 @@ jobs:
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/clone.ps1"
 
-      - name: Cluster state
+      - &rancher-desktop-cluster-state
+        name: Cluster state
         if: ${{ !success() }}
         run: |
           kubectl get pods,pvc,events -A || true
@@ -1349,6 +1360,132 @@ jobs:
           kubectl -n lemonade logs deploy/lemonade-gateway --tail=200 || true
           tail -n 200 "$RUNNER_TEMP"/rd-logs/{k3s,background,wsl}.log "$LOCALAPPDATA"/rancher-desktop/logs/{k3s,background,wsl}.log "$LOCALAPPDATA/l8s/rdctl-start.log" 2>&1 |
             bash .github/scripts/redact-credentials.sh || true
+
+  upgrade-base:
+    name: The release the upgrade playbook upgrades from, if it's the latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.base.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The latest release, and whether the upgrade playbook's title names it
+        id: base
+        run: |
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
+          if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
+            echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
+            exit 0
+          fi
+          # A playbook that names another release would turn the upgrade's test off silently, so it fails.
+          if ! grep -qx "# Upgrade from v${latest%-alpha}" docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%-alpha}, the latest release: upgrade from it, or remove the playbook"
+            exit 1
+          fi
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+  upgrade-windows:
+    name: The upgrade playbook's in-place steps on Windows, from the latest release, in Rancher Desktop
+    needs: [build, lint, helm3, comment-slop, upgrade-base]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() && needs.upgrade-base.outputs.version }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - *rancher-desktop-download
+      - *rancher-desktop-install
+
+      # The upgraded install requests 7,826 MiB before system pods, past WSL's default of half the runner's 16 GB.
+      - *wsl-memory
+
+      - *rancher-desktop-start
+      - *rancher-desktop-redact
+      - *rancher-desktop-diagnostics
+      - *download-build
+
+      - name: The latest release's README install, then the playbook's in-place upgrade as written, in Windows PowerShell, with the build job's CLI and image, and this pull request's packaged chart through L8S_CHART, in place of the new release's
+        timeout-minutes: 50
+        env:
+          BASE: ${{ needs.upgrade-base.outputs.version }}
+        run: |
+          source .github/scripts/annotate-failures.sh 'upgrade'
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          doc=$RUNNER_TEMP/upgrade.md
+          tr -d '\r' < docs/playbooks/upgrade.md > "$doc"
+          # The playbook's own lines, each checked here, so a change to them fails this job until it's updated.
+          block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
+          [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
+          [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
+          download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
+          work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
+          curl -fsSL --retry 3 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
+          curl -fsSL --retry 3 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
+          (cd "$work" && sha256sum -c SHA256SUMS --ignore-missing | grep -qx 'l8s-windows-amd64.exe: OK' && mv l8s-windows-amd64.exe l8s.exe)
+          block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
+          nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
+          values=deploy/chart/lemonnetes/values.yaml
+          [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
+          sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
+          helm package -d "$work" deploy/chart/lemonnetes
+          build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
+          {
+            cat <<'EOF'
+          $ErrorActionPreference = 'Stop'
+          trap {
+            $at = if ($_.InvocationInfo -and $_.InvocationInfo.Line) { "Line $($_.InvocationInfo.ScriptLineNumber), $($_.InvocationInfo.Line.Trim())," } else { 'The script' }
+            $message = "$at failed: $($_.Exception.Message)" -replace 'l8s[-_][0-9a-f]{16,}', '<redacted>' -replace '([Bb]earer)\s+\S+', '$1 <redacted>' -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Output "::error title=Upgrade step failed::$message"
+            exit 1
+          }
+          $env:Path = "$env:SystemRoot\System32;$env:Path"
+          if ($PSVersionTable.PSVersion.Major -ne 5) { Write-Output 'Not Windows PowerShell 5.1'; exit 1 }
+          EOF
+            # The base release's README install, with its model's old name, and a key issued before the upgrade.
+            # PowerShell's $env: variables, which bash must leave as they are.
+            # shellcheck disable=SC2016
+            printf '%s\n' \
+              '.\l8s.exe install --model Qwen3-4B-Instruct-2507' \
+              '.\l8s.exe user add alice' \
+              '$env:L8S_KEY = .\l8s.exe key create --user alice' \
+              "$(block '## Rename the models' '```bash')" \
+              "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
+              "Copy-Item '$build' l8s.exe" \
+              "$upgrade" \
+              '.\l8s.exe key list' \
+              '.\l8s.exe env | Invoke-Expression' \
+              "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
+              'curl.exe --ssl-revoke-best-effort --fail-with-body --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"' |
+              while IFS= read -r line; do
+                printf '%s\n' "$line"
+                printf "if (\$LASTEXITCODE) { Write-Output ('::error title=Upgrade step failed::%s exited with ' + \$LASTEXITCODE); exit \$LASTEXITCODE }\n" "${line//\'/\'\'}"
+              done
+          } > "$work/upgrade.ps1"
+          cd "$work"
+          set +e
+          trap - ERR
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File upgrade.ps1 2>&1 | tee "$RUNNER_TEMP/upgrade.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          trap annotate_failure ERR
+          if [ "$status" != 0 ]; then
+            echo "::error title=Upgrade step failed::Windows PowerShell exited with $status"
+            exit "$status"
+          fi
+          grep -q 'l8s: upgraded lemonade with the values given.' "$RUNNER_TEMP/upgrade.log"
+          grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/upgrade.log"
+
+      - *rancher-desktop-cluster-state
 
   e2e-flavors:
     name: End-to-end on ${{ matrix.flavor }} (${{ matrix.shard }})
@@ -1361,7 +1498,7 @@ jobs:
       fail-fast: false
       matrix:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
-        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download", "apps"]' || '["smoke"]') }}
+        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "apps"]' || '["smoke"]') }}
         include:
           # One job takes the playbook's second install path: a namespace admin installs.
           - flavor: k0s
@@ -1664,9 +1801,9 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/operators" --language bash --containing 'export L8S_AS=' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$dir/sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/tools" --language bash --containing 'tools.enabled=true' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
           script=$RUNNER_TEMP/run-the-demo.sh
-          cat "$dir"/one-host/1.sh "$dir"/operators/1.sh "$dir"/sandbox/{1,2}.sh "$dir"/tools/1.sh "$dir"/open-webui/{1,2,3,4}.sh > "$script"
+          cat "$dir"/one-host/1.sh "$dir"/operators/1.sh "$dir"/sandbox/{1,2}.sh "$dir"/tools/1.sh "$dir"/open-webui/{1,2,3}.sh > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
           install="l8s install --model Qwen3.6-35B-A3B-GGUF"
@@ -1771,6 +1908,44 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
+  argo-cd:
+    name: Argo CD's first install, a sync with no change, its deletion, and its takeover of a Helm install, on kind on the CPU
+    needs: [build, lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: Install through Argo CD, sync with no change, delete the Application, then take over a Helm install
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh 'Argo CD'
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          bash .github/scripts/load-image.sh kind l8s-gateway:ci
+          bash .github/scripts/argo-cd.sh l8s-gateway:ci
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: |
+          kubectl -n argocd get application lemonade -o jsonpath='{.status.operationState}'
+          echo
+          bash .github/scripts/cluster-state.sh kind
+
   first-hour:
     name: Your first hour's steps, on kind on the CPU
     needs: [build, lint, helm3, comment-slop]
@@ -1814,7 +1989,7 @@ jobs:
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file://$GITHUB_WORKSPACE/deploy/open-webui/values.yaml"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 4
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
@@ -1862,7 +2037,6 @@ jobs:
           source "$dir/browser/1.sh"
           source "$dir/open-webui/1.sh"
           source "$dir/open-webui/2.sh"
-          source "$dir/open-webui/3.sh"
           bash -euo pipefail "$dir/browser/2.sh" > "$RUNNER_TEMP/port-forward-open-webui.log" 2>&1 &
           forward=$!
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
@@ -1986,7 +2160,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, first-hour, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-join, run-the-demo, argo-cd, first-hour, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

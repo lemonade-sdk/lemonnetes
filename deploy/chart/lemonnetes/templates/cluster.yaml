@@ -327,4 +327,103 @@ spec:
     namespaceSelector:
       matchLabels:
         l8s.lemonade-server.ai/gateway-ca: "true"
+---
+# Control's rights on pods reach only Lemonade's: annotations naming its ConfigMap's version and the
+# memory its container runs with, and that container's memory request, resized in place. Kubernetes
+# RBAC can't select pods by label.
+{{- /* Helm applies Roles and RoleBindings before kinds it doesn't sort, as these, so a copy of the policy runs as a hook
+before them, and the release's own stays in place while Helm makes the copy again at each upgrade: one always holds
+before and while the right below exists. */}}
+{{- range $first := list true false }}
+{{- with $ }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  {{- if $first }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-40"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [pods, pods/resize]
+  matchConditions:
+    - name: control
+      expression: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':{{ .Release.Name }}-gateway'"
+  validations:
+    - expression: "has(oldObject.metadata.labels) && ['app.kubernetes.io/name', 'app.kubernetes.io/instance', 'app.kubernetes.io/component'].all(k, k in oldObject.metadata.labels) && oldObject.metadata.labels['app.kubernetes.io/name'] == 'l8s' && oldObject.metadata.labels['app.kubernetes.io/instance'] == '{{ .Release.Name }}' && oldObject.metadata.labels['app.kubernetes.io/component'] == 'lemonade'"
+      message: control writes only to Lemonade's pods
+      reason: Forbidden
+    - expression: >-
+        (has(request.subResource) && request.subResource != '') || (object.spec == oldObject.spec && object.metadata.labels == oldObject.metadata.labels
+        && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)
+        && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+        && (!has(object.metadata.annotations) || object.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(oldObject.metadata.annotations) && k in oldObject.metadata.annotations && oldObject.metadata.annotations[k] == object.metadata.annotations[k])))
+        && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(object.metadata.annotations) && k in object.metadata.annotations))))
+      message: control changes only the annotations l8s.lemonade-server.ai/defaults and l8s.lemonade-server.ai/memory-allocated on a Lemonade pod
+      reason: Forbidden
+    - expression: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name && (c.name != 'lemonade' ? o == c : (has(c.resources.limits) == has(o.resources.limits) && (!has(c.resources.limits) || c.resources.limits == o.resources.limits) && c.resources.requests.all(k, k == 'memory' || (k in o.resources.requests && o.resources.requests[k] == c.resources.requests[k])) && o.resources.requests.all(k, k == 'memory' || k in c.resources.requests) && quantity(c.resources.requests['memory']).compareTo(quantity('{{ ((.Values.resources).requests).memory | default "512Mi" }}')) >= 0))))"
+      message: control resizes only the lemonade container's memory request, to no less than the chart's
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  {{- if $first }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-39"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+spec:
+  policyName: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+---
+{{- end }}
+{{- end }}
+# Control's writes to Lemonade's pods: it tells each of its ConfigMap's changes and of its memory, and
+# resizes it to its engines. The policy above keeps them to Lemonade's pods and those changes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-gateway-lemonade-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/resize"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-gateway-lemonade-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-gateway-lemonade-pods
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gateway
+    namespace: {{ .Release.Namespace }}
 {{- end }}

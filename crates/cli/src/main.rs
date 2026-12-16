@@ -123,6 +123,10 @@ enum Command {
         /// release, l8s only upgrades it with these files, keeping its other settings.
         #[arg(long = "values", value_name = "FILE")]
         values: Vec<PathBuf>,
+        /// Let an upgrade with --values remove models and engines the release has, which it
+        /// otherwise refuses, naming them.
+        #[arg(long)]
+        allow_removal: bool,
     },
     /// On the K3s server, make join tokens for new hosts.
     #[command(subcommand)]
@@ -392,6 +396,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             image_archive,
             device_groups,
             values,
+            allow_removal,
             ..
         } => {
             Options {
@@ -402,6 +407,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 image_archive,
                 device_groups,
                 values,
+                allow_removal,
             }
             .run(&settings, dry_run)
             .await?;

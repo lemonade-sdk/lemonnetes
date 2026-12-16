@@ -135,32 +135,20 @@ tests:
     release:
       upgrade: true
     asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'for target in lemonade-host-c:host-c lemonade-host-e:host-e; do'
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [stop, lemonade-host-c, lemonade-host-e]
         documentSelector:
           path: metadata.name
           value: lemonade-stop
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'labelSelector=app.kubernetes.io/component=lemonade,app.kubernetes.io/instance=lemonade,app.kubernetes.io/name=l8s,l8s.lemonade-server.ai/host=\$\{target##\*:\}'
-        documentSelector:
-          path: metadata.name
-          value: lemonade-stop
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'for target in lemonade-host-a:host-a lemonade-host-c:host-c lemonade-host-d:host-d lemonade-host-e:host-e; do'
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [start, lemonade-host-a, lemonade-host-c, lemonade-host-d, lemonade-host-e]
         documentSelector:
           path: metadata.name
           value: lemonade-start
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'isn''t there yet, so nothing stops"; continue; \}'
-        documentSelector:
-          path: metadata.name
-          value: lemonade-stop
 
-  - it: lets the stop Job read only the Deployments it stops, and counts only a Deployment's own status
+  - it: lets the stop Job read only the Deployments it stops
     template: scale.yaml
     release:
       upgrade: true
@@ -175,33 +163,27 @@ tests:
         documentSelector:
           path: kind
           value: Role
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'exit !\(\$d->\{kind\} eq "Deployment" && '
-        documentSelector:
-          path: metadata.name
-          value: lemonade-stop
 
-  - it: on a first install, starts every host, and keeps a stop for a rollback to it
+  - it: on a first install, stops the building host for its build, and starts every host
     template: scale.yaml
     asserts:
       - hasDocuments:
           count: 6
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: pre-upgrade,pre-rollback
+          value: post-install,pre-upgrade,pre-rollback
         documentSelector:
           path: metadata.name
           value: lemonade-stop
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'for target in lemonade-host-c:host-c lemonade-host-e:host-e; do'
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [stop, lemonade-host-c, lemonade-host-e]
         documentSelector:
           path: metadata.name
           value: lemonade-stop
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'for target in lemonade-host-a:host-a lemonade-host-c:host-c lemonade-host-d:host-d lemonade-host-e:host-e; do'
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [start, lemonade-host-a, lemonade-host-c, lemonade-host-d, lemonade-host-e]
         documentSelector:
           path: metadata.name
           value: lemonade-start
@@ -248,14 +230,14 @@ tests:
           value: Role
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: post-install,post-upgrade,post-rollback
+          value: post-install,post-rollback
         template: scale.yaml
         documentSelector:
           path: metadata.name
           value: lemonade-start
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'for target in lemonade-host-a:host-a lemonade-host-c:host-c lemonade-host-d:host-d; do'
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [start, lemonade-host-a, lemonade-host-c, lemonade-host-d]
         template: scale.yaml
         documentSelector:
           path: metadata.name
