@@ -114,6 +114,11 @@ fn assert_hangs(plan: &str, hang: bool) {
         !hang,
         "{plan}"
     );
+    assert_eq!(
+        plan.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"),
+        !hang && Path::new("/etc/systemd/system/l8s-no-panic-reboot.service").exists(),
+        "{plan}"
+    );
 }
 
 /// K3s's installer, in `plan`, reads the proxy from a file only root reads, which the plan shows
