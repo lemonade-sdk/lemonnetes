@@ -557,6 +557,64 @@ def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinne
         assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
 
 
+def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_host(
+    gateway,
+):
+    """A binding's admission sees the Binding, which carries none of its pod's labels, so a binding
+    could take an unscheduled provisioner pod, and the provisioner's token, to a host."""
+    name = f"provisioner-{os.urandom(3).hex()}"
+    pod = ["kubectl", "-n", "kube-system"]
+    try:
+        subprocess.run(
+            [
+                *pod,
+                "run",
+                name,
+                "--restart=Never",
+                "--labels=app=local-path-provisioner",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                '--overrides={"spec": {"schedulerName": "l8s-none"}}',
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        bound = subprocess.run(
+            [
+                "kubectl",
+                "create",
+                "--raw",
+                f"/api/v1/namespaces/kube-system/pods/{name}/binding",
+                "-f",
+                "-",
+            ],
+            input=json.dumps(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Binding",
+                    "metadata": {"name": name},
+                    "target": {"apiVersion": "v1", "kind": "Node", "name": UNTRUSTED},
+                }
+            ),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        node = subprocess.run(
+            [*pod, "get", "pod", name, "-o", "jsonpath={.spec.nodeName}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert bound.returncode != 0, bound.stdout
+        assert node == SERVER, node
+    finally:
+        subprocess.run([*pod, "delete", "pod", name, "--wait=false"], check=False)
+
+
 def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
     status, body = registry(f"/v2/{MODEL_IMAGE}/tags/list")
     assert status == 200, body
