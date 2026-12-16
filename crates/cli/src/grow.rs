@@ -312,15 +312,22 @@ fn kind_of(current: &Value, given: &Value, sysfs: &Path) -> Result<Value, String
         .and_then(Value::as_str)
         .unwrap_or("vulkan")
         .to_owned();
+    let devices = values
+        .get("devices")
+        .cloned()
+        .unwrap_or_else(|| json!({"amd.com/gpu": 1}));
+    let gpus = devices.as_object().is_some_and(|devices| {
+        devices
+            .values()
+            .any(|count| count.as_u64().unwrap_or(0) > 0)
+    });
+    // A host with no GPU, as l8s join reports one, so such hosts share the kind.
+    if backend == "cpu" || !gpus {
+        return Ok(json!({"cpu": {"backend": "cpu", "devices": null}}));
+    }
     let mut kind = Map::new();
     kind.insert("backend".to_owned(), json!(backend));
-    kind.insert(
-        "devices".to_owned(),
-        values
-            .get("devices")
-            .cloned()
-            .unwrap_or_else(|| json!({"amd.com/gpu": 1})),
-    );
+    kind.insert("devices".to_owned(), devices);
     for key in ["deviceGroups", "gpuMemoryMiB"] {
         if let Some(value) = values.get(key).filter(|value| !value.is_null()) {
             kind.insert(key.to_owned(), value.clone());
@@ -552,7 +559,7 @@ mod tests {
         let cpu = json!({"backend": "cpu", "devices": {"amd.com/gpu": 0}, "deviceGroups": null});
         assert_eq!(
             kind_of(&cpu, &json!({}), Path::new("/absent")).unwrap(),
-            json!({"cpu": {"backend": "cpu", "devices": {"amd.com/gpu": 0}}})
+            json!({"cpu": {"backend": "cpu", "devices": null}})
         );
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let rocm = json!({"backend": "rocm", "deviceGroups": [992]});
