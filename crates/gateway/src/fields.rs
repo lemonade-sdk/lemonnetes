@@ -6,7 +6,9 @@
 //! the Responses API's input items are checked one at a time, so a body takes about its own size
 //! in memory however it's shaped.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::marker::PhantomData;
 use std::path::Path;
 
 use bytes::Bytes;
@@ -74,7 +76,7 @@ impl Route {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Route::ChatCompletions => "chat_completions",
             Route::Responses => "responses",
@@ -114,6 +116,10 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
 
 /// Top-level fields a body may have: no client sends more, and each is held while it waits.
 const MAX_FIELDS: usize = 128;
+/// Entries a body's tools, an `allowed_tools` choice's tools, or Messages' system blocks may hold:
+/// far past what clients send, `OpenAI`'s limit of 128 functions among them, and few enough that
+/// what the gateway keeps of each, at most 32 bytes, stays far under the body's own size.
+const MAX_ENTRIES: usize = 10_000;
 
 /// An image's pixels, at most: the largest default of Lemonade's stable-diffusion.cpp models,
 /// 1024 a side, since a step's work grows with them; wide and tall images share the budget.
@@ -140,11 +146,26 @@ const SPEECH_SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=4.0;
 
 /// The deepest a body's arrays and objects may nest, since deep nesting can exhaust an engine's
 /// parser; real requests, tool schemas included, nest far less.
-pub const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// The most alternatives per token a request may ask for: `OpenAI`'s maximum `top_logprobs`, since
 /// each alternative costs the engine memory until the answer ends.
 const MAX_TOP_LOGPROBS: i64 = 20;
+
+/// An answer's fields that say how much of its prompt the engine's cache served or how long its
+/// parts took: llama-server's `timings`, which holds `cache_n`, and the `prompt_progress` it sends
+/// with `return_progress`, which holds `cache`.
+const CACHE_FIELDS: [&str; 2] = ["timings", "prompt_progress"];
+
+/// The fields of an answer's `usage` that count its prompt's cached tokens: chat completions'
+/// `prompt_tokens_details`, the Responses API's `input_tokens_details`, and the Messages API's
+/// cache counts.
+const CACHE_USAGE: [&str; 4] = [
+    "prompt_tokens_details",
+    "input_tokens_details",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+];
 
 /// Fields that make one request several: each must be 1, since a request takes one slot.
 const ONE_ANSWER_FIELDS: [&str; 3] = ["n", "n_cmpl", "best_of"];
@@ -154,19 +175,19 @@ pub struct Checked<'a> {
     route: Route,
     body: Body<'a>,
     pub model: String,
-    pub tools: bool,
+    pub(crate) tools: bool,
 }
 
 /// The tokens an answer reports, or a streamed event: each count is the total so far, as a
 /// stream's later events repeat it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Usage {
-    pub prompt: Option<u64>,
-    pub completion: Option<u64>,
+    pub(crate) prompt: Option<u64>,
+    pub(crate) completion: Option<u64>,
 }
 
 impl Usage {
-    pub fn update(&mut self, later: Usage) {
+    pub(crate) fn update(&mut self, later: Usage) {
         self.prompt = later.prompt.or(self.prompt);
         self.completion = later.completion.or(self.completion);
     }
@@ -266,14 +287,14 @@ fn field_not_served(field: &str, served: &[&str]) -> Refusal {
     )
 }
 
-/// An object's top-level fields, or why they were refused.
-struct TopLevel<'a>(Result<Vec<(String, &'a RawValue)>, Refusal>);
+/// An object's top-level fields, at most `MOST`, or why they were refused.
+struct TopLevel<'a, const MOST: usize = MAX_FIELDS>(Result<Vec<(String, &'a RawValue)>, Refusal>);
 
-impl<'de> Deserialize<'de> for TopLevel<'de> {
+impl<'de, const MOST: usize> Deserialize<'de> for TopLevel<'de, MOST> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Fields;
-        impl<'de> Visitor<'de> for Fields {
-            type Value = TopLevel<'de>;
+        struct Fields<const MOST: usize>;
+        impl<'de, const MOST: usize> Visitor<'de> for Fields<MOST> {
+            type Value = TopLevel<'de, MOST>;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a JSON object")
@@ -285,11 +306,11 @@ impl<'de> Deserialize<'de> for TopLevel<'de> {
                 while let Some(key) = map.next_key::<String>()? {
                     if refused.is_some() {
                         map.next_value::<IgnoredAny>()?;
-                    } else if fields.len() == MAX_FIELDS {
+                    } else if fields.len() == MOST {
                         refused = Some(Refusal::new(
                             StatusCode::BAD_REQUEST,
                             "too_many_fields",
-                            format!("a body has at most {MAX_FIELDS} fields"),
+                            format!("a body has at most {MOST} fields"),
                         ));
                         map.next_value::<IgnoredAny>()?;
                     } else if fields.iter().any(|(k, _)| *k == key) {
@@ -306,7 +327,7 @@ impl<'de> Deserialize<'de> for TopLevel<'de> {
                 Ok(TopLevel(refused.map_or(Ok(fields), Err)))
             }
         }
-        deserializer.deserialize_map(Fields)
+        deserializer.deserialize_map(Fields::<MOST>)
     }
 }
 
@@ -326,16 +347,43 @@ fn top_level(body: &[u8]) -> Result<Vec<(String, &RawValue)>, Refusal> {
     }
 }
 
-/// What a Responses API input item says about itself.
+/// What a Responses API input item says about itself, and its tool calls: llama-server keeps a
+/// message item's other fields in the chat message it makes of it.
 #[derive(Deserialize)]
-struct InputItem {
+struct InputItem<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     role: Option<IgnoredAny>,
+    #[serde(borrow)]
+    tool_calls: Option<&'a RawValue>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+    #[serde(borrow)]
+    output: Option<&'a RawValue>,
 }
 
-/// The first input item that names stored state or a type that isn't served, if any; items are
-/// read one at a time and dropped.
+/// A Responses API content part, as far as its image goes: llama-server makes an `input_image`'s
+/// `image_url` the URL of a chat part's image.
+#[derive(Deserialize)]
+struct ResponsesImage<'a> {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(borrow)]
+    image_url: Option<&'a RawValue>,
+}
+
+impl Shaped for ResponsesImage<'_> {
+    fn shaped(&self) -> bool {
+        self.kind.as_deref() != Some("input_image")
+            || self
+                .image_url
+                .and_then(|url| serde_json::from_str::<String>(url.get()).ok())
+                .is_none_or(|url| inline(&url))
+    }
+}
+
+/// The first input item that names stored state, a type that isn't served, or tool calls of a
+/// shape llama-server would log whole, if any; items are read one at a time and dropped.
 struct InputItems(Option<Refusal>);
 
 impl<'de> Deserialize<'de> for InputItems {
@@ -350,8 +398,23 @@ impl<'de> Deserialize<'de> for InputItems {
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
                 let mut refused = None;
-                while let Some(item) = items.next_element::<InputItem>()? {
+                while let Some(item) = items.next_element::<InputItem<'de>>()? {
+                    let calls_shaped = item.tool_calls.is_none_or(|calls| {
+                        serde_json::from_str::<All<ChatToolCall>>(calls.get())
+                            .is_ok_and(|all| all.0)
+                    });
+                    let media_inline = [item.content, item.output].iter().flatten().all(|parts| {
+                        !parts.get().starts_with('[')
+                            || serde_json::from_str::<All<Entry<ResponsesImage>>>(parts.get())
+                                .is_ok_and(|all| all.0)
+                    });
                     let problem = match (item.kind.as_deref(), item.role.is_some()) {
+                        _ if !media_inline => Some(not_inline()),
+                        _ if !calls_shaped => Some(Refusal::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_body",
+                            "an input item's tool_calls are an array of tool calls of type function with a named function, as llama-server reads them",
+                        )),
                         (Some(kind), _) if INPUT_ITEM_TYPES.contains(&kind) => None,
                         (None, true) => None,
                         (Some("item_reference") | None, _) => Some(Refusal::new(
@@ -405,6 +468,662 @@ impl<'de> Deserialize<'de> for SystemRole {
         }
         deserializer.deserialize_seq(Messages)
     }
+}
+
+/// Whether every item of a JSON array reads as `T` and is shaped as `Shaped` says, read one item at
+/// a time, so a long array isn't built.
+struct All<T>(bool, PhantomData<T>);
+
+/// A part of a chat request that llama-server would log whole, as it refused it, unless shaped.
+trait Shaped {
+    fn shaped(&self) -> bool;
+}
+
+impl<'de, T: Deserialize<'de> + Shaped> Deserialize<'de> for All<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Items<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de> + Shaped> Visitor<'de> for Items<T> {
+            type Value = All<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+                let mut all = true;
+                while let Some(item) = items.next_element::<&'de RawValue>()? {
+                    all &= serde_json::from_str::<T>(item.get()).is_ok_and(|item| item.shaped());
+                }
+                Ok(All(all, PhantomData))
+            }
+        }
+        deserializer.deserialize_seq(Items(PhantomData))
+    }
+}
+
+/// A chat message, as far as llama-server checks one: on a message that isn't an object, a missing
+/// role, content that's neither text, an array, nor null, a content part without a type, or a tool
+/// call without type function and a function with a name, it logs the whole message
+/// (common/chat.cpp's `common_chat_msgs_parse_oaicompat`), and Lemonade logs its error again.
+#[derive(Deserialize)]
+struct ChatMessage<'a> {
+    #[serde(borrow)]
+    role: Option<&'a RawValue>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+    tool_calls: Option<All<ChatToolCall>>,
+}
+
+impl Shaped for ChatMessage<'_> {
+    fn shaped(&self) -> bool {
+        let parts_typed = self.content.map(RawValue::get).is_none_or(|content| {
+            !content.starts_with('[')
+                || serde_json::from_str::<All<ContentPart>>(content).is_ok_and(|parts| parts.0)
+        });
+        self.role.is_some_and(|role| role.get().starts_with('"'))
+            && self
+                .content
+                .is_none_or(|c| c.get().starts_with(['"', '[']) || c.get() == "null")
+            && parts_typed
+            && self.tool_calls.as_ref().is_none_or(|calls| calls.0)
+    }
+}
+
+#[derive(Deserialize)]
+struct ContentPart<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<&'a RawValue>,
+}
+
+impl Shaped for ContentPart<'_> {
+    fn shaped(&self) -> bool {
+        self.kind.is_some()
+    }
+}
+
+#[derive(Deserialize)]
+struct ChatToolCall {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    function: Option<ChatFunction>,
+}
+
+#[derive(Deserialize)]
+struct ChatFunction {
+    name: Option<IgnoredAny>,
+}
+
+impl Shaped for ChatToolCall {
+    fn shaped(&self) -> bool {
+        self.kind.as_deref() == Some("function")
+            && self.function.as_ref().is_some_and(|f| f.name.is_some())
+    }
+}
+
+/// A chat request's tool, as far as llama-server checks one: on any field of another shape, a null
+/// among them, it logs every tool of the request (`common_chat_tools_parse_oaicompat`).
+#[derive(Deserialize)]
+struct ChatTool<'a>(#[serde(borrow)] &'a RawValue);
+
+impl Shaped for ChatTool<'_> {
+    fn shaped(&self) -> bool {
+        let Ok(tool) = top_level(self.0.get().as_bytes()) else {
+            return false;
+        };
+        let Some(function) = tool
+            .iter()
+            .find(|(k, _)| k == "function")
+            .and_then(|(_, f)| top_level(f.get().as_bytes()).ok())
+        else {
+            return false;
+        };
+        let switch = |fields: &[(String, &RawValue)], name: &str| {
+            fields
+                .iter()
+                .find(|(k, _)| k == name)
+                .is_none_or(|(_, v)| matches!(v.get(), "true" | "false"))
+        };
+        tool.iter()
+            .any(|(k, v)| k == "type" && v.get() == r#""function""#)
+            && switch(&tool, "defer_loading")
+            && switch(&function, "defer_loading")
+            && function
+                .iter()
+                .any(|(k, v)| k == "name" && v.get().starts_with('"'))
+            && function
+                .iter()
+                .find(|(k, _)| k == "description")
+                .is_none_or(|(_, v)| v.get().starts_with('"'))
+    }
+}
+
+/// A Responses API tool, which llama-server makes the function of a chat tool if its type is
+/// function: then a name that isn't text, or a description or `defer_loading` of another shape,
+/// logs every tool of the request, as a chat tool's would. A tool of another type it skips.
+#[derive(Deserialize)]
+struct ResponsesTool<'a>(#[serde(borrow)] &'a RawValue);
+
+impl Shaped for ResponsesTool<'_> {
+    fn shaped(&self) -> bool {
+        let Ok(tool) = top_level(self.0.get().as_bytes()) else {
+            return false;
+        };
+        let field = |name: &str| tool.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
+        let function = field("type")
+            .and_then(|kind| serde_json::from_str::<String>(kind).ok())
+            .is_some_and(|kind| kind == "function");
+        !function
+            || (field("name").is_some_and(|name| name.starts_with('"'))
+                && field("description").is_none_or(|d| d.starts_with('"'))
+                && field("defer_loading").is_none_or(|d| matches!(d, "true" | "false")))
+    }
+}
+
+/// A chat request's `tool_choice`, which llama-server logs whole unless it's a choice it knows,
+/// and whose tool it names in its error unless the request supplies that tool exactly once
+/// (common/chat.cpp's `common_chat_tool_choice_parse_oaicompat`).
+#[derive(Deserialize)]
+struct ToolChoice {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    function: Option<Named>,
+    allowed_tools: Option<AllowedTools>,
+}
+
+#[derive(Deserialize)]
+struct AllowedTools {
+    mode: Option<String>,
+    tools: Option<Vec<ChosenTool>>,
+}
+
+#[derive(Deserialize)]
+struct ChosenTool {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    function: Option<Named>,
+}
+
+/// A chat request's `response_format`, as far as llama-server reads it.
+#[derive(Deserialize)]
+struct ResponseFormat {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// A function as a tool or a tool choice names it.
+#[derive(Deserialize)]
+struct Named {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NamedTool {
+    function: Option<Named>,
+}
+
+/// A Responses API tool's type and name, which name a chat tool's function if it's of type
+/// function.
+#[derive(Deserialize)]
+struct ResponsesNamed<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<&'a RawValue>,
+    #[serde(borrow)]
+    name: Option<&'a RawValue>,
+}
+
+/// A chat content part, as far as llama-server reads its media: from an address, it fetches the
+/// media and logs the address, and from a data URL of another than an image's, audio's, or a
+/// video's type, it names the URL's start in its error.
+#[derive(Deserialize)]
+struct MediaPart<'a> {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(borrow)]
+    image_url: Option<&'a RawValue>,
+    #[serde(borrow)]
+    input_audio: Option<&'a RawValue>,
+    #[serde(borrow)]
+    input_video: Option<&'a RawValue>,
+    #[serde(borrow)]
+    video_url: Option<&'a RawValue>,
+}
+
+/// Where a content part's media comes from: llama-server reads `data` before `url`, when it's text.
+#[derive(Deserialize)]
+struct MediaSource<'a> {
+    #[serde(borrow)]
+    url: Option<&'a RawValue>,
+    #[serde(borrow)]
+    data: Option<&'a RawValue>,
+}
+
+/// Whether media llama-server reads from `source` comes inline: a data URL of an image's, audio's,
+/// or a video's type, or base64, not an address.
+fn inline(source: &str) -> bool {
+    match source.strip_prefix("data:") {
+        Some(rest) => ["image/", "audio/", "video/"]
+            .iter()
+            .any(|kind| rest.starts_with(kind)),
+        None => !source.starts_with("http") && !source.starts_with("file:"),
+    }
+}
+
+impl Shaped for MediaPart<'_> {
+    fn shaped(&self) -> bool {
+        let text =
+            |raw: Option<&RawValue>| raw.and_then(|r| serde_json::from_str::<String>(r.get()).ok());
+        let source = |raw: Option<&RawValue>, data_first: bool| {
+            raw.and_then(|r| serde_json::from_str::<MediaSource>(r.get()).ok())
+                .and_then(|s| {
+                    data_first
+                        .then(|| text(s.data))
+                        .flatten()
+                        .or_else(|| text(s.url))
+                })
+                .is_none_or(|source| inline(&source))
+        };
+        match self.kind.as_deref() {
+            Some("image_url") => source(self.image_url, false),
+            Some("input_audio") => source(self.input_audio, true),
+            Some("input_video") => source(self.input_video, true),
+            Some("video_url") => source(self.video_url, true),
+            _ => true,
+        }
+    }
+}
+
+/// A chat message's content, as far as llama-server reads its media.
+#[derive(Deserialize)]
+struct MediaMessage<'a> {
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+impl Shaped for MediaMessage<'_> {
+    fn shaped(&self) -> bool {
+        self.content.is_none_or(|content| {
+            !content.get().starts_with('[')
+                || serde_json::from_str::<All<Entry<MediaPart>>>(content.get())
+                    .is_ok_and(|all| all.0)
+        })
+    }
+}
+
+/// The refusal of media from anywhere but inline.
+fn not_inline() -> Refusal {
+    Refusal::new(
+        StatusCode::BAD_REQUEST,
+        "unsupported_input",
+        "send images, audio, and video inline, as a data URL of an image's, audio's, or video's type, or base64: the engines reach no address, so media from a URL can't load",
+    )
+}
+
+/// The names of the functions of chat `tools`, as llama-server reads them.
+fn chat_tool_names(tools: Option<&str>) -> Vec<String> {
+    tools
+        .and_then(|tools| serde_json::from_str::<Option<Vec<NamedTool>>>(tools).ok())
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tool| tool.function.and_then(|f| f.name))
+        .collect()
+}
+
+/// Refuses chat messages, tools, or a tool choice of a shape llama-server would log whole as it
+/// refused it, so a request's text never reaches the engine's log; a tool choice also names
+/// functions among `supplied`, each once.
+fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Result<(), Refusal> {
+    let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
+    let shape = |what: &str| {
+        Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            format!("{what}, as llama-server reads them"),
+        )
+    };
+    if raw("messages").is_some_and(|messages| {
+        serde_json::from_str::<All<Entry<MediaMessage>>>(messages).is_ok_and(|all| !all.0)
+    }) {
+        return Err(not_inline());
+    }
+    if raw("messages").is_some_and(|messages| {
+        !serde_json::from_str::<All<ChatMessage>>(messages).is_ok_and(|all| all.0)
+    }) {
+        return Err(shape(
+            "messages is an array of objects, each with a role, content of text, an array of parts with a type, or null, and tool calls of type function with a named function",
+        ));
+    }
+    if raw("tools").is_some_and(|tools| {
+        tools != "null" && !serde_json::from_str::<All<ChatTool>>(tools).is_ok_and(|all| all.0)
+    }) {
+        return Err(shape(
+            "tools is an array of tools of type function, each with a function named by text, its description text, and defer_loading true or false",
+        ));
+    }
+    // llama-server names a response format's type in its error unless it knows it.
+    if raw("response_format").is_some_and(|format| {
+        format != "null"
+            && !serde_json::from_str::<ResponseFormat>(format).is_ok_and(|format| {
+                format.kind.is_none_or(|kind| {
+                    matches!(kind.as_str(), "text" | "json_object" | "json_schema")
+                })
+            })
+    }) {
+        return Err(shape(
+            "response_format is an object of type text, json_object, or json_schema",
+        ));
+    }
+    if let Some(choice) = raw("tool_choice") {
+        // Counted once, so a choice of many tools among many is checked in time linear in them.
+        let mut named: HashMap<&str, usize> = HashMap::with_capacity(supplied.len());
+        for name in supplied {
+            *named.entry(name.as_str()).or_default() += 1;
+        }
+        let once = |function: Option<&Named>| {
+            function
+                .and_then(|f| f.name.as_deref())
+                .is_some_and(|name| !name.is_empty() && named.get(name) == Some(&1))
+        };
+        let known = match choice.chars().next() {
+            Some('"') => ["\"auto\"", "\"none\"", "\"required\""].contains(&choice),
+            Some('{') => serde_json::from_str::<ToolChoice>(choice).is_ok_and(|c| {
+                match (c.kind.as_deref(), c.allowed_tools) {
+                    (Some("function"), _) => once(c.function.as_ref()),
+                    (Some("allowed_tools"), Some(allowed)) => {
+                        matches!(allowed.mode.as_deref(), Some("auto" | "required"))
+                            && allowed.tools.is_some_and(|tools| {
+                                tools.iter().all(|tool| {
+                                    tool.kind.as_deref() == Some("function")
+                                        && once(tool.function.as_ref())
+                                })
+                            })
+                    }
+                    _ => false,
+                }
+            }),
+            _ => false,
+        };
+        if !known {
+            return Err(shape(
+                "tool_choice is auto, none, required, or an object of type function or allowed_tools naming functions among the request's tools, each named by one tool",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The content block types Anthropic documents for a Messages request's messages. Lemonade logs
+/// the type of a block it doesn't convert, so only these, none a request's own text, reach it.
+const MESSAGES_BLOCK_TYPES: [&str; 19] = [
+    "text",
+    "image",
+    "document",
+    "search_result",
+    "thinking",
+    "redacted_thinking",
+    "tool_use",
+    "tool_result",
+    "server_tool_use",
+    "web_search_tool_result",
+    "web_fetch_tool_result",
+    "code_execution_tool_result",
+    "bash_code_execution_tool_result",
+    "text_editor_code_execution_tool_result",
+    "tool_search_tool_result",
+    "tool_reference",
+    "mcp_tool_use",
+    "mcp_tool_result",
+    "container_upload",
+];
+
+/// The block types Anthropic documents in a tool result's content.
+const TOOL_RESULT_BLOCK_TYPES: [&str; 5] = [
+    "text",
+    "image",
+    "document",
+    "search_result",
+    "tool_reference",
+];
+
+/// The media types Anthropic documents for an image, which Lemonade puts in the data URL it gives
+/// llama-server, which names the URL's start in its error unless it's an image's.
+const IMAGE_MEDIA_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+/// An entry of a Messages API list, which Lemonade drops, saying only that it did, unless it's an
+/// object; then it's read as `T`.
+struct Entry<'a, T>(&'a RawValue, PhantomData<T>);
+
+impl<'de, T> Deserialize<'de> for Entry<'de, T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Entry(<&RawValue>::deserialize(deserializer)?, PhantomData))
+    }
+}
+
+impl<'a, T: Deserialize<'a> + Shaped> Shaped for Entry<'a, T> {
+    fn shaped(&self) -> bool {
+        !self.0.get().starts_with('{')
+            || serde_json::from_str::<T>(self.0.get()).is_ok_and(|entry| entry.shaped())
+    }
+}
+
+/// A Messages API message, as far as Lemonade logs what it ignores of it.
+#[derive(Deserialize)]
+struct AnthropicMessage<'a> {
+    role: Option<String>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+impl Shaped for AnthropicMessage<'_> {
+    fn shaped(&self) -> bool {
+        matches!(
+            self.role.as_deref(),
+            None | Some("user" | "assistant" | "system")
+        ) && self.content.is_none_or(|content| {
+            content.get().starts_with('"')
+                || serde_json::from_str::<All<Entry<AnthropicBlock>>>(content.get())
+                    .is_ok_and(|all| all.0)
+        })
+    }
+}
+
+/// A Messages API content block, as far as Lemonade logs what it ignores of it.
+#[derive(Deserialize)]
+struct AnthropicBlock<'a> {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+    source: Option<ImageSource>,
+}
+
+#[derive(Deserialize)]
+struct ImageSource {
+    media_type: Option<String>,
+}
+
+impl Shaped for AnthropicBlock<'_> {
+    fn shaped(&self) -> bool {
+        let Some(kind) = self.kind.as_deref() else {
+            return false;
+        };
+        let source = self.source.as_ref().and_then(|s| s.media_type.as_deref());
+        MESSAGES_BLOCK_TYPES.contains(&kind)
+            && (kind != "image" || source.is_none_or(|media| IMAGE_MEDIA_TYPES.contains(&media)))
+            && (kind != "tool_result"
+                || self.content.is_none_or(|content| {
+                    content.get().starts_with('"')
+                        || serde_json::from_str::<All<Entry<ToolResultBlock>>>(content.get())
+                            .is_ok_and(|all| all.0)
+                }))
+    }
+}
+
+/// A block of a tool result's content.
+#[derive(Deserialize)]
+struct ToolResultBlock {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    source: Option<ImageSource>,
+}
+
+impl Shaped for ToolResultBlock {
+    fn shaped(&self) -> bool {
+        let media = self.source.as_ref().and_then(|s| s.media_type.as_deref());
+        self.kind
+            .as_deref()
+            .is_some_and(|kind| TOOL_RESULT_BLOCK_TYPES.contains(&kind))
+            && (self.kind.as_deref() != Some("image")
+                || media.is_none_or(|media| IMAGE_MEDIA_TYPES.contains(&media)))
+    }
+}
+
+/// A Messages API `system` block, `thinking`, or output format, by its type.
+#[derive(Deserialize)]
+struct Typed {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// A Messages API `output_config`.
+#[derive(Deserialize)]
+struct OutputConfig {
+    format: Option<Typed>,
+}
+
+/// A Messages API `tool_choice`, which Lemonade logs the type of unless it knows it, and turns into
+/// a chat tool choice naming its function if it's of type tool.
+#[derive(Deserialize)]
+struct MessagesToolChoice {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    name: Option<String>,
+}
+
+/// A Messages API tool, which Lemonade makes a chat tool if its name is text.
+#[derive(Deserialize)]
+struct MessagesTool<'a> {
+    #[serde(borrow)]
+    name: Option<&'a RawValue>,
+}
+
+/// Refuses a Messages request with a role, block type, image media type, or other type Lemonade
+/// would log as it ignored it, or whose chat request llama-server would refuse naming the chosen
+/// tool, as it does unless the request supplies that tool exactly once.
+fn within_messages_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
+    let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
+    let typed = |value: &str, known: &[&str]| {
+        serde_json::from_str::<Typed>(value).is_ok_and(|typed| {
+            typed
+                .kind
+                .is_some_and(|kind| known.contains(&kind.as_str()))
+        })
+    };
+    let shaped = raw("messages").is_none_or(|messages| {
+        serde_json::from_str::<All<Entry<AnthropicMessage>>>(messages).is_ok_and(|all| all.0)
+    }) && raw("system").is_none_or(|system| {
+        system.starts_with('"')
+            || serde_json::from_str::<Vec<&RawValue>>(system)
+                .is_ok_and(|blocks| blocks.iter().all(|b| typed(b.get(), &["text"])))
+    }) && raw("thinking")
+        .is_none_or(|thinking| typed(thinking, &["enabled", "disabled", "adaptive"]))
+        && raw("output_config").is_none_or(|config| {
+            serde_json::from_str::<OutputConfig>(config).is_ok_and(|config| {
+                config
+                    .format
+                    .is_none_or(|format| format.kind.as_deref() == Some("json_schema"))
+            })
+        });
+    if !shaped {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            format!(
+                "Lemonade takes a Messages request's roles user and assistant, its content blocks of the types Anthropic documents ({}), with tool results of {} and images of {}, its system as text or text blocks, thinking of type enabled, disabled, or adaptive, and an output_config format of type json_schema",
+                MESSAGES_BLOCK_TYPES.join(", "),
+                TOOL_RESULT_BLOCK_TYPES.join(", "),
+                IMAGE_MEDIA_TYPES.join(", "),
+            ),
+        ));
+    }
+    let Some(choice) = raw("tool_choice") else {
+        return Ok(());
+    };
+    let supplied: Vec<String> = raw("tools")
+        .and_then(|tools| serde_json::from_str::<Vec<MessagesTool>>(tools).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tool| serde_json::from_str::<String>(tool.name?.get()).ok())
+        .collect();
+    let known = serde_json::from_str::<MessagesToolChoice>(choice).is_ok_and(|choice| match choice
+        .kind
+        .as_deref()
+    {
+        None | Some("auto" | "any" | "none") => true,
+        Some("tool") => choice.name.is_some_and(|name| {
+            !name.is_empty() && supplied.iter().filter(|s| **s == name).count() == 1
+        }),
+        Some(_) => false,
+    });
+    if known {
+        Ok(())
+    } else {
+        Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "tool_choice is an object of type auto, any, none, or tool, and a tool choice of type tool names one of the request's tools, which no other tool shares the name of",
+        ))
+    }
+}
+
+/// Refuses a Responses request whose tools, tool choice, or `extra_params` llama-server would log
+/// whole as it refused the chat request it converts the request to: the tool choice goes on as it
+/// came, and `extra_params`' fields replace the converted request's.
+fn within_responses_shapes<'a>(
+    fields: &[(String, &'a RawValue)],
+    extra: &[(String, &'a RawValue)],
+) -> Result<(), Refusal> {
+    let tools_in = |fields: &[(String, &'a RawValue)]| {
+        fields
+            .iter()
+            .find(|(k, _)| k == "tools")
+            .map(|(_, v)| v.get())
+    };
+    // extra_params' tools replace those converted from the request's own.
+    let supplied = match tools_in(extra) {
+        Some(tools) => chat_tool_names(Some(tools)),
+        None => tools_in(fields)
+            .and_then(|tools| serde_json::from_str::<Option<Vec<ResponsesNamed>>>(tools).ok())
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|tool| {
+                tool.kind
+                    .and_then(|kind| serde_json::from_str::<String>(kind.get()).ok())
+                    .is_some_and(|kind| kind == "function")
+            })
+            .filter_map(|tool| serde_json::from_str::<String>(tool.name?.get()).ok())
+            .collect(),
+    };
+    within_chat_shapes(extra, &supplied)?;
+    if fields.iter().any(|(k, tools)| {
+        k == "tools"
+            && tools.get() != "null"
+            && !serde_json::from_str::<All<ResponsesTool>>(tools.get()).is_ok_and(|all| all.0)
+    }) {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "tools is an array of tools, each of type function with a name of text, its description text, and defer_loading true or false, or of another type, as llama-server reads them",
+        ));
+    }
+    // The tool choice and response format go on as they came.
+    let copied: Vec<(String, &RawValue)> = fields
+        .iter()
+        .filter(|(k, _)| matches!(k.as_str(), "tool_choice" | "response_format"))
+        .cloned()
+        .collect();
+    within_chat_shapes(&copied, &supplied)
 }
 
 /// What a chat request asks beyond one answer with a few alternatives per token, if anything.
@@ -567,6 +1286,94 @@ pub fn within_depth(body: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// How many entries a JSON array holds, counted without keeping any.
+struct Entries(usize);
+
+impl<'de> Deserialize<'de> for Entries {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Counted;
+        impl<'de> Visitor<'de> for Counted {
+            type Value = Entries;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+                let mut count = 0;
+                while entries.next_element::<IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(Entries(count))
+            }
+        }
+        deserializer.deserialize_seq(Counted)
+    }
+}
+
+/// A tool choice's allowed tools, as far as their count goes.
+#[derive(Deserialize)]
+struct AllowedToolsCount<'a> {
+    #[serde(borrow)]
+    allowed_tools: Option<ToolsCount<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ToolsCount<'a> {
+    #[serde(borrow)]
+    tools: Option<&'a RawValue>,
+}
+
+/// Refuses `fields`, a body's or its `extra_params`', with one the operator sets, a grammar, or
+/// one past its route's bounds.
+fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result<(), Refusal> {
+    if let Some((field, _)) = checked.iter().find(|(k, v)| {
+        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
+            && !(k == "cache_prompt" && v.get() == "true")
+    }) {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "operator_field",
+            format!("{field} is set by the operator, not in a request"),
+        ));
+    }
+    // llama-server prints a grammar it can't parse, whole, to its log, with no level to quiet it.
+    if checked.iter().any(|(k, _)| k == "grammar") {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_input",
+            "grammar isn't served: llama-server would print one it can't parse to its log; send a JSON schema in response_format for structured output",
+        ));
+    }
+    // The tools and system blocks are read into lists, so their count bounds what that takes.
+    let raw = |name: &str| {
+        checked
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.get())
+    };
+    let nested = raw("tool_choice")
+        .and_then(|choice| serde_json::from_str::<AllowedToolsCount>(choice).ok())
+        .and_then(|choice| choice.allowed_tools?.tools)
+        .map(RawValue::get);
+    for (field, array) in [
+        ("tools", raw("tools")),
+        ("system", raw("system")),
+        ("tool_choice's allowed_tools.tools", nested),
+    ] {
+        if array.is_some_and(|array| {
+            serde_json::from_str::<Entries>(array).is_ok_and(|entries| entries.0 > MAX_ENTRIES)
+        }) {
+            return Err(Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("{field} holds at most 10,000 entries"),
+            ));
+        }
+    }
+    within_bounds(route, checked)
+}
+
 /// Checks `body` for `route`, and keeps its fields for `Checked::body_for`.
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     within_depth(body)?;
@@ -582,28 +1389,32 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 "the body names no model",
             )
         })?;
-    if let Some((field, _)) = fields.iter().find(|(k, v)| {
-        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
-            && !(k == "cache_prompt" && v.get() == "true")
-    }) {
-        return Err(Refusal::new(
-            StatusCode::BAD_REQUEST,
-            "operator_field",
-            format!("{field} is set by the operator, not in a request"),
-        ));
+    // llama-server merges `extra_params`' fields into a Responses or Messages request it
+    // converts, so they meet the same rules.
+    let extra = match raw("extra_params") {
+        Some(value) if value.starts_with('{') => top_level(value.as_bytes())?,
+        _ => Vec::new(),
+    };
+    for checked in [&fields, &extra] {
+        within_request_rules(route, checked)?;
     }
-    // Other template arguments change the prompt the engine renders, which is the operator's.
-    if raw("chat_template_kwargs").is_some_and(|kwargs| {
-        !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
-            kwargs
-                .iter()
-                .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+    // Other template arguments change the prompt the engine renders, which is the operator's. In
+    // extra_params, whose chat_template_kwargs llama-server puts in place of the request's, even
+    // enable_thinking would undo the mode `Checked::body_for` picks the sampling for.
+    let in_extra = extra.iter().any(|(k, _)| k == "chat_template_kwargs");
+    if in_extra
+        || raw("chat_template_kwargs").is_some_and(|kwargs| {
+            !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
+                kwargs
+                    .iter()
+                    .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+            })
         })
-    }) {
+    {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "template_argument",
-            "chat_template_kwargs takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
+            "chat_template_kwargs goes only at the top level, and takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
         ));
     }
     if let Some(served) = route.served()
@@ -611,7 +1422,6 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     {
         return Err(field_not_served(field, served));
     }
-    within_bounds(route, &fields)?;
     if route == Route::Responses {
         if let Some(field) = STATEFUL_FIELDS.iter().find(|f| raw(f).is_some()) {
             return Err(Refusal::new(
@@ -644,6 +1454,13 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             "system_role",
             r#"Unexpected role "system": each input message role must be "user" or "assistant"; put system text in the top-level system field"#,
         ));
+    }
+    // After the system role's refusal, which Claude Code retries on.
+    match route {
+        Route::ChatCompletions => within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?,
+        Route::Responses => within_responses_shapes(&fields, &extra)?,
+        Route::Messages => within_messages_shapes(&fields)?,
+        _ => {}
     }
     // Read from the array's text, already valid JSON, so a long one isn't built.
     let tools = raw("tools")
@@ -732,28 +1549,36 @@ pub async fn check_form(
 }
 
 /// An object of `fields` as they came in, but with the value `set` gives each field it names, in
-/// place, and the rest of `set` after them.
-fn object(fields: &[(String, &RawValue)], set: &[(&str, String)]) -> String {
+/// place, or without the field where that's `None`, and the rest of `set` after them.
+fn object(fields: &[(String, &RawValue)], set: &[(&str, Option<String>)]) -> String {
+    // Sized for what's written, not what came in: a large value replaced or left out would
+    // otherwise stay allocated behind a short body.
     let size = fields
         .iter()
+        .filter(|(k, _)| !set.iter().any(|(name, _)| name == k))
         .map(|(k, v)| k.len() + v.get().len() + 4)
+        .chain(
+            set.iter()
+                .filter_map(|(k, raw)| Some(k.len() + raw.as_ref()?.len() + 4)),
+        )
         .sum::<usize>();
     let mut out = String::with_capacity(size + 128);
     out.push('{');
     for (key, value) in fields {
+        let value = match set.iter().find(|(name, _)| name == key) {
+            Some((_, None)) => continue,
+            Some((_, Some(raw))) => raw.as_str(),
+            None => value.get(),
+        };
         out.push_str(&Value::String(key.clone()).to_string());
         out.push(':');
-        out.push_str(
-            set.iter()
-                .find(|(name, _)| name == key)
-                .map_or(value.get(), |(_, raw)| raw),
-        );
+        out.push_str(value);
         out.push(',');
     }
-    for (key, raw) in set
-        .iter()
-        .filter(|(name, _)| !fields.iter().any(|(k, _)| k == name))
-    {
+    for (key, raw) in set.iter().filter_map(|(name, raw)| {
+        let raw = raw.as_ref()?;
+        (!fields.iter().any(|(k, _)| k == name)).then_some((name, raw))
+    }) {
         out.push_str(&Value::String((*key).to_owned()).to_string());
         out.push(':');
         out.push_str(raw);
@@ -778,78 +1603,102 @@ struct Reasoning {
     effort: String,
 }
 
+/// `body`, a JSON body as `Checked::body_for` gives it, for the engine named `engine_model` in
+/// Lemonade, which a request that waited may have found after the body was built. For an engine
+/// of a model whose thinking is optional, given its `switch`, a chat or Responses request also gets its card's
+/// sampling in `switch`, in the fields it leaves out, for the mode its engine will use; a
+/// reasoning effort that picks it also sets `enable_thinking`, as llama-server turns thinking off
+/// for an effort but never on. `None` if `body` isn't one `body_for` gave.
+pub fn for_engine(
+    route: Route,
+    body: &[u8],
+    engine_model: &str,
+    switch: Option<&ThinkingSwitch>,
+) -> Option<Vec<u8>> {
+    // `body_for` adds `store` to a Responses body that may already hold the most fields.
+    let Ok(TopLevel(Ok(fields))) = serde_json::from_slice::<TopLevel<'_, { MAX_FIELDS + 1 }>>(body)
+    else {
+        return None;
+    };
+    let raw = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.get())
+    };
+    let mut set = vec![(
+        "model",
+        Some(Value::String(engine_model.to_owned()).to_string()),
+    )];
+    if let Some(switch) = switch {
+        let effort = match route {
+            Route::ChatCompletions => {
+                raw("reasoning_effort").and_then(|value| serde_json::from_str::<String>(value).ok())
+            }
+            Route::Responses => raw("reasoning")
+                .and_then(|value| serde_json::from_str::<Reasoning>(value).ok())
+                .map(|reasoning| reasoning.effort),
+            _ => None,
+        };
+        // Lemonade drops a Messages request's chat template arguments, so they pick no mode there.
+        let asked = raw("chat_template_kwargs")
+            .filter(|_| route != Route::Messages)
+            .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
+            .and_then(|kwargs| kwargs.enable_thinking);
+        // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
+        // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
+        // none or off, over the template switch (server-common.cpp).
+        let flag =
+            |name: &str| raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok());
+        let lemonade_off = route == Route::ChatCompletions
+            && match (flag("enable_thinking"), flag("thinking")) {
+                (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
+                (None, Some(Value::Object(thinking))) => {
+                    thinking.get("type").and_then(Value::as_str) == Some("disabled")
+                }
+                _ => false,
+            };
+        let effort_off = effort
+            .as_deref()
+            .is_some_and(|effort| matches!(effort, "none" | "off"));
+        let from_effort =
+            effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
+        let on = if lemonade_off || effort_off {
+            Some(false)
+        } else {
+            asked.or(from_effort)
+        };
+        if let Some(on) = on {
+            if asked.is_none() {
+                set.push((
+                    "chat_template_kwargs",
+                    Some(format!(r#"{{"enable_thinking":{on}}}"#)),
+                ));
+            }
+            let sampling = if on { &switch.on } else { &switch.off };
+            set.extend(
+                sampling
+                    .iter()
+                    .filter(|(field, _)| raw(field).is_none())
+                    .map(|(field, value)| (field.as_str(), Some(value.to_string()))),
+            );
+        }
+    }
+    Some(object(&fields, &set).into_bytes())
+}
+
 impl Checked<'_> {
     /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
-    /// Responses API nothing stored. For a model whose thinking is optional, `thinking`, a chat or
-    /// Responses request gets its card's sampling, in the fields it leaves out, for the mode its
-    /// engine will use; a reasoning effort that picks it also sets `enable_thinking`, as
-    /// llama-server turns thinking off for an effort but never on.
-    pub fn body_for(&self, engine_model: &str, thinking: Option<&ThinkingSwitch>) -> Vec<u8> {
+    /// Responses API nothing stored.
+    pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
-                let mut set = vec![("model", Value::String(engine_model.to_owned()).to_string())];
+                let mut set = vec![(
+                    "model",
+                    Some(Value::String(engine_model.to_owned()).to_string()),
+                )];
                 if self.route == Route::Responses {
-                    set.push(("store", "false".to_owned()));
-                }
-                let raw = |name: &str| {
-                    fields
-                        .iter()
-                        .find(|(key, _)| key == name)
-                        .map(|(_, value)| value.get())
-                };
-                let effort = match self.route {
-                    Route::ChatCompletions => raw("reasoning_effort")
-                        .and_then(|value| serde_json::from_str::<String>(value).ok()),
-                    Route::Responses => raw("reasoning")
-                        .and_then(|value| serde_json::from_str::<Reasoning>(value).ok())
-                        .map(|reasoning| reasoning.effort),
-                    _ => None,
-                };
-                // Lemonade drops a Messages request's chat template arguments, so they pick no mode there.
-                let asked = raw("chat_template_kwargs")
-                    .filter(|_| self.route != Route::Messages)
-                    .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
-                    .and_then(|kwargs| kwargs.enable_thinking);
-                // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
-                // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
-                // none or off, over the template switch (server-common.cpp).
-                let flag = |name: &str| {
-                    raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok())
-                };
-                let lemonade_off = self.route == Route::ChatCompletions
-                    && match (flag("enable_thinking"), flag("thinking")) {
-                        (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
-                        (None, Some(Value::Object(thinking))) => {
-                            thinking.get("type").and_then(Value::as_str) == Some("disabled")
-                        }
-                        _ => false,
-                    };
-                let effort_off = effort
-                    .as_deref()
-                    .is_some_and(|effort| matches!(effort, "none" | "off"));
-                let from_effort =
-                    effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
-                let on = if lemonade_off || effort_off {
-                    Some(false)
-                } else {
-                    asked.or(from_effort)
-                };
-                if let Some(switch) = thinking
-                    && let Some(on) = on
-                {
-                    if asked.is_none() {
-                        set.push((
-                            "chat_template_kwargs",
-                            format!(r#"{{"enable_thinking":{on}}}"#),
-                        ));
-                    }
-                    let sampling = if on { &switch.on } else { &switch.off };
-                    set.extend(
-                        sampling
-                            .iter()
-                            .filter(|(field, _)| raw(field).is_none())
-                            .map(|(field, value)| (field.as_str(), value.to_string())),
-                    );
+                    set.push(("store", Some("false".to_owned())));
                 }
                 object(fields, &set).into_bytes()
             }
@@ -892,27 +1741,85 @@ impl Checked<'_> {
     }
 }
 
-/// An answer, or one streamed event's data, with each `model` it names set to `model`: its own,
-/// and that of the `message` or `response` it carries, as Messages and Responses streams start.
-/// `None` if it's not an object or names no model, so it goes on as it came.
-pub fn with_model(answer: &[u8], model: &str) -> Option<String> {
-    let fields = top_level(answer).ok()?;
-    let name = Value::String(model.to_owned()).to_string();
-    let set: Vec<(&str, String)> = fields
-        .iter()
-        .filter_map(|(key, value)| match key.as_str() {
-            "model" => Some(("model", name.clone())),
-            "message" | "response" => {
-                let carried = top_level(value.get().as_bytes()).ok()?;
-                carried
-                    .iter()
-                    .any(|(k, _)| k == "model")
-                    .then(|| (key.as_str(), object(&carried, &[("model", name.clone())])))
+/// An answer, or one streamed event's data, as its client gets it: each `model` it names set to
+/// `model`, and without what says how much of its prompt the engine's cache served, or how long
+/// the prompt took, which would let one key test whether another at its label sent a prompt. Both
+/// hold for the answer, and for the `message` or `response` it carries, as Messages and Responses
+/// streams do. `None` if it has neither, so it goes on as it came; `Unreadable` if it, or a
+/// `usage`, `message`, or `response` object in it, isn't an object the gateway reads, so nothing
+/// could be dropped from it.
+pub fn for_client(answer: &[u8], model: &str) -> Result<Option<String>, Unreadable> {
+    let fields = top_level(answer).map_err(|_| Unreadable)?;
+    rebuilt(&fields, &Value::String(model.to_owned()).to_string(), true)
+}
+
+/// An engine's answer, or event, that the gateway can't read to give its client.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unreadable;
+
+/// `fields` as `for_client` gives them, naming the model `name`, and so for the `message` or
+/// `response` they carry if `carrying`; `None` if that changes nothing.
+fn rebuilt<'a>(
+    fields: &[(String, &'a RawValue)],
+    name: &str,
+    carrying: bool,
+) -> Result<Option<String>, Unreadable> {
+    let inner = |value: &'a RawValue| {
+        let text = value.get();
+        if text.starts_with('{') {
+            top_level(text.as_bytes()).map(Some).map_err(|_| Unreadable)
+        } else {
+            Ok(None)
+        }
+    };
+    let mut set: Vec<(&str, Option<String>)> = Vec::new();
+    for (key, value) in fields {
+        match key.as_str() {
+            "model" => set.push(("model", Some(name.to_owned()))),
+            "usage" => {
+                if let Some(usage) = inner(value)?
+                    && usage.iter().any(|(k, _)| CACHE_USAGE.contains(&k.as_str()))
+                {
+                    set.push(("usage", Some(uncached(&usage))));
+                }
             }
-            _ => None,
-        })
-        .collect();
-    (!set.is_empty()).then(|| object(&fields, &set))
+            "message" | "response" if carrying => {
+                if let Some(carried) = inner(value)?
+                    && let Some(given) = rebuilt(&carried, name, false)?
+                {
+                    set.push((key.as_str(), Some(given)));
+                }
+            }
+            field if CACHE_FIELDS.contains(&field) => set.push((field, None)),
+            _ => {}
+        }
+    }
+    Ok((!set.is_empty()).then(|| object(fields, &set)))
+}
+
+/// `usage` without its counts of cached tokens. The Messages API leaves cached tokens out of
+/// `input_tokens`, so they go back in.
+fn uncached(usage: &[(String, &RawValue)]) -> String {
+    let count = |name: &str| {
+        usage
+            .iter()
+            .find(|(k, _)| k == name)
+            .and_then(|(_, v)| serde_json::from_str::<u64>(v.get()).ok())
+    };
+    let mut set: Vec<(&str, Option<String>)> = CACHE_USAGE.map(|k| (k, None)).to_vec();
+    if let (Some(input), Some(read)) = (count("input_tokens"), count("cache_read_input_tokens")) {
+        let created = count("cache_creation_input_tokens").unwrap_or(0);
+        set.push((
+            "input_tokens",
+            Some(
+                input
+                    .saturating_add(read)
+                    .saturating_add(created)
+                    .to_string(),
+            ),
+        ));
+    }
+    object(usage, &set)
 }
 
 /// Whether a streamed event's data carries generated output, not a role, a lifecycle event, or a
@@ -987,7 +1894,7 @@ mod tests {
     fn sent(route: Route, body: &Value) -> Value {
         let bytes = body.to_string();
         let checked = check(route, bytes.as_bytes()).unwrap();
-        serde_json::from_slice(&checked.body_for("user.engine", None)).unwrap()
+        serde_json::from_slice(&checked.body_for("user.engine")).unwrap()
     }
 
     /// What reaches an engine of a model whose thinking is optional, with Qwen3.6's card's sampling.
@@ -1004,7 +1911,27 @@ mod tests {
         };
         let bytes = body.to_string();
         let checked = check(route, bytes.as_bytes()).unwrap();
-        serde_json::from_slice(&checked.body_for("user.engine", Some(&switch))).unwrap()
+        let sent = checked.body_for("user.engine");
+        serde_json::from_slice(&for_engine(route, &sent, "user.engine", Some(&switch)).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_body_built_before_its_engine_was_known_names_the_engine_it_goes_to_and_nothing_else_changes()
+     {
+        let body = json!({"model": "m", "messages": [], "temperature": 0.2});
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            let bytes = body.to_string();
+            let checked = check(route, bytes.as_bytes()).unwrap();
+            let built: Value = serde_json::from_slice(&checked.body_for("user.first")).unwrap();
+            let sent: Value = serde_json::from_slice(
+                &for_engine(route, &checked.body_for(""), "user.replacement", None).unwrap(),
+            )
+            .unwrap();
+            let mut expected = built.clone();
+            expected["model"] = json!("user.replacement");
+            assert_eq!(sent, expected, "{route:?}");
+        }
     }
 
     #[test]
@@ -1212,6 +2139,66 @@ mod tests {
             for (value, code) in [("false", "operator_field"), ("true", "")] {
                 let body = format!(r#"{{"model": "m", "input": "hi", "cache_prompt": {value}}}"#);
                 assert_eq!(refused(route, &body), code, "cache_prompt {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_sent_on_is_allocated_for_what_it_holds_not_what_came_in() {
+        let body = format!(
+            r#"{{"model": "m", "input": "hi", "store": "{}"}}"#,
+            "x".repeat(15 << 20)
+        );
+        let checked = check(Route::Responses, body.as_bytes()).unwrap();
+        let sent = checked.body_for("user.engine");
+        assert_eq!(
+            sent,
+            br#"{"model":"user.engine","input":"hi","store":false}"#.to_vec()
+        );
+        assert!(
+            sent.capacity() < 4096,
+            "{} bytes allocated",
+            sent.capacity()
+        );
+    }
+
+    #[test]
+    fn extra_params_meet_the_top_levels_rules_and_other_nested_copies_pass_inert() {
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            for (extra, code) in [
+                (r#"{"id_slot": 0}"#, "operator_field"),
+                (r#"{"cache_prompt": false}"#, "operator_field"),
+                (r#"{"n_cache_reuse": 256}"#, "operator_field"),
+                (r#"{"lora": [{"id": 0, "scale": 1}]}"#, "operator_field"),
+                (r#"{"llamacpp_args": "-np 1"}"#, "operator_field"),
+                (r#"{"n_cmpl": 2}"#, "field_out_of_range"),
+                (r#"{"n_probs": 1000}"#, "field_out_of_range"),
+                (r#"{"id_slot": 0, "id_slot": 1}"#, "duplicate_field"),
+                (r#"{"seed": 7, "min_p": 0.1, "cache_prompt": true}"#, ""),
+                ("[1]", ""),
+                (
+                    r#"{"chat_template_kwargs": {"tools": []}}"#,
+                    "template_argument",
+                ),
+                (
+                    r#"{"chat_template_kwargs": {"enable_thinking": true}}"#,
+                    "template_argument",
+                ),
+            ] {
+                let body = format!(r#"{{"model": "m", "input": "hi", "extra_params": {extra}}}"#);
+                assert_eq!(refused(route, &body), code, "{extra}");
+            }
+            // A template argument other than enable_thinking is refused for itself.
+            let kwargs = r#"{"model": "m", "input": "hi", "chat_template_kwargs": {"id_slot": 0}}"#;
+            assert_eq!(refused(route, kwargs), "template_argument");
+            // llama-server reads these only at the top level, or in extra_params.
+            for nested in [
+                r#""messages": [{"role": "user", "content": "hi", "id_slot": 0}]"#,
+                r#""metadata": {"n_cmpl": 2}"#,
+                r#""stream_options": {"cache_prompt": false}"#,
+            ] {
+                let body = format!(r#"{{"model": "m", "input": "hi", {nested}}}"#);
+                assert_eq!(refused(route, &body), "", "{nested}");
             }
         }
     }
@@ -1564,7 +2551,7 @@ mod tests {
             .unwrap();
         assert_eq!(checked.model, "Whisper-Tiny");
         assert_eq!(checked.content_type(), content_type);
-        let sent = checked.body_for("user.engine", None);
+        let sent = checked.body_for("user.engine");
         let mut read = multer::Multipart::new(
             futures::stream::once(
                 async move { Ok::<_, std::convert::Infallible>(Bytes::from(sent)) },
@@ -1631,6 +2618,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_form_of_many_parts_or_many_headers_is_refused_at_the_first_part_it_cant_take() {
+        let content_type = Some("multipart/form-data; boundary=b0");
+        let many: Vec<(&str, Option<&str>, &[u8])> = std::iter::once(("model", None, &b"m"[..]))
+            .chain(std::iter::repeat_n(
+                ("file", Some("a.wav"), &b"RIFF"[..]),
+                100_000,
+            ))
+            .collect();
+        let unserved: Vec<(&str, Option<&str>, &[u8])> =
+            std::iter::repeat_n(("x", None, &b"1"[..]), 100_000).collect();
+        let mut headers = b"--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n".to_vec();
+        for n in 0..10_000 {
+            headers.extend_from_slice(format!("X-{n}: 1\r\n").as_bytes());
+        }
+        headers.extend_from_slice(b"\r\nm\r\n--b0--\r\n");
+        for (body, code) in [
+            (form("b0", &many), "duplicate_field"),
+            (form("b0", &unserved), "field_not_served"),
+            (Bytes::from(headers), "invalid_form"),
+        ] {
+            let started = std::time::Instant::now();
+            assert_eq!(form_refused(content_type, body).await, code);
+            assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        }
+    }
+
     #[test]
     fn stored_state_is_refused_on_the_responses_api() {
         for body in [
@@ -1683,14 +2697,576 @@ mod tests {
     }
 
     #[test]
-    fn a_body_of_many_small_values_takes_no_more_than_its_size_and_deep_nesting_is_refused() {
-        let numbers = format!(
-            r#"{{"model": "m", "messages": [{}0]}}"#,
-            "0,".repeat(4 << 20)
+    fn a_responses_body_of_the_most_fields_takes_its_cards_sampling_after_store_is_added() {
+        let mut body = json!({"model": "m", "reasoning": {"effort": "high"}});
+        for i in 2..MAX_FIELDS {
+            body[format!("f{i}")] = json!(0);
+        }
+        let sent = sent_switching(Route::Responses, &body);
+        assert_eq!(sent.as_object().unwrap().len(), MAX_FIELDS + 5);
+        assert_eq!(sent["store"], json!(false));
+        assert_eq!(sent["temperature"], json!(1.0));
+    }
+
+    #[test]
+    fn a_grammar_which_llama_server_prints_whole_if_it_cant_parse_it_is_refused() {
+        for (route, body) in [
+            (
+                Route::ChatCompletions,
+                json!({"model": "m", "messages": [], "grammar": "root ::= \"secret"}),
+            ),
+            (
+                Route::Responses,
+                json!({"model": "m", "input": "hi", "grammar": "root ::= \"secret"}),
+            ),
+            (
+                Route::Responses,
+                json!({"model": "m", "input": "hi", "extra_params": {"grammar": "root ::= \"secret"}}),
+            ),
+        ] {
+            assert_eq!(
+                refused(route, &body.to_string()),
+                "unsupported_input",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn media_from_anywhere_but_inline_is_refused() {
+        let chat =
+            |part: Value| json!({"model": "m", "messages": [{"role": "user", "content": [part]}]});
+        let responses =
+            |part: Value| json!({"model": "m", "input": [{"role": "user", "content": [part]}]});
+        let output = |part: Value| json!({"model": "m", "input": [{"type": "function_call_output", "call_id": "1", "output": [part]}]});
+        for fine in [
+            chat(json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}})),
+            chat(json!({"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}})),
+            chat(
+                json!({"type": "input_audio", "input_audio": {"data": "data:audio/wav;base64,AA=="}}),
+            ),
+            chat(json!({"type": "video_url", "video_url": {"url": "data:video/mp4;base64,AA=="}})),
+            chat(json!({"type": "text", "text": "https://example.com"})),
+            responses(json!({"type": "input_image", "image_url": "data:image/jpeg;base64,AA=="})),
+            output(json!({"type": "input_image", "image_url": "data:image/jpeg;base64,AA=="})),
+        ] {
+            let route = if fine["messages"].is_null() {
+                Route::Responses
+            } else {
+                Route::ChatCompletions
+            };
+            assert_eq!(refused(route, &fine.to_string()), "", "{fine}");
+        }
+        for (route, body) in [
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "image_url", "image_url": {"url": "https://example.com/secret.png"}}),
+                ),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(json!({"type": "image_url", "image_url": {"url": "data:secret,AA=="}})),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(json!({"type": "image_url", "image_url": {"url": "file:///secret"}})),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "input_audio", "input_audio": {"url": "http://example.com/secret.wav"}}),
+                ),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "input_audio", "input_audio": {"data": 7, "url": "http://example.com/secret.wav"}}),
+                ),
+            ),
+            (
+                Route::ChatCompletions,
+                chat(
+                    json!({"type": "input_video", "input_video": {"url": "https://example.com/secret.mp4"}}),
+                ),
+            ),
+            (
+                Route::Responses,
+                responses(
+                    json!({"type": "input_image", "image_url": "https://example.com/secret.png"}),
+                ),
+            ),
+            (
+                Route::Responses,
+                output(json!({"type": "input_image", "image_url": "data:secret,AA=="})),
+            ),
+            (
+                Route::Responses,
+                json!({"model": "m", "input": "hi", "extra_params": {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.com/secret.png"}}]}]}}),
+            ),
+        ] {
+            assert_eq!(
+                refused(route, &body.to_string()),
+                "unsupported_input",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_response_format_of_a_type_llama_server_would_name_in_its_error_is_refused() {
+        for format in [
+            json!(null),
+            json!({"type": "text"}),
+            json!({"type": "json_object"}),
+            json!({"type": "json_schema", "json_schema": {"name": "a", "schema": {"type": "object"}}}),
+        ] {
+            let chat = json!({"model": "m", "messages": [], "response_format": format});
+            assert_eq!(
+                refused(Route::ChatCompletions, &chat.to_string()),
+                "",
+                "{chat}"
+            );
+            let responses = json!({"model": "m", "input": "hi", "response_format": format, "extra_params": {"response_format": format}});
+            assert_eq!(
+                refused(Route::Responses, &responses.to_string()),
+                "",
+                "{responses}"
+            );
+        }
+        for format in [
+            json!({"type": "secret"}),
+            json!("secret"),
+            json!({"type": 7}),
+        ] {
+            let chat = json!({"model": "m", "messages": [], "response_format": format});
+            assert_eq!(
+                refused(Route::ChatCompletions, &chat.to_string()),
+                "invalid_body",
+                "{chat}"
+            );
+            // llama-server copies a Responses request's response_format on, and extra_params' over it.
+            for responses in [
+                json!({"model": "m", "input": "hi", "response_format": format}),
+                json!({"model": "m", "input": "hi", "extra_params": {"response_format": format}}),
+            ] {
+                assert_eq!(
+                    refused(Route::Responses, &responses.to_string()),
+                    "invalid_body",
+                    "{responses}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_array_of_more_entries_than_any_client_sends_is_refused_before_it_is_read_into_memory() {
+        // 16 MiB of empty objects: over 5 million entries, each of which the gateway would keep in
+        // a list of up to 32 bytes an entry, past the body's own size.
+        let empties = format!("[{}{{}}]", "{},".repeat((16 << 20) / 3));
+        let allowed = format!(
+            r#"{{"type": "allowed_tools", "allowed_tools": {{"mode": "auto", "tools": {empties}}}}}"#
         );
+        for (route, body) in [
+            (
+                Route::ChatCompletions,
+                format!(r#"{{"model": "m", "messages": [], "tools": {empties}}}"#),
+            ),
+            (
+                Route::ChatCompletions,
+                format!(r#"{{"model": "m", "messages": [], "tool_choice": {allowed}}}"#),
+            ),
+            (
+                Route::Responses,
+                format!(r#"{{"model": "m", "input": "hi", "tools": {empties}}}"#),
+            ),
+            (
+                Route::Responses,
+                format!(
+                    r#"{{"model": "m", "input": "hi", "extra_params": {{"tools": {empties}}}}}"#
+                ),
+            ),
+            (
+                Route::Messages,
+                format!(r#"{{"model": "m", "max_tokens": 8, "messages": [], "tools": {empties}}}"#),
+            ),
+            (
+                Route::Messages,
+                format!(
+                    r#"{{"model": "m", "max_tokens": 8, "messages": [], "system": {empties}}}"#
+                ),
+            ),
+        ] {
+            let refusal = check(route, body.as_bytes()).err().unwrap();
+            assert_eq!(refusal.code, "invalid_body", "{}", refusal.message);
+            assert!(
+                refusal.message.contains("at most 10,000"),
+                "{}",
+                refusal.message
+            );
+        }
+        let most = vec![r#"{"type": "text", "text": "a"}"#; MAX_ENTRIES].join(",");
+        let body =
+            format!(r#"{{"model": "m", "max_tokens": 8, "messages": [], "system": [{most}]}}"#);
+        assert_eq!(refused(Route::Messages, &body), "");
+    }
+
+    #[test]
+    fn a_tool_choice_among_many_tools_is_checked_in_time_linear_in_them() {
+        // The most tools a request holds, and an allowed_tools choice of each: 100 million name
+        // comparisons if each choice were checked against every tool.
+        let count = MAX_ENTRIES;
+        let tools: Vec<Value> = (0..count)
+            .map(|n| json!({"type": "function", "function": {"name": format!("f{n}")}}))
+            .collect();
+        let body = json!({
+            "model": "m",
+            "messages": [],
+            "tools": tools,
+            "tool_choice": {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": tools}},
+        })
+        .to_string();
+        let (sent, checked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            _ = sent.send(refused(Route::ChatCompletions, &body));
+        });
+        let code = checked
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the check took longer than 20 s");
+        assert_eq!(code, "");
+    }
+
+    #[test]
+    fn a_chat_tool_choice_naming_a_function_not_supplied_once_is_refused() {
+        let tool = |name: &str| json!({"type": "function", "function": {"name": name}});
+        for choice in [
+            json!("none"),
+            json!("required"),
+            json!({"type": "function", "function": {"name": "f"}}),
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "f"}}]}}),
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": [{"type": "function", "function": {"name": "f"}}, {"type": "function", "function": {"name": "g"}}]}}),
+        ] {
+            let body = json!({"model": "m", "messages": [], "tools": [tool("f"), tool("g")], "tool_choice": choice});
+            assert_eq!(
+                refused(Route::ChatCompletions, &body.to_string()),
+                "",
+                "{body}"
+            );
+        }
+        // llama-server names a chosen tool the request doesn't supply exactly once in its error.
+        for (tools, choice) in [
+            (
+                json!(null),
+                json!({"type": "function", "function": {"name": "secret"}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "function", "function": {"name": "secret"}}),
+            ),
+            (
+                json!([tool("f"), tool("f")]),
+                json!({"type": "function", "function": {"name": "f"}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "function", "function": {"name": ""}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "function", "function": {"name": 7}}),
+            ),
+            (json!([tool("f")]), json!({"type": "function", "name": "f"})),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "secret"}}]}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "secret", "tools": [{"type": "function", "function": {"name": "f"}}]}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "secret", "function": {"name": "f"}}]}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto"}}),
+            ),
+        ] {
+            let body = json!({"model": "m", "messages": [], "tools": tools, "tool_choice": choice});
+            assert_eq!(
+                refused(Route::ChatCompletions, &body.to_string()),
+                "invalid_body",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chat_request_llama_server_would_log_whole_as_it_refused_it_is_refused_first() {
+        for (field, value) in [
+            ("messages", r#"["secret"]"#),
+            ("messages", r#"[{"content": "secret"}]"#),
+            ("messages", r#"[{"role": 1, "content": "secret"}]"#),
+            (
+                "messages",
+                r#"[{"role": "user", "content": {"text": "secret"}}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "user", "content": [{"text": "secret"}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": [{"function": {"name": "f", "arguments": "secret"}}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": [{"type": "code", "function": {"name": "f"}}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": [{"type": "function", "function": {"arguments": "secret"}}]}]"#,
+            ),
+            (
+                "messages",
+                r#"[{"role": "assistant", "tool_calls": {"type": "function"}}]"#,
+            ),
+            ("messages", r#"{"role": "user", "content": "secret"}"#),
+            ("tools", r#"{"name": "secret"}"#),
+            (
+                "tools",
+                r#"[{"function": {"name": "f", "description": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "custom", "function": {"name": "f", "description": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "function": {"description": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "function": {"name": "f", "description": null}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "function": {"name": "f", "defer_loading": "secret"}}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "defer_loading": 1, "function": {"name": "f"}}]"#,
+            ),
+            ("tool_choice", r#""secret""#),
+            ("tool_choice", r#"{"type": "secret"}"#),
+            ("tool_choice", "7"),
+        ] {
+            let body = format!(r#"{{"model": "m", "messages": [], "{field}": {value}}}"#).replacen(
+                r#""messages": [], "messages""#,
+                r#""messages""#,
+                1,
+            );
+            assert_eq!(
+                refused(Route::ChatCompletions, &body),
+                "invalid_body",
+                "{body}"
+            );
+        }
+        let fine = json!({
+            "model": "m",
+            "messages": [
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "42"},
+            ],
+            "tools": [{"type": "function", "function": {"name": "f", "description": "d", "parameters": {"type": "object"}}}],
+            "tool_choice": "auto",
+        });
+        assert_eq!(refused(Route::ChatCompletions, &fine.to_string()), "");
+        // Lemonade builds a Messages request's chat request anew, of a tool result's text.
+        let anthropic = r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": [{"type": "tool_result", "content": "x"}]}]}"#;
+        assert_eq!(refused(Route::Messages, anthropic), "");
+    }
+
+    #[test]
+    fn a_messages_type_or_role_lemonade_would_log_as_it_ignored_it_is_refused() {
+        let message = |content: Value| json!({"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": content}]});
+        let fine = [
+            message(json!("hi")),
+            message(json!([
+                {"type": "text", "text": "hi"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}},
+                {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "42"}},
+                {"type": "tool_reference", "tool_name": "multiply"},
+                {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="}},
+                {"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}},
+                {"type": "document", "source": {"type": "content", "content": [{"type": "text", "text": "42"}]}},
+                {"type": "tool_result", "tool_use_id": "1", "content": [{"type": "text", "text": "42"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AA=="}}]},
+            ])),
+            json!({"model": "m", "max_tokens": 8, "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}], "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [{"type": "thinking", "thinking": "t", "signature": "s"}, {"type": "redacted_thinking", "data": "d"}, {"type": "tool_use", "id": "1", "name": "f", "input": {}}]},
+            ]}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "container": "container_1"}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "adaptive"}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "disabled"}, "output_config": {"format": {"type": "json_schema", "schema": {"type": "object"}}}}),
+        ];
+        for body in fine {
+            assert_eq!(refused(Route::Messages, &body.to_string()), "", "{body}");
+        }
+        let refused_bodies = [
+            message(json!([{"type": "secret"}])),
+            message(json!([{"text": "hi"}])),
+            message(
+                json!([{"type": "tool_result", "tool_use_id": "1", "content": [{"type": "secret"}]}]),
+            ),
+            message(
+                json!([{"type": "image", "source": {"type": "base64", "media_type": "secret", "data": "AA=="}}]),
+            ),
+            json!({"model": "m", "max_tokens": 8, "messages": [{"role": "secret", "content": "hi"}]}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "system": [{"type": "secret"}]}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "system": 7}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "secret"}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "output_config": {"format": {"type": "secret"}}}),
+        ];
+        for body in refused_bodies {
+            assert_eq!(
+                refused(Route::Messages, &body.to_string()),
+                "invalid_body",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_messages_tool_choice_lemonade_or_llama_server_would_log_is_refused() {
+        let tools = json!([{"name": "f", "input_schema": {"type": "object"}}, {"name": "g"}]);
+        for choice in [
+            json!({"type": "auto"}),
+            json!({"type": "any"}),
+            json!({"type": "none"}),
+            json!({"type": "tool", "name": "f"}),
+            json!({"type": "auto", "disable_parallel_tool_use": true}),
+        ] {
+            let body = json!({"model": "m", "max_tokens": 8, "messages": [], "tools": tools, "tool_choice": choice});
+            assert_eq!(refused(Route::Messages, &body.to_string()), "", "{body}");
+        }
+        for (tools, choice) in [
+            (tools.clone(), json!({"type": "secret"})),
+            (tools.clone(), json!({"type": "tool", "name": "secret"})),
+            (tools.clone(), json!({"type": "tool", "name": ""})),
+            (tools.clone(), json!({"type": "tool"})),
+            (json!(null), json!({"type": "tool", "name": "f"})),
+            (
+                json!([{"name": "f"}, {"name": "f"}]),
+                json!({"type": "tool", "name": "f"}),
+            ),
+            (tools.clone(), json!("secret")),
+            (tools.clone(), json!({"type": 7})),
+        ] {
+            let body = json!({"model": "m", "max_tokens": 8, "messages": [], "tools": tools, "tool_choice": choice});
+            assert_eq!(
+                refused(Route::Messages, &body.to_string()),
+                "invalid_body",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_responses_request_llama_server_would_log_whole_as_it_refused_its_chat_request_is_refused_first()
+     {
+        for (field, value) in [
+            ("tools", r#"["secret"]"#),
+            (
+                "tools",
+                r#"[{"type": "function", "description": "secret"}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "name": 1, "description": "secret"}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "function", "name": "f", "description": null, "parameters": "secret"}]"#,
+            ),
+            (
+                "tools",
+                r#"[{"type": "\u0066unction", "name": "f", "defer_loading": "secret"}]"#,
+            ),
+            ("tools", r#"{"type": "function", "name": "secret"}"#),
+            ("tool_choice", r#""secret""#),
+            ("tool_choice", r#"{"type": "secret"}"#),
+            (
+                "input",
+                r#"[{"role": "user", "content": "hi", "tool_calls": [{"function": {"name": "f", "arguments": "secret"}}]}]"#,
+            ),
+            (
+                "input",
+                r#"[{"type": "message", "role": "assistant", "content": "hi", "tool_calls": "secret"}]"#,
+            ),
+            ("extra_params", r#"{"messages": [{"content": "secret"}]}"#),
+            ("extra_params", r#"{"tools": [{"name": "secret"}]}"#),
+            ("extra_params", r#"{"tool_choice": "secret"}"#),
+            // llama-server names a chosen function the request doesn't supply once in its error.
+            (
+                "tool_choice",
+                r#"{"type": "function", "function": {"name": "secret"}}"#,
+            ),
+            (
+                "extra_params",
+                r#"{"tool_choice": {"type": "function", "function": {"name": "secret"}}}"#,
+            ),
+            // It copies the tool choice on as it came, so it takes only the chat form.
+            ("tool_choice", r#"{"type": "function", "name": "f"}"#),
+        ] {
+            let body = format!(r#"{{"model": "m", "input": "hi", "{field}": {value}}}"#).replacen(
+                r#""input": "hi", "input""#,
+                r#""input""#,
+                1,
+            );
+            assert_eq!(refused(Route::Responses, &body), "invalid_body", "{body}");
+        }
+        let fine = json!({
+            "model": "m",
+            "input": [
+                {"role": "developer", "content": "Be brief."},
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+                {"type": "function_call", "call_id": "1", "name": "f", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "1", "output": "42"},
+            ],
+            "tools": [
+                {"type": "function", "name": "f", "description": "d", "parameters": {"type": "object"}, "strict": true, "defer_loading": false},
+                {"type": "web_search_preview"},
+            ],
+            "tool_choice": {"type": "function", "function": {"name": "f"}},
+            "extra_params": {"min_p": 0.1},
+        });
+        assert_eq!(refused(Route::Responses, &fine.to_string()), "");
+        // extra_params' tools replace the request's own, for its tool choice too.
+        let replaced = json!({
+            "model": "m",
+            "input": "hi",
+            "tools": [{"type": "function", "name": "f"}],
+            "tool_choice": {"type": "function", "function": {"name": "g"}},
+            "extra_params": {"tools": [{"type": "function", "function": {"name": "g"}}]},
+        });
+        assert_eq!(refused(Route::Responses, &replaced.to_string()), "");
+        for choice in [json!("auto"), json!("none"), json!("required")] {
+            let body = json!({"model": "m", "input": "hi", "tool_choice": choice, "tools": null});
+            assert_eq!(refused(Route::Responses, &body.to_string()), "", "{body}");
+        }
+    }
+
+    #[test]
+    fn a_body_of_many_small_values_takes_no_more_than_its_size_and_deep_nesting_is_refused() {
+        let numbers = format!(r#"{{"model": "m", "stop": [{}0]}}"#, "0,".repeat(4 << 20));
         let checked = check(Route::ChatCompletions, numbers.as_bytes()).unwrap();
         assert!(matches!(&checked.body, Body::Json(fields) if fields.len() == 2));
-        assert!(checked.body_for("user.engine", None).len() < numbers.len() + 64);
+        assert!(checked.body_for("user.engine").len() < numbers.len() + 64);
         let items = format!(
             r#"{{"model": "m", "input": [{}{{"role": "user"}}]}}"#,
             r#"{"role": "user"},"#.repeat(1 << 18)
@@ -1708,12 +3284,12 @@ mod tests {
     fn an_answer_gives_back_the_model_as_the_client_named_it() {
         let answer = br#"{"model": "user.engine", "choices": [{"message": {"content": "42"}}]}"#;
         let given: Value =
-            serde_json::from_str(&with_model(answer, "Qwen3-0.6B").unwrap()).unwrap();
+            serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap().unwrap()).unwrap();
         assert_eq!(
             given,
             json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]})
         );
-        assert!(with_model(b"data: not json", "m").is_none());
+        assert_eq!(for_client(b"data: not json", "m"), Err(Unreadable));
     }
 
     #[test]
@@ -1731,17 +3307,109 @@ mod tests {
                 r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"user.engine-finance","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
                 r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"Qwen3-0.6B","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
             ),
+            // Only the carried object is the answer's: what it carries in turn goes on as it came.
+            (
+                r#"{"type":"message_start","message":{"model":"user.engine-finance","message":{"model":"user.engine-finance"}}}"#,
+                r#"{"type":"message_start","message":{"model":"Qwen3-0.6B","message":{"model":"user.engine-finance"}}}"#,
+            ),
         ] {
-            assert_eq!(with_model(event.as_bytes(), "Qwen3-0.6B").unwrap(), given);
+            assert_eq!(
+                for_client(event.as_bytes(), "Qwen3-0.6B"),
+                Ok(Some(given.to_owned()))
+            );
         }
         for event in [
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"model"}}"#,
             r#"{"type":"message_delta","message":"user.engine"}"#,
-            "[DONE]",
         ] {
-            assert!(
-                with_model(event.as_bytes(), "Qwen3-0.6B").is_none(),
+            assert_eq!(
+                for_client(event.as_bytes(), "Qwen3-0.6B"),
+                Ok(None),
                 "{event}"
+            );
+        }
+    }
+
+    /// llama-server's timings, as it adds them to an answer's last event or, with
+    /// `timings_per_token`, to every event.
+    const TIMINGS: &str = r#"{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7}"#;
+
+    #[test]
+    fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
+        let progress = r#"{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
+        for (shape, answer, given) in [
+            (
+                "chat completions",
+                format!(
+                    r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":"hi"}}}}],"model":"user.engine","object":"chat.completion","usage":{{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{{"cached_tokens":2092}}}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"Qwen3-0.6B","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096}}"#,
+            ),
+            (
+                "a chat completions chunk with progress",
+                format!(
+                    r#"{{"choices":[{{"index":0,"delta":{{"content":"h"}}}}],"model":"user.engine","object":"chat.completion.chunk","timings":{TIMINGS},"prompt_progress":{progress}}}"#
+                ),
+                r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
+            ),
+            (
+                "the Responses API",
+                r#"{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}"#.to_owned(),
+                r#"{"id":"resp_1","model":"Qwen3-0.6B","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}"#,
+            ),
+            (
+                "the Responses API's last event",
+                format!(
+                    r#"{{"type":"response.completed","response":{{"id":"resp_1","object":"response","status":"completed","model":"user.engine","output":[],"usage":{{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{{"cached_tokens":2092}}}}}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"Qwen3-0.6B","output":[],"usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}}"#,
+            ),
+            (
+                "the Messages API",
+                format!(
+                    r#"{{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","stop_reason":"end_turn","usage":{{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","stop_reason":"end_turn","usage":{"input_tokens":2093,"output_tokens":3}}"#,
+            ),
+            (
+                "the Messages API's first event",
+                r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":0}}}"#.to_owned(),
+                r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","usage":{"input_tokens":2093,"output_tokens":0}}}"#,
+            ),
+            (
+                "the Messages API's last delta",
+                format!(
+                    r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{"output_tokens":3}},"timings":{TIMINGS}}}"#
+                ),
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
+            ),
+        ] {
+            assert_eq!(
+                for_client(answer.as_bytes(), "Qwen3-0.6B")
+                    .unwrap()
+                    .as_deref(),
+                Some(given),
+                "{shape}"
+            );
+        }
+        let text = r#"{"choices":[{"delta":{"content":"\"timings\": {\"cache_n\": 1}"}}]}"#;
+        assert_eq!(
+            for_client(text.as_bytes(), "m"),
+            Ok(None),
+            "content stays as it came"
+        );
+        for unread in [
+            format!(r#"{{"model":"user.engine","choices":[],"timings":{TIMINGS},"timings":{{}}}}"#),
+            r#"{"model":"user.engine","usage":{"prompt_tokens":3,"prompt_tokens_details":{"cached_tokens":2},"prompt_tokens":3}}"#
+                .to_owned(),
+            r#"{"type":"message_start","message":{"model":"x","model":"y","usage":{"cache_read_input_tokens":2}}}"#
+                .to_owned(),
+            format!(r#"[{{"timings":{TIMINGS}}}]"#),
+        ] {
+            assert_eq!(
+                for_client(unread.as_bytes(), "m"),
+                Err(Unreadable),
+                "{unread}"
             );
         }
     }
@@ -1769,17 +3437,22 @@ mod tests {
             );
         }
         // Nearly the largest body the gateway reads, 16 MiB: 8 million elements, which a list of
-        // their raw values would hold in 128 MiB.
+        // their raw values would hold in 128 MiB, are counted, not kept, and refused.
         let zeros = vec!["0"; ((16 << 20) - 64) / 2].join(",");
         let body = format!(r#"{{"model": "m", "messages": [], "tools": [{zeros}]}}"#);
-        assert!(check(Route::Messages, body.as_bytes()).unwrap().tools);
+        let refusal = check(Route::Messages, body.as_bytes()).err().unwrap();
+        assert!(
+            refusal.message.contains("at most 10,000"),
+            "{}",
+            refusal.message
+        );
     }
 
     #[test]
     fn a_field_the_gateway_doesnt_read_goes_on_raw_even_past_f64s_range() {
         let checked = check(Route::ChatCompletions, br#"{"model":"m","store":[5e2207]}"#).unwrap();
         assert_eq!(
-            checked.body_for("user.engine", None),
+            checked.body_for("user.engine"),
             br#"{"model":"user.engine","store":[5e2207]}"#
         );
     }

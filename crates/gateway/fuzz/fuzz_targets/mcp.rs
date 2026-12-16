@@ -58,8 +58,7 @@ fuzz_target!(|data: &[u8]| {
                     .get("name")
                     .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
                     .expect("a passed call names its tool");
-                let named = name.split_once('_').map_or(name.as_str(), |(tool, _)| tool);
-                assert_eq!(tool, named, "a call decided for another tool");
+                assert_eq!(tool, &name, "a call decided for another tool");
             }
         }
         None => {

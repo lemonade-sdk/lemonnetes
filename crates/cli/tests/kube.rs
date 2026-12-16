@@ -716,45 +716,6 @@ async fn an_internet_connect_that_cant_read_its_key_again_closes_the_policy() {
 
 #[test]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-fn install_refuses_to_install_k3s_over_a_cluster_on_other_networks() {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let dir = std::env::temp_dir().join(format!("l8s-cli-networks-{}", std::process::id()));
-    fs::create_dir_all(dir.join("config/l8s")).unwrap();
-    fs::copy(&path, dir.join("config/l8s/kubeconfig")).unwrap();
-    // A cache that's a file stops the plan at its first download, before any root step, should
-    // the check let it through.
-    fs::write(dir.join("cache"), "").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
-        .args(["install", "--cpu", "--chart", "deploy/chart/lemonnetes"])
-        .env("XDG_CONFIG_HOME", dir.join("config"))
-        .env("XDG_CACHE_HOME", dir.join("cache"))
-        .env("USER", "alice")
-        .env_remove("KUBECONFIG")
-        .env_remove("L8S_KUBECONFIG")
-        .env_remove("L8S_CONTEXT")
-        .output()
-        .unwrap();
-    fs::remove_dir_all(&dir).unwrap();
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success());
-    let (steps, refusal) = stderr
-        .split_once("\nl8s: the cluster at ")
-        .unwrap_or_default();
-    assert_eq!(
-        steps,
-        "l8s: [check] stop if a cluster already answers at the kubeconfig with pods outside 198.18.0.0/16 or Services outside 198.19.0.0/17",
-        "{stderr}"
-    );
-    assert!(
-        refusal.contains("outside 198.18.0.0/16 and 198.19.0.0/17"),
-        "{stderr}"
-    );
-}
-
-#[test]
-#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
 fn values_go_to_a_fresh_install_where_helm_finds_no_release() {
     let path = std::env::var("L8S_KUBECONFIG")
         .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
@@ -792,5 +753,70 @@ fn values_go_to_a_fresh_install_where_helm_finds_no_release() {
     assert!(
         stdout.contains("helm upgrade --install lemonade deploy/chart/lemonnetes "),
         "{stdout}"
+    );
+}
+
+#[test]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+fn an_install_on_a_cluster_of_your_own_keeps_reaching_it_once_another_context_is_current() {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let namespace = format!("l8s-cli-pinned-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&namespace);
+    fs::create_dir_all(&dir).unwrap();
+    let mut kubeconfig = serde_json::to_value(Kubeconfig::read_from(&path).unwrap()).unwrap();
+    let context = kubeconfig["contexts"][0]["context"].clone();
+    kubeconfig["clusters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}));
+    kubeconfig["contexts"] = json!([
+        {"name": "pinned", "context": context},
+        {"name": "other", "context": {"cluster": "nowhere", "user": context["user"]}},
+    ]);
+    kubeconfig["current-context"] = json!("pinned");
+    let file = dir.join("kubeconfig");
+    fs::write(&file, kubeconfig.to_string()).unwrap();
+    let l8s = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_l8s"))
+            .args(args)
+            .args(["-n", &namespace])
+            .env("KUBECONFIG", &file)
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env("USER", "alice")
+            .env_remove("L8S_KUBECONFIG")
+            .env_remove("L8S_CONTEXT")
+            .output()
+            .unwrap()
+    };
+    // A chart that isn't there stops the install at its first Helm step, after it wrote config.json.
+    let missing = dir.join("no-chart");
+    let installed = l8s(&[
+        "install",
+        "--no-k3s",
+        "--cpu",
+        "--chart",
+        missing.to_str().unwrap(),
+    ]);
+    let config: Value =
+        serde_json::from_slice(&fs::read(dir.join("config/l8s/config.json")).unwrap()).unwrap();
+    kubeconfig["current-context"] = json!("other");
+    fs::write(&file, kubeconfig.to_string()).unwrap();
+    let status = l8s(&["status"]);
+    fs::remove_dir_all(&dir).unwrap();
+
+    let stderr = String::from_utf8_lossy(&installed.stderr);
+    assert!(
+        stderr.starts_with(&format!("l8s: cluster: pinned, in {}\n", file.display())),
+        "{stderr}"
+    );
+    assert_eq!(config["kubeconfig"], json!(file));
+    assert_eq!(config["context"], "pinned");
+    let stdout = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        stdout.contains(&format!("not installed in {namespace}")),
+        "{stdout}{}",
+        String::from_utf8_lossy(&status.stderr)
     );
 }

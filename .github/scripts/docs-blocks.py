@@ -37,7 +37,7 @@ trap {
 }
 $env:Path = "$env:SystemRoot\System32;$env:Path"
 $curl = (Get-Command curl.exe).Source
-Write-Output "PowerShell $($PSVersionTable.PSVersion), $curl"
+Write-Output "PowerShell $($PSVersionTable.PSVersion), $curl, $((& $curl --version)[0])"
 if ($PSVersionTable.PSVersion.Major -ne 5 -or $curl -ne "$env:SystemRoot\System32\curl.exe") { throw "Not Windows PowerShell 5.1 with Windows' own curl" }
 """
 

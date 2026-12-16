@@ -24,15 +24,14 @@ use x509_cert::der::Decode;
 use crate::config::Settings;
 use crate::hardware::{HARDWARE, Report};
 use crate::install::{
-    K3S_PID_CAP, Os, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks, render_gid,
+    K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic, check_ptrace_scope, k3s_network,
+    k3s_steps, on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
 };
-use crate::plan::{Input, Plan, Run, Step};
+use crate::plan::{Plan, Run, Step};
 use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
 const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
-const K3S_DATA: &str = "/var/lib/rancher/k3s";
-const K3S_BINARY: &str = "/usr/local/bin/k3s";
 const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
 const UFW: &str = "/etc/ufw/ufw.conf";
 /// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
@@ -41,6 +40,10 @@ const K3S_RANGES: [(&str, &str); 2] = [
     ("--cluster-cidr", "K3s pods"),
     ("--service-cidr", "K3s services"),
 ];
+/// The interfaces those networks' traffic reaches this host on: K3s's bridge, from its own pods,
+/// and flannel's tunnel, from other hosts' pods, decrypted; a packet claiming a pod's address on
+/// any other, such as the LAN's, is forged.
+const K3S_INTERFACES: [&str; 2] = ["cni0", "flannel-wg"];
 /// The ports the other hosts reach this one on, by K3s's inbound rules for the cluster
 /// `l8s install` and the playbook make: flannel's `wireguard-native` backend, the kubelet, which
 /// metrics-server reaches, and the embedded registry's peer router and supervisor; with each
@@ -96,17 +99,20 @@ impl JoinToken {
             .token
             .strip_prefix("K10")
             .and_then(|t| t.split_once("::"));
-        let well_formed = k3s_token.is_some_and(|(hash, credentials)| {
+        let only = |text: &str, chars: &[u8]| text.bytes().all(|b| chars.contains(&b));
+        let well_formed = k3s_token.is_some_and(|(hash, bootstrap)| {
             hash.len() == 64
-                && hash.bytes().all(|b| b.is_ascii_hexdigit())
-                && !credentials.is_empty()
-                && credentials
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
+                && only(hash, b"0123456789abcdef")
+                && bootstrap.split_once('.').is_some_and(|(id, secret)| {
+                    id.len() == 6
+                        && secret.len() == 16
+                        && only(id, b"0123456789abcdefghijklmnopqrstuvwxyz")
+                        && only(secret, b"0123456789abcdefghijklmnopqrstuvwxyz")
+                })
         });
         if !well_formed {
             return Err(
-                "the join token's K3s token isn't one k3s token create makes: K10, the cluster CA's SHA-256, ::, and the token".to_owned(),
+                "the join token's K3s token isn't one k3s token create makes: K10, the cluster CA's SHA-256 in lowercase hex, ::, then a bootstrap token, 6 and 16 lowercase letters or digits joined by a dot".to_owned(),
             );
         }
         check_ca(token.registry_ca.as_bytes())?;
@@ -524,6 +530,14 @@ pub struct NewHost {
     pub k3s: bool,
     /// ufw is on.
     pub ufw: bool,
+    /// The unit from an earlier `--no-panic-reboot` is here.
+    pub panic_unit: bool,
+    /// The proxy this host reaches the internet through, if any.
+    pub proxy: Option<Proxy>,
+    /// What it reports of its hardware on its Node once it joins.
+    pub report: Report,
+    /// K3s's registries.yaml here, which l8s adds its entries to.
+    pub registries: Existing,
 }
 
 impl NewHost {
@@ -537,6 +551,10 @@ impl NewHost {
             k3s: Path::new(K3S_DATA).exists() || Path::new(K3S_BINARY).exists(),
             ufw: fs::read_to_string(UFW)
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
+            panic_unit: os == Os::Linux && panic_unit_here(),
+            proxy: Proxy::from_env(),
+            report: Report::this(Path::new("/sys"), render_gid().ok()),
+            registries: Existing::this()?,
         })
     }
 
@@ -577,47 +595,74 @@ impl NewHost {
     }
 }
 
+/// ufw's rules for K3s: its networks, on its own interfaces, and its ports from `lan`, the hosts'
+/// LAN.
+fn ufw_steps(lan: &str) -> Vec<Step> {
+    let mut steps: Vec<Step> = K3S_RANGES
+        .into_iter()
+        .flat_map(|(flag, comment)| {
+            K3S_INTERFACES.map(|interface| {
+                Step::Run(Run::root([
+                    "ufw",
+                    "allow",
+                    "in",
+                    "on",
+                    interface,
+                    "from",
+                    k3s_network(flag),
+                    "to",
+                    "any",
+                    "comment",
+                    comment,
+                ]))
+            })
+        })
+        .collect();
+    steps.extend(K3S_PORTS.map(|(port, protocol, comment)| {
+        Step::Run(Run::root([
+            "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol, "comment",
+            comment,
+        ]))
+    }));
+    steps
+}
+
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
 /// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
-/// networks, and its ports from `lan`, the hosts' LAN; the registry's entries go into `registries`,
-/// registries.yaml as it is here.
+/// networks, and its ports from `lan`, the hosts' LAN; the registry's entries go into `host`'s
+/// registries.yaml as it is, and a kernel panic then does as `panic` says on `host`.
 pub fn plan(
     token: &JoinToken,
     name: &str,
     time_server: Option<&str>,
     lan: Option<&str>,
-    report: &Report,
-    registries: &Existing,
+    panic: Panic,
+    host: &NewHost,
     settings: &Settings,
 ) -> Result<Plan, String> {
     let server = registry_host(&token.registry)?;
-    let install = |path: &str, mode: &str, bytes: Vec<u8>, shown: String| {
-        let mut run = Run::root(["install", "-D", "-m", mode, "/dev/stdin", path]);
-        run.stdin = Some(Input::Bytes { bytes, shown });
-        Step::Run(run)
-    };
     let registry = &token.registry;
-    let mut before = vec![install(
+    let mut before = vec![root_file(
         REGISTRY_CA,
         "0644",
-        token.registry_ca.clone().into_bytes(),
+        token.registry_ca.clone(),
         format!(
             "the registry's CA, SHA-256 {}",
             hex::encode(digest(&SHA256, token.registry_ca.as_bytes()))
         ),
     )];
-    before.extend(registries_steps(registries, registry)?);
-    before.push(install(
+    before.extend(registries_steps(&host.registries, registry)?);
+    before.push(root_file(
         TOKEN_FILE,
         "0600",
-        token.token.clone().into_bytes(),
+        token.token.clone(),
         "K3s's token, from the join token".to_owned(),
     ));
     if let Some(time_server) = time_server {
-        before.push(install(
+        before.push(root_file(
             TIMESYNCD,
             "0644",
-            format!("[Time]\nNTP={time_server}\n").into_bytes(),
+            format!("[Time]\nNTP={time_server}\n"),
             format!("timesyncd's NTP={time_server}"),
         ));
         before.push(Step::Run(Run::root([
@@ -633,25 +678,9 @@ pub fn plan(
                 K3S_RANGES.map(|(flag, _)| k3s_network(flag)).join(" and ")
             ));
         }
-        before.extend(K3S_RANGES.map(|(flag, comment)| {
-            Step::Run(Run::root([
-                "ufw",
-                "allow",
-                "from",
-                k3s_network(flag),
-                "to",
-                "any",
-                "comment",
-                comment,
-            ]))
-        }));
-        before.extend(K3S_PORTS.map(|(port, protocol, comment)| {
-            Step::Run(Run::root([
-                "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol,
-                "comment", comment,
-            ]))
-        }));
+        before.extend(ufw_steps(lan));
     }
+    before.extend(panic.steps("k3s-agent", host.panic_unit));
     let mut steps = k3s_steps(
         settings,
         &token.k3s,
@@ -659,11 +688,17 @@ pub fn plan(
         &[
             format!("K3S_URL=https://{server}:6443"),
             format!("K3S_TOKEN_FILE={TOKEN_FILE}"),
-            format!("INSTALL_K3S_EXEC=agent --node-name={name} --kubelet-arg={K3S_PID_CAP}"),
+            format!(
+                "INSTALL_K3S_EXEC=agent --node-name={name} {}",
+                panic.kubelet_flags()
+            ),
         ],
         Some((JOIN_DEADLINE, JOIN_STUCK)),
+        host.proxy
+            .as_ref()
+            .map(|proxy| (proxy, std::slice::from_ref(&server))),
     );
-    steps.extend(registered(token, name, report)?);
+    steps.extend(registered(token, name, &host.report)?);
     Ok(Plan(steps))
 }
 
@@ -706,10 +741,12 @@ pub async fn join(
     name: &str,
     token_file: Option<PathBuf>,
     time_server: Option<&str>,
+    panic: Panic,
     dry_run: bool,
 ) -> Result<(), String> {
     let host = NewHost::this()?;
     host.check(name, time_server)?;
+    check_panic(panic, systemd())?;
     let text = if let Some(path) = token_file {
         fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
     } else {
@@ -724,21 +761,19 @@ pub async fn join(
             "this join token is for Node {other}, as l8s node add made it, not {name}: join with --name {other}, or ask for a token for {name}"
         ));
     }
-    let report = Report::this(Path::new("/sys"), render_gid().ok());
-    report.check(name)?;
+    host.report.check(name)?;
     let lan = if host.ufw {
         Some(lan(registry_host(&token.registry)?)?)
     } else {
         None
     };
-    let registries = Existing::this()?;
     let plan = plan(
         &token,
         name,
         time_server,
         lan.as_deref(),
-        &report,
-        &registries,
+        panic,
+        &host,
         settings,
     )?;
     if dry_run {
@@ -746,7 +781,7 @@ pub async fn join(
         return Ok(());
     }
     plan.run(settings).await?;
-    eprintln!("{}", joined(name, &report, token.name.is_some()));
+    eprintln!("{}", joined(name, &host.report, token.name.is_some()));
     Ok(())
 }
 
@@ -772,7 +807,7 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
-    use crate::plan::golden;
+    use crate::plan::{Input, golden};
 
     fn halo() -> Report {
         Report::this(
@@ -858,6 +893,10 @@ mod tests {
             os: Os::Linux,
             k3s: false,
             ufw: false,
+            panic_unit: false,
+            proxy: None,
+            report: halo(),
+            registries: Existing::default(),
         }
     }
 
@@ -869,8 +908,8 @@ mod tests {
             "host-2",
             None,
             None,
-            &halo(),
-            &Existing::default(),
+            Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -886,12 +925,75 @@ mod tests {
             "host-3",
             Some("server.example.lan"),
             Some("192.168.1.0/24"),
-            &halo(),
-            &Existing::default(),
+            Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
         golden("join-linux-ufw-time", &plan);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_machine_joins_hanging_on_a_panic() {
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Hang,
+            &linux(),
+            &settings(Flags::default()),
+        )
+        .unwrap();
+        golden("join-linux-no-panic-reboot", &plan);
+    }
+
+    #[test]
+    fn a_host_left_hanging_on_a_panic_by_an_earlier_join_reboots_once_joined_without_it() {
+        let earlier = NewHost {
+            panic_unit: true,
+            ..linux()
+        };
+        let joined = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Reboot,
+            &earlier,
+            &settings(Flags::default()),
+        )
+        .unwrap()
+        .to_string();
+        assert!(joined.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"));
+        assert!(joined.contains("--protect-kernel-defaults"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn behind_a_proxy_a_host_joins_reaching_the_server_directly() {
+        let host = NewHost {
+            proxy: Some(crate::install::Proxy {
+                https: "http://proxy.example.lan:3128".to_owned(),
+                http: Some("http://proxy.example.lan:3128".to_owned()),
+                no: Vec::new(),
+                addresses: Vec::new(),
+            }),
+            ..linux()
+        };
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            Panic::Reboot,
+            &host,
+            &settings(Flags::default()),
+        )
+        .unwrap();
+        golden("join-linux-proxy", &plan);
+        assert!(plan.to_string().contains(",server.example.lan"), "{plan}");
     }
 
     #[test]
@@ -905,8 +1007,8 @@ mod tests {
             "host-3",
             None,
             Some("192.168.1.0/24"),
-            &halo(),
-            &Existing::default(),
+            Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -920,8 +1022,8 @@ mod tests {
                 "host-3",
                 None,
                 None,
-                &halo(),
-                &Existing::default(),
+                Panic::Reboot,
+                &linux(),
                 &settings(Flags::default())
             )
             .is_ok()
@@ -949,8 +1051,8 @@ mod tests {
             "host-2",
             None,
             Some("192.168.1.0/24"),
-            &halo(),
-            &Existing::default(),
+            Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -964,8 +1066,8 @@ mod tests {
                 "host-2",
                 None,
                 None,
-                &halo(),
-                &Existing::default(),
+                Panic::Reboot,
+                &linux(),
                 &settings(Flags::default())
             )
             .is_ok()
@@ -988,8 +1090,8 @@ mod tests {
             "host-2",
             None,
             None,
-            &halo(),
-            &Existing::default(),
+            Panic::Reboot,
+            &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -1085,8 +1187,21 @@ mod tests {
         }
         assert!(with("k3s", "v1.37.2").is_err());
         assert!(with("k3s", "v1.37.2+k3s1; reboot").is_err());
-        assert!(with("token", "K10abc::def").is_err());
-        assert!(with("token", &format!("K10{}::a b", "0a".repeat(32))).is_err());
+        let hash = "0a".repeat(32);
+        for refused in [
+            "K10abc::def".to_owned(),
+            format!("K10{hash}::a b"),
+            format!("K10{hash}::not-a-token"),
+            format!("K10{hash}::server:0123456789abcdef"),
+            format!("K10{hash}::ABCDEF.0123456789abcdef"),
+            format!("K10{hash}::abcde.0123456789abcdef"),
+            format!("K10{hash}::abcdef.0123456789abcdef0"),
+            format!("K10{hash}::abcdef_0123456789abcdef"),
+            format!("K10{}::abcdef.0123456789abcdef", "0A".repeat(32)),
+            "abcdef.0123456789abcdef".to_owned(),
+        ] {
+            assert!(with("token", &refused).is_err(), "{refused}");
+        }
         assert!(with("registryCa", "not a certificate").is_err());
         let key = format!("{CA}{}", include_str!("../tests/fixtures/gateway.key"));
         assert!(

@@ -767,6 +767,133 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified, which shares one KV cache across its slots or saves them to disk"
 
+  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (--verbose)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-fa on --verbose"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --verbose, which logs requests and answers"
+
+  - it: refuses a model whose own arguments raise llama-server's verbosity past trace (--log-verbosity=5)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "--log-verbosity=5"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --log-verbosity 5, past trace \\(4\\)"
+
+  - it: refuses a model whose own arguments log llama-server to a file (--log-file)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "--log-file /tmp/llama.log"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --log-file, which logs requests and answers"
+
+  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (-v)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-v"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's -v, which logs requests and answers"
+
+  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (--log_verbose)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp-hrx
+          recipeOptions: {hrx_args: "--log_verbose"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --log-verbose, which logs requests and answers"
+
+  - it: refuses a model whose own arguments log llama-server's prompts to files (--log-prompts-dir)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "--log-prompts-dir=/tmp/prompts"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's --log-prompts-dir, which logs requests and answers"
+
+  - it: refuses a model whose own verbosity llama-server reads as debug, past trace (-lv 5.0)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-lv 5.0"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llama-server's -lv 5.0, past trace \\(4\\)"
+
+  - it: takes a model's own llama-server verbosity at trace or below (-lv 4)
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-lv 4"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - notFailedTemplate: {}
+
   - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, by its short name (-kvu)
     template: engines.yaml
     set:
@@ -1477,6 +1604,25 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "tls.source is cert-manager, but the cluster doesn't serve cert-manager.io/v1"
+
+  - it: names the gateway in its certificate as release.namespace.svc, the name apps reach it at, and never the full name, which at ndots 5 reaches a host's search domains first
+    template: tls.yaml
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    asserts:
+      - contains:
+          path: spec.dnsNames
+          content: lemonade.lemonade.svc
+        documentIndex: 3
+      - notContains:
+          path: spec.dnsNames
+          content: lemonade.lemonade.svc.cluster.local
+        documentIndex: 3
+      - notContains:
+          path: spec.dnsNames
+          content: lemonade.lemonade.svc.cluster.local.
+        documentIndex: 3
 
   - it: asks cert-manager for the certificate when it's installed
     template: tls.yaml

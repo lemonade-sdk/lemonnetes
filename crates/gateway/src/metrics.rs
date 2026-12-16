@@ -217,7 +217,7 @@ impl Metrics {
         );
         registry.register_with_unit(
             "bodies_held",
-            "Bytes of request bodies held against the budget, twice each body's length, from before it's read until it's sent",
+            "Bytes of request bodies held against the budget, twice each body's length while it's read, then the size sent on, until it's sent",
             Unit::Bytes,
             self.bodies_held.clone(),
         );

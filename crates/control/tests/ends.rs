@@ -6,6 +6,7 @@ mod common;
 use common::{
     Captured, DEPLOYMENT, NODE, World, denial, key_hash, name, node, remove, session, user,
 };
+use control::Answer;
 use kube::ResourceExt;
 use policy::Denial;
 
@@ -24,13 +25,19 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         .unwrap();
     remove(&mut world.nodes, node(NODE, "uid-node-a", true, false));
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-a"), refused)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), refused, Answer::Held)
+        ),
         Denial::RequestCut
     );
     let after_end = captured.audit().len();
 
     for ended in [
-        world.control.complete_request(&key_hash("key-a"), refused),
+        world
+            .control
+            .complete_request(&key_hash("key-a"), refused, Answer::Held),
         world.control.fail_request(&key_hash("key-a"), refused),
     ] {
         assert_eq!(denial(ended), Denial::UnknownRequest);
@@ -44,7 +51,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), unstarted)
+                .complete_request(&key_hash("key-a"), unstarted, Answer::Held)
         ),
         Denial::RequestNotStarted
     );

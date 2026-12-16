@@ -54,7 +54,7 @@ tools:
       limits:
         memory: 128Mi
     sandbox:
-      image: docker.io/library/python:3.14-slim-trixie@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58
+      image: gcr.io/distroless/python3-debian13:debug-nonroot@sha256:389e81ee3d6b80a161cd46cab81cf19f12975b5e36ab5f6bacdd865f8e687d03
       runtimeClassName: kata
       resources:
         limits:
@@ -128,3 +128,8 @@ clusterDNS:
 egress:
   extraExcludedCIDRs: [10.0.0.0/8, 203.0.113.0/24, "2001:db8::/32"]
   mirrorCIDRs: [192.168.1.20/32]
+proxy:
+  https: http://10.1.2.3:3128
+  existingSecret: l8s-proxy
+  noProxy: [mirror.corp.example]
+  cidrs: [10.1.2.3/32]

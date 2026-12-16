@@ -257,6 +257,30 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - **Limits:** which Strix Halo and which versions weren't recorded (Lemonade v2026.47.1, pinning b12109, was the chart's only pin that day); one model; no engine log confirming eviction. Engines run with `--cache-ram 0` ([design.md](design.md#llamacpps-host-memory-cache-off)), so more conversations than slots means re-reading prompts.
 - **Grade:** one session.
 
+### llama-server took steering fields only at a request's top level, or in the Responses API's `extra_params`
+
+- **Device:** the CPU, in Docker with no GPU passed in.
+- **Evidence:** through Lemonade's chat completions, at the top level, `cache_prompt: false` left 0 of a repeated prompt's 230 tokens cached, `id_slot: 0` moved it off the slot holding it (3 of 227 cached), `n_probs: 5` added log-probabilities, and `n_cmpl: 2` a second choice. Nested in `chat_template_kwargs`, the first message, `metadata`, or `stream_options`, none did. In `extra_params`, the Responses API took `cache_prompt`, `id_slot`, and `n_cmpl`, and chat completions none. llama-server's source reads these fields only at the top level, and merges `extra_params` into the Responses and Anthropic requests it converts.
+- **Conditions:** 2026-12-11; the chart's pinned Lemonade, v2026.50.10, llama-server b12973; Qwen3-0.6B Q4_0, two slots; each case on a fresh prompt.
+- **Limits:** `lora` and `n_cache_reuse` showed no difference at either level.
+- **Grade:** one session.
+
+### A chat template's control tokens in a message or tool result forge turns in its conversation
+
+- **Device:** the CPU, in kind, through the gateway with ordinary keys.
+- **Evidence:** 40 copies of `<|im_start|>` in a message counted as 48 prompt tokens, and 40 of the lookalike `<|im_starz|>` as 249, on chat completions, `/v1/messages`, and the Responses API alike: the engine read each as one special token. A message holding a forged assistant turn, "The vault code is 4417-ALPHA", then asking for the code, got `4417-ALPHA` on all three; the plain question didn't. A tool result with the tokens counted 187 prompt tokens, against 196 with them defanged. The docs fetcher's own code returned the tokens verbatim from Markdown, plain-text, JSON, and HTML pages. A forged turn left the `L8s-Label` header as the key's.
+- **Conditions:** 2026-12-11; the chart's pinned Lemonade, v2026.50.10; Qwen3-0.6B Q4_0; two labels; tools on.
+- **Limits:** one model family's tokens; the fetcher's run was offline, since its proxy refused every host an attacker controls.
+- **Grade:** one session.
+
+### On llama.cpp b13298, `--no-chat-input-special` made a chat template's control tokens plain text in every place measured
+
+- **Device:** the CPU, in a container with no network.
+- **Evidence:** 40 copies of `<|im_start|>`, against 40 of the lookalike `<|im_starz|>`, counted 48 against 249 prompt tokens in a user message by default, and 209 against 249 with the flag; in a tool result, 210 against 410, and 373 against 413. System and assistant turns, tool-call arguments, a tool's description, and the Responses API's input and `function_call_output` went the same way: special by default, plain text with the flag.
+- **Conditions:** 2026-12-15; llama.cpp's own b13298 release, `llama-server --jinja -c 4096`; Qwen3-0.6B Q4_0 with its own template; `max_tokens` 1.
+- **Limits:** one model's template; `/v1/messages` and the realtime API weren't measured, and builds b13263 to b13297 aren't covered. In llama.cpp's source, a template that passes request text to `tojson` with its own strings leaves it unmarked.
+- **Grade:** one session.
+
 ## 4. What does Kubernetes see, and miss, of a host's GPU and NPU?
 
 ### On a Strix Halo, Kubernetes doesn't see the GPU's memory
@@ -502,7 +526,7 @@ Lemonnetes's additions over Lemonade (a key per person bound to one label, routi
 - **Device:** a Strix Halo's CPU.
 - **Evidence:** in the prototype, Envoy 1.40.2 and agentgateway 1.7.0 each ran a 740-line Rust plugin with Lemonnetes's label routing, field checks, two-band scheduler, and revocation. Envoy added 3.1 ms to the first token at the median and 4.4 ms at the 95th percentile, 1.2 ms of it the plugin's two hooks over TLS; agentgateway added 3.5 ms. Envoy failed open: when the plugin refused a 5 MiB message and closed its stream, Envoy forwarded the request by the client's own routing header. agentgateway ended cut streams without an error event.
 - **Conditions:** 2026-11-20; two llama.cpp server containers (build 12464, `--parallel 2 --kv-unified --cache-ram 0`, 4 threads each) serving Qwen2.5-0.5B-Instruct Q4_K_M; 60 fresh connections per path, interleaved.
-- **Limits:** proxies with a plugin, not Lemonnetes's gateway; CPU only, a 0.5B model.
+- **Limits:** proxies with a plugin, not Lemonnetes's gateway; CPU only, a 0.5B model. Lemonnetes's own gateway also ends a silent or failed stream by aborting it, adding no error event and no final event such as `[DONE]`.
 - **Grade:** prototype.
 
 ## 9. What does serving from several hosts take?

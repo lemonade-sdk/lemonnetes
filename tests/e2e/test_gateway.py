@@ -2,19 +2,18 @@
 
 import base64
 import concurrent.futures
+import datetime
 import email.message
 import io
 import json
 import math
 import os
 import pathlib
-import queue
 import random
 import re
 import secrets
 import struct
 import subprocess
-import threading
 import time
 import urllib.request
 import uuid
@@ -22,7 +21,7 @@ import wave
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade, Load, endings, kubectl
+from conftest import Lemonade, Load, endings, engine_cache, gateway_metrics, kubectl
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
@@ -732,6 +731,20 @@ def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):
     assert len(granted) == 2, granted
 
 
+def last_grant() -> dict:
+    """The gateway's latest grant, from control's audit."""
+    granted = {}
+    for line in kubectl("logs", "deploy/lemonade-gateway", "--tail=5000").splitlines():
+        try:
+            fields = json.loads(line).get("fields", {})
+        except json.JSONDecodeError:
+            continue
+        if fields.get("l8s.action") == "granted":
+            granted = fields
+    assert granted, "the gateway's log holds no grant"
+    return granted
+
+
 def grants_at(label: str) -> int:
     """How many grants to a session at `label` the gateway's whole log holds."""
     count = 0
@@ -767,53 +780,11 @@ def masked(text: str, secrets: dict[str, str]) -> list[str]:
     return found
 
 
-def gateway_metrics() -> str:
-    """The gateway's metrics, read through a port-forward to its metrics port."""
-    with subprocess.Popen(
-        [
-            "kubectl",
-            "-n",
-            "lemonade",
-            "port-forward",
-            "deploy/lemonade-gateway",
-            ":13310",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        encoding="utf-8",
-    ) as forward:
-        try:
-            first: queue.Queue[str] = queue.Queue()
-            threading.Thread(
-                target=lambda: first.put(forward.stdout.readline()), daemon=True
-            ).start()
-            try:
-                line = first.get(timeout=60)
-            except queue.Empty:
-                line = ""
-            # kubectl prints "Forwarding from 127.0.0.1:<port> -> 13310" once it listens, or
-            # its IPv6 line first, with the same port.
-            listening = re.search(
-                r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
-            )
-            if listening is None:
-                forward.terminate()
-                forward.wait(timeout=10)
-                pytest.fail(
-                    f"kubectl port-forward didn't come up: {line.strip()!r}, "
-                    f"{forward.stderr.read().strip()!r}"
-                )
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{listening[1]}/metrics", timeout=30
-            ) as response:
-                return response.read().decode()
-        finally:
-            forward.terminate()
-
-
-def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
+def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     gateway, model, keys
 ):
+    # A second early, as --since-time takes whole seconds.
+    started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=1)
     nonce = secrets.token_hex(16)
     prompt = f"Repeat this code exactly, and nothing else: {nonce} /no_think"
     chat = {
@@ -849,18 +820,164 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
     ) as answer:
         assert answer.status == 200
         answer.read()
+    # Each of these, llama-server or Lemonade would log the nonce from as it refused or ignored it.
+    chosen = {"type": "function", "function": {"name": nonce}}
+    anthropic = {"model": model, "max_tokens": 64, "messages": chat["messages"]}
+    for path, body in [
+        (
+            "/v1/chat/completions",
+            {
+                **chat,
+                "tools": [{"type": "function", "function": {"name": "f"}}],
+                "tool_choice": chosen,
+            },
+        ),
+        (
+            "/v1/responses",
+            {
+                "model": model,
+                "input": prompt,
+                "tools": [{"type": "function", "name": "f"}],
+                "tool_choice": chosen,
+            },
+        ),
+        ("/v1/chat/completions", {**chat, "response_format": {"type": nonce}}),
+        *[
+            ("/v1/messages", {**anthropic, **extra})
+            for extra in [
+                {"messages": [{"role": nonce, "content": "hi"}]},
+                {"messages": [{"role": "user", "content": [{"type": nonce}]}]},
+                {"system": [{"type": nonce, "text": "hi"}]},
+                {"thinking": {"type": nonce}},
+                {"output_config": {"format": {"type": nonce}}},
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": "1",
+                                    "content": [{"type": nonce}],
+                                }
+                            ],
+                        }
+                    ]
+                },
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": nonce,
+                                        "data": "AA==",
+                                    },
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ]
+        ],
+        (
+            "/v1/messages",
+            {
+                "model": model,
+                "max_tokens": 64,
+                "messages": chat["messages"],
+                "tools": [{"name": "f"}],
+                "tool_choice": {"type": "tool", "name": nonce},
+            },
+        ),
+    ]:
+        status, refused, _ = gateway.call(path, body, key=keys["finance"])
+        error = refused["error"]
+        code = error.get("code") or error["message"].split(":")[0]
+        assert (status, code) == (400, "invalid_body"), (path, error)
+    # llama-server fetches media from an address, and logs the address.
+    picture = {
+        "type": "image_url",
+        "image_url": {"url": f"https://example.com/{nonce}"},
+    }
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions",
+        {**chat, "messages": [{"role": "user", "content": [picture]}]},
+        key=keys["finance"],
+    )
+    assert (status, refused["error"]["code"]) == (400, "unsupported_input"), refused
+    # llama-server prints a grammar it can't parse, whole.
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions",
+        {**chat, "grammar": f'root ::= "{nonce}'},
+        key=keys["finance"],
+    )
+    assert (status, refused["error"]["code"]) == (400, "unsupported_input"), refused
     status, refused, _ = gateway.call(
         "/v1/chat/completions", {**chat, "ctx_size": 4096}, key=keys["finance"]
     )
     assert status == 400, refused.get("error")
     assert refused["error"]["code"] == "operator_field", refused["error"]
+    # A Responses function tool llama-server would log whole, every tool's description with it.
+    tool = {"type": "function", "name": 1, "description": nonce}
+    status, refused, _ = gateway.call(
+        "/v1/responses",
+        {"model": model, "input": "hi", "tools": [tool]},
+        key=keys["finance"],
+    )
+    assert status == 400, refused.get("error")
+    assert refused["error"]["code"] == "invalid_body", refused["error"]
+    # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
+    # it, and Lemonade logs its error on a stream, which marks this test's span of its log.
+    status, _, refused = gateway.send(
+        gateway.request(
+            "/v1/chat/completions",
+            {
+                **chat,
+                "stream": True,
+                "messages": [{"role": "user", "content": [{"type": nonce}]}],
+            },
+            key=keys["finance"],
+        ),
+        timeout=600,
+    )
+    assert (status, b"unsupported content[].type" in refused) == (200, True), refused
     hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
     leaked = masked(kubectl("logs", "deploy/lemonade-gateway"), hidden)
+    assert not leaked, leaked
+    # Every container of every Lemonade pod, the engines' output among them, and every event.
+    lemonade = kubectl(
+        "logs",
+        "-l",
+        "app.kubernetes.io/component=lemonade",
+        "--all-containers",
+        "--prefix",
+        "--tail=-1",
+    )
+    since = kubectl(
+        "logs",
+        "-l",
+        "app.kubernetes.io/component=lemonade",
+        "--all-containers",
+        "--tail=-1",
+        f"--since-time={started:%Y-%m-%dT%H:%M:%SZ}",
+    )
+    assert "unsupported content[].type" in since, "no Lemonade line from this test"
+    leaked = masked(lemonade, hidden) + masked(
+        kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden
+    )
     assert not leaked, leaked
     assert grants_at("finance") >= granted + 4, (
         "no grants at finance from these requests"
     )
     metrics = gateway_metrics()
+    relayed = gateway_metrics("/metrics/lemonade")
+    assert "lemonade_" in relayed, "the gateway relayed none of Lemonade's metrics"
+    leaked = masked(relayed, hidden)
+    assert not leaked, leaked
     people = kubectl(
         "get",
         "users.l8s.lemonade-server.ai",
@@ -920,9 +1037,18 @@ def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
     assert model in served, served
     assert sorted(m["id"] for m in models["data"]) == sorted(served), models
     assert models["data"][0]["created"] > 0, models
+    status, aliased, _ = gateway.call("/api/v1/models", key=keys["finance"])
+    assert (status, aliased) == (200, models), aliased
+    for path in [f"/v1/models/{model}", f"/api/v1/models/{model}"]:
+        status, one, _ = gateway.call(path, key=keys["finance"])
+        assert status == 200, one
+        assert one == next(m for m in models["data"] if m["id"] == model), one
     status, models, _ = gateway.call("/v1/models", key=keys["legal"])
     assert status == 200, models
     assert models["data"] == [], models
+    status, refused, _ = gateway.call(f"/v1/models/{model}", key=keys["legal"])
+    assert status == 404, refused
+    assert refused["error"]["code"] == "model_not_found", refused
 
 
 def test_the_model_list_takes_the_key_as_x_api_key_too(gateway, model, keys):
@@ -990,14 +1116,68 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
     for key in ["finance", "finance", "finance_legal"]:
         status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
         assert status == 200, chat
-        answers.append(chat["usage"])
-    _, again, other_label = answers
+        answers.append(engine_cache(last_grant()["l8s.deployment"]))
+    _, (prompt_tokens, cached), (_, other_label) = answers
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
-    assert (
-        again["prompt_tokens_details"]["cached_tokens"] == again["prompt_tokens"] - 1
-    ), again
+    assert cached == prompt_tokens - 1, answers
     # Every prompt opens with the same 3 template tokens, and an earlier run's nonce may share its first few.
-    assert other_label["prompt_tokens_details"]["cached_tokens"] < 8, other_label
+    assert other_label < 8, answers
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize(
+    "path", ["/v1/chat/completions", "/v1/responses", "/v1/messages"]
+)
+def test_no_answer_tells_how_much_of_its_prompt_was_cached(
+    gateway, model, keys, path, streamed
+):
+    filler = "The quick brown fox jumps over the lazy dog. " * 20
+    content = f"{os.urandom(8).hex()} {filler}Say yes."
+    messages = [{"role": "user", "content": content}]
+    body = {
+        "/v1/chat/completions": {
+            "model": model,
+            "messages": messages,
+            "max_tokens": 4,
+            "enable_thinking": False,
+            "timings_per_token": True,
+            "return_progress": True,
+        },
+        "/v1/responses": {
+            "model": model,
+            "input": content,
+            "max_output_tokens": 16,
+            "reasoning": {"effort": "none"},
+        },
+        "/v1/messages": {"model": model, "max_tokens": 4, "messages": messages},
+    }[path]
+    if streamed:
+        body["stream"] = True
+        if path == "/v1/chat/completions":
+            body["stream_options"] = {"include_usage": True}
+    counted = []
+    for _ in range(2):
+        status, _, answer = gateway.send(
+            gateway.request(path, body, key=keys["finance"]), timeout=600
+        )
+        assert status == 200, answer[:500]
+        text = answer.decode()
+        for told in [
+            "cached_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "timings",
+            "cache_n",
+            "prompt_progress",
+        ]:
+            assert told not in text, (told, text[-800:])
+        counts = re.findall(r'"(?:prompt|input)_tokens":\s*(\d+)', text)
+        assert counts, text[-800:]
+        counted.append(max(map(int, counts)))
+    _, cached = engine_cache(last_grant()["l8s.deployment"])
+    # The second read the prompt from the cache, yet counts as the first did.
+    assert cached > 0, cached
+    assert counted[0] == counted[1], counted
 
 
 def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
@@ -1451,6 +1631,7 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
     [
         ("GET", "/api/v1/health"),
         ("POST", "/api/v1/pull"),
+        ("POST", "/api/v1/messages"),
         ("POST", "/v1/completions"),
         ("GET", "/internal/config"),
         ("POST", "/v1/slots/0"),

@@ -15,7 +15,7 @@ use std::time::Duration;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use common::{DEPLOYMENT, MODEL, denial, deployment, key_hash, model, name, user};
 use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
-use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
+use control::{Agentgateway, Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
@@ -680,6 +680,114 @@ async fn the_api_server_enforces_the_crd_rules() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
+    let cluster = Cluster::connect().await;
+    // The Tool definition under a group of this test's own, so changing it reaches no other test.
+    let group = format!("{}.l8s-test.lemonade-server.ai", cluster.namespace);
+    let mut current = serde_json::to_value(
+        crd::definitions()
+            .into_iter()
+            .find(|d| d.spec.names.kind == "Tool")
+            .unwrap(),
+    )
+    .unwrap();
+    current["metadata"] = json!({"name": format!("tools.{group}")});
+    current["spec"]["group"] = json!(group);
+    // A Tool as v0.1.0 made it: no tools, nor the rules that read them.
+    let mut before = current.clone();
+    let spec =
+        &mut before["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"];
+    spec["required"] = json!(["server", "capabilities", "approvedFor", "isolation"]);
+    let rules = spec["x-kubernetes-validations"].as_array().unwrap().clone();
+    spec["x-kubernetes-validations"] = rules
+        .into_iter()
+        .filter(|rule| !rule["rule"].as_str().unwrap().contains("tools"))
+        .chain([json!({"rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation"})])
+        .collect();
+    let crds = Api::<CustomResourceDefinition>::all(cluster.client.clone());
+    let name = format!("tools.{group}");
+    let resource = ApiResource::from_gvk_with_plural(
+        &GroupVersionKind::gvk(&group, "v1alpha1", "Tool"),
+        "tools",
+    );
+    let tools = Api::<DynamicObject>::namespaced_with(
+        cluster.client.clone(),
+        &cluster.namespace,
+        &resource,
+    );
+    for (i, definition) in [before, current].into_iter().enumerate() {
+        let definition: CustomResourceDefinition = serde_json::from_value(definition).unwrap();
+        crds.patch(
+            &name,
+            &PatchParams::apply("l8s-control-test").force(),
+            &Patch::Apply(definition),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            SYNC_TIMEOUT,
+            await_condition(crds.clone(), &name, conditions::is_crd_established()),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{name} not established"))
+        .unwrap();
+        if i == 0 {
+            let old = json!({
+                "apiVersion": format!("{group}/v1alpha1"),
+                "kind": "Tool",
+                "metadata": {"name": "docs"},
+                "spec": {
+                    "server": {"service": {"name": "docs"}, "port": 8080},
+                    "capabilities": {"internet": true},
+                    "approvedFor": [],
+                    "isolation": "perCall",
+                },
+            });
+            let created = tools
+                .create(
+                    &PostParams::default(),
+                    &serde_json::from_value(old).unwrap(),
+                )
+                .await
+                .unwrap();
+            // Until then, control reads it as approving no tool, rather than failing every Tool's watch.
+            let spec: crd::ToolSpec = serde_json::from_value(created.data["spec"].clone()).unwrap();
+            assert!(
+                spec.tools.is_empty() && spec.input_schemas.is_empty(),
+                "{spec:?}"
+            );
+        }
+    }
+    // Helm's upgrade gives the Tool its tools; their names never change after.
+    let named = |tool: &str| {
+        json!({"spec": {
+            "tools": [tool],
+            "descriptions": {tool: "Fetches a page."},
+            "inputSchemas": {tool: {"type": "object"}},
+        }})
+    };
+    tools
+        .patch(
+            "docs",
+            &PatchParams::default(),
+            &Patch::Merge(named("fetch")),
+        )
+        .await
+        .unwrap();
+    let (code, message) = refusal(
+        tools
+            .patch("docs", &PatchParams::default(), &Patch::Merge(named("run")))
+            .await,
+    );
+    assert_eq!(code, 422);
+    assert!(message.contains("create a new Tool"), "{message}");
+
+    crds.delete(&name, &DeleteParams::default()).await.unwrap();
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn the_api_server_enforces_the_model_rules() {
     let cluster = Cluster::connect().await;
     let models = cluster.api::<Model>();
@@ -967,7 +1075,7 @@ async fn a_deleted_model_deployment_takes_no_new_request_but_its_started_one_com
     .await
     .unwrap_err();
     control
-        .complete_request(&key_hash("key-b"), request)
+        .complete_request(&key_hash("key-b"), request, Answer::Held)
         .unwrap();
     cluster.delete_namespace().await;
 }
@@ -1025,7 +1133,7 @@ async fn a_user_or_session_being_deleted_is_refused_at_once() {
     let refused = until_decided(|| control.check_key(&key_hash("key-a")), Result::is_err).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
     assert_eq!(
-        denial(control.complete_request(&key_hash("key-a"), alices)),
+        denial(control.complete_request(&key_hash("key-a"), alices, Answer::Held)),
         Denial::UserRevoked
     );
     let alices_key = String::from(key_hash("key-a"));
@@ -1040,7 +1148,7 @@ async fn a_user_or_session_being_deleted_is_refused_at_once() {
     let refused = until_decided(|| control.check_key(&key_hash("key-b")), Result::is_err).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
     assert_eq!(
-        denial(control.complete_request(&key_hash("key-b"), bobs)),
+        denial(control.complete_request(&key_hash("key-b"), bobs, Answer::Held)),
         Denial::SessionClosed
     );
     assert!(sessions.get_opt(&bobs_key).await.unwrap().is_some());
@@ -1305,12 +1413,25 @@ async fn the_api_server_enforces_the_tool_rules() {
     };
     let spec = json!({
         "server": {"service": {"name": "runner"}, "port": 8080},
-        "capabilities": {"internet": false, "credential": false, "sideEffects": false},
+        "capabilities": {"internet": false},
         "approvedFor": ["finance"],
         "isolation": "perCall",
+        "tools": ["run"],
+        "descriptions": {"run": "Runs code."},
+        "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
     });
+    let mut unnamed = spec.clone();
+    unnamed.as_object_mut().unwrap().remove("tools");
+    let mut none = spec.clone();
+    none["tools"] = json!([]);
+    let mut undescribed = spec.clone();
+    undescribed["descriptions"] = json!({"list": "Lists notes."});
+    let mut unschemed = spec.clone();
+    unschemed["inputSchemas"] = json!({"list": {"type": "object"}});
+    let mut odd_tool = spec.clone();
+    odd_tool["tools"] = json!(["run code"]);
     let mut unstated = spec.clone();
-    unstated["capabilities"] = json!({"internet": false});
+    unstated["capabilities"] = json!({});
     let mut shared = spec.clone();
     shared["isolation"] = json!("shared");
     let mut odd_name = spec.clone();
@@ -1321,7 +1442,12 @@ async fn the_api_server_enforces_the_tool_rules() {
     many["descriptions"] = json!({"run": "x".repeat(4096), "list": "x".repeat(4096), "stop": "x"});
     for (name, spec, refused) in [
         ("code_runner", spec.clone(), "DNS label"),
-        ("runner", unstated, "credential"),
+        ("runner", unnamed, "tools"),
+        ("runner", none, "should have at least 1 items"),
+        ("runner", odd_tool, "should match"),
+        ("runner", undescribed, "descriptions needs one"),
+        ("runner", unschemed, "inputSchemas needs one"),
+        ("runner", unstated, "internet"),
         ("runner", shared, "isolation"),
         ("runner", odd_name, "a tool's name is letters"),
         ("runner", long, "4096"),
@@ -1343,6 +1469,7 @@ async fn the_api_server_enforces_the_tool_rules() {
         json!({"spec": {"capabilities": {"internet": true}}}),
         json!({"spec": {"server": {"port": 9090}}}),
         json!({"spec": {"isolation": "perLabel"}}),
+        json!({"spec": {"tools": ["run", "export"]}}),
     ] {
         let (code, message) = refusal(
             tools
@@ -1351,15 +1478,24 @@ async fn the_api_server_enforces_the_tool_rules() {
         );
         assert_eq!(code, 422, "{change}");
         assert!(
-            message.contains("only descriptions change"),
+            message.contains("only descriptions and inputSchemas change"),
             "{change}: {message}"
         );
     }
-    let change = json!({"spec": {"descriptions": {"run": "Runs Python."}}});
-    tools
-        .patch("runner", &PatchParams::default(), &Patch::Merge(&change))
-        .await
-        .unwrap();
+    for change in [
+        json!({"spec": {"descriptions": {"run": "Runs Python."}}}),
+        json!({"spec": {"inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string", "description": "A Python program."}}}}}}),
+    ] {
+        tools
+            .patch("runner", &PatchParams::default(), &Patch::Merge(&change))
+            .await
+            .unwrap();
+    }
+    let stored = tools.get("runner").await.unwrap();
+    assert_eq!(
+        stored.spec.input_schemas["run"]["properties"]["code"]["description"],
+        "A Python program."
+    );
 
     cluster.delete_namespace().await;
 }
@@ -1386,9 +1522,12 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
             "metadata": {"name": name},
             "spec": {
                 "server": {"service": {"name": name}, "port": 8080},
-                "capabilities": {"internet": false, "credential": false, "sideEffects": false},
+                "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
                 "isolation": isolation,
+                "tools": ["run"],
+                "descriptions": {"run": "Runs code."},
+                "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
             },
         }))
         .unwrap()
@@ -1399,7 +1538,10 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         impersonating(cluster.config.clone(), &account, &[]),
         &cluster.namespace,
         DEFAULT_MAX_SESSION_LIFETIME,
-        Some("l8s-agentgateway".to_owned()),
+        Some(Agentgateway {
+            config_map: "l8s-agentgateway".to_owned(),
+            cluster_domain: "cluster.local".to_owned(),
+        }),
     )
     .unwrap();
     tokio::time::timeout(SYNC_TIMEOUT, control.synced())
@@ -1424,7 +1566,10 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
             ],
         )
         .await;
-    let host = format!("http://runner.{}.svc:8080/mcp", cluster.namespace);
+    let host = format!(
+        "http://runner.{}.svc.cluster.local.:8080/mcp",
+        cluster.namespace
+    );
     cluster
         .until_tools_configured(json!([[{"name": "runner", "mcp": {"host": host}}]]))
         .await;

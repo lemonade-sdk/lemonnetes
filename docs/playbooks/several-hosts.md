@@ -2,14 +2,17 @@
 
 Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and engine builds as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). `l8s node add` on the K3s server adds a host: it prints the `l8s join` to run there, then labels the host's kind, from the hardware it reports, and each tag a cluster admin trusts it for.
 
+**Join only hosts whose owners you'd trust with every label.** Every host's Lemonade takes the same two keys, so root on any joined host holds the keys to every host's Lemonade, kept from the others' only by NetworkPolicy: treat it as reaching every label served anywhere. A key per trust group is on the [roadmap](../../ROADMAP.md#several-hosts).
+
 - **Requirements:** K3s v1.37.2, which CI tests, on IPv4. Every host needs `curl`, the CLI, as in the README's [Try it](../../README.md#try-it), and WireGuard in its kernel, as in Linux 5.6 and later, and the K3s server also Helm. Between the hosts, open TCP ports 6443 (the API server, and on every host the embedded registry), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17, as [K3s's requirements](https://docs.k3s.io/installation/requirements) say. `l8s join` lets in those networks, and the ports but 30500 from the LAN it shares with the K3s server, on each host it joins.
 - **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`, which `l8s join --time-server` points the others' timesyncd at. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
-- **Models and backends:** hosts serve models from Hugging Face on the K3s server's CPU architecture: `llamacpp` ones, for chat, embeddings, and reranking, and `whispercpp`, `kokoro`, and `sd-cpp` ones, for transcription, speech, and images. Each host runs them on its kind's backend, `vulkan`, `cpu`, or `rocm`, so a model can't set its own in `recipeOptions`; `whispercpp`, `kokoro`, and `sd-cpp` run on x86-64 hosts only, as Lemonade builds them for Linux. The download Job installs Vulkan and CPU builds on the K3s server. A `<backend>_bin` in `settings.llamacpp`, `settings.whispercpp`, `settings.sdcpp`, or `settings.kokoro` names its build's image: a release, such as llama.cpp's `b6500`, or `builtin`, not `latest` or a path. CI serves every recipe but `sd-cpp` across hosts, on the CPU.
+- **Models and backends:** hosts serve models from Hugging Face on x86-64 hosts, the one architecture Lemonade's image has: `llamacpp` ones, for chat, embeddings, and reranking, and `whispercpp`, `kokoro`, and `sd-cpp` ones, for transcription, speech, and images. Each host runs them on its kind's backend, `vulkan`, `cpu`, or `rocm`, so a model can't set its own in `recipeOptions`. The download Job installs Vulkan and CPU builds on the K3s server. A `<backend>_bin` in `settings.llamacpp`, `settings.whispercpp`, `settings.sdcpp`, or `settings.kokoro` names its build's image: a release, such as llama.cpp's `b6500`, or `builtin`, not `latest` or a path. CI serves every recipe but `sd-cpp` across hosts, on the CPU.
 - **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family, so each `rocm` kind names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs every build its engines need for this Lemonade version, about once per upgrade, a Job builds them from Lemonade's stable ROCm channel (`rocm_channel`) on the family's first host by Node name, stopping its Lemonade and taking about 26 GB of its disk for llama.cpp's build and runtime. If values name the wrong family, the Job stops and names the right one. The Job holds a password that writes every family's ROCm builds, which every ROCm host runs, so trust the first host of each family, by Node name, with every tag a ROCm host serves. As one image, `gfx1100`'s 13.1 GB llama.cpp build and runtime took 129 s to first reach each ROCm host over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)); whisper.cpp's and stable-diffusion.cpp's ROCm builds aren't tested on hosts.
 - **zot's disk:** zot keeps, per model repository and build, the images the current release uses and the last two pushed, for a rollback. It deletes the rest within about two hours. Its volume, `zot.pvc.storage`, 200 Gi, holds at most three of each GPU family's llama.cpp build and runtime and three revisions of each model; give it more for other recipes' ROCm builds. A rollback past those downloads and builds again.
 - **One GPU family per ROCm host:** AMD's device plugin offers every GPU as `amd.com/gpu`. On a host with two families, Lemonade's pod may get the wrong one, and stops before Lemonade starts, naming the family. Turn the other GPU off in firmware, or [name GPUs by product](#name-gpus-by-product).
 - **Keys stay on the K3s server:** the chart runs pods that hold people's keys there, in namespaces `l8s connect` labels and those labeled `l8s.lemonade-server.ai/on-server`, as the agents demo labels Coder's and its workspaces', and [Give keys shared tools](shared-tools.md#turn-tools-on) labels agent-sandbox's, whose controller's token creates pods in every namespace. It pins them by the server's Node name, since a host's kubelet may set its own `kubernetes.io/hostname` label to the server's. Label any other namespace whose pods hold keys, such as with `kubectl label namespace my-app l8s.lemonade-server.ai/on-server=true`. The chart places each pod as it's created, so pods that started before the label, or before your install had several hosts, stay where they are until replaced, such as with `kubectl -n my-app rollout restart deployment`. That host's root could read their keys, so once they're replaced, replace each key, such as with `l8s key rotate --secret my-app/my-key`, and restart them again with the new one. The agents demo's script does both for Coder's and its workspaces'. The chart also keeps K3s's local-path provisioner on the server, since its token creates pods in every namespace; one that started on a host before the install moves with `kubectl -n kube-system rollout restart deploy/local-path-provisioner`, and its helper pods still run where their volumes are. A pod whose volume is bound to another host, as local-path binds one, can't move until its data does.
 - **Windows:** `l8s join` joins only Linux hosts; Windows nodes are [issue 82](https://github.com/lemonade-sdk/lemonnetes/issues/82).
+- **Keys stay on the K3s server:** the chart runs pods that hold people's keys there, in namespaces `l8s connect` labels and those labeled `l8s.lemonade-server.ai/on-server`, as the agents demo labels Coder's and its workspaces'. Label any other namespace whose pods hold keys, such as with `kubectl label namespace my-app l8s.lemonade-server.ai/on-server=true`, before its pods start. A pod whose volume is already on another host, such as a workspace's home folder or the agents demo's PostgreSQL, stays `Pending` at its next start, until its volume is on the server; [the agents playbook](agents-with-coder.md#troubleshooting) gives a workspace a new one.
 
 ## Set up the hosts
 
@@ -106,17 +109,85 @@ To set up K3s and the chart yourself, as with Helm alone:
 
 3. On the K3s server, install K3s and AMD's GPU device plugin for every host. Choose each node's name now, here and in step 4: K3s ties an agent's certificates to it, so changing it later means reinstalling K3s on that host.
 
-   Write its config file, and download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
+   Write its config file, with the server's name in K3s's certificate, so clients reach it by name, and the hardening `l8s install` gives K3s ([what](../security.md#the-clusters-own-hardening)): the kernel settings the kubelet checks, the API server's audit policy, and its admission configuration. Then download and check the installer and the chart. The other hosts take its networks, in 198.18.0.0/15 ([why](../design.md#distributions-networkpolicy-and-windows)). K3s can't move a cluster's networks, so a K3s server already running on others needs `sudo k3s-uninstall.sh` first, which removes K3s and all it runs:
 
    ```bash
+   server=server.example.lan
    node=host-1
+   printf '%s\n' vm.panic_on_oom=0 vm.overcommit_memory=1 kernel.panic=10 kernel.panic_on_oops=1 kernel.keys.root_maxkeys=1000000 kernel.keys.root_maxbytes=25000000 | sudo install -D -m 644 /dev/stdin /etc/sysctl.d/90-kubelet.conf
+   sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
+   sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+   sudo install -m 600 /dev/stdin /var/lib/rancher/k3s/server/audit.yaml <<EOF
+   apiVersion: audit.k8s.io/v1
+   kind: Policy
+   omitStages: [RequestReceived]
+   rules:
+     - level: None
+       resources:
+         - group: coordination.k8s.io
+           resources: [leases]
+     # The gateway's watches, and their lists every 10 s, of what its RBAC grants it, would fill the log in days; its other reads stay. l8s install names its release's.
+     - level: None
+       users: ["system:serviceaccount:lemonade:lemonade-gateway"]
+       verbs: [list, watch]
+       namespaces: ["lemonade", ""]
+       resources:
+         - group: l8s.lemonade-server.ai
+           resources: [users, sessions, models, modeldeployments, tools]
+         - group: discovery.k8s.io
+           resources: [endpointslices]
+         - group: ""
+           resources: [nodes]
+     - level: Metadata
+   EOF
+   sudo install -m 600 /dev/stdin /var/lib/rancher/k3s/server/psa.yaml <<EOF
+   apiVersion: apiserver.config.k8s.io/v1
+   kind: AdmissionConfiguration
+   plugins:
+     - name: PodSecurity
+       configuration:
+         apiVersion: pod-security.admission.config.k8s.io/v1
+         kind: PodSecurityConfiguration
+         defaults:
+           enforce: restricted
+           enforce-version: latest
+           audit: restricted
+           audit-version: latest
+           warn: restricted
+           warn-version: latest
+         exemptions:
+           namespaces: [kube-system]
+     - name: EventRateLimit
+       configuration:
+         apiVersion: eventratelimit.admission.k8s.io/v1alpha1
+         kind: Configuration
+         limits:
+           - type: Server
+             qps: 5000
+             burst: 20000
+   EOF
    sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF
    node-name: $node
+   tls-san: [$server]
    disable: [traefik]
    embedded-registry: true
    flannel-backend: wireguard-native
    secrets-encryption: true
-   kubelet-arg: [pod-max-pids=4096]
+   protect-kernel-defaults: true
+   kubelet-arg:
+     - pod-max-pids=4096
+     - seccomp-default=true
+     - tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+   kube-apiserver-arg:
+     - enable-admission-plugins=NodeRestriction,EventRateLimit,DenyServiceExternalIPs
+     - admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml
+     - audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml
+     - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+     - audit-log-maxage=30
+     - audit-log-maxbackup=10
+     - audit-log-maxsize=100
+     - service-account-extend-token-expiration=false
+   kube-controller-manager-arg: [terminated-pod-gc-threshold=100]
    cluster-cidr: 198.18.0.0/16
    service-cidr: 198.19.0.0/17
    cluster-dns: 198.19.0.10
@@ -206,6 +277,35 @@ To set up K3s and the chart yourself, as with Helm alone:
    ```
 
    Anyone in `registry.clients` can pull from zot.
+
+## On a shared machine, hang rather than reboot on a kernel panic
+
+Every kubelet sets `kernel.panic=10` and `kernel.panic_on_oops=1` as it starts, so a kernel panic or oops reboots the host ([why](../security.md#the-clusters-own-hardening)). Where a reboot would cut off the machine's other users, keep a panic hanging the host instead:
+
+1. On the K3s server, install with `l8s install --no-panic-reboot`, which adds a unit that sets the two to 0 once K3s's kubelet has set them, at each start of K3s. [Without l8s install](#without-l8s-install), in its step 3, leave out the `printf` and `sysctl` lines and `protect-kernel-defaults: true`, and before installing K3s, add the unit yourself:
+
+   ```bash
+   sudo tee /etc/systemd/system/l8s-no-panic-reboot.service >/dev/null <<'EOF'
+   [Unit]
+   Description=Hang rather than reboot on a kernel panic, after k3s's kubelet sets it to reboot
+   After=k3s.service
+   PartOf=k3s.service
+
+   [Service]
+   Type=oneshot
+   TimeoutStartSec=11min
+   SuccessExitStatus=SIGTERM
+   ExecStart=/bin/sh -c 'z() { sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; }; z; for i in $$(seq 600); do if [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" != 00 ]; then sleep 2; z; exit; fi; sleep 1; done'
+
+   [Install]
+   WantedBy=k3s.service
+   EOF
+   sudo systemctl enable l8s-no-panic-reboot.service
+   ```
+
+2. Add each other host with `l8s node add`, and add `--no-panic-reboot` to the `l8s join` it prints, which writes the same unit for `k3s-agent`.
+
+`l8s install --no-panic-reboot` does the same on one host. `l8s install` on one host, or `l8s join`, without it removes the unit again; on a server with several hosts, `l8s install` alone leaves K3s as it is. There, and on a server set up without `l8s install`, remove it with `sudo systemctl disable --now l8s-no-panic-reboot.service` and `sudo rm /etc/systemd/system/l8s-no-panic-reboot.service`, and without `l8s install`, put step 3's lines back before K3s next starts.
 
 ## Keep Docker's networks off clients' addresses
 

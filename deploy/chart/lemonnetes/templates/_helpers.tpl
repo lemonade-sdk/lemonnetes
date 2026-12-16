@@ -108,6 +108,8 @@ app.kubernetes.io/component: lemonade
 {{- end }}
 
 {{- define "l8s.chartLabels" -}}
+app.kubernetes.io/version: {{ .Chart.Version | replace "+" "_" | quote }}
+app.kubernetes.io/part-of: l8s
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- end }}
@@ -358,14 +360,26 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- toJson $devices }}
 {{- end }}
 
+{{- /* Pins a pod to the K3s server, values' node, by the Node's name. */}}
+{{- define "l8s.onServer" -}}
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchFields:
+            - key: metadata.name
+              operator: In
+              values: [{{ .Values.node | quote }}]
+{{- end }}
+
 {{- /* Where a pod runs, pinned to a node: Lemonade's on its host, and the download Job's on the node that holds the volume. */}}
 {{- define "l8s.placement" -}}
 {{- $node := index . 1 }}
 {{- with index . 0 }}
-{{- with .Values.nodeSelector }}
+{{- /* Lemonade's image is amd64 only; nodeSelector's own kubernetes.io/arch, as for an image of your
+own, takes its place. */}}
 nodeSelector:
-  {{- toYaml . | nindent 2 }}
-{{- end }}
+  {{- merge (deepCopy (.Values.nodeSelector | default dict)) (dict "kubernetes.io/arch" "amd64") | toYaml | nindent 2 }}
 {{- with .Values.tolerations }}
 tolerations:
   {{- toYaml . | nindent 2 }}
@@ -434,6 +448,58 @@ protocol, benchmarking, reserved, and NAT64 ranges and egress.extraExcludedCIDRs
     {{- end }}
   ports:
     - port: 443
+      protocol: TCP
+{{- end }}
+
+{{- /* With proxy.https, the env that sends the download and build Jobs' fetches through it, or
+through the URL with its password that proxy.existingSecret holds, as Lemonade's libcurl reads it,
+but not to their own Lemonade, the registry, or any Service. */}}
+{{- define "l8s.proxyEnv" -}}
+{{- with .Values.proxy.https }}
+{{- if (urlParse .).userinfo }}
+{{- fail "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url" }}
+{{- end }}
+{{- $no := concat (list "localhost" "127.0.0.1" "::1" ".svc" ".cluster.local") ($.Values.proxy.noProxy | default list) | uniq | join "," }}
+{{- range list "HTTPS_PROXY" "https_proxy" }}
+- name: {{ . }}
+  {{- with $.Values.proxy.existingSecret }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: url
+  {{- else }}
+  value: {{ $.Values.proxy.https | quote }}
+  {{- end }}
+{{- end }}
+- name: NO_PROXY
+  value: {{ $no | quote }}
+- name: no_proxy
+  value: {{ $no | quote }}
+{{- end }}
+{{- end }}
+
+{{- /* An egress rule to proxy.https's port at its address, from the URL or proxy.cidrs. */}}
+{{- define "l8s.proxyEgress" -}}
+{{- $url := urlParse .Values.proxy.https }}
+{{- $port := regexFind ":[0-9]+$" $url.host | trimPrefix ":" }}
+{{- $port = $port | default (ternary "443" "80" (eq $url.scheme "https")) }}
+{{- $name := trimSuffix (printf ":%s" $port) $url.host | trimPrefix "[" | trimSuffix "]" }}
+{{- $cidrs := .Values.proxy.cidrs | default list }}
+{{- if regexMatch "^[0-9]{1,3}([.][0-9]{1,3}){3}$" $name }}
+{{- $cidrs = append $cidrs (printf "%s/32" $name) }}
+{{- else if contains ":" $name }}
+{{- $cidrs = append $cidrs (printf "%s/128" $name) }}
+{{- end }}
+{{- if not $cidrs }}
+{{- fail (printf "proxy.cidrs: list %s's addresses, which the download Job's NetworkPolicy lets it reach" $name) }}
+{{- end }}
+- to:
+    {{- range $cidrs | uniq }}
+    - ipBlock:
+        cidr: {{ . }}
+    {{- end }}
+  ports:
+    - port: {{ $port }}
       protocol: TCP
 {{- end }}
 
@@ -713,6 +779,14 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
+{{- if hasKey ($root.Values.settings | default dict) "telemetry" }}
+{{- fail "settings.telemetry is the chart's: Lemonade's telemetry exports each request's prompt and answer to an OTLP endpoint, so the chart keeps it off in every pod; the gateway's metrics and audit log cover what Lemonnetes records" }}
+{{- end }}
+{{- /* At debug and trace, Lemonade logs requests' tools, answers' tool calls, and the start of each
+answer's content (chat_completions.cpp), and transcripts (whispercpp_server.cpp). */}}
+{{- if has (get ($root.Values.settings | default dict) "log_level" | default "info") (list "debug" "trace") }}
+{{- fail (printf "settings.log_level is %s, at which Lemonade logs parts of requests and answers; the chart takes info, warning, error, fatal, or none" (get $root.Values.settings "log_level")) }}
+{{- end }}
 {{- /* Lemonade's eviction unloads or shrinks idle models, past the engines the gateway loads and counts. */}}
 {{- $eviction := list "auto_evict" "auto_evict_threshold_pct" "evict_idle_timeout" "downsize_idle_timeout" "evict_weight_factor" "pinned" }}
 {{- range $key, $value := $root.Values.settings | default dict }}
@@ -739,12 +813,13 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- end }}
 {{- end }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "settings.%s.%s, which Lemonade adds to every model's arguments," $section $key)) }}
+{{- include "l8s.refuseBodyLogs" (list $flags (printf "settings.%s.%s, which Lemonade adds to every model's arguments," $section $key)) }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- /* Lemonade's auto picks whisper.cpp's and stable-diffusion.cpp's Vulkan builds even on the CPU. */}}
 {{- $cpu := ternary (dict "whispercpp" (dict "backend" "cpu") "sdcpp" (dict "backend" "cpu")) (dict) (eq .backend "cpu") }}
-{{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- $defaults := mergeOverwrite $cpu (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend) "telemetry" (dict "enabled" false)) }}
 {{- if .host }}
 {{- $defaults = mergeOverwrite $defaults (dict "whispercpp" (dict "backend" .backend) "sdcpp" (dict "backend" .backend)) }}
 {{- end }}
@@ -803,6 +878,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
+{{- include "l8s.refuseBodyLogs" (list $flags (printf "model %s" $model.name)) }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model false)) $args "--cache-ram 0"))) }}
 {{- end }}
@@ -966,6 +1042,25 @@ across an engine's slots or save the slots to disk. */}}
 {{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
 {{- if hasKey (index $ 0) $flag }}
 {{- fail (printf "%s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" (index $ 1) $flag) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Refuses, in llama-server flags (index . 0) that (index . 1) sets, those that log requests and
+answers: verbosity past trace, at which llama-server logs each request and streamed chunk
+(server-http.cpp), a log file, and a directory of prompts. */}}
+{{- define "l8s.refuseBodyLogs" -}}
+{{- range $flag := list "-v" "--verbose" "--log-verbose" "--log-file" "--log-prompts-dir" }}
+{{- if hasKey (index $ 0) $flag }}
+{{- fail (printf "%s sets llama-server's %s, which logs requests and answers, against the chart's content-free logs (security.md)" (index $ 1) $flag) }}
+{{- end }}
+{{- end }}
+{{- range $flag := list "-lv" "--verbosity" "--log-verbosity" }}
+{{- range $level := get (index $ 0) $flag | default list }}
+{{- /* llama-server's std::stoi reads a number's leading digits, so 5.0 and 5x are 5. */}}
+{{- if gt (regexFind "^[+-]?[0-9]+" $level | atoi) 4 }}
+{{- fail (printf "%s sets llama-server's %s %s, past trace (4), at which llama-server logs requests and answers, against the chart's content-free logs (security.md)" (index $ 1) $flag $level) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -1527,6 +1622,26 @@ Fetches a web page over HTTPS from these sites only: {{ $named }}. It returns th
 
 {{- /* Cluster DNS's Service address, which a sandbox must not reach before it's ready: from values,
 or else read at install from kube-system's Service labeled k8s-app: kube-dns. */}}
+{{/*
+A sandbox's check that it reaches neither cluster DNS's Service nor the internet: each try waits 2 s, so a slow path
+doesn't read as cut off.
+*/}}
+{{- define "l8s.sandboxCutOff" -}}
+exec:
+  command:
+    - python3
+    - -c
+    - |
+      import socket, sys
+      for target in [({{ include "l8s.clusterDNSAddress" . | quote }}, 53), ("1.1.1.1", 443)]:
+          try:
+              socket.create_connection(target, timeout=2).close()
+          except OSError:
+              continue
+          sys.exit(1)
+timeoutSeconds: 6
+{{- end }}
+
 {{- define "l8s.clusterDNSAddress" -}}
 {{- $address := .Values.clusterDNS.serviceIP }}
 {{- if not $address }}

@@ -130,7 +130,8 @@ spec:
               case $host in *:*) host="[$host]" ;; esac
               api="https://$host:$KUBERNETES_SERVICE_PORT/apis/l8s.lemonade-server.ai/v1alpha1/namespaces/{{ .Release.Namespace }}/models"
               call() {
-                curl -sS --fail-with-body --cacert /var/run/secrets/l8s/ca.crt -H "Authorization: Bearer $(cat /var/run/secrets/l8s/token)" "$@"
+                printf 'Authorization: Bearer %s\n' "$(cat /var/run/secrets/l8s/token)" |
+                  curl -sS --fail-with-body --cacert /var/run/secrets/l8s/ca.crt -H @- "$@"
               }
               while read -r model paths; do
                 missing=

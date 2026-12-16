@@ -14,7 +14,8 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::call::{
-    Candidate, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
+    Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
+    ThinkingSwitch,
 };
 use crate::crd::{
     HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
@@ -684,10 +685,13 @@ impl Control {
         ]
     }
 
-    /// Whether `key` holds a live session whose `User` still exists, and the session's label;
-    /// decides nothing else.
-    pub fn check_key(&self, key: &KeyHash) -> Result<Label, ErrorReply> {
-        self.holder(key).map(|holder| holder.label)
+    /// Whether `key` holds a live session whose `User` still exists, and who holds it; decides
+    /// nothing else.
+    pub fn check_key(&self, key: &KeyHash) -> Result<KeyHolder, ErrorReply> {
+        self.holder(key).map(|holder| KeyHolder {
+            user: holder.user.uid().unwrap_or_default(),
+            label: holder.label,
+        })
     }
 
     /// Records that a request under `key` was refused with `code` before it opened, as for its
@@ -715,8 +719,9 @@ impl Control {
         let (candidates, unready) = match self.candidates(&holder, model) {
             Ok(found) => found,
             Err(refused) => {
-                if let Some(denial) = &refused.denial {
-                    audit.write(Err(denial));
+                match &refused.denial {
+                    Some(denial) => audit.write(Err(denial)),
+                    None => audit.write_reason(Some("not_ready")),
                 }
                 return Err(refused);
             }
@@ -785,20 +790,30 @@ impl Control {
         Ok((ready, unready))
     }
 
+    /// The ready engines the key's session may use for `model` now, as an open request whose
+    /// engine went reads them again, without opening another or writing an audit line.
+    pub fn ready_now(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
+        let holder = self.holder(key)?;
+        self.candidates(&holder, Some(model))
+            .map(|(ready, _)| ready)
+    }
+
     /// Whether `deployment` is still one of the ready engines the key's session may use for
     /// `model`, as a request waiting for its slot checks at each change, without opening another.
     pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
-        self.holder(key)
-            .ok()
-            .and_then(|holder| self.candidates(&holder, Some(model)).ok())
-            .is_some_and(|(ready, _)| ready.iter().any(|c| c.deployment == deployment))
+        self.ready_now(key, model)
+            .is_ok_and(|ready| ready.iter().any(|c| c.deployment == deployment))
     }
 
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
-        let models: BTreeSet<ListedModel> = self
-            .candidates(&holder, None)?
+        let candidates = self.candidates(&holder, None).inspect_err(|refused| {
+            if let Some(denial) = &refused.denial {
+                Audit::of("models_listed", &holder).write(Err(denial));
+            }
+        })?;
+        let models: BTreeSet<ListedModel> = candidates
             .0
             .into_iter()
             .map(|c| ListedModel {
@@ -823,7 +838,29 @@ impl Control {
         deployment: &Name,
     ) -> Result<Candidate, ErrorReply> {
         let mut requests = self.inner.requests.lock();
-        let holder = self.holder(key)?;
+        let holder = match self.holder(key) {
+            Ok(holder) => holder,
+            Err(reply) => {
+                // Its session may have closed while it waited for a slot: refused by the identity
+                // it opened under. What `holder` checks beyond `still_allowed` is a current cache.
+                if let Some(open) = requests
+                    .open
+                    .get(&request)
+                    .filter(|r| r.session == String::from(*key))
+                {
+                    let denial = self
+                        .still_allowed(open)
+                        .err()
+                        .unwrap_or(Denial::WatchFailing);
+                    Audit {
+                        deployment: Some(deployment.as_str()),
+                        ..Audit::ended("granted", request, open)
+                    }
+                    .write(Err(&denial));
+                }
+                return Err(reply);
+            }
+        };
         let Some(open) = requests.of(request, &holder) else {
             return Err(Denial::UnknownRequest.into());
         };
@@ -947,10 +984,15 @@ impl Control {
         Ok(())
     }
 
-    /// Ends a started request opened under `key`, and returns whether its session could still
-    /// use it. A completion or a failure ends a request once: the other finds it gone.
-    /// Ending needs neither a live session nor a current cache.
-    pub fn complete_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
+    /// Ends a started request opened under `key`, whose `answer` is sent or held, and returns
+    /// whether its session could still use it. A completion or a failure ends a request once: the
+    /// other finds it gone. Ending needs neither a live session nor a current cache.
+    pub fn complete_request(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        answer: Answer,
+    ) -> Result<(), ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let checked = match requests.open.get(&request) {
             Some(r) if r.session == String::from(*key) => match r.started {
@@ -963,7 +1005,12 @@ impl Control {
             _ => return Err(Denial::UnknownRequest.into()),
         };
         if let Some(ended) = requests.open.remove(&request) {
-            Audit::ended("request_completed", request, &ended).write(checked.as_ref().copied());
+            let delivered = answer == Answer::Sent || checked.is_ok();
+            Audit {
+                answer: Some(if delivered { "delivered" } else { "withheld" }),
+                ..Audit::ended("request_completed", request, &ended)
+            }
+            .write(checked.as_ref().copied());
         }
         checked.map_err(ErrorReply::from)
     }
@@ -971,6 +1018,27 @@ impl Control {
     /// Ends a request opened under `key` that didn't complete, started or not, without checking
     /// it again, and whatever has become of its session.
     pub fn fail_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
+        self.end_unfinished(key, request, "request_failed", None)
+    }
+
+    /// Ends a request opened under `key` that the gateway refused for `code` once it had opened,
+    /// as for a full engine, whatever has become of its session.
+    pub fn refuse_request(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        code: &'static str,
+    ) -> Result<(), ErrorReply> {
+        self.end_unfinished(key, request, "request_refused", Some(code))
+    }
+
+    fn end_unfinished(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        action: &'static str,
+        reason: Option<&str>,
+    ) -> Result<(), ErrorReply> {
         let mut requests = self.inner.requests.lock();
         if requests
             .open
@@ -980,7 +1048,7 @@ impl Control {
             return Err(Denial::UnknownRequest.into());
         }
         if let Some(ended) = requests.open.remove(&request) {
-            Audit::ended("request_failed", request, &ended).write(Ok(()));
+            Audit::ended(action, request, &ended).write_reason(reason);
         }
         Ok(())
     }
@@ -1272,7 +1340,8 @@ impl Control {
 }
 
 /// One audit line, `l8s.decision` on target `audit`, written before the reply. It names
-/// people and sessions by UID, never by name, and carries no content.
+/// people and sessions by UID, never by name, and carries no content: of a completed request's
+/// answer, only whether it was delivered or withheld.
 #[derive(Default)]
 struct Audit<'a> {
     action: &'static str,
@@ -1284,6 +1353,7 @@ struct Audit<'a> {
     deployment: Option<&'a str>,
     node: Option<&'a str>,
     tool: Option<&'a str>,
+    answer: Option<&'static str>,
 }
 
 impl<'a> Audit<'a> {
@@ -1336,6 +1406,7 @@ impl<'a> Audit<'a> {
                 l8s.deployment = self.deployment,
                 k8s.node.name = self.node,
                 gen_ai.tool.name = self.tool,
+                l8s.answer = self.answer,
             }
         );
     }

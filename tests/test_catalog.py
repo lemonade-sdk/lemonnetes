@@ -41,3 +41,13 @@ def test_a_chat_model_gets_no_longer_context_than_its_gguf_was_trained_on() -> N
     assert written(record, "Qwen3.6-35B-A3B-GGUF")["ctxSize"] == 32768
     header["qwen35moe.context_length"] = 16384
     assert "ctxSize" not in written(record, "Qwen3.6-35B-A3B-GGUF")
+
+
+def test_a_gguf_checkpoint_without_a_variant_names_its_one_file() -> None:
+    record = json.loads((SCRIPTS / "catalog-inputs.json").read_text())
+    assert ":" not in record["models"]["bge-reranker-v2-m3-GGUF"]["checkpoint"]
+    main = written(record, "bge-reranker-v2-m3-GGUF")["checkpoints"]["main"]
+    assert main["checkpoint"] == (
+        "pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf"
+    )
+    assert list(main["files"]) == ["bge-reranker-v2-m3-q8_0.gguf"]

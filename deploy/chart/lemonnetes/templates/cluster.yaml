@@ -156,17 +156,14 @@ spec:
       terminationGracePeriodSeconds: 0
       {{- with $sandbox.runtimeClassName }}
       runtimeClassName: {{ . }}
+      {{- else }}
+      # Its own user namespace, so a process escaping the container isn't root on the host. A RuntimeClass brings its
+      # own boundary, and gVisor's refuses hostUsers: false (google/gvisor issue 13303).
+      hostUsers: false
       {{- end }}
       {{- if .Values.hostKinds }}
       # On the server, beside the code runner, so model-written code never runs on a workstation.
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchFields:
-                  - key: metadata.name
-                    operator: In
-                    values: [{{ .Values.node | quote }}]
+      {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}
       securityContext:
         runAsNonRoot: true
@@ -183,25 +180,18 @@ spec:
             - name: HOME
               value: /tmp
           # A network plugin may apply NetworkPolicy to a new pod only after its network is up, so a
-          # sandbox is ready, and takes a program, once it reaches neither cluster DNS's Service, which
-          # leads to pods, nor the internet. Not the API server, nor a node-local DNS cache, which may
-          # run on the node: some plugins always admit a pod's traffic to its node. Each try waits 2 s, so
-          # a slow path doesn't read as cut off.
-          readinessProbe:
-            exec:
-              command:
-                - python3
-                - -c
-                - |
-                  import socket, sys
-                  for target in [({{ include "l8s.clusterDNSAddress" . | quote }}, 53), ("1.1.1.1", 443)]:
-                      try:
-                          socket.create_connection(target, timeout=2).close()
-                      except OSError:
-                          continue
-                      sys.exit(1)
+          # sandbox starts, and takes a program, once it reaches neither cluster DNS's Service, which
+          # leads to pods, nor the internet, checked each second; then each 30 s, dropping out of ready
+          # if it reaches either again. Not the API server, nor a node-local DNS cache, which may run on
+          # the node: some plugins always admit a pod's traffic to its node.
+          startupProbe:
+            {{- include "l8s.sandboxCutOff" . | nindent 12 }}
             periodSeconds: 1
-            timeoutSeconds: 6
+            failureThreshold: 120
+          readinessProbe:
+            {{- include "l8s.sandboxCutOff" . | nindent 12 }}
+            periodSeconds: 30
+            failureThreshold: 1
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- with $sandbox.resources }}

@@ -166,6 +166,9 @@ tests:
       - equal:
           path: spec.groups[0].rules[4].alert
           value: L8sLemonadeUnreachable
+      - equal:
+          path: spec.groups[0].rules[5].alert
+          value: L8sGatewayBusy
 
   - it: refuses the gateway's PodMonitor without Prometheus's namespace, which its NetworkPolicy admits
     set:

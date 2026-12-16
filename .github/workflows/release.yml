@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HELM_VERSION: v4.3.2
-  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
   IMAGE: ghcr.io/lemonade-sdk/l8s-gateway
   FETCH_IMAGE: ghcr.io/lemonade-sdk/l8s-docs-fetch
 
@@ -396,18 +396,32 @@ jobs:
             cmp "$file" "$RUNNER_TEMP/release/$(basename "$file")"
           done
 
-      - name: An SBOM for each CLI, from the crates cargo-auditable recorded
+      - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release and attest
         run: |
-          mkdir "$RUNNER_TEMP/sbom"
-          for file in "$RUNNER_TEMP"/release/l8s-*; do
-            name=$(basename "$file")
-            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp \
-              -v "$RUNNER_TEMP/release:/release:ro" -v "$RUNNER_TEMP/sbom:/sbom" "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
-              scan "file:/release/$name" -o "spdx-json=/sbom/$name.spdx.json" -q
-            jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:cargo/kube-client@"))] | length == 1' \
-              "$RUNNER_TEMP/sbom/$name.spdx.json" >/dev/null
+          mkdir "$RUNNER_TEMP/syft"
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          # The commit's time and the file's address in place of syft's clock and random namespace, so the tag's run
+          # writes the draft's files byte for byte.
+          created=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
+          # Twice, so a pull request shows that syft writes the same SBOMs each run, which the tag's run would otherwise
+          # first show at publish.
+          for out in sbom sbom-again; do
+            mkdir "$RUNNER_TEMP/$out"
+            for file in "$RUNNER_TEMP"/release/l8s-*; do
+              name=$(basename "$file")
+              docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp \
+                -v "$RUNNER_TEMP/release:/release:ro" -v "$RUNNER_TEMP/syft:/sbom" "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
+                scan "file:/release/$name" -o "spdx-json=/sbom/$name.spdx.json" -q
+              sbom=$RUNNER_TEMP/$out/$name.sbom.spdx.json
+              jq --arg created "$created" \
+                --arg namespace "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$version/$name.sbom.spdx.json" \
+                '.creationInfo.created = $created | .documentNamespace = $namespace' "$RUNNER_TEMP/syft/$name.spdx.json" > "$sbom"
+              jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:cargo/kube-client@"))] | length == 1' \
+                "$sbom" >/dev/null
+            done
           done
-          [ "$(find "$RUNNER_TEMP/sbom" -name '*.spdx.json' | wc -l)" = 6 ]
+          diff -r "$RUNNER_TEMP/sbom" "$RUNNER_TEMP/sbom-again"
+          [ "$(find "$RUNNER_TEMP/sbom" -name '*.sbom.spdx.json' | wc -l)" = 6 ]
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in any CLI
         if: github.event_name != 'release'
@@ -416,7 +430,7 @@ jobs:
             "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             rootfs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /release
 
-      - name: Package the chart, with the gateway's and the docs fetcher's images pinned by digest, add the notices, and write the checksums
+      - name: Package the chart, with the gateway's and the docs fetcher's images pinned by digest, add the notices and the CLI's SBOMs, and write the checksums
         id: package
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
@@ -441,9 +455,10 @@ jobs:
           helm show values "$RUNNER_TEMP/release/lemonnetes-$version.tgz" | grep -xF "    image: $FETCH_IMAGE:$version@$fetch"
           cp "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP/release/"
           cp "$RUNNER_TEMP/docs-fetch-image/sources.tar" "$RUNNER_TEMP/release/sources-$version.tar"
+          cp "$RUNNER_TEMP"/sbom/*.sbom.spdx.json "$RUNNER_TEMP/release/"
           cd "$RUNNER_TEMP/release"
           LC_ALL=C sha256sum "lemonnetes-$version.tgz" l8s-* NOTICES.html "sources-$version.tar" | tee SHA256SUMS
-          [ "$(wc -l < SHA256SUMS)" = 9 ]
+          [ "$(wc -l < SHA256SUMS)" = 15 ]
           {
             echo "version=$version"
             echo "epoch=$epoch"
@@ -494,7 +509,7 @@ jobs:
 
           Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/README.md#try-it) steps, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
 
-          With \`gateway.enabled\`, the chart runs the gateway's image by its digest, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, with every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart.
+          With \`gateway.enabled\`, the chart runs the gateway's image by its digest, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, \`<file>.sbom.spdx.json\`, and every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart.
 
           \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/THIRD-PARTY.md) sums them up. \`sources-$VERSION.tar\` holds the source of the docs fetcher's image's code under the LGPL, the GPL, the MPL, and Sleepycat's license.
           EOF
@@ -559,7 +574,7 @@ jobs:
           name: release
           path: ${{ runner.temp }}
 
-      - name: Draft a pre-release of this commit, with the chart, the CLI, the notices, the sources, the checksums, and notes generated since the last release
+      - name: Draft a pre-release of this commit, with the chart, the CLI and its SBOMs, the notices, the sources, the checksums, and notes generated since the last release
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -669,7 +684,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
 
-      - name: Attest the chart's archive, the CLI, the notices, and the sources
+      - name: Attest the chart's archive, the CLI and its SBOMs, the notices, and the sources
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
@@ -678,37 +693,37 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/l8s-linux-amd64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-amd64.spdx.json
+          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-amd64.sbom.spdx.json
 
       - name: Attest the CLI's SBOM for Linux on arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/l8s-linux-arm64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-arm64.spdx.json
+          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-arm64.sbom.spdx.json
 
       - name: Attest the CLI's SBOM for macOS on amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/l8s-macos-amd64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-amd64.spdx.json
+          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-amd64.sbom.spdx.json
 
       - name: Attest the CLI's SBOM for macOS on arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/l8s-macos-arm64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-arm64.spdx.json
+          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-arm64.sbom.spdx.json
 
       - name: Attest the CLI's SBOM for Windows on amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/l8s-windows-amd64.exe
-          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-amd64.exe.spdx.json
+          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-amd64.exe.sbom.spdx.json
 
       - name: Attest the CLI's SBOM for Windows on arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/l8s-windows-arm64.exe
-          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-arm64.exe.spdx.json
+          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-arm64.exe.sbom.spdx.json
 
       - name: Attest the chart on ghcr.io
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

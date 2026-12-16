@@ -1,8 +1,42 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-flavor=${1:?usage: cluster-state.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d}
+flavor=${1:?usage: cluster-state.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d|join|wsl|rancher-desktop}
 temp=${RUNNER_TEMP:-$(mktemp -d)}
+scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# On the run's page, which anyone can read without signing in, unlike the log: the pods, the last events, the end of
+# Lemonade's and the gateway's logs, and up to 3 pods that aren't Ready, within a step's 10 warnings.
+pods=$(kubectl get pods -A -o wide --request-timeout=30s 2>&1)
+tail -n +2 <<< "$pods" | bash "$scripts/annotate.sh" warning "Pods after the failure" "$(head -n 1 <<< "$pods")"
+kubectl get events -A --sort-by=.lastTimestamp --request-timeout=30s 2>&1 | tail -n 30 |
+  bash "$scripts/annotate.sh" warning "The cluster's last events"
+for component in lemonade gateway; do
+  name=Lemonade
+  [ "$component" = lemonade ] || name='The gateway'
+  for previous in false true; do
+    log=$(kubectl -n lemonade logs -l "app.kubernetes.io/component=$component" --all-containers --prefix --tail=30 \
+      --previous="$previous" --request-timeout=30s 2> /dev/null)
+    if [ -n "$log" ]; then
+      bash "$scripts/annotate.sh" warning "$name's $([ "$previous" = false ] || echo "previous containers' ")last 30 log lines" <<< "$log"
+    fi
+  done
+done
+kubectl get pods -A -o json --request-timeout=30s 2> /dev/null |
+  jq -r '.items[] | select(.status.phase != "Succeeded")
+    | select(any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)
+    | "\(.metadata.namespace) \(.metadata.name)"' |
+  head -n 3 |
+  while read -r namespace pod; do
+    {
+      kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=20 --request-timeout=30s
+      echo "Its last events:"
+      kubectl -n "$namespace" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp --request-timeout=30s | tail -n 8
+      echo "Its containers' states:"
+      kubectl -n "$namespace" get pod "$pod" --request-timeout=30s \
+        -o jsonpath='{range .status.initContainerStatuses[*]}{.name}: {.state}{"\n"}{end}{range .status.containerStatuses[*]}{.name}: {.state}{"\n"}{end}'
+    } 2>&1 | bash "$scripts/annotate.sh" warning "$namespace/$pod isn't Ready"
+  done
 
 kubectl get nodes,pods,pvc,networkpolicies,events -A
 kubectl -n lemonade describe pod,pvc
@@ -32,5 +66,17 @@ case "$flavor" in
   rke2) sudo journalctl -u rke2-server --no-pager | tail -n 200 ;;
   kubeadm) sudo journalctl -u kubelet --no-pager | tail -n 200; kubectl -n kube-system logs ds/cilium --tail=200 ;;
   k3d) for node in k3d-l8s-server-0 k3d-l8s-agent-0 k3d-l8s-agent-1; do docker logs --tail 200 "$node"; done ;;
+  join)
+    docker exec l8s-join-server journalctl -u k3s --no-pager | tail -n 100
+    for host in host-2 host-3 host-4 host-5; do docker exec "l8s-join-$host" journalctl -u k3s-agent --no-pager | tail -n 100; done
+    ;;
+  wsl)
+    cat "$temp"/port-forward-{gateway,open-webui}.err.log
+    wsl.exe -d l8s -u root -e tail -n 200 /var/log/k3s.log
+    ;;
+  rancher-desktop)
+    tail -n 200 "$temp"/rd-logs/{k3s,background,wsl}.log "$LOCALAPPDATA"/rancher-desktop/logs/{k3s,background,wsl}.log \
+      "$LOCALAPPDATA/l8s/rdctl-start.log" 2>&1 | bash "$scripts/redact-credentials.sh"
+    ;;
 esac
 exit 0

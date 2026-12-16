@@ -46,7 +46,7 @@ tests:
       - failedTemplate:
           errorPattern: "tools need the gateway"
 
-  - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving names once
+  - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving its tools' name.namespace.svc in the cluster before as given
     template: tools.yaml
     documentIndex: 2
     asserts:
@@ -61,9 +61,8 @@ tests:
       - equal:
           path: spec.template.spec.securityContext.runAsUser
           value: 65532
-      - equal:
-          path: spec.template.spec.dnsConfig.options
-          value: [{name: ndots, value: "1"}]
+      - notExists:
+          path: spec.template.spec.dnsConfig
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -109,6 +108,39 @@ tests:
       - lengthEqual:
           path: spec.egress
           count: 2
+
+  - it: names agentgateway to the gateway as name.namespace.svc, and gives control the cluster's domain for the tools' absolute names, which the code runner takes as a Host too
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_AGENTGATEWAY_URL, value: "http://lemonade-agentgateway.lemonade.svc:3000/mcp"}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_CLUSTER_DOMAIN, value: cluster.local}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_RUNNER_HOSTS, value: "lemonade-code-runner.lemonade.svc.cluster.local.,lemonade-code-runner.lemonade.svc.cluster.local,lemonade-code-runner.lemonade.svc"}
+        template: tools.yaml
+        documentIndex: 6
+
+  - it: names the tools' Services under a cluster domain of your own
+    set:
+      clusterDNS.domain: corp.internal
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_CLUSTER_DOMAIN, value: corp.internal}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_RUNNER_HOSTS, value: "lemonade-code-runner.lemonade.svc.corp.internal.,lemonade-code-runner.lemonade.svc.corp.internal,lemonade-code-runner.lemonade.svc"}
+        template: tools.yaml
+        documentIndex: 6
 
   - it: lets the gateway write agentgateway's configuration alone, reach agentgateway, and know where it is
     asserts:
@@ -186,9 +218,20 @@ tests:
           path: spec
           value:
             server: {service: {name: lemonade-code-runner}, port: 8080}
-            capabilities: {internet: false, credential: false, sideEffects: false}
+            capabilities: {internet: false}
             approvedFor: [finance, legal]
             isolation: perCall
+            tools: [run]
+            descriptions:
+              run: "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most 30 s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed."
+            inputSchemas:
+              run:
+                type: object
+                properties:
+                  language: {type: string, enum: [python, shell]}
+                  code: {type: string, maxLength: 262144}
+                required: [language, code]
+                additionalProperties: false
 
   - it: puts sandboxes in a restricted namespace of their own that denies all traffic and caps their pods
     template: cluster.yaml
@@ -210,7 +253,7 @@ tests:
           value: "9"
         documentSelector: {path: kind, value: ResourceQuota}
 
-  - it: makes each sandbox a pod with no network, token, or grace, ready only once it reaches neither cluster DNS nor the internet
+  - it: makes each sandbox a pod with no network, token, or grace, in its own user namespace, ready only once it reaches neither cluster DNS nor the internet
     template: cluster.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
     asserts:
@@ -226,11 +269,23 @@ tests:
       - notExists:
           path: spec.podTemplate.spec.runtimeClassName
       - equal:
+          path: spec.podTemplate.spec.hostUsers
+          value: false
+      - equal:
           path: spec.podTemplate.spec.containers[0].securityContext
           value:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].startupProbe.exec.command[2]
+          pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].startupProbe.exec.command[2]
+          pattern: create_connection\(target, timeout=2\)
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.timeoutSeconds
+          value: 6
       - matchRegex:
           path: spec.podTemplate.spec.containers[0].readinessProbe.exec.command[2]
           pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
@@ -240,6 +295,18 @@ tests:
       - equal:
           path: spec.podTemplate.spec.containers[0].readinessProbe.timeoutSeconds
           value: 6
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.periodSeconds
+          value: 1
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.failureThreshold
+          value: 120
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.periodSeconds
+          value: 30
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.failureThreshold
+          value: 1
       - matchRegex:
           path: spec.podTemplate.spec.containers[0].image
           pattern: "@sha256:[0-9a-f]{64}$"
@@ -253,6 +320,8 @@ tests:
       - equal:
           path: spec.podTemplate.spec.runtimeClassName
           value: kata
+      - notExists:
+          path: spec.podTemplate.spec.hostUsers
 
   - it: keeps one sandbox waiting, and lets the code runner claim, exec in, and delete only sandboxes
     template: cluster.yaml
@@ -402,6 +471,22 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
+
+  - it: pins a pod to the server by the Node's name alone, with no other affinity
+    template: tools.yaml
+    set:
+      node: server-a
+      hostKinds: {cpu: {backend: cpu, devices: null}}
+    documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchFields:
+                      - {key: metadata.name, operator: In, values: [server-a]}
 
   - it: leaves the code runner and agentgateway to the scheduler on one host
     template: tools.yaml

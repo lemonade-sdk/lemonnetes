@@ -4,8 +4,8 @@ use control::{ErrorCode, ErrorReply};
 use http::StatusCode;
 use policy::Denial;
 
-/// Seconds a client waits after a busy refusal: a full engine, the gateway's byte budget, or a key's
-/// body share clears as soon as a request ends.
+/// Seconds a client waits after a busy refusal: a full engine, the gateway's byte budget, or a
+/// person's body share clears as soon as a request ends.
 pub const RETRY_BUSY: u32 = 1;
 
 /// Seconds a client waits after a not-ready refusal: an engine's start takes at least this long
@@ -18,6 +18,10 @@ pub struct Refusal {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// Whether the audit trail holds this refusal's line already, as control writes one for each
+    /// decision it refuses, or needs none, as for an engine that failed a request that ends as
+    /// failed.
+    pub audited: bool,
 }
 
 impl Refusal {
@@ -26,6 +30,15 @@ impl Refusal {
             status,
             code,
             message: message.into(),
+            audited: false,
+        }
+    }
+
+    #[must_use]
+    pub fn audited(self) -> Self {
+        Self {
+            audited: true,
+            ..self
         }
     }
 
@@ -34,7 +47,7 @@ impl Refusal {
         match (self.status, self.code) {
             (
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE,
-                "engine_busy" | "gateway_busy" | "key_bodies_busy",
+                "engine_busy" | "gateway_busy" | "user_bodies_busy",
             ) => Some(RETRY_BUSY),
             (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE, _) => {
                 Some(RETRY_NOT_READY)
@@ -51,10 +64,9 @@ impl Refusal {
             "send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>",
         )
     }
-}
 
-impl From<ErrorReply> for Refusal {
-    fn from(reply: ErrorReply) -> Self {
+    /// The refusal for control's `reply`.
+    fn decided(reply: &ErrorReply) -> Self {
         let reason = reply.denial.as_ref().map(Denial::reason);
         let unauthenticated = reply.code == ErrorCode::InvalidApiKey
             || matches!(
@@ -70,7 +82,7 @@ impl From<ErrorReply> for Refusal {
             return Self::invalid_key();
         }
         if matches!(reply.denial, Some(Denial::WatchFailing)) {
-            return Self::from(ErrorReply::from(ErrorCode::Unavailable));
+            return Self::decided(&ErrorReply::from(ErrorCode::Unavailable));
         }
         match reply.code {
             ErrorCode::Denied => Self::new(
@@ -120,6 +132,12 @@ impl From<ErrorReply> for Refusal {
                 "the gateway lost track of this request: send it again, and if it recurs, report it with l8s logs gateway",
             ),
         }
+    }
+}
+
+impl From<ErrorReply> for Refusal {
+    fn from(reply: ErrorReply) -> Self {
+        Self::decided(&reply).audited()
     }
 }
 
@@ -187,7 +205,7 @@ mod tests {
         let after = |status, code| Refusal::new(status, code, "m").retry_after();
         assert_eq!(after(StatusCode::TOO_MANY_REQUESTS, "engine_busy"), Some(1));
         assert_eq!(
-            after(StatusCode::TOO_MANY_REQUESTS, "key_bodies_busy"),
+            after(StatusCode::TOO_MANY_REQUESTS, "user_bodies_busy"),
             Some(1)
         );
         assert_eq!(
@@ -228,7 +246,7 @@ mod tests {
             ErrorReply::from(Denial::SessionClosed),
             ErrorReply::from(Denial::UserRevoked),
         ] {
-            assert_eq!(Refusal::from(reply), Refusal::invalid_key());
+            assert_eq!(Refusal::from(reply), Refusal::invalid_key().audited());
         }
     }
 }

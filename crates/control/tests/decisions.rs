@@ -13,7 +13,7 @@ use common::{
     session, user, user_with_uid,
 };
 use control::crd::{HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
-use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
+use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
 use k8s_openapi::api::discovery::v1::EndpointPort;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
@@ -49,7 +49,9 @@ async fn a_key_acts_only_on_its_own_sessions_requests() {
             .control
             .dispatch(&key_hash("key-b"), alices, &name(DEPLOYMENT))
             .map(drop),
-        world.control.complete_request(&key_hash("key-b"), alices),
+        world
+            .control
+            .complete_request(&key_hash("key-b"), alices, Answer::Held),
         world.control.fail_request(&key_hash("key-b"), alices),
     ] {
         assert_eq!(refused.clone().unwrap_err().code, ErrorCode::BadCall);
@@ -71,7 +73,11 @@ async fn a_request_starts_once_and_completes_only_once_started() {
         .request;
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-a"), request)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), request, Answer::Held)
+        ),
         Denial::RequestNotStarted
     );
     world
@@ -88,10 +94,14 @@ async fn a_request_starts_once_and_completes_only_once_started() {
     );
     world
         .control
-        .complete_request(&key_hash("key-a"), request)
+        .complete_request(&key_hash("key-a"), request, Answer::Held)
         .unwrap();
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-a"), request)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), request, Answer::Held)
+        ),
         Denial::UnknownRequest,
         "a request ends once"
     );
@@ -178,7 +188,11 @@ async fn a_narrowed_clearance_refuses_the_session_and_its_started_requests() {
     put(&mut world.users, user("alice", &["finance"]));
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-l"), legal)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-l"), legal, Answer::Held)
+        ),
         Denial::LabelExceedsClearance {
             requested: Label::new(["legal"]),
             clearance: Label::new(["finance"]),
@@ -190,7 +204,7 @@ async fn a_narrowed_clearance_refuses_the_session_and_its_started_requests() {
     ));
     world
         .control
-        .complete_request(&key_hash("key-a"), finance)
+        .complete_request(&key_hash("key-a"), finance, Answer::Held)
         .unwrap();
 }
 
@@ -202,7 +216,11 @@ async fn deleting_a_user_refuses_their_keys_and_started_requests_for_good() {
     remove(&mut world.users, user("bob", &["finance"]));
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::UserRevoked
     );
     assert_eq!(
@@ -236,11 +254,19 @@ async fn a_user_or_session_being_deleted_is_refused_with_its_started_requests() 
     put(&mut world.sessions, bobs_session);
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-a"), alices)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), alices, Answer::Held)
+        ),
         Denial::UserRevoked
     );
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::SessionClosed
     );
     for key in ["key-a", "key-b"] {
@@ -286,7 +312,11 @@ async fn an_expired_session_is_refused_with_its_started_requests() {
     put(&mut world.sessions, expired);
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::SessionExpired
     );
     let refused = world.control.check_key(&key_hash("key-b"));
@@ -307,7 +337,11 @@ async fn a_session_however_created_is_refused_past_the_maximum_lifetime() {
     put(&mut world.sessions, over);
 
     assert!(matches!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::ExpiryBeyondMaximum { .. }
     ));
     assert!(matches!(
@@ -326,7 +360,11 @@ async fn a_session_replaced_under_the_same_key_refuses_the_old_ones_requests() {
     put(&mut world.sessions, again);
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::SessionClosed
     );
 }
@@ -345,7 +383,11 @@ async fn an_engines_label_is_its_trusted_tags_within_its_models_approval() {
     put(&mut world.models, model("qwen3", MODEL, &["finance"]));
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-l"), legal)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-l"), legal, Answer::Held)
+        ),
         Denial::DeploymentServesOtherLabel
     );
     assert_eq!(
@@ -440,7 +482,11 @@ async fn a_request_is_refused_when_its_engine_comes_to_serve_another_label() {
     );
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-a"), finance)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), finance, Answer::Held)
+        ),
         Denial::DeploymentServesOtherLabel
     );
 }
@@ -683,7 +729,7 @@ async fn a_cordoned_or_unready_node_takes_no_new_work_but_lets_started_streams_f
         );
         world
             .control
-            .complete_request(&key_hash("key-a"), request)
+            .complete_request(&key_hash("key-a"), request, Answer::Held)
             .unwrap();
     }
 }
@@ -701,11 +747,19 @@ async fn a_node_deleted_or_joined_again_refuses_its_requests() {
     );
 
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-a"), deleted)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), deleted, Answer::Held)
+        ),
         Denial::RequestCut
     );
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), rejoined)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), rejoined, Answer::Held)
+        ),
         Denial::RequestCut
     );
 }
@@ -777,7 +831,7 @@ async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), streaming)
+                .complete_request(&key_hash("key-a"), streaming, Answer::Sent)
         ),
         untrusted
     );
@@ -810,7 +864,7 @@ async fn a_host_losing_a_tag_cuts_its_open_answers_even_once_its_engine_is_remov
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), streaming)
+                .complete_request(&key_hash("key-a"), streaming, Answer::Sent)
         ),
         Denial::NodeNotTrusted {
             node: NODE.to_owned()
@@ -863,7 +917,11 @@ async fn a_model_created_again_refuses_its_requests() {
     again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
     put(&mut world.models, again);
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), request)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), request, Answer::Held)
+        ),
         Denial::RequestCut
     );
 }
@@ -882,7 +940,7 @@ async fn a_deployment_created_again_cuts_its_requests_only_at_another_label() {
         assert_eq!(
             world
                 .control
-                .complete_request(&key_hash("key-a"), request)
+                .complete_request(&key_hash("key-a"), request, Answer::Held)
                 .map_err(|e| e.denial.unwrap())
                 .err(),
             refused,
@@ -916,7 +974,7 @@ async fn a_deleted_deployment_or_model_takes_no_new_request_but_lets_open_ones_f
     );
     world
         .control
-        .complete_request(&key_hash("key-a"), on_deleted)
+        .complete_request(&key_hash("key-a"), on_deleted, Answer::Held)
         .unwrap();
 
     remove(
@@ -925,7 +983,7 @@ async fn a_deleted_deployment_or_model_takes_no_new_request_but_lets_open_ones_f
     );
     world
         .control
-        .complete_request(&key_hash("key-b"), on_other)
+        .complete_request(&key_hash("key-b"), on_other, Answer::Held)
         .unwrap();
 }
 
@@ -1014,7 +1072,11 @@ async fn a_request_ends_whatever_has_become_of_its_session() {
         session("key-b", &user("bob", &["finance"]), &["finance"]),
     );
     assert_eq!(
-        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
+        ),
         Denial::SessionClosed,
         "it reports that the session can't use it, and ends it"
     );
@@ -1032,7 +1094,7 @@ async fn a_request_ends_whatever_has_become_of_its_session() {
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), completing)
+                .complete_request(&key_hash("key-a"), completing, Answer::Held)
         ),
         Denial::SessionExpired
     );
@@ -1068,7 +1130,7 @@ async fn a_request_ends_while_a_watch_is_stale() {
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), completing)
+                .complete_request(&key_hash("key-a"), completing, Answer::Held)
         ),
         Denial::WatchFailing
     );
@@ -1392,7 +1454,7 @@ fn after_replacement(replacement: ModelDeployment) -> Result<(), Denial> {
     );
     world
         .control
-        .complete_request(&key_hash("key-a"), request)
+        .complete_request(&key_hash("key-a"), request, Answer::Held)
         .map_err(|refused| refused.denial.unwrap())
 }
 

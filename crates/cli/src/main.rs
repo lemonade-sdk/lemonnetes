@@ -39,7 +39,7 @@ use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
-use crate::install::{Options, Os, SeveralHosts};
+use crate::install::{Options, Os, Panic, SeveralHosts};
 use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
@@ -146,6 +146,10 @@ enum Command {
         /// Switch to several hosts without asking.
         #[arg(long, requires = "several_hosts")]
         yes: bool,
+        /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
+        /// sets the kernel to reboot as it starts, and a unit sets it back.
+        #[arg(long)]
+        no_panic_reboot: bool,
         /// Let an upgrade with --values remove models and engines the release has, which it
         /// otherwise refuses, naming them.
         #[arg(long)]
@@ -156,6 +160,9 @@ enum Command {
     Node(NodeCommand),
     /// Join this Linux host to the K3s server's cluster as a K3s agent, with a join token from l8s
     /// node token.
+    ///
+    /// Every host's Lemonade takes the same two keys, so root on this host will hold the keys to
+    /// every host's Lemonade: join only hosts whose owners you'd trust with every label.
     Join(Join),
     /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
     /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
@@ -231,6 +238,10 @@ struct Join {
     /// A time server for this host's timesyncd, such as one on the K3s server.
     #[arg(long, value_name = "HOST")]
     time_server: Option<String>,
+    /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
+    /// sets the kernel to reboot as it starts, and a unit sets it back.
+    #[arg(long)]
+    no_panic_reboot: bool,
 }
 
 #[derive(Subcommand)]
@@ -447,6 +458,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             server_kind,
             several_hosts,
             yes,
+            no_panic_reboot,
             allow_removal,
             ..
         } => {
@@ -464,6 +476,11 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                     (false, _) => SeveralHosts::No,
                     (true, false) => SeveralHosts::Ask,
                     (true, true) => SeveralHosts::Yes,
+                },
+                panic: if no_panic_reboot {
+                    Panic::Hang
+                } else {
+                    Panic::Reboot
                 },
                 allow_removal,
             }
@@ -561,7 +578,20 @@ impl NodeCommand {
 impl Join {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let time_server = self.time_server.as_deref();
-        join::join(settings, &self.name, self.token_file, time_server, dry_run).await
+        let panic = if self.no_panic_reboot {
+            Panic::Hang
+        } else {
+            Panic::Reboot
+        };
+        join::join(
+            settings,
+            &self.name,
+            self.token_file,
+            time_server,
+            panic,
+            dry_run,
+        )
+        .await
     }
 }
 

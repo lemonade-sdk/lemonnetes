@@ -21,23 +21,23 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use control::Control;
+use control::{Agentgateway, Control};
 use http::{Request, Response};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::{GracefulShutdown, Watcher};
-use tokio::net::{TcpListener, TcpStream};
+use hyper_util::server::graceful::GracefulShutdown;
+use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::NonBlockingBuilder;
 
-use gateway::run_to_end;
 use gateway::server::{self, Gateway, HEADERS_TIMEOUT, HOLD, SLOT_WAIT};
 use gateway::sources::Sources;
 use gateway::tls;
+use gateway::{HEADER_TIMEOUT, run_to_end, serve_tls};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
@@ -55,14 +55,12 @@ const CONNECTIONS_PER_SOURCE: usize = 64;
 /// has as many slots.
 const ENGINE_PARALLEL: usize = 4;
 /// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
-/// twice, as read and as sent on, and is never parsed into more.
+/// twice while it's read and checked, then as sent on, and is never parsed into more.
 const BODY_BUDGET: u32 = 128 << 20;
 /// Lemonade sends `: ping` every second while a chat completions or Responses stream is open,
-/// prefill included, so a minute of silence means it's gone.
+/// prefill included, so a minute of silence means it's gone; a client that reads nothing for as
+/// long loses its connection.
 const IDLE_TIMEOUT_SECONDS: u64 = 60;
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
-const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long answers in flight get to finish after Kubernetes asks the gateway to stop, unless the
 /// chart sets another: as long as an answer that isn't streamed may take.
 const DRAIN_SECONDS: u64 = 600;
@@ -148,6 +146,20 @@ impl Settings {
     }
 }
 
+/// Where control writes agentgateway's configuration, with tools on: `L8S_TOOLS_CONFIGMAP`, and
+/// `L8S_CLUSTER_DOMAIN`, which its tools' Services are named under.
+fn agentgateway() -> Result<Option<Agentgateway>, String> {
+    std::env::var("L8S_TOOLS_CONFIGMAP")
+        .ok()
+        .map(|config_map| {
+            setting("L8S_CLUSTER_DOMAIN", None).map(|cluster_domain| Agentgateway {
+                config_map,
+                cluster_domain,
+            })
+        })
+        .transpose()
+}
+
 async fn run() -> Result<(), String> {
     let settings = Settings::from_env()?;
     let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
@@ -158,7 +170,7 @@ async fn run() -> Result<(), String> {
         kube_config,
         &namespace,
         settings.max_session,
-        std::env::var("L8S_TOOLS_CONFIGMAP").ok(),
+        agentgateway()?,
     )
     .map_err(|e| e.to_string())?;
     let gateway = Arc::new(
@@ -221,7 +233,7 @@ async fn run() -> Result<(), String> {
                 let watcher = graceful.watcher();
                 tokio::spawn(async move {
                     let _held = (permit, admitted);
-                    serve_tls(stream, &acceptor, gateway, watcher).await;
+                    serve_tls(stream, settings.idle, &acceptor, gateway, watcher).await;
                 });
             }
             ended = control_tasks.join_next() => {
@@ -238,26 +250,6 @@ async fn run() -> Result<(), String> {
         tracing::warn!("stopped with answers still streaming");
     }
     Ok(())
-}
-
-/// Serves one front-door connection over TLS until it ends, or until `watcher` says to stop.
-async fn serve_tls(
-    stream: TcpStream,
-    acceptor: &TlsAcceptor,
-    gateway: Arc<Gateway>,
-    watcher: Watcher,
-) {
-    let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
-        return;
-    };
-    let service = service_fn(move |request| gateway.clone().handle(request));
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(tls), service);
-    if let Err(error) = watcher.watch(connection).await {
-        tracing::debug!(%error, "a connection ended with an error");
-    }
 }
 
 /// Answers plain HTTP on `listener` with `respond`, with connections of its own: a TLS port whose
