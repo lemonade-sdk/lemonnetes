@@ -43,6 +43,20 @@ The gateway and the label's engine hold a prompt and its answer only in memory, 
 
 A code runner call's program and output end with the call and its sandbox, and Coder's database keeps nothing sent through `coder ssh`. Open WebUI's and image generation's data aren't traced yet.
 
+## Personal data
+
+The operator is the controller of the people's data Lemonnetes holds, and owns its lawful basis, its records, and any impact assessment. No data leaves the operator's hardware for inference: Lemonade runs offline, and its pod reaches no network. Where a person's data lives, how long it stays by default, and how to export or erase it:
+
+| What | Kept by default | Export, then erase |
+| --- | --- | --- |
+| Their User, by name, with their clearance | Until removed | `kubectl -n lemonade get user alice -o yaml`, then `l8s user remove alice`, which closes every key of alice's at once; Kubernetes then deletes the User's Sessions |
+| Their keys, as Sessions: each key's SHA-256, label, and expiry | Until closed or expired, at most `sessions.maxLifetimeDays`, 30 days by default; control deletes expired ones | `l8s key list`. A key written into a Secret stays there after it closes: delete the Secret, such as a workspace's `l8s-key-<Coder ID>` in `agents` |
+| The gateway's [audit lines](design.md#audit): the User's and Session's UIDs, the label, model, engine, and node, a tool call's tool, and whether the answer was delivered; no content and no client address | The gateway's pod log, 5 files of 10 MiB by default, or your log collector's retention | Note the User's UID first, with `kubectl -n lemonade get user alice -o jsonpath='{.metadata.uid}'`, then `kubectl -n lemonade logs deploy/lemonade-gateway \| grep <UID>`. The lines go with the log's rotation, or by the collector's own tools |
+| The API server's audit log: who changed which object, naming Users and Sessions, never a body | 30 days, in at most 10 files of 100 MB, on the K3s server, set by K3s's `audit-log-maxage`, `audit-log-maxbackup`, and `audit-log-maxsize` | As root on the K3s server, in `/var/lib/rancher/k3s/server/logs/`; the files go with rotation |
+| Recent prompts, as cached tokens in their label's engine | In memory, while a slot keeps them | `kubectl -n lemonade rollout restart deploy/lemonade` clears every engine's |
+| Open WebUI's account and every chat, in plaintext | On its volume, with no expiry | The person exports or deletes their own chats in their account. Delete the install's namespace, with its volume, as [Open WebUI](playbooks/connect-apps.md#open-webui) says |
+| Coder's account, and a workspace's home volume, Claude Code's transcripts included | Until deleted | `coder delete <workspace>` deletes its volume, and `coder users delete <name>` the account. On local-path storage, a deleted volume's files stay on disk, not overwritten |
+
 ## Who it defends against
 
 - **Another person with a key,** at any label, sending any request their key allows, including by mistake.
