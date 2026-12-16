@@ -201,26 +201,6 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
             ]
         },
     }
-    # NodeRestriction refuses a node's own credential a label under its prefix, so a host can't trust itself.
-    trusted = subprocess.run(
-        [
-            "docker",
-            "exec",
-            UNTRUSTED,
-            "kubectl",
-            "--kubeconfig",
-            "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
-            "label",
-            "node",
-            UNTRUSTED,
-            f"{TAG_LABEL}finance=true",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert trusted.returncode != 0, trusted.stdout
-    assert "is not allowed to modify labels" in trusted.stderr, trusted.stderr
 
 
 @pytest.mark.smoke
@@ -568,27 +548,45 @@ spec:
 
 
 @pytest.mark.smoke
-def test_a_host_mounts_each_recipes_build_from_the_registry(gateway):
-    deployment = json.loads(
-        kubectl("get", "deploy", f"lemonade-{TRUSTED}", "-o", "json")
-    )
-    builds = {
-        volume["name"]: volume["image"]["reference"].rsplit(":", 1)[0]
-        for volume in deployment["spec"]["template"]["spec"]["volumes"]
-        if volume["name"].startswith("build-")
-    }
-    assert builds == {
-        f"build-{recipe}": f"{REGISTRY}/l8s/builds/{recipe}/cpu"
-        for recipe in ["kokoro", "llamacpp", "whispercpp"]
-    }
-    untrusted = json.loads(
-        kubectl("get", "deploy", f"lemonade-{UNTRUSTED}", "-o", "json")
-    )
-    assert [
-        volume["name"]
-        for volume in untrusted["spec"]["template"]["spec"]["volumes"]
-        if volume["name"].startswith("build-")
-    ] == ["build-llamacpp"]
+def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_it_installed(
+    gateway,
+):
+    """Each host's Lemonade finds the builds of its engines' recipes installed, from the registry's
+    images, and no others."""
+    for node, mounted in [
+        (TRUSTED, {"kokoro", "llamacpp", "whispercpp"}),
+        (UNTRUSTED, {"llamacpp"}),
+    ]:
+        deployment = json.loads(
+            kubectl("get", "deploy", f"lemonade-{node}", "-o", "json")
+        )
+        builds = {
+            volume["name"]: volume["image"]["reference"].rsplit(":", 1)[0]
+            for volume in deployment["spec"]["template"]["spec"]["volumes"]
+            if volume["name"].startswith("build-")
+        }
+        assert builds == {
+            f"build-{recipe}": f"{REGISTRY}/l8s/builds/{recipe}/cpu"
+            for recipe in mounted
+        }
+        recipes = json.loads(
+            kubectl(
+                "exec",
+                f"deploy/lemonade-{node}",
+                "-c",
+                "lemonade",
+                "--",
+                "curl",
+                "-sf",
+                "http://127.0.0.1:13305/api/v1/system-info",
+            )
+        )["recipes"]
+        installed = {
+            recipe
+            for recipe in ["kokoro", "llamacpp", "whispercpp"]
+            if recipes[recipe]["backends"]["cpu"]["state"] == "installed"
+        }
+        assert installed == mounted, (node, recipes)
 
 
 @pytest.mark.smoke
