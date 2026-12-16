@@ -41,5 +41,6 @@ RUN set -eu; \
 FROM gcr.io/distroless/python3-debian13:nonroot@sha256:ea9e345788506e3b546f48ac256f461ab4c98bd08360878ae27fb1ec500304f0
 COPY --from=build /app /app
 COPY --from=build /debs /
+COPY sitecustomize.py /app/
 ENV PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 ENTRYPOINT ["python3", "-m", "mcp_server_fetch"]
