@@ -7,12 +7,12 @@
 # One moment of Debian's snapshot archive, for both stages below.
 ARG SNAPSHOT=20261216T000000Z
 
-FROM ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
+FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
 
 # RADV, Mesa's Vulkan driver for AMD GPUs, built from the same Debian Mesa source as the image's mesa-vulkan-drivers,
 # with Debian's patches and hardening flags, but without LLVM, which Debian's build links for a fallback to RADV's own
 # compiler, ACO, and without window-system support, which llama.cpp's compute doesn't use. It replaces Debian's RADV.
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS radv
+FROM --platform=linux/amd64 docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS radv
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG SNAPSHOT
 RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/$SNAPSHOT|" \
@@ -42,7 +42,8 @@ RUN cd /src; \
     strip --strip-unneeded /out/libvulkan_radeon.so; \
     touch -d @0 /out/libvulkan_radeon.so
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# amd64 only, as Lemonade's image is, so an Arm host builds it under emulation rather than failing.
+FROM --platform=linux/amd64 docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature. Then

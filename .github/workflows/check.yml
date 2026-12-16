@@ -65,7 +65,7 @@ jobs:
       - name: Lemonnetes's Lemonade image builds from the image values.yaml pins, as Dependabot bumps both
         run: |
           pinned=$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)
-          from=$(sed -n 's/^FROM \(ghcr.io\/lemonade-sdk\/lemonade-server:[^ ]*\) AS lemonade$/\1/p' deploy/lemonade/Dockerfile)
+          from=$(sed -n 's/^FROM --platform=linux\/amd64 \(ghcr.io\/lemonade-sdk\/lemonade-server:[^ ]*\) AS lemonade$/\1/p' deploy/lemonade/Dockerfile)
           echo "Lemonade: $pinned in values.yaml, $from in deploy/lemonade/Dockerfile"
           [ -n "$pinned" ] && [ "$pinned" = "$from" ] ||
             { echo "::error::deploy/lemonade/Dockerfile builds from $from, not values.yaml's image, $pinned; name the same in both"; exit 1; }
