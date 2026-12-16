@@ -109,8 +109,22 @@ pub fn fetch_line(models: &[Declared]) -> String {
 }
 
 /// Lemonade's Deployments in `manifests`, Helm's rendered objects, with what each pod requests of
-/// memory, in bytes.
+/// memory once its engines register, in bytes: its `lemonade` container at the memory its
+/// `ConfigMap` names, which control resizes it to in place, where that's more than it starts at.
 pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64)> {
+    let resized = |config_map: &str| {
+        manifests
+            .iter()
+            .find(|m| {
+                m.get("kind").and_then(Value::as_str) == Some("ConfigMap")
+                    && m.pointer("/metadata/name").and_then(Value::as_str) == Some(config_map)
+            })?
+            .pointer("/metadata/annotations/l8s.lemonade-server.ai~1memory-mib")?
+            .as_str()?
+            .parse::<f64>()
+            .ok()
+            .map(|mib| mib * 1024.0 * 1024.0)
+    };
     manifests
         .iter()
         .filter(|m| m.get("kind").and_then(Value::as_str) == Some("Deployment"))
@@ -121,12 +135,28 @@ pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64)> {
         })
         .filter_map(|m| {
             let name = m.pointer("/metadata/name")?.as_str()?.to_owned();
+            let engines = m
+                .pointer("/spec/template/spec/volumes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.pointer("/configMap/name")?.as_str())
+                .find_map(resized);
             let requested: f64 = m
                 .pointer("/spec/template/spec/containers")?
                 .as_array()?
                 .iter()
-                .filter_map(|c| c.pointer("/resources/requests/memory")?.as_str())
-                .filter_map(bytes)
+                .filter_map(|c| {
+                    let request = bytes(c.pointer("/resources/requests/memory")?.as_str()?)?;
+                    Some(match engines {
+                        Some(engines)
+                            if c.get("name").and_then(Value::as_str) == Some("lemonade") =>
+                        {
+                            request.max(engines)
+                        }
+                        _ => request,
+                    })
+                })
                 .sum();
             (requested > 0.0).then_some((name, requested))
         })
@@ -557,8 +587,9 @@ mod tests {
             panic!("{requests:?}")
         };
         assert_eq!(name, "lemonade");
-        // What templates/deployment.yaml requests of Lemonade's pod before its engines register.
-        assert_eq!(*requested, 544.0 * 1024.0 * 1024.0);
+        // What control resizes Lemonade's container to for the model's engine, from its ConfigMap,
+        // and its pod's other container's 32 MiB: not the 512 MiB Lemonade starts at.
+        assert_eq!(*requested, (7698.0 + 32.0) * 1024.0 * 1024.0);
         assert_eq!(
             volume_request(&manifests, "lemonade"),
             Some(100.0 * 1024f64.powi(3))
