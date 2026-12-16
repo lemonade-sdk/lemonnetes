@@ -820,6 +820,41 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     ) as answer:
         assert answer.status == 200
         answer.read()
+    # Each of these, llama-server or Lemonade would log the nonce from as it refused or ignored it.
+    chosen = {"type": "function", "function": {"name": nonce}}
+    for path, body in [
+        (
+            "/v1/chat/completions",
+            {
+                **chat,
+                "tools": [{"type": "function", "function": {"name": "f"}}],
+                "tool_choice": chosen,
+            },
+        ),
+        (
+            "/v1/responses",
+            {
+                "model": model,
+                "input": prompt,
+                "tools": [{"type": "function", "name": "f"}],
+                "tool_choice": chosen,
+            },
+        ),
+        (
+            "/v1/messages",
+            {
+                "model": model,
+                "max_tokens": 64,
+                "messages": chat["messages"],
+                "tools": [{"name": "f"}],
+                "tool_choice": {"type": "tool", "name": nonce},
+            },
+        ),
+    ]:
+        status, refused, _ = gateway.call(path, body, key=keys["finance"])
+        error = refused["error"]
+        code = error.get("code") or error["message"].split(":")[0]
+        assert (status, code) == (400, "invalid_body"), (path, error)
     status, refused, _ = gateway.call(
         "/v1/chat/completions", {**chat, "ctx_size": 4096}, key=keys["finance"]
     )

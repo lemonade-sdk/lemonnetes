@@ -584,16 +584,66 @@ impl Shaped for ResponsesTool<'_> {
     }
 }
 
-/// A chat request's `tool_choice`, which llama-server logs whole unless it's a choice it knows.
+/// A chat request's `tool_choice`, which llama-server logs whole unless it's a choice it knows,
+/// and whose tool it names in its error unless the request supplies that tool exactly once
+/// (common/chat.cpp's `common_chat_tool_choice_parse_oaicompat`).
 #[derive(Deserialize)]
 struct ToolChoice {
     #[serde(rename = "type")]
     kind: Option<String>,
+    function: Option<Named>,
+    allowed_tools: Option<AllowedTools>,
+}
+
+#[derive(Deserialize)]
+struct AllowedTools {
+    mode: Option<String>,
+    tools: Option<Vec<ChosenTool>>,
+}
+
+#[derive(Deserialize)]
+struct ChosenTool {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    function: Option<Named>,
+}
+
+/// A function as a tool or a tool choice names it.
+#[derive(Deserialize)]
+struct Named {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NamedTool {
+    function: Option<Named>,
+}
+
+/// A Responses API tool's type and name, which name a chat tool's function if it's of type
+/// function.
+#[derive(Deserialize)]
+struct ResponsesNamed<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<&'a RawValue>,
+    #[serde(borrow)]
+    name: Option<&'a RawValue>,
+}
+
+/// The names of the functions of chat `tools`, as llama-server reads them.
+fn chat_tool_names(tools: Option<&str>) -> Vec<String> {
+    tools
+        .and_then(|tools| serde_json::from_str::<Option<Vec<NamedTool>>>(tools).ok())
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tool| tool.function.and_then(|f| f.name))
+        .collect()
 }
 
 /// Refuses chat messages, tools, or a tool choice of a shape llama-server would log whole as it
-/// refused it, so a request's text never reaches the engine's log.
-fn within_chat_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
+/// refused it, so a request's text never reaches the engine's log; a tool choice also names
+/// functions among `supplied`, each once.
+fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let shape = |what: &str| {
         Refusal::new(
@@ -617,29 +667,122 @@ fn within_chat_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
         ));
     }
     if let Some(choice) = raw("tool_choice") {
+        let once = |function: Option<&Named>| {
+            function
+                .and_then(|f| f.name.as_deref())
+                .is_some_and(|name| {
+                    !name.is_empty() && supplied.iter().filter(|s| *s == name).count() == 1
+                })
+        };
         let known = match choice.chars().next() {
             Some('"') => ["\"auto\"", "\"none\"", "\"required\""].contains(&choice),
-            Some('{') => serde_json::from_str::<ToolChoice>(choice)
-                .is_ok_and(|c| matches!(c.kind.as_deref(), Some("function" | "allowed_tools"))),
+            Some('{') => serde_json::from_str::<ToolChoice>(choice).is_ok_and(|c| {
+                match (c.kind.as_deref(), c.allowed_tools) {
+                    (Some("function"), _) => once(c.function.as_ref()),
+                    (Some("allowed_tools"), Some(allowed)) => {
+                        matches!(allowed.mode.as_deref(), Some("auto" | "required"))
+                            && allowed.tools.is_some_and(|tools| {
+                                tools.iter().all(|tool| {
+                                    tool.kind.as_deref() == Some("function")
+                                        && once(tool.function.as_ref())
+                                })
+                            })
+                    }
+                    _ => false,
+                }
+            }),
             _ => false,
         };
         if !known {
             return Err(shape(
-                "tool_choice is auto, none, required, or an object of type function or allowed_tools",
+                "tool_choice is auto, none, required, or an object of type function or allowed_tools naming functions among the request's tools, each named by one tool",
             ));
         }
     }
     Ok(())
 }
 
+/// A Messages API `tool_choice`, which Lemonade logs the type of unless it knows it, and turns into
+/// a chat tool choice naming its function if it's of type tool.
+#[derive(Deserialize)]
+struct MessagesToolChoice {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    name: Option<String>,
+}
+
+/// A Messages API tool, which Lemonade makes a chat tool if its name is text.
+#[derive(Deserialize)]
+struct MessagesTool<'a> {
+    #[serde(borrow)]
+    name: Option<&'a RawValue>,
+}
+
+/// Refuses a Messages request whose tool choice Lemonade would log as it ignored it, or whose
+/// chat request llama-server would refuse naming the chosen tool, as it does unless the request
+/// supplies that tool exactly once.
+fn within_messages_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
+    let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
+    let Some(choice) = raw("tool_choice") else {
+        return Ok(());
+    };
+    let supplied: Vec<String> = raw("tools")
+        .and_then(|tools| serde_json::from_str::<Vec<MessagesTool>>(tools).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tool| serde_json::from_str::<String>(tool.name?.get()).ok())
+        .collect();
+    let known = serde_json::from_str::<MessagesToolChoice>(choice).is_ok_and(|choice| match choice
+        .kind
+        .as_deref()
+    {
+        None | Some("auto" | "any" | "none") => true,
+        Some("tool") => choice.name.is_some_and(|name| {
+            !name.is_empty() && supplied.iter().filter(|s| **s == name).count() == 1
+        }),
+        Some(_) => false,
+    });
+    if known {
+        Ok(())
+    } else {
+        Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "tool_choice is an object of type auto, any, none, or tool, and a tool choice of type tool names one of the request's tools, which no other tool shares the name of",
+        ))
+    }
+}
+
 /// Refuses a Responses request whose tools, tool choice, or `extra_params` llama-server would log
 /// whole as it refused the chat request it converts the request to: the tool choice goes on as it
 /// came, and `extra_params`' fields replace the converted request's.
-fn within_responses_shapes(
-    fields: &[(String, &RawValue)],
-    extra: &[(String, &RawValue)],
+fn within_responses_shapes<'a>(
+    fields: &[(String, &'a RawValue)],
+    extra: &[(String, &'a RawValue)],
 ) -> Result<(), Refusal> {
-    within_chat_shapes(extra)?;
+    let tools_in = |fields: &[(String, &'a RawValue)]| {
+        fields
+            .iter()
+            .find(|(k, _)| k == "tools")
+            .map(|(_, v)| v.get())
+    };
+    // extra_params' tools replace those converted from the request's own.
+    let supplied = match tools_in(extra) {
+        Some(tools) => chat_tool_names(Some(tools)),
+        None => tools_in(fields)
+            .and_then(|tools| serde_json::from_str::<Option<Vec<ResponsesNamed>>>(tools).ok())
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|tool| {
+                tool.kind
+                    .and_then(|kind| serde_json::from_str::<String>(kind.get()).ok())
+                    .is_some_and(|kind| kind == "function")
+            })
+            .filter_map(|tool| serde_json::from_str::<String>(tool.name?.get()).ok())
+            .collect(),
+    };
+    within_chat_shapes(extra, &supplied)?;
     if fields.iter().any(|(k, tools)| {
         k == "tools"
             && tools.get() != "null"
@@ -656,7 +799,7 @@ fn within_responses_shapes(
         .filter(|(k, _)| k == "tool_choice")
         .cloned()
         .collect();
-    within_chat_shapes(&choice)
+    within_chat_shapes(&choice, &supplied)
 }
 
 /// What a chat request asks beyond one answer with a few alternatives per token, if anything.
@@ -899,11 +1042,11 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             }
         }
     }
-    if route == Route::ChatCompletions {
-        within_chat_shapes(&fields)?;
-    }
-    if route == Route::Responses {
-        within_responses_shapes(&fields, &extra)?;
+    match route {
+        Route::ChatCompletions => within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?,
+        Route::Responses => within_responses_shapes(&fields, &extra)?,
+        Route::Messages => within_messages_shapes(&fields)?,
+        _ => {}
     }
     // Lemonade drops such a message; refused in these words, Claude Code sends it again without.
     let system = raw("messages")
@@ -2131,6 +2274,72 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_tool_choice_naming_a_function_not_supplied_once_is_refused() {
+        let tool = |name: &str| json!({"type": "function", "function": {"name": name}});
+        for choice in [
+            json!("none"),
+            json!("required"),
+            json!({"type": "function", "function": {"name": "f"}}),
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "f"}}]}}),
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": [{"type": "function", "function": {"name": "f"}}, {"type": "function", "function": {"name": "g"}}]}}),
+        ] {
+            let body = json!({"model": "m", "messages": [], "tools": [tool("f"), tool("g")], "tool_choice": choice});
+            assert_eq!(
+                refused(Route::ChatCompletions, &body.to_string()),
+                "",
+                "{body}"
+            );
+        }
+        // llama-server names a chosen tool the request doesn't supply exactly once in its error.
+        for (tools, choice) in [
+            (
+                json!(null),
+                json!({"type": "function", "function": {"name": "secret"}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "function", "function": {"name": "secret"}}),
+            ),
+            (
+                json!([tool("f"), tool("f")]),
+                json!({"type": "function", "function": {"name": "f"}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "function", "function": {"name": ""}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "function", "function": {"name": 7}}),
+            ),
+            (json!([tool("f")]), json!({"type": "function", "name": "f"})),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "secret"}}]}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "secret", "tools": [{"type": "function", "function": {"name": "f"}}]}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "secret", "function": {"name": "f"}}]}}),
+            ),
+            (
+                json!([tool("f")]),
+                json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto"}}),
+            ),
+        ] {
+            let body = json!({"model": "m", "messages": [], "tools": tools, "tool_choice": choice});
+            assert_eq!(
+                refused(Route::ChatCompletions, &body.to_string()),
+                "invalid_body",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
     fn a_chat_request_llama_server_would_log_whole_as_it_refused_it_is_refused_first() {
         for (field, value) in [
             ("messages", r#"["secret"]"#),
@@ -2209,21 +2418,44 @@ mod tests {
             "tool_choice": "auto",
         });
         assert_eq!(refused(Route::ChatCompletions, &fine.to_string()), "");
-        for choice in [
-            json!("none"),
-            json!("required"),
-            json!({"type": "function", "function": {"name": "f"}}),
-        ] {
-            let body = json!({"model": "m", "messages": [], "tool_choice": choice});
-            assert_eq!(
-                refused(Route::ChatCompletions, &body.to_string()),
-                "",
-                "{body}"
-            );
-        }
         // Lemonade builds a Messages request's chat request anew, of the shapes it knows.
         let anthropic = r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": [{"type": "tool_result", "content": "x"}]}]}"#;
         assert_eq!(refused(Route::Messages, anthropic), "");
+    }
+
+    #[test]
+    fn a_messages_tool_choice_lemonade_or_llama_server_would_log_is_refused() {
+        let tools = json!([{"name": "f", "input_schema": {"type": "object"}}, {"name": "g"}]);
+        for choice in [
+            json!({"type": "auto"}),
+            json!({"type": "any"}),
+            json!({"type": "none"}),
+            json!({"type": "tool", "name": "f"}),
+            json!({"type": "auto", "disable_parallel_tool_use": true}),
+        ] {
+            let body = json!({"model": "m", "max_tokens": 8, "messages": [], "tools": tools, "tool_choice": choice});
+            assert_eq!(refused(Route::Messages, &body.to_string()), "", "{body}");
+        }
+        for (tools, choice) in [
+            (tools.clone(), json!({"type": "secret"})),
+            (tools.clone(), json!({"type": "tool", "name": "secret"})),
+            (tools.clone(), json!({"type": "tool", "name": ""})),
+            (tools.clone(), json!({"type": "tool"})),
+            (json!(null), json!({"type": "tool", "name": "f"})),
+            (
+                json!([{"name": "f"}, {"name": "f"}]),
+                json!({"type": "tool", "name": "f"}),
+            ),
+            (tools.clone(), json!("secret")),
+            (tools.clone(), json!({"type": 7})),
+        ] {
+            let body = json!({"model": "m", "max_tokens": 8, "messages": [], "tools": tools, "tool_choice": choice});
+            assert_eq!(
+                refused(Route::Messages, &body.to_string()),
+                "invalid_body",
+                "{body}"
+            );
+        }
     }
 
     #[test]
@@ -2261,6 +2493,17 @@ mod tests {
             ("extra_params", r#"{"messages": [{"content": "secret"}]}"#),
             ("extra_params", r#"{"tools": [{"name": "secret"}]}"#),
             ("extra_params", r#"{"tool_choice": "secret"}"#),
+            // llama-server names a chosen function the request doesn't supply once in its error.
+            (
+                "tool_choice",
+                r#"{"type": "function", "function": {"name": "secret"}}"#,
+            ),
+            (
+                "extra_params",
+                r#"{"tool_choice": {"type": "function", "function": {"name": "secret"}}}"#,
+            ),
+            // It copies the tool choice on as it came, so it takes only the chat form.
+            ("tool_choice", r#"{"type": "function", "name": "f"}"#),
         ] {
             let body = format!(r#"{{"model": "m", "input": "hi", "{field}": {value}}}"#).replacen(
                 r#""input": "hi", "input""#,
@@ -2281,10 +2524,19 @@ mod tests {
                 {"type": "function", "name": "f", "description": "d", "parameters": {"type": "object"}, "strict": true, "defer_loading": false},
                 {"type": "web_search_preview"},
             ],
-            "tool_choice": {"type": "function", "name": "f"},
+            "tool_choice": {"type": "function", "function": {"name": "f"}},
             "extra_params": {"min_p": 0.1},
         });
         assert_eq!(refused(Route::Responses, &fine.to_string()), "");
+        // extra_params' tools replace the request's own, for its tool choice too.
+        let replaced = json!({
+            "model": "m",
+            "input": "hi",
+            "tools": [{"type": "function", "name": "f"}],
+            "tool_choice": {"type": "function", "function": {"name": "g"}},
+            "extra_params": {"tools": [{"type": "function", "function": {"name": "g"}}]},
+        });
+        assert_eq!(refused(Route::Responses, &replaced.to_string()), "");
         for choice in [json!("auto"), json!("none"), json!("required")] {
             let body = json!({"model": "m", "input": "hi", "tool_choice": choice, "tools": null});
             assert_eq!(refused(Route::Responses, &body.to_string()), "", "{body}");
