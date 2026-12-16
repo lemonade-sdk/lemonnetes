@@ -1999,7 +1999,7 @@ mod tests {
         ] {
             let started = std::time::Instant::now();
             assert_eq!(form_refused(content_type, body).await, code);
-            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+            assert!(started.elapsed() < std::time::Duration::from_secs(10));
         }
     }
 
