@@ -784,11 +784,22 @@ jobs:
           [ "$own" = 200 ]
           [[ $listed =~ ^40[13]$ ]]
           [[ $opened =~ ^40[13]$ ]]
-          # No Python tools or functions, no running an answer's code, and no sharing to Open WebUI's community site; tool servers stay on.
+          # No Python tools or functions, no running an answer's code, no memories, and no sharing to Open WebUI's community site; tool servers stay on.
           features=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config |
-            jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
+            jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_memories, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
-          [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_memories":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          # No Ollama, which Open WebUI's chart turns off without an Ollama URL, and no pip installs from a tool's frontmatter.
+          ollama=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/ollama/config | jq -c '{ENABLE_OLLAMA_API}')
+          pip=$(kubectl -n open-webui exec open-webui-0 -c open-webui -- env WEBUI_SECRET_KEY=ci PYTHONPATH=/app/backend \
+            python3 -c 'from open_webui import env; print(env.ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS)' | tail -n 1)
+          echo "Open WebUI's Ollama: $ollama; pip installs from frontmatter: $pip"
+          [ "$ollama" = '{"ENABLE_OLLAMA_API":false}' ]
+          [ "$pip" = False ]
+          # Its root filesystem is read-only.
+          if kubectl -n open-webui exec open-webui-0 -c open-webui -- touch /app/ci-write 2>/dev/null; then
+            echo "::error::Open WebUI's container could write to its root filesystem"; exit 1
+          fi
           # The policy the browser puts in each HTML preview's frame, which runs no script.
           iframe=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config | jq -r '.ui.iframe_csp')
           echo "Open WebUI's HTML previews' policy: $iframe"
