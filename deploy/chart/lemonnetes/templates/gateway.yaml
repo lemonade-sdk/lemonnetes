@@ -108,6 +108,8 @@ spec:
             {{- if .Values.tools.enabled }}
             - name: L8S_TOOLS_CONFIGMAP
               value: {{ .Release.Name }}-agentgateway
+            - name: L8S_CLUSTER_DOMAIN
+              value: {{ .Values.clusterDNS.domain | quote }}
             - name: L8S_AGENTGATEWAY_URL
               value: {{ printf "http://%s-agentgateway.%s.svc:%s/mcp" .Release.Name .Release.Namespace (include "l8s.agentgatewayPort" .) }}
             {{- end }}

@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use control::Control;
+use control::{Agentgateway, Control};
 use http::{Request, Response};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -110,6 +110,20 @@ where
     }
 }
 
+/// Where control writes agentgateway's configuration, with tools on: `L8S_TOOLS_CONFIGMAP`, and
+/// `L8S_CLUSTER_DOMAIN`, which its tools' Services are named under.
+fn agentgateway() -> Result<Option<Agentgateway>, String> {
+    std::env::var("L8S_TOOLS_CONFIGMAP")
+        .ok()
+        .map(|config_map| {
+            setting("L8S_CLUSTER_DOMAIN", None).map(|cluster_domain| Agentgateway {
+                config_map,
+                cluster_domain,
+            })
+        })
+        .transpose()
+}
+
 async fn run() -> Result<(), String> {
     let lemonade_key: String = setting("LEMONADE_API_KEY", None)?;
     let max_days: u64 = setting("L8S_MAX_SESSION_DAYS", None)?;
@@ -130,7 +144,7 @@ async fn run() -> Result<(), String> {
         kube_config,
         &namespace,
         Duration::from_secs(max_days.saturating_mul(86_400)),
-        std::env::var("L8S_TOOLS_CONFIGMAP").ok(),
+        agentgateway()?,
     )
     .map_err(|e| e.to_string())?;
     let gateway = Arc::new(

@@ -188,7 +188,7 @@ spec:
             - name: L8S_SANDBOX_POOL
               value: code-runner
             - name: L8S_RUNNER_HOSTS
-              value: {{ printf "%s.%s.svc" $runner .Release.Namespace }}
+              value: {{ printf "%s.%s.svc.%s.,%s.%s.svc.%s,%s.%s.svc" $runner .Release.Namespace .Values.clusterDNS.domain $runner .Release.Namespace .Values.clusterDNS.domain $runner .Release.Namespace }}
             - name: L8S_RUN_SECONDS
               value: {{ .Values.tools.codeRunner.runSeconds | quote }}
             - name: L8S_RUNS

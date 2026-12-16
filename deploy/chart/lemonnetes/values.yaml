@@ -262,6 +262,8 @@ proxy:
 # Helm can't read the cluster, as with helm template or a namespace admin.
 clusterDNS:
   serviceIP: ""
+  # The cluster's DNS domain, which agentgateway names its tools' Services under, absolutely.
+  domain: cluster.local
 
 tls:
   # auto, existing, cert-manager, or chart; auto takes existingSecret, then cert-manager, then the chart's own.

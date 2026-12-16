@@ -14,7 +14,7 @@ use std::time::Duration;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use common::{DEPLOYMENT, MODEL, denial, deployment, key_hash, model, name, user};
 use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
-use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
+use control::{Agentgateway, Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
@@ -1491,7 +1491,10 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         impersonating(cluster.config.clone(), &account, &[]),
         &cluster.namespace,
         DEFAULT_MAX_SESSION_LIFETIME,
-        Some("l8s-tools".to_owned()),
+        Some(Agentgateway {
+            config_map: "l8s-tools".to_owned(),
+            cluster_domain: "cluster.local".to_owned(),
+        }),
     )
     .unwrap();
     tokio::time::timeout(SYNC_TIMEOUT, control.synced())
@@ -1516,7 +1519,10 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
             ],
         )
         .await;
-    let host = format!("http://runner.{}.svc:8080/mcp", cluster.namespace);
+    let host = format!(
+        "http://runner.{}.svc.cluster.local.:8080/mcp",
+        cluster.namespace
+    );
     cluster
         .until_tools_configured(json!([[{"name": "runner", "mcp": {"host": host}}]]))
         .await;

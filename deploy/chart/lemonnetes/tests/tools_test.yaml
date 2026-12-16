@@ -109,7 +109,7 @@ tests:
           path: spec.egress
           count: 2
 
-  - it: names the Services the gateway and the code runner reach as name.namespace.svc, which resolves in the cluster before any host's search domain, never the full name, which at ndots 5 reaches those first
+  - it: names agentgateway to the gateway as name.namespace.svc, and gives control the cluster's domain for the tools' absolute names, which the code runner takes as a Host too
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -118,7 +118,27 @@ tests:
         documentSelector: {path: kind, value: Deployment}
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: L8S_RUNNER_HOSTS, value: lemonade-code-runner.lemonade.svc}
+          content: {name: L8S_CLUSTER_DOMAIN, value: cluster.local}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_RUNNER_HOSTS, value: "lemonade-code-runner.lemonade.svc.cluster.local.,lemonade-code-runner.lemonade.svc.cluster.local,lemonade-code-runner.lemonade.svc"}
+        template: tools.yaml
+        documentIndex: 6
+
+  - it: names the tools' Services under a cluster domain of your own
+    set:
+      clusterDNS.domain: corp.internal
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_CLUSTER_DOMAIN, value: corp.internal}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_RUNNER_HOSTS, value: "lemonade-code-runner.lemonade.svc.corp.internal.,lemonade-code-runner.lemonade.svc.corp.internal,lemonade-code-runner.lemonade.svc"}
         template: tools.yaml
         documentIndex: 6
 

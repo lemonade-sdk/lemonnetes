@@ -92,7 +92,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
 
 ## Add a tool of your own
 
-Run its MCP server as a Deployment and Service in the gateway's namespace, speaking MCP's streamable HTTP. Label its pods `l8s.lemonade-server.ai/tool-server: "true"`, so agentgateway reaches them. Give it its own NetworkPolicy for what else it reaches. Then declare it:
+Run its MCP server as a Deployment and Service in the gateway's namespace, speaking MCP's streamable HTTP. Label its pods `l8s.lemonade-server.ai/tool-server: "true"`, so agentgateway reaches them. Give it its own NetworkPolicy for what else it reaches. agentgateway calls it by its absolute name, `<service>.<namespace>.svc.<cluster domain>.` with the trailing dot, so a server that checks the Host header must accept that name. Then declare it:
 
 ```yaml
 apiVersion: l8s.lemonade-server.ai/v1alpha1

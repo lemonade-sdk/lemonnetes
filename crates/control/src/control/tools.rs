@@ -137,7 +137,9 @@ impl Control {
     /// allowed by a rule on the session's tags in `TAGS_HEADER`, which also keeps it out of
     /// `tools/list` for sessions it doesn't serve. A tool server that doesn't answer is skipped,
     /// since by default one would fail every session's `initialize`.
-    pub fn tools_config(&self) -> Value {
+    /// Each tool server's name is absolute, under `cluster_domain`, so a Service that's gone is one
+    /// query in the cluster rather than a walk through the host's search domains.
+    pub fn tools_config(&self, cluster_domain: &str) -> Value {
         let mut tools: Vec<_> = self
             .inner
             .stores
@@ -157,7 +159,7 @@ impl Control {
             targets.push(json!({
                 "name": name,
                 "mcp": {"host": format!(
-                    "http://{}.{namespace}.svc:{}{}",
+                    "http://{}.{namespace}.svc.{cluster_domain}.:{}{}",
                     server.service.name, server.port, server.path
                 )},
             }));
@@ -434,8 +436,8 @@ mod tests {
             .apply_watcher_event(&watcher::Event::Apply(fetch));
         assert_eq!(denial(&world.control, 0, "fetch"), None);
         assert_eq!(
-            world.control.tools_config()["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["mcp"]
-                ["targets"][0]["name"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"][0]["backends"]
+                [0]["mcp"]["targets"][0]["name"],
             "fetch"
         );
     }
@@ -461,8 +463,8 @@ mod tests {
                 .tools
                 .apply_watcher_event(&watcher::Event::Apply(tool));
         }
-        let policies =
-            &world.control.tools_config()["binds"][0]["listeners"][0]["routes"][0]["policies"];
+        let policies = &world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"]
+            [0]["policies"];
         assert_eq!(
             policies["mcpGuardrails"],
             json!({"processors": [{
@@ -489,7 +491,7 @@ mod tests {
             .apply_watcher_event(&watcher::Event::Apply(per_label));
         assert_eq!(denial(&world.control, 0, "docs"), Some(Denial::UnknownTool));
         assert_eq!(
-            world.control.tools_config()["binds"][0]["listeners"][0]["routes"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
             json!([])
         );
     }
@@ -509,7 +511,7 @@ mod tests {
             Some(Denial::UnknownTool)
         );
         assert_eq!(
-            world.control.tools_config()["binds"][0]["listeners"][0]["routes"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
             json!([])
         );
         let [(_, accepted, reason, _), _] = world.control.tool_conditions(&deleting);
@@ -555,7 +557,7 @@ mod tests {
         }
 
         assert_eq!(
-            world.control.tools_config(),
+            world.control.tools_config("cluster.local"),
             json!({"binds": [{"port": 3000, "listeners": [{"routes": [{
                 "name": "tools",
                 "matches": [{"path": {"exact": "/mcp"}}],
@@ -573,9 +575,9 @@ mod tests {
                     {"allow": r#"mcp.tool.target == "search" && mcp.tool.name in ["run"] && request.headers["l8s-tags"] == """#},
                 ]}},
                 "backends": [{"mcp": {"prefixMode": "always", "failureMode": "failOpen", "targets": [
-                    {"name": "notes", "mcp": {"host": "http://notes.lemonade.svc:8080/mcp"}},
-                    {"name": "runner", "mcp": {"host": "http://runner.lemonade.svc:8080/mcp"}},
-                    {"name": "search", "mcp": {"host": "http://search.lemonade.svc:8080/mcp"}},
+                    {"name": "notes", "mcp": {"host": "http://notes.lemonade.svc.cluster.local.:8080/mcp"}},
+                    {"name": "runner", "mcp": {"host": "http://runner.lemonade.svc.cluster.local.:8080/mcp"}},
+                    {"name": "search", "mcp": {"host": "http://search.lemonade.svc.cluster.local.:8080/mcp"}},
                 ]}}],
             }]}]}]})
         );
