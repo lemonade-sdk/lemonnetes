@@ -2,7 +2,7 @@
 //! chart on Windows.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, IsTerminal};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -94,64 +94,119 @@ pub struct Options {
     pub registry_host: Option<String>,
     /// The host kind the K3s server takes when values first give a one-host install `hostKinds`.
     pub server_kind: Option<String>,
+    /// Run as several hosts, this one the first, from a fresh install, or from now on.
+    pub several_hosts: SeveralHosts,
+}
+
+/// Whether `l8s install` runs as several hosts, and whether it asks before switching an install that
+/// serves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SeveralHosts {
+    #[default]
+    No,
+    Ask,
+    Yes,
 }
 
 impl Options {
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let upgrading = upgrades(self, settings)?;
-        let (plan, installed) = if upgrading {
-            let plan = upgrade(self, settings, RELEASE_VERSION)?;
-            match crate::grow::grow(self, settings).await? {
+        if upgrades(self, settings)? {
+            let upgrade = upgrade(self, settings, RELEASE_VERSION)?;
+            let plan = match crate::grow::grow(self, settings).await? {
                 Some(grow) => {
-                    eprintln!(
-                        "l8s: this install runs on one host, {server}, and your values add hosts, so l8s upgrades twice: first running the registry on {server}, then with your values, {server} a host of kind {kind}. Its Lemonade serves until its host's own takes over, with a pause for that{rocm}.",
-                        server = grow.server,
-                        kind = grow.kind,
-                        rocm = if grow.rocm {
-                            ", and from before its ROCm build, which needs its GPU"
-                        } else {
-                            ""
-                        }
-                    );
-                    (
-                        crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?,
-                        settings.clone(),
-                    )
+                    announce(&grow);
+                    if self.several_hosts != SeveralHosts::No && !dry_run {
+                        confirm(self.several_hosts == SeveralHosts::Yes)?;
+                    }
+                    crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?
                 }
-                None => (plan, settings.clone()),
+                None if self.values.is_empty() => {
+                    eprintln!(
+                        "l8s: {} already runs as several hosts, so there's nothing to switch.",
+                        settings.release
+                    );
+                    return Ok(());
+                }
+                None => upgrade,
+            };
+            if dry_run {
+                print!("{plan}");
+                return Ok(());
             }
-        } else {
-            plan(
-                &Host::this(self, Path::new("/sys"))?,
-                self,
-                settings,
-                RELEASE_VERSION,
-            )?
-        };
+            check_helm(&settings.helm)?;
+            plan.run(settings).await?;
+            eprintln!("l8s: upgraded {} with the values given.", settings.release);
+            return Ok(());
+        }
+        let (plan, installed) = plan(
+            &Host::this(self, Path::new("/sys"))?,
+            self,
+            settings,
+            RELEASE_VERSION,
+        )?;
         if dry_run {
             print!("{plan}");
-        } else {
-            check_helm(&installed.helm)?;
-            if !upgrading
-                && Os::this() == Os::Linux
-                && !self.no_k3s
-                && Path::new(K3S_SERVER).exists()
-            {
-                eprintln!(
-                    "l8s: K3s already runs here, so its installer restarts its server, which also reads the registry's configuration for hosts that join later: Kubernetes's API pauses while it restarts, and running pods keep serving."
+            if self.several_hosts != SeveralHosts::No {
+                println!(
+                    "\nThen, once it serves, l8s switches it to several hosts, this host the first, as l8s install --several-hosts does on an install that runs on one host."
                 );
             }
-            plan.run(&installed).await?;
-            if upgrading {
-                eprintln!("l8s: upgraded {} with the values given.", installed.release);
-            } else {
-                eprintln!(
-                    "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
-                );
-            }
+            return Ok(());
         }
+        check_helm(&installed.helm)?;
+        if Os::this() == Os::Linux && !self.no_k3s && Path::new(K3S_SERVER).exists() {
+            eprintln!(
+                "l8s: K3s already runs here, so its installer restarts its server, which also reads the registry's configuration for hosts that join later: Kubernetes's API pauses while it restarts, and running pods keep serving."
+            );
+        }
+        plan.run(&installed).await?;
+        if self.several_hosts != SeveralHosts::No
+            && let Some(grow) = crate::grow::grow(self, &installed).await?
+        {
+            announce(&grow);
+            crate::grow::plan(&grow, self, &installed, RELEASE_VERSION)?
+                .run(&installed)
+                .await?;
+        }
+        eprintln!(
+            "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
+        );
         Ok(())
+    }
+}
+
+/// Says what growing to several hosts does, and where its requests pause.
+fn announce(grow: &crate::grow::Grow) {
+    eprintln!(
+        "l8s: {server} serves alone, so l8s upgrades twice to run it as several hosts: first with the registry on {server}, then with {server} a host of kind {kind}. Requests pause twice, while the first upgrade restarts its Lemonade, as every one-host upgrade does, and while its host's own Lemonade loads its models{rocm}. Hosts that join after that join with no pause.",
+        server = grow.server,
+        kind = grow.kind,
+        rocm = if grow.rocm {
+            ", after its ROCm build, which needs its GPU"
+        } else {
+            ""
+        }
+    );
+}
+
+/// Asks on the terminal before switching an install that serves to several hosts, unless `yes`.
+fn confirm(yes: bool) -> Result<(), String> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err("l8s install --several-hosts pauses requests, as it says above: pass --yes to switch without asking".to_owned());
+    }
+    eprint!("Switch now? [y/N] ");
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if matches!(answer.trim(), "y" | "Y" | "yes") {
+        Ok(())
+    } else {
+        Err("not switched".to_owned())
     }
 }
 
@@ -665,9 +720,11 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
 /// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
 /// the kubeconfig's cluster isn't the one the install would make, so `installed` never runs then.
 pub fn upgrades(options: &Options, settings: &Settings) -> Result<bool, String> {
-    Ok(!options.values.is_empty()
-        && (options.no_k3s || settings.dirs.file().exists())
-        && installed(settings)?)
+    Ok(
+        (!options.values.is_empty() || options.several_hosts != SeveralHosts::No)
+            && (options.no_k3s || settings.dirs.file().exists())
+            && installed(settings)?,
+    )
 }
 
 /// Upgrades the existing release with `options.values` alone, from the chart and version it

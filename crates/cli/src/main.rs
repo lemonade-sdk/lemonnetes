@@ -36,7 +36,7 @@ use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
-use crate::install::{Options, Os};
+use crate::install::{Options, Os, SeveralHosts};
 use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
@@ -133,6 +133,16 @@ enum Command {
         /// [default: hostKinds' one kind].
         #[arg(long, value_name = "KIND")]
         server_kind: Option<String>,
+        /// Run as several hosts from the start, this host the first, so hosts join later with no
+        /// pause in serving. It costs: a second copy of the models, in the registry, the
+        /// registry's memory, its port, 30500, open to the LAN, and its certificate, which lasts
+        /// 825 days, for the CA l8s keeps here to sign again. On an install that runs on one host,
+        /// it switches now, with two pauses in serving, after asking.
+        #[arg(long)]
+        several_hosts: bool,
+        /// Switch to several hosts without asking.
+        #[arg(long, requires = "several_hosts")]
+        yes: bool,
     },
     /// On the K3s server, make join tokens for new hosts.
     #[command(subcommand)]
@@ -404,6 +414,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             values,
             registry_host,
             server_kind,
+            several_hosts,
+            yes,
             ..
         } => {
             Options {
@@ -416,6 +428,11 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 values,
                 registry_host,
                 server_kind,
+                several_hosts: match (several_hosts, yes) {
+                    (false, _) => SeveralHosts::No,
+                    (true, false) => SeveralHosts::Ask,
+                    (true, true) => SeveralHosts::Yes,
+                },
             }
             .run(&settings, dry_run)
             .await?;

@@ -12,7 +12,7 @@ use kube::api::ListParams;
 use serde_json::{Map, Value, json};
 
 use crate::config::Settings;
-use crate::install::{Options, helm_output, upgrade_with};
+use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, REGISTRIES, certificate};
@@ -29,6 +29,9 @@ pub struct Grow {
     pub server: String,
     /// The host kind the server takes, so its own Lemonade still serves.
     pub kind: String,
+    /// With `--several-hosts` and values that give no `hostKinds`, one kind for this host, as it
+    /// serves alone, which the second upgrade takes.
+    pub hosts: Option<Value>,
     /// The server's kind runs on `ROCm`, whose build Job needs the GPU the one-host Lemonade holds.
     pub rocm: bool,
     /// The values l8s sets ahead of yours: `node`, zot on it, and the registry's address and
@@ -80,17 +83,30 @@ fn host_of(registry: &str) -> &str {
 
 /// Whether `options.values` give hosts to a release that has none, and if so, what growing it needs.
 pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>, String> {
-    let given = values_of(&options.values)?;
-    if !has_hosts(&given) {
+    let mut given = values_of(&options.values)?;
+    if !has_hosts(&given) && options.several_hosts == SeveralHosts::No {
         return Ok(None);
     }
     let current: Value = serde_json::from_str(&helm_output(
         settings,
-        &["get", "values", &settings.release, "--output", "json"],
+        &[
+            "get",
+            "values",
+            &settings.release,
+            "--all",
+            "--output",
+            "json",
+        ],
     )?)
     .map_err(|e| e.to_string())?;
     if has_hosts(&current) {
         return Ok(None);
+    }
+    let mut hosts = None;
+    if !has_hosts(&given) {
+        let kind = kind_of(&current, &given)?;
+        hosts = Some(json!({"hostKinds": kind}));
+        merge(&mut given, json!({"hostKinds": kind}));
     }
     let client = settings.client(false).await?;
     let server = match given
@@ -149,6 +165,26 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         .into_iter()
         .filter_map(|key| Some((key.to_owned(), given.get(key)?.clone())))
         .collect();
+    let tls = registry_tls(client, settings, &given, registries).await?;
+    Ok(Some(Grow {
+        server,
+        hosts,
+        kind,
+        rocm: backend == "rocm",
+        values: Value::Object(values),
+        first: Value::Object(first),
+        tls,
+    }))
+}
+
+/// Secret `REGISTRY_TLS` to create, where the cluster lacks it, for the registry `given` values or
+/// this host's `registries` name.
+async fn registry_tls(
+    client: kube::Client,
+    settings: &Settings,
+    given: &Value,
+    registries: Option<String>,
+) -> Result<Option<Input>, String> {
     let secrets: Api<Secret> = Api::namespaced(client, &settings.namespace);
     let tls = if secrets
         .get_opt(REGISTRY_TLS)
@@ -170,14 +206,37 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
             &settings.namespace,
         )?)
     };
-    Ok(Some(Grow {
-        server,
-        kind,
-        rocm: backend == "rocm",
-        values: Value::Object(values),
-        first: Value::Object(first),
-        tls,
-    }))
+    Ok(tls)
+}
+
+/// The one host kind a one-host install with `current`, all its values, and `given` serves as: its
+/// backend, as the kind's name, its devices, their groups, and its GPU memory.
+fn kind_of(current: &Value, given: &Value) -> Result<Value, String> {
+    let mut values = current.clone();
+    merge(&mut values, given.clone());
+    let backend = values
+        .get("backend")
+        .and_then(Value::as_str)
+        .unwrap_or("vulkan")
+        .to_owned();
+    if backend == "rocm" {
+        return Err("a ROCm host's kind names its GPU's family, which l8s can't tell: give hostKinds in a values file, with the server's kind and its family, as several-hosts.md step 5 says".to_owned());
+    }
+    let mut kind = Map::new();
+    kind.insert("backend".to_owned(), json!(backend));
+    kind.insert(
+        "devices".to_owned(),
+        values
+            .get("devices")
+            .cloned()
+            .unwrap_or_else(|| json!({"amd.com/gpu": 1})),
+    );
+    for key in ["deviceGroups", "gpuMemoryMiB"] {
+        if let Some(value) = values.get(key).filter(|value| !value.is_null()) {
+            kind.insert(key.to_owned(), value.clone());
+        }
+    }
+    Ok(json!({ backend: kind }))
 }
 
 /// Secret `REGISTRY_TLS`'s manifest, with a certificate for `host` and the registry's Service in
@@ -265,6 +324,16 @@ pub fn plan(
         "node, zot, and registry, as your values set them".to_owned(),
     );
     let mut steps = vec![set, yours];
+    let mut second = vec!["-f".to_owned(), ours.clone()];
+    if let Some(hosts) = &grow.hosts {
+        let (write, path) = file(
+            "grow-hosts.json",
+            hosts,
+            format!("hostKinds' {}, as this host serves alone", grow.kind),
+        );
+        steps.push(write);
+        second.extend(["-f".to_owned(), path]);
+    }
     if let Some(tls) = &grow.tls {
         steps.push(Step::Kube(Kube::Apply(Box::new(tls.clone()))));
     }
@@ -295,7 +364,7 @@ pub fn plan(
         upgrade_with(
             settings,
             version,
-            ["-f".to_owned(), ours].into_iter().chain(
+            second.into_iter().chain(
                 options
                     .values
                     .iter()
@@ -334,6 +403,7 @@ mod tests {
         };
         let grow = Grow {
             server: "host-1".to_owned(),
+            hosts: Some(json!({"hostKinds": {"w7900": {}}})),
             kind: "w7900".to_owned(),
             rocm: true,
             values: json!({"node": "host-1"}),
@@ -346,6 +416,25 @@ mod tests {
         golden(
             "install-grow",
             &plan(&grow, &options, &settings, None).unwrap(),
+        );
+    }
+
+    #[test]
+    fn a_host_serving_alone_becomes_a_kind_of_its_backend_devices_groups_and_gpu_memory() {
+        let current = json!({"backend": "vulkan", "deviceGroups": [992], "gpuMemoryMiB": 64042});
+        assert_eq!(
+            kind_of(&current, &json!({})).unwrap(),
+            json!({"vulkan": {"backend": "vulkan", "devices": {"amd.com/gpu": 1}, "deviceGroups": [992], "gpuMemoryMiB": 64042}})
+        );
+        let cpu = json!({"backend": "cpu", "devices": {"amd.com/gpu": 0}, "deviceGroups": null});
+        assert_eq!(
+            kind_of(&cpu, &json!({})).unwrap(),
+            json!({"cpu": {"backend": "cpu", "devices": {"amd.com/gpu": 0}}})
+        );
+        assert!(
+            kind_of(&json!({"backend": "rocm"}), &json!({}))
+                .unwrap_err()
+                .contains("family")
         );
     }
 
