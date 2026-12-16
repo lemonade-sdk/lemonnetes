@@ -486,16 +486,15 @@ impl Control {
             .trim_matches(['[', ']']);
         // Read with the loads as they are now, so a hold ends as soon as the gateway reads that the
         // engines its list dropped have unloaded.
-        let memory = self.inner.memory.borrow().get(host).cloned();
-        // An engine its Lemonade's list dropped, whose deployment an upgrade hasn't yet deleted, takes
-        // no work, and so the gateway loads it no more while the registrar unloads it.
-        if memory
-            .as_ref()
-            .is_some_and(|(_, listed)| !listed.contains(&engine.name))
-        {
-            return Err(Unready::Unlisted { endpoint });
-        }
-        let held = memory.is_some_and(|(short, listed)| short || self.draining(host, &listed));
+        let held = match self.inner.memory.borrow().get(host) {
+            // An engine its Lemonade's list dropped, whose deployment an upgrade hasn't yet deleted,
+            // takes no work, and so the gateway loads it no more while the registrar unloads it.
+            Some((_, listed)) if !listed.contains(&engine.name) => {
+                return Err(Unready::Unlisted { endpoint });
+            }
+            Some((short, listed)) => *short || self.draining(host, listed),
+            None => false,
+        };
         if held
             && !self
                 .inner
