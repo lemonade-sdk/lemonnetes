@@ -35,7 +35,7 @@ kubectl -n demo-app rollout restart deployment
 
 ## Open WebUI
 
-[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.13.5, from its Helm chart 18.5.0, in the cluster. [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
+[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.14.0, from its Helm chart 19.0.0, in the cluster. [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
 
 One install shares one key: its server sends the same key for everyone signed in to it, so the gateway can't tell them apart. They all act as the key's person, at its label, and the gateway's audit records every chat in the install under that one person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
 
@@ -47,22 +47,10 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
    l8s connect open-webui --user alice
    ```
 
-2. Download Open WebUI's chart, and check its SHA-256. bash prints `open-webui-18.5.0.tgz: OK`:
+2. Install Open WebUI's chart, 19.0.0, from its registry by digest, so Helm takes no other bytes, in either shell. The first install downloads a 1.5 GB image:
 
    ```bash
-   curl -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   echo "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53  open-webui-18.5.0.tgz" | sha256sum -c
-   ```
-
-   ```powershell
-   curl.exe -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   if ((Get-FileHash open-webui-18.5.0.tgz).Hash -ne "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53") { throw "open-webui-18.5.0.tgz doesn't match its SHA-256" }
-   ```
-
-   If the check passes, install it in either shell. The first install downloads a 1.6 GB image:
-
-   ```bash
-   helm install open-webui open-webui-18.5.0.tgz --namespace open-webui -f deploy/open-webui/values.yaml
+   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:1254d8f79b804c84a2c5bee68a7503e85394f6453ec52cdb81e3b422b0635cf5 --namespace open-webui -f deploy/open-webui/values.yaml
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
 
