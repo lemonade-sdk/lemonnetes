@@ -2002,6 +2002,9 @@ jobs:
           zot:
             pvc: {storage: 5Gi}
           EOF
+          # agent-1 stands for a host that joins later, so nothing of the install starts there; it joins again
+          # as a new Node, which isn't cordoned.
+          kubectl cordon k3d-l8s-agent-1
           several=()
           values=(--values "$RUNNER_TEMP/one.yaml")
           if [ "$CASE" = fresh ]; then
