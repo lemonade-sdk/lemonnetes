@@ -904,6 +904,17 @@ tests:
           path: spec.template.metadata.annotations["checksum/builds"]
           value: 078febcd74933751
 
+  - it: makes no cluster-scoped object without the gateway, so a namespace admin installs with gateway.enabled=false alone
+    template: pvc.yaml
+    set:
+      gateway.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 4
+      - notMatchRegex:
+          path: kind
+          pattern: AdmissionPolicy
+
   - it: on one host, makes the models' volume before an install's download, with the release's labels, which Helm then takes it over by, and with rights that go after the install's first hooks
     template: pvc.yaml
     asserts:

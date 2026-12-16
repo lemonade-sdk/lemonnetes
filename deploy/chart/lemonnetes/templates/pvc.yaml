@@ -28,7 +28,8 @@ install's first hooks are done. Argo CD makes the volume in the download's wave 
 {{- $claim := include "l8s.volumeClaim" . | fromYaml }}
 {{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-name" .Release.Name }}
 {{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-namespace" .Release.Namespace }}
-{{- if .Values.clusterResources }}
+{{- /* Cluster-scoped, so only where the chart makes such objects: with the gateway, as cluster.yaml. */}}
+{{- if and .Values.clusterResources .Values.gateway.enabled }}
 {{- $name := include "l8s.clusterName" . }}
 {{- /* RBAC can't limit create by name, so this keeps the right to the one volume, at its size. */}}
 apiVersion: admissionregistration.k8s.io/v1
