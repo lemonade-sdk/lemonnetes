@@ -392,7 +392,8 @@ spec:
 {{- $term := "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
 {{- $pin := printf "%s.matchFields{key: \"metadata.name\", operator: \"In\", values: [%s]}" $term (.Values.node | quote) }}
 {{- $own := "object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
-{{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]})}" $own $term $pin }}
+{{- /* An empty term matches no Node, and stays so: the pin would make it match the server. */}}
+{{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, (has(t.matchExpressions) && size(t.matchExpressions) > 0) || (has(t.matchFields) && size(t.matchFields) > 0) ? %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]} : %s{})}" $own $term $pin $term }}
 {{- /* Its helper pods, unlabeled, stay on their volumes' nodes. */}}
 {{- $provisioner := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "objectSelector" (dict "matchLabels" (dict "app" "local-path-provisioner")) }}
 {{- $alone := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: [%s{matchFields: [%s]}]}" $term $pin }}

@@ -391,8 +391,16 @@ tolerations:
 {{- $nodeAffinity := $affinity.nodeAffinity | default dict }}
 {{- $required := $nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution | default dict }}
 {{- $terms := list }}
-{{- range $required.nodeSelectorTerms | default (list dict) }}
+{{- range $required.nodeSelectorTerms }}
+{{- /* An empty term matches no Node, and stays so: the pin would make it match this one. */}}
+{{- if or .matchExpressions .matchFields }}
 {{- $terms = append $terms (set (deepCopy .) "matchFields" (append (.matchFields | default list) $pin)) }}
+{{- else }}
+{{- $terms = append $terms . }}
+{{- end }}
+{{- end }}
+{{- if not $required.nodeSelectorTerms }}
+{{- $terms = list (dict "matchFields" (list $pin)) }}
 {{- end }}
 {{- $_ := set $required "nodeSelectorTerms" $terms }}
 {{- $_ := set $nodeAffinity "requiredDuringSchedulingIgnoredDuringExecution" $required }}
