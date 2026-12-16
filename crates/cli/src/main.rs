@@ -16,6 +16,7 @@
 
 mod config;
 mod connect;
+mod fits;
 mod grow;
 mod hardware;
 mod install;

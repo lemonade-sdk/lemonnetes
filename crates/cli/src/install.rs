@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::fits::{Fits, K3S_STORAGE};
 use crate::models;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
@@ -1376,13 +1377,21 @@ fn chart_steps(
             .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
-    steps.push(Step::Helm(helm(
-        installed,
-        chart_args,
-        &installed.namespace,
-    )));
+    let upgrade = helm(installed, chart_args, &installed.namespace);
+    steps.push(Step::Fits(Box::new(Fits::before(
+        &upgrade,
+        local_disk(installed),
+    ))));
+    steps.push(Step::Helm(upgrade));
     steps.extend(rollout_steps(installed));
     steps
+}
+
+/// The directory whose disk the models' volume takes, on the K3s l8s installed on this host, which
+/// `installed` reaches through l8s's own kubeconfig.
+fn local_disk(installed: &Settings) -> Option<PathBuf> {
+    (installed.kubeconfig.as_deref() == Some(&installed.dirs.config.join("kubeconfig")))
+        .then(|| PathBuf::from(K3S_STORAGE))
 }
 
 /// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
@@ -1540,7 +1549,12 @@ pub fn upgrade_with(
             .map(str::to_owned),
     );
     args.extend(values);
-    steps.push(Step::HelmUpgrade(helm(settings, args, &settings.namespace)));
+    let upgrade = helm(settings, args, &settings.namespace);
+    steps.push(Step::Fits(Box::new(Fits::before(
+        &upgrade,
+        local_disk(settings),
+    ))));
+    steps.push(Step::HelmUpgrade(upgrade));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
 }

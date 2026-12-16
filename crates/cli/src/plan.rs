@@ -24,6 +24,7 @@ use kube::{Api, Client};
 use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
+use crate::fits::Fits;
 use crate::install::{
     self, HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm,
     check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
@@ -592,6 +593,8 @@ pub enum Step {
     /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
     /// lets it.
     Removes(Removals),
+    /// Says what the next Helm upgrade downloads, and stops unless it fits.
+    Fits(Box<Fits>),
 }
 
 impl Step {
@@ -600,9 +603,11 @@ impl Step {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
-            Step::Check { .. } | Step::RancherDesktop | Step::K3sHere { .. } | Step::Removes(_) => {
-                "check"
-            }
+            Step::Check { .. }
+            | Step::RancherDesktop
+            | Step::K3sHere { .. }
+            | Step::Removes(_)
+            | Step::Fits(_) => "check",
             Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } | Step::Private { .. } => {
                 "write"
             }
@@ -636,6 +641,7 @@ impl fmt::Display for Step {
             ),
             Step::Private { path, shown, .. } => write!(f, "{}: {shown}", path.display()),
             Step::Kube(kube) => write!(f, "{kube}"),
+            Step::Fits(fits) => write!(f, "{fits}"),
             Step::RancherDesktop => write!(
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
@@ -770,6 +776,13 @@ impl Plan {
                     check_k3s_here(settings, kubeconfig, flags).await?;
                 }
                 Step::Removes(_) => {}
+                Step::Fits(fits) => {
+                    if client.is_none() {
+                        client = Some(settings.client(false).await?);
+                    }
+                    fits.check(client.clone().ok_or("no client")?, settings)
+                        .await?;
+                }
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -1448,7 +1461,7 @@ pub enum ShortOfMemory {
 }
 
 /// A Kubernetes quantity, such as `7698Mi` or `16314040Ki`, in bytes.
-fn bytes(quantity: &str) -> Option<f64> {
+pub fn bytes(quantity: &str) -> Option<f64> {
     let units = [
         ("Ki", 1024f64),
         ("Mi", 1024f64.powi(2)),
@@ -1504,17 +1517,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
         .iter()
         .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
         .reduce(f64::max);
-    let wsl = nodes.iter().any(|node| {
-        node.status
-            .as_ref()
-            .and_then(|s| s.node_info.as_ref())
-            .is_some_and(|info| info.kernel_version.contains("WSL2"))
-    });
-    let fix = if wsl {
-        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
-    } else {
-        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
-    };
+    let fix = memory_fix(nodes);
     let name = pod.metadata.name.as_deref().unwrap_or("a pod");
     let requested_text = requests.join(" and ");
     let message = message.trim();
@@ -1527,6 +1530,22 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
             "{name}'s pod waits for {requested_text} of memory, which no Node has free now: {message} If nothing frees it, {fix}"
         ))
     })
+}
+
+/// How to give a pod of `nodes` more memory: in WSL, where a Node runs in it, as Rancher Desktop's
+/// on Windows does, else by asking for less.
+pub fn memory_fix(nodes: &[Node]) -> &'static str {
+    let wsl = nodes.iter().any(|node| {
+        node.status
+            .as_ref()
+            .and_then(|s| s.node_info.as_ref())
+            .is_some_and(|info| info.kernel_version.contains("WSL2"))
+    });
+    if wsl {
+        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
+    } else {
+        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
+    }
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
