@@ -46,13 +46,15 @@ if [ -z "$sign_ins" ] && { [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspac
   exit 2
 fi
 if [ -z "$named" ] && [ -z "$sign_ins" ] && helm -n "$namespace" status "$release" >/dev/null 2>&1 &&
-  [ -z "$(helm -n "$namespace" list --selector l8s.lemonade-server.ai/demo=true --filter "^$release\$" -q)" ]; then
+  [ -z "$(helm -n "$namespace" list --deployed --failed --pending --selector l8s.lemonade-server.ai/demo=true --filter "^$release\$" -q)" ]; then
   echo "Release $release in namespace $namespace isn't the demo's, so the script leaves it alone: pass --release $release" \
     "to add the demo's gateway and engine to it, or another --release and --namespace to install the demo beside it" >&2
   exit 2
 fi
+# The demo's own Coder carries its label, or, from before it labeled it, the demo's database Secret.
 if [ -z "$sign_ins" ] && helm -n coder status coder >/dev/null 2>&1 &&
-  [ -z "$(helm -n coder list --selector l8s.lemonade-server.ai/demo=true --filter '^coder$' -q)" ]; then
+  [ -z "$(helm -n coder list --deployed --failed --pending --selector l8s.lemonade-server.ai/demo=true --filter '^coder$' -q)" ] &&
+  ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
   echo "Release coder in namespace coder isn't the demo's, so the script leaves it alone: the demo installs its own Coder" \
     "there, with its own values and database. Run the demo on another cluster, or remove that Coder first" >&2
   exit 2
