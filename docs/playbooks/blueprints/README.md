@@ -59,7 +59,7 @@ Each blueprint with a playbook ran on Lemonnetes, on Strix Halo hosts, and runs 
 
 | Blueprint | Status | Why | Playbook |
 | --- | --- | --- | --- |
-| agentic-rag | In progress | Its embeddings and `/v1/models` requests send no key, and its init containers wait for `/health`, which the gateway doesn't serve | — |
+| agentic-rag | Works, with its folder | Its embeddings and model lookups send no key, which the key sidecar adds; it takes the first model `/v1/models` lists as its embedding model, which the sidecar's per-model path names; Qwen3-Embedding-0.6B embeds in place of multilingual-e5 | [Agentic RAG](agentic-rag.md) |
 | agentic-testing | In progress | Needs a larger `ctxSize`, and its Playwright browser reaches the internet | — |
 | agentic-translation | In progress | Chat only: its optional speech recognition, Qwen3-ASR, has no Lemonade recipe | — |
 | ai-report-generator | Works, with its folder | Without a Tavily key, it writes from its bundled sources, with no internet. Its liveness probe restarts it during a long model call | [AI report generator](ai-report-generator.md) |
