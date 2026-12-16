@@ -377,4 +377,35 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ .Release.Namespace }}
+---
+{{- /* After the policy above, which kubectl apply -f applies first, so the right never exists without it. */}}
+# Control's writes to Lemonade's pods: it tells each of its ConfigMap's changes and of its memory, and
+# resizes it to its engines. The policy above keeps them to Lemonade's pods and those changes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-gateway-lemonade-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/resize"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-gateway-lemonade-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-gateway-lemonade-pods
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gateway
+    namespace: {{ .Release.Namespace }}
 {{- end }}

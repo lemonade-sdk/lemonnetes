@@ -1578,8 +1578,7 @@ tests:
         documentIndex: 3
 
   - it: lets control read Lemonade's pods and ConfigMaps, and annotate and resize its pods, so an engine change never restarts Lemonade
-    template: gateway.yaml
-    documentIndex: 1
+    templates: [gateway.yaml, cluster.yaml]
     asserts:
       - contains:
           path: rules
@@ -1587,12 +1586,33 @@ tests:
             apiGroups: [""]
             resources: ["pods", "configmaps"]
             verbs: ["list", "watch"]
-      - contains:
+        template: gateway.yaml
+        documentIndex: 1
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods", "pods/resize"]
+              verbs: ["patch"]
+        template: cluster.yaml
+        documentSelector: {path: "rules[0].resources[1]", value: pods/resize}
+
+  - it: grants control no write to pods where the policy that keeps them to Lemonade's isn't the chart's to make, and only beside it where it is
+    templates: [gateway.yaml, cluster.yaml]
+    set:
+      clusterResources: false
+    asserts:
+      - notContains:
           path: rules
           content:
             apiGroups: [""]
             resources: ["pods", "pods/resize"]
             verbs: ["patch"]
+        template: gateway.yaml
+        documentIndex: 1
+      - hasDocuments:
+          count: 0
+        template: cluster.yaml
 
   - it: leaves Lemonade's memory alone, with no size for control to resize it to, once values set its memory
     template: configmap.yaml

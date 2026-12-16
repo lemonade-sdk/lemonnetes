@@ -28,10 +28,11 @@ l8s keeps its settings in `%APPDATA%\l8s\config.json`, such as the namespace and
 **With the gateway,** a cluster admin first applies the custom resource definitions and the chart's cluster-scoped objects:
 
 - the gateway's read of Nodes, the admission policy on Sessions, and the PriorityClass;
+- the gateway's writes to Lemonade's pods, in the release's namespace, beside the admission policy that keeps them to Lemonade's pods, the annotations control sets, and its memory request;
 - a ClusterRole that makes every namespace admin a full Lemonnetes operator in that namespace, Users and Sessions included;
 - with tools, the sandboxes' namespace, `lemonade-sandboxes`.
 
-That grants nothing new, since a namespace admin can already read Lemonade's key from its Secret. The cluster admin runs these, with the namespace admin's `values.yaml`:
+Apart from the pod writes, which come only with their policy, that grants nothing new, since a namespace admin can already read Lemonade's key from its Secret. The cluster admin runs these, with the namespace admin's `values.yaml`, and runs the first two again with each new chart version before the namespace admin upgrades:
 
 ```bash
 helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side -f -
