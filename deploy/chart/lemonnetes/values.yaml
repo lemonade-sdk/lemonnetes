@@ -245,9 +245,9 @@ egress:
 # A corporate HTTP proxy the download and ROCm build Jobs reach the internet through, in place of
 # reaching it directly. Serving pods never reach the internet.
 proxy:
-  # Its URL, as HTTPS_PROXY, such as http://proxy.example.lan:3128, without any password.
+  # Its URL, as HTTPS_PROXY, such as http://proxy.example.lan:3128, without any user, password, or token.
   https: ""
-  # A Secret in the release's namespace whose key url holds the URL with its password, which the
+  # A Secret in the release's namespace whose key url holds the URL with its credentials, which the
   # Jobs then take as HTTPS_PROXY in place of https, which still names the proxy.
   existingSecret: ""
   # What the Jobs reach directly besides localhost and Services by name, as NO_PROXY.

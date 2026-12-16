@@ -253,8 +253,8 @@ impl Proxy {
 
     /// The chart's `proxy` values, for its download and build Jobs, in `path`, a file only you may
     /// read.
-    /// A URL that carries a password names the Secret `PROXY_SECRET`, which holds it, and the
-    /// proxy without it.
+    /// A URL that carries a user, a password, or a token in its place names the Secret
+    /// `PROXY_SECRET`, which holds it, and the proxy without them.
     pub fn chart_values(&self, path: PathBuf) -> Step {
         let (https, secret) = match without_credentials(&self.https) {
             Some(bare) => (bare, PROXY_SECRET),
@@ -308,7 +308,7 @@ impl Proxy {
             .iter()
             .map(|(name, value)| match *name {
                 "NO_PROXY" => format!("{name}={value}"),
-                _ => format!("{name}={}", without_password(value)),
+                _ => format!("{name}={}", redacted(value)),
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -321,29 +321,18 @@ impl Proxy {
     }
 }
 
-/// `url` without the user and password in it, if it carries a password.
+/// `url` without its user information, a user and password or a token, if it carries any.
 pub fn without_credentials(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let (credentials, host) = authority.rsplit_once('@')?;
-    credentials
-        .contains(':')
-        .then(|| format!("{scheme}://{host}{path}"))
+    let (_, host) = authority.rsplit_once('@')?;
+    Some(format!("{scheme}://{host}{path}"))
 }
 
-/// `url` with any password in it replaced, for a plan to print.
-pub fn without_password(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_owned();
-    };
-    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    match authority.rsplit_once('@') {
-        Some((credentials, host)) => {
-            let user = credentials.split(':').next().unwrap_or_default();
-            format!("{scheme}://{user}:***@{host}{path}")
-        }
-        None => url.to_owned(),
-    }
+/// `url` with any user information in it replaced, for a plan to print.
+pub fn redacted(url: &str) -> String {
+    without_credentials(url)
+        .map_or_else(|| url.to_owned(), |bare| bare.replacen("://", "://***@", 1))
 }
 
 /// What the plan depends on about this host.
@@ -1504,12 +1493,20 @@ mod tests {
         assert_eq!(values(&without)["https"], "http://proxy.example.lan:3128");
         assert_eq!(values(&without)["existingSecret"], "");
         assert!(without.secret("ai").is_none());
+        let token = Proxy {
+            https: "http://TOKEN@proxy.example.lan:3128".to_owned(),
+            ..proxy()
+        };
+        assert_eq!(values(&token)["https"], "http://proxy.example.lan:3128");
+        assert_eq!(values(&token)["existingSecret"], PROXY_SECRET);
+        assert!(token.secret("ai").is_some());
+        assert!(!format!("{}", token.k3s_env(&[])).contains("TOKEN"));
         for (url, bare) in [
             (
                 "http://alice:s3cret@proxy:3128/",
                 Some("http://proxy:3128/"),
             ),
-            ("http://alice@proxy:3128", None),
+            ("http://TOKEN@proxy:3128", Some("http://proxy:3128")),
             ("http://proxy:3128", None),
             ("proxy:3128", None),
         ] {
@@ -1522,19 +1519,17 @@ mod tests {
         for (url, shown) in [
             (
                 "http://alice:s3cret@proxy.example.lan:3128",
-                "http://alice:***@proxy.example.lan:3128",
+                "http://***@proxy.example.lan:3128",
             ),
-            (
-                "http://alice:p@ss@proxy:3128/",
-                "http://alice:***@proxy:3128/",
-            ),
+            ("http://alice:p@ss@proxy:3128/", "http://***@proxy:3128/"),
+            ("http://TOKEN@proxy:3128", "http://***@proxy:3128"),
             (
                 "http://proxy.example.lan:3128",
                 "http://proxy.example.lan:3128",
             ),
             ("proxy:3128", "proxy:3128"),
         ] {
-            assert_eq!(without_password(url), shown);
+            assert_eq!(redacted(url), shown);
         }
         let quoted = Proxy {
             https: "http://bob:it's@proxy:3128".to_owned(),

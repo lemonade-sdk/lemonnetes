@@ -481,7 +481,15 @@ tests:
       proxy.https: http://alice:s3cret@10.1.2.3:3128
     asserts:
       - failedTemplate:
-          errorMessage: "proxy.https: keep the proxy's password out of the chart's values, in the Secret proxy.existingSecret names, under url"
+          errorMessage: "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url"
+
+  - it: refuses a token in proxy.https's user, with no password, too
+    template: download.yaml
+    set:
+      proxy.https: http://TOKEN@10.1.2.3:3128
+    asserts:
+      - failedTemplate:
+          errorMessage: "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url"
 
   - it: behind a proxy, reaches the internet only through it, at its address and port
     template: download.yaml
