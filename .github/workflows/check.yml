@@ -3172,7 +3172,7 @@ jobs:
       - name: Lemonnetes on the CPU, with this pull request's chart, gateway, and CLI, and bob
         timeout-minutes: 20
         run: |
-          source .github/scripts/annotate-failures.sh
+          source .github/scripts/annotate-failures.sh "Lemonnetes for ${PLAYBOOK##*/}"
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
           kind load docker-image l8s-gateway:ci --name l8s
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
