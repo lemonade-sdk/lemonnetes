@@ -8,6 +8,8 @@ use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::Api;
 
 use crate::config::{RELEASE_VERSION, Settings};
+use crate::grow::HOST_KIND;
+use crate::hardware::HARDWARE;
 use crate::install::{Options, upgrade_with};
 use crate::join::{JOIN_ID, check_node_name, issue};
 use crate::plan::{Kube, Plan, Step};
@@ -207,6 +209,45 @@ pub async fn trust(
         } else {
             "trusted"
         }
+    );
+    Ok(())
+}
+
+/// Stops serving on Node `name`: removes its kind and every tag label, so control sends it no
+/// request from then on, and its report, so l8s install doesn't make it a host again, then
+/// upgrades, which removes its Lemonade; its K3s agent stays for you to remove.
+pub async fn remove(settings: &Settings, name: &str, dry_run: bool) -> Result<(), String> {
+    let node = Api::<Node>::all(settings.client(false).await?)
+        .get_opt(name)
+        .await
+        .map_err(|e| format!("reading Node {name}: {e}"))?
+        .ok_or_else(|| format!("no Node {name}: kubectl get nodes lists them"))?;
+    let labels = node.metadata.labels.unwrap_or_default();
+    let mut steps: Vec<Step> = labels
+        .keys()
+        .filter(|label| label.starts_with(TAG) || label.as_str() == HOST_KIND)
+        .map(|label| {
+            Step::Kube(Kube::UnlabelNode {
+                node: name.to_owned(),
+                label: label.clone(),
+            })
+        })
+        .collect();
+    steps.extend([HARDWARE, JOIN_ID].map(|annotation| {
+        Step::Kube(Kube::UnannotateNode {
+            node: name.to_owned(),
+            annotation: annotation.to_owned(),
+        })
+    }));
+    steps.extend(upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?.0);
+    let plan = Plan(steps);
+    if dry_run {
+        print!("{plan}");
+        return Ok(());
+    }
+    plan.run(settings).await?;
+    eprintln!(
+        "l8s: {name} serves nothing now. To take it out of the cluster, on {name} run sudo /usr/local/bin/k3s-agent-uninstall.sh, then here kubectl delete node {name}."
     );
     Ok(())
 }

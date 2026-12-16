@@ -249,6 +249,9 @@ enum NodeCommand {
     /// Stop trusting a host for a tag's data: the gateway stops sending it that tag's requests at
     /// once, and the upgrade after removes those engines.
     Untrust { name: String, tag: String },
+    /// Stop serving on a host: the gateway sends it no request from then on, and the upgrade after
+    /// removes its Lemonade; its K3s agent stays, for you to remove.
+    Remove { name: String },
     /// Print a join token for l8s join: K3s's own, bundled with this K3s server's registry, the
     /// registry's CA, and the K3s version the server runs.
     Token {
@@ -539,6 +542,7 @@ impl NodeCommand {
             NodeCommand::Untrust { name, tag } => {
                 node::trust(settings, &name, &tag, true, dry_run).await
             }
+            NodeCommand::Remove { name } => node::remove(settings, &name, dry_run).await,
             NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
         }
     }

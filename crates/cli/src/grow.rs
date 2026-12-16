@@ -91,6 +91,23 @@ fn host_of(registry: &str) -> &str {
     registry.rsplit_once(':').map_or(registry, |(host, _)| host)
 }
 
+/// Whether the release runs as several hosts: its values give `hostKinds`.
+pub fn runs_on_hosts(settings: &Settings) -> Result<bool, String> {
+    let values: Value = serde_json::from_str(&helm_output(
+        settings,
+        &[
+            "get",
+            "values",
+            &settings.release,
+            "--all",
+            "--output",
+            "json",
+        ],
+    )?)
+    .map_err(|e| e.to_string())?;
+    Ok(has_hosts(&values))
+}
+
 /// What serving on hosts needs, if anything: hosts that joined with no kind yet, values that give
 /// a one-host release hosts, or `--several-hosts` on one.
 pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>, String> {

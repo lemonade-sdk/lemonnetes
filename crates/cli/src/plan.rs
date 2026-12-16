@@ -332,6 +332,11 @@ pub enum Kube {
         node: String,
         label: String,
     },
+    /// Removes an annotation from a Node, as a cluster admin.
+    UnannotateNode {
+        node: String,
+        annotation: String,
+    },
     /// Waits for a `StatefulSet`'s pods to be ready.
     StatefulSetReady {
         namespace: String,
@@ -374,6 +379,9 @@ impl fmt::Display for Kube {
                 write!(f, "label Node {node} {label}={value}")
             }
             Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
+            Kube::UnannotateNode { node, annotation } => {
+                write!(f, "remove Node {node}'s annotation {annotation}")
+            }
             Kube::StatefulSetReady { namespace, name } => write!(
                 f,
                 "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
@@ -624,6 +632,14 @@ impl Kube {
                 label_node(client, node, label, json!(value)).await
             }
             Kube::UnlabelNode { node, label } => label_node(client, node, label, Value::Null).await,
+            Kube::UnannotateNode { node, annotation } => {
+                let patch = json!({"metadata": {"annotations": {annotation: null}}});
+                Api::<Node>::all(client)
+                    .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
+                    .await
+                    .map(drop)
+                    .map_err(|e| format!("removing Node {node}'s annotation {annotation}: {e}"))
+            }
             Kube::ScaleToZero {
                 namespace,
                 deployment,
