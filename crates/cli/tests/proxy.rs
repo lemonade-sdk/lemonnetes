@@ -41,8 +41,9 @@ fn status(dir: &Path, server: &str, proxy: u16) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
         .args(["status", "--kubeconfig"])
         .arg(&kubeconfig)
-        .env("HTTPS_PROXY", format!("http://127.0.0.1:{proxy}"))
+        // Removed before it's set, since Windows' names ignore case, so https_proxy is HTTPS_PROXY there.
         .env_remove("https_proxy")
+        .env("HTTPS_PROXY", format!("http://127.0.0.1:{proxy}"))
         .env_remove("NO_PROXY")
         .env_remove("no_proxy")
         .env("XDG_CONFIG_HOME", dir.join("config"))
