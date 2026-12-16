@@ -284,6 +284,13 @@ impl Settings {
         .current_context
     }
 
+    /// The gateway's name in the cluster, as its certificate names it. Two dots resolve at the
+    /// pod's third search domain, cluster.local, and never reach the host's; the full name, with
+    /// four, reaches them first at ndots:5, and with a trailing dot fails httpx's TLS check.
+    pub fn gateway_host(&self) -> String {
+        format!("{}.{}.svc", self.release, self.namespace)
+    }
+
     /// The labels of the release's pods and objects of one `component`, such as `lemonade`.
     pub fn selector(&self, component: &str) -> String {
         format!(
@@ -314,6 +321,21 @@ mod tests {
             config: PathBuf::from("/home/alice/.config/l8s"),
             cache: PathBuf::from("/home/alice/.cache/l8s"),
         }
+    }
+
+    #[test]
+    fn apps_reach_the_gateway_as_release_namespace_svc_never_by_the_full_name() {
+        let file = File {
+            namespace: Some("ai".to_owned()),
+            release: Some("team".to_owned()),
+            ..File::default()
+        };
+        let settings = Settings::resolve(Flags::default(), file, dirs());
+        assert_eq!(settings.gateway_host(), "team.ai.svc");
+        assert_eq!(
+            crate::status::gateway_url(&settings.gateway_host(), 13308),
+            "https://team.ai.svc:13308/v1"
+        );
     }
 
     #[test]

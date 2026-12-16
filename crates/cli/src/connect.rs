@@ -435,7 +435,7 @@ fn network_policy(settings: &Settings, internet_for: Option<&str>) -> Value {
 /// once the chart's `MutatingAdmissionPolicy` is there to give pods that CA.
 async fn gateway(own: Client, settings: &Settings) -> Result<(String, Vec<u8>), String> {
     let (ca, leaf) = gateway_certificates(own.clone(), settings).await?;
-    let host = format!("{}.{}.svc", settings.release, settings.namespace);
+    let host = settings.gateway_host();
     certified_address(&leaf, std::slice::from_ref(&host)).map_err(|_| {
         format!(
             "the gateway's certificate doesn't name {host}, its name in the cluster; a certificate of your own must"
