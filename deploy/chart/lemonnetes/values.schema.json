@@ -185,6 +185,9 @@
     "node": {
       "type": "string"
     },
+    "renderWithoutCluster": {
+      "type": "boolean"
+    },
     "hostKinds": {
       "type": ["object", "null"],
       "propertyNames": {

@@ -77,7 +77,7 @@ jobs:
           k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
           helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
           helm lint --strict deploy/chart/lemonnetes -f "$every"
-          helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --kube-version "$k3s"
+          helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
           # Catalog entries join models after the schema checks values, so each goes through it here.
           catalog=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 .models < deploy/chart/lemonnetes/catalog.yaml)
           helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set "deviceGroups={992}" \
@@ -87,7 +87,7 @@ jobs:
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$RUNNER_TEMP/every.yaml"
             echo ---
-            helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --kube-version "$k3s"
+            helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
           } > "$RUNNER_TEMP/chart.yaml"
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -

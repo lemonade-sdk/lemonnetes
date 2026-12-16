@@ -41,6 +41,10 @@ node: ""
 # docs/playbooks/several-hosts.md. Empty: one host.
 hostKinds: {}
 
+# With hostKinds, render where Helm can't read the cluster's Nodes, as helm template does, with no host,
+# for checks only; otherwise the chart refuses, since such a render serves no engine.
+renderWithoutCluster: false
+
 registry:
   # With hostKinds, the registry's host:port, as each node's registries.yaml names it.
   address: ""

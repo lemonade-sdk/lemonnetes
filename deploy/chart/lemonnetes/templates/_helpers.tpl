@@ -279,7 +279,10 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- range (lookup "v1" "Node" "" "").items | default list }}
 {{- $_ := set $nodes .metadata.name . }}
 {{- end }}
-{{- /* Helm reads no Node where it can't reach the cluster, as with helm template, so it renders no host there. */}}
+{{- /* Helm reads no Node where it can't reach the cluster, as with helm template or a GitOps tool, and would render no host. */}}
+{{- if and (not $nodes) (not .Values.renderWithoutCluster) }}
+{{- fail "with hostKinds, the chart reads the hosts from the cluster's Node labels, but Helm read no Node, as under helm template or a GitOps tool such as Argo CD, so it would render no host and serve no engine: install and upgrade with the Helm CLI against the cluster, as docs/playbooks/several-hosts.md says, or set renderWithoutCluster=true to render without hosts for checks only" }}
+{{- end }}
 {{- if and $nodes (not (hasKey $nodes .Values.node)) }}
 {{- fail (printf "node is %s, which isn't one of the cluster's Nodes; kubectl get nodes lists them" .Values.node) }}
 {{- end }}

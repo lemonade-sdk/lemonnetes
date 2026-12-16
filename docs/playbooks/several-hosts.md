@@ -210,7 +210,7 @@ Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.co
 
 ## Upgrade, or move from one host
 
-Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster, as `helm template` does, so the chart would render no host's Lemonade for them.
+Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools such as Argo CD render without the cluster, as `helm template` does, so the chart refuses to render for them, since it would find no host; `renderWithoutCluster=true` renders without hosts, for checks only.
 
 Apply each new version's custom resource definitions before its upgrade, as [Add a host, or stop trusting one](#add-a-host-or-stop-trusting-one) does. An older ModelDeployment definition would drop the field control reads to check each engine's host labels, so the chart refuses to upgrade until it's applied.
 

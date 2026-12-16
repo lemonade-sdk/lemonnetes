@@ -10,7 +10,14 @@ capabilities:
 values:
   - hosts-values.yaml
 tests:
-  - it: renders no host where Helm can't read the cluster's Nodes, as with helm template
+  - it: refuses to render where Helm can't read the cluster's Nodes, as with helm template or Argo CD, rather than render no host
+    asserts:
+      - failedTemplate:
+          errorPattern: "with hostKinds, the chart reads the hosts from the cluster's Node labels, but Helm read no Node, as under helm template or a GitOps tool such as Argo CD, so it would render no host and serve no engine"
+
+  - it: renders no host there with renderWithoutCluster, for checks
+    set:
+      renderWithoutCluster: true
     asserts:
       - hasDocuments:
           count: 0
