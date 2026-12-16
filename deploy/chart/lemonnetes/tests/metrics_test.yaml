@@ -215,3 +215,22 @@ tests:
     asserts:
       - hasDocuments:
           count: 2
+
+  - it: refuses the gateway's monitor without the Prometheus Operator on a first install, before its namespace's default ServiceAccount exists
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+    kubernetesProvider:
+      scheme:
+        "discovery.k8s.io/v1/EndpointSlice":
+          gvr: {group: discovery.k8s.io, version: v1, resource: endpointslices}
+          namespaced: true
+      objects:
+        - kind: EndpointSlice
+          apiVersion: discovery.k8s.io/v1
+          metadata: {name: kubernetes, namespace: default}
+          addressType: IPv4
+    asserts:
+      - failedTemplate:
+          errorPattern: "metrics.gatewayPodMonitor needs the Prometheus Operator"
