@@ -3022,6 +3022,100 @@ mod tests {
         });
     }
 
+    #[test]
+    fn no_prompt_or_answer_reaches_the_gateways_log_at_any_level() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .json()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || seen.clone())
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
+        let canary = format!("canary-{}", std::process::id());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let json_answer = format!(
+                r#"{{"model":"x","choices":[{{"message":{{"role":"assistant","content":"{canary}"}}}}]}}"#
+            );
+            let answers = [
+                ("application/json", json_answer),
+                (
+                    "text/event-stream",
+                    format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{canary}\"}}}}]}}\n\ndata: [DONE]\n\n"
+                    ),
+                ),
+                ("text/plain", canary.clone()),
+                (
+                    "application/json",
+                    format!(r#"{{"model":"x","model":"y","choices":[],"note":"{canary}"}}"#),
+                ),
+            ];
+            let statuses = ["200 OK", "200 OK", "500 Internal Server Error", "200 OK"];
+            for ((media, answer), status) in answers.into_iter().zip(statuses) {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let body = format!(
+                    r#"{{"model": "Qwen3-0.6B", "messages": [{{"role": "user", "content": "{canary}"}}]}}"#
+                );
+                let request = Request::post("/v1/chat/completions")
+                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                    .body(Full::new(Bytes::from(body)))
+                    .unwrap();
+                let call = tokio::spawn(gateway.handle(request));
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\ncontent-type: {media}\r\ncontent-length: {}\r\n\r\n{answer}",
+                            answer.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let response = call.await.unwrap().unwrap();
+                _ = response.into_body().collect().await;
+            }
+            // Refused before the engine: a field the operator sets, and a message llama-server
+            // would log whole.
+            let (control, _sessions, _engine) = control();
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            for body in [
+                format!(r#"{{"model": "Qwen3-0.6B", "messages": [], "id_slot": "{canary}"}}"#),
+                format!(r#"{{"model": "Qwen3-0.6B", "messages": [{{"content": "{canary}"}}]}}"#),
+            ] {
+                let request = Request::post("/v1/chat/completions")
+                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                    .body(Full::new(Bytes::from(body)))
+                    .unwrap();
+                let response = gateway.clone().handle(request).await.unwrap();
+                assert!(!response.status().is_success());
+            }
+        });
+        drop(guard);
+        drop(second);
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("request_completed"), "{text}");
+        assert!(text.contains("request_refused"), "{text}");
+        let leaked: Vec<&str> = text.lines().filter(|l| l.contains(&canary)).collect();
+        assert!(leaked.is_empty(), "{leaked:?}");
+    }
+
     #[tokio::test]
     async fn a_request_after_a_streamed_answer_reaches_the_engine_on_a_new_connection() {
         let (control, _sessions, engine) = control();

@@ -190,6 +190,100 @@ def test_the_tools_logs_and_the_gateways_metrics_hold_no_code_output_or_key(
     assert not leaked, leaked
 
 
+def every_log(namespace: str) -> str:
+    """Every container's log in a namespace, init containers' too, current and previous.
+
+    Args:
+        namespace: The namespace.
+
+    Returns:
+        The logs, one after another.
+    """
+    pods = subprocess.run(
+        ["kubectl", "-n", namespace, "get", "pods", "-o", "name"],
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+    ).stdout.split()
+    logs = []
+    for pod in pods:
+        for previous in ["false", "true"]:
+            # A container that never restarted has no previous log, and kubectl says so on stderr.
+            logs.append(
+                subprocess.run(
+                    [
+                        "kubectl",
+                        "-n",
+                        namespace,
+                        "logs",
+                        pod,
+                        "--all-containers",
+                        f"--previous={previous}",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    encoding="utf-8",
+                ).stdout
+            )
+    return "\n".join(logs)
+
+
+def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
+    gateway, keys, pytestconfig
+):
+    model = pytestconfig.getoption("--model")
+    canary = secrets.token_hex(16)
+    prompt = f"Repeat this code exactly, and nothing else: {canary} /no_think"
+    messages = [{"role": "user", "content": prompt}]
+    for path, body in [
+        (
+            "/v1/chat/completions",
+            {
+                "model": model,
+                "messages": messages,
+                "max_tokens": 64,
+                "enable_thinking": False,
+            },
+        ),
+        (
+            "/v1/responses",
+            {
+                "model": model,
+                "input": prompt,
+                "max_output_tokens": 64,
+                "reasoning": {"effort": "none"},
+            },
+        ),
+        ("/v1/messages", {"model": model, "max_tokens": 64, "messages": messages}),
+    ]:
+        for stream in [False, True]:
+            status, _, answer = gateway.send(
+                gateway.request(path, {**body, "stream": stream}, key=keys["finance"]),
+                timeout=600,
+            )
+            assert status == 200, (path, stream, answer[:300])
+    # A message llama-server would log whole as it refused it never reaches it.
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions",
+        {"model": model, "messages": [{"content": prompt}]},
+        key=keys["finance"],
+    )
+    assert status == 400, refused
+    assert refused["error"]["code"] == "invalid_body", refused
+    result = ran(
+        Mcp(gateway, keys["finance"]).start().run("python", f"print('{canary}')")
+    )
+    assert result["stdout"] == f"{canary}\n", result
+    fetch(
+        Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}"
+    )
+
+    hidden = {"canary": canary} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
+    for namespace in ["lemonade", SANDBOXES]:
+        leaked = masked(every_log(namespace), hidden)
+        assert not leaked, (namespace, leaked)
+
+
 def test_a_label_header_the_client_sends_changes_nothing(gateway, keys):
     forged = {
         "l8s-tags": "",

@@ -36,7 +36,7 @@ Every stated risk is listed [at a glance](#the-risks-at-a-glance).
 
 ## Where your data goes, and how long it stays
 
-The gateway and the label's engine hold a prompt and its answer only in memory, until the request ends; no log, audit line, event, or metric holds either, as [CI checks](../tests/e2e). Two things keep them longer:
+The gateway and the label's engine hold a prompt and its answer only in memory, until the request ends; no log, audit line, event, or metric holds either, as [CI checks](../tests/e2e) across every pod's log in the release and the code runner's sandboxes, with tool calls and keys too. The chart refuses the log levels at which Lemonade and llama-server log requests and answers: Lemonade's `debug` and `trace`, and llama-server's verbosity past trace or a log file. The gateway refuses a chat message, tool, or tool choice of a shape llama-server would log whole as it refused it. One case remains: llama-server prints a `grammar` it can't parse, whole, to its log, and Lemonade passes it into the pod's. Two things keep them longer:
 
 - **The engine's prompt cache** keeps a prompt as cached tokens after its request ends: a repeat at the same label reuses all but one of them, as CI checks.
 - **Claude Code** keeps each session's transcript, prompts and answers included, under `~/.claude/projects` on the workspace's home volume. `coder stop` keeps the volume, and deleting the workspace deletes it.
