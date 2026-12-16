@@ -2022,6 +2022,8 @@ jobs:
             $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B-GGUF --no-k3s --gateway-image l8s-gateway:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
+          ! grep -F oci://ghcr.io/lemonade-sdk/charts/lemonnetes "$script.ci" ||
+            { echo "::error::The demo's steps install a released chart other than $released, which this job can't replace with this pull request's"; exit 1; }
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
           docker tag l8s-gateway:ci l8s-gateway:dev
           install -m 755 "$RUNNER_TEMP/build/l8s" .
