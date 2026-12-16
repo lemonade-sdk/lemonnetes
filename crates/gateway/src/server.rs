@@ -1018,6 +1018,8 @@ impl Gateway {
         };
         let until = Instant::now() + self.slot_wait;
         loop {
+            // Before the candidates are read, so no change after the request opened goes unseen.
+            let mut changes = self.control.updates();
             let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
             {
                 Placed::Nowhere => return Err(not_ready()),
@@ -1035,19 +1037,22 @@ impl Gateway {
             };
             let waiting = Waiting::begin(self, &candidate.deployment);
             // While it waits, the engine may go, as an upgrade replaces it, or go unready: the request then opens again
-            // among the engines that stand, rather than wait on one that won't take it.
-            let mut changes = self.control.updates();
+            // among the engines that stand, rather than wait on one that won't take it. It may have gone already.
             let acquired = tokio::time::timeout_at(until, running.acquire_owned());
             tokio::pin!(acquired);
-            let slot = loop {
-                tokio::select! {
-                    slot = &mut acquired => break Some(slot),
-                    Ok(()) = changes.changed() => {
-                        if !self.control.still_ready(key, model, &candidate.deployment) {
-                            break None;
+            let slot = if self.control.still_ready(key, model, &candidate.deployment) {
+                loop {
+                    tokio::select! {
+                        slot = &mut acquired => break Some(slot),
+                        Ok(()) = changes.changed() => {
+                            if !self.control.still_ready(key, model, &candidate.deployment) {
+                                break None;
+                            }
                         }
                     }
                 }
+            } else {
+                None
             };
             let Some(slot) = slot else {
                 drop((waiting, place));
@@ -3755,6 +3760,77 @@ mod tests {
         let sent = received(&mut socket).await;
         assert!(sent.contains("user.engine-finance-2"), "{sent}");
         answer(queued, socket).await;
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_goes_to_the_replacement()
+     {
+        let (control, mut slices, ready, mut deployments, engine) = unready();
+        let address = engine.local_addr().unwrap().to_string();
+        slices.apply_watcher_event(&watcher::Event::Apply(ready));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control.clone(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            1,
+        ));
+        let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+        let holder = tokio::spawn(gateway.clone().handle(chat(
+            KEY,
+            "/v1/chat/completions",
+            streamed,
+        )));
+        let (mut first, _) = engine.accept().await.unwrap();
+        received(&mut first).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+            .await
+            .unwrap();
+        let holder = holder.await.unwrap().unwrap();
+        let streaming = tokio::spawn(holder.into_body().collect());
+
+        // The request opens on the old engine, whose one slot the stream holds.
+        let key = KeyHash::of(KEY);
+        let model = Name::new("Qwen3-0.6B").unwrap();
+        let mut opened = gateway.open_held(&key, &model).await.unwrap();
+        let mut guard = Opened {
+            control: control.clone(),
+            key,
+            request: opened.request,
+            open: true,
+        };
+        // Then, before it waits for that slot, the upgrade replaces the engine.
+        let (_, _, _, old, _, _) = objects(0);
+        let mut new = old.clone();
+        new.metadata = meta("engine-finance-2");
+        deployments.apply_watcher_event(&watcher::Event::Apply(new.clone()));
+        deployments.apply_watcher_event(&watcher::Event::Delete(old));
+        control.registrations([(
+            address,
+            Some(BTreeSet::from(["engine-finance-2".to_owned()])),
+        )]);
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+
+        let dispatched = tokio::time::timeout(
+            Duration::from_secs(5),
+            gateway.dispatched(&key, &model, &mut opened, &mut guard),
+        )
+        .await
+        .expect("the request waited on the replaced engine's slot")
+        .unwrap();
+        let Dispatched::Running { engine, .. } = dispatched else {
+            panic!("the request found no engine");
+        };
+        assert_eq!(engine.deployment, "engine-finance-2");
+        drop(guard);
+        first
+            .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+        streaming.await.unwrap().unwrap();
     }
 
     #[tokio::test]
