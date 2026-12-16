@@ -1249,8 +1249,8 @@ impl Gateway {
             let metrics = Arc::clone(&self.metrics);
             let tags = tags.to_owned();
             let deployment = engine.deployment.clone();
+            let held = (admitted, running);
             let end = move |ended: Ended| {
-                let _held = (admitted, running);
                 metrics.duration(route.as_str(), arrived.elapsed());
                 metrics.tokens(&deployment, ended.usage);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
@@ -1280,9 +1280,10 @@ impl Gateway {
                     (self.idle_timeout, false)
                 };
                 let end: End = Box::new(move |ended| _ = end(ended));
-                Response::new(pumped(Tracked::new(
-                    incoming, end, silence, pings, requested,
-                )))
+                Response::new(pumped(
+                    Tracked::new(incoming, end, silence, pings, requested),
+                    held,
+                ))
             } else {
                 let settle: Settle = Box::new(move |whole| {
                     end(Ended {
@@ -1292,12 +1293,10 @@ impl Gateway {
                     })
                     .map_err(BoxError::from)
                 });
-                Response::new(pumped(Passed::new(
-                    incoming,
-                    self.idle_timeout,
-                    None,
-                    Some(settle),
-                )))
+                Response::new(pumped(
+                    Passed::new(incoming, self.idle_timeout, None, Some(settle)),
+                    held,
+                ))
             }
         } else {
             let answer = Limited::new(
@@ -1351,15 +1350,18 @@ impl Gateway {
 }
 
 /// `answer`, read in a task of its own up to `TAIL` bytes ahead of its client, so it ends, and
-/// gives back its engine's slot, when its engine is done rather than when its client is. Its
-/// client leaving ends it at once.
-fn pumped<B>(mut answer: B) -> Body
+/// gives back `held`, its engine's slot, when its engine is done rather than when its client is.
+/// A piece longer than `TAIL` goes on in copies of at most `TAIL`, so no more than that waits for
+/// the client once the slot is back. Its client leaving ends it at once.
+fn pumped<B, H>(mut answer: B, held: H) -> Body
 where
     B: http_body::Body<Data = Bytes, Error = BoxError> + Send + Unpin + 'static,
+    H: Send + 'static,
 {
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let room = Arc::new(Semaphore::new(TAIL));
     tokio::spawn(async move {
+        let _held = held;
         loop {
             let frame = tokio::select! {
                 frame = answer.frame() => frame,
@@ -1368,20 +1370,38 @@ where
             let Some(frame) = frame else {
                 return;
             };
-            let size = frame
-                .as_ref()
-                .ok()
-                .and_then(Frame::data_ref)
-                .map_or(0, Bytes::len)
-                .min(TAIL);
-            let taken = tokio::select! {
-                taken = Arc::clone(&room).acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX)) => taken,
-                () = sender.closed() => return,
-            };
-            let (Ok(taken), failed) = (taken, frame.is_err()) else {
-                return;
-            };
-            if sender.send((frame, taken)).is_err() || failed {
+            let failed = frame.is_err();
+            // Copied one at a time, as each finds room, so the whole piece is copied only once.
+            let pieces: Box<dyn Iterator<Item = Result<Frame<Bytes>, BoxError>> + Send> =
+                match frame.map(Frame::into_data) {
+                    Ok(Ok(data)) if data.len() > TAIL => {
+                        Box::new((0..data.len()).step_by(TAIL).map(move |at| {
+                            let piece = data.slice(at..data.len().min(at + TAIL));
+                            Ok(Frame::data(Bytes::copy_from_slice(&piece)))
+                        }))
+                    }
+                    Ok(Ok(data)) => Box::new(std::iter::once(Ok(Frame::data(data)))),
+                    Ok(Err(frame)) => Box::new(std::iter::once(Ok(frame))),
+                    Err(error) => Box::new(std::iter::once(Err(error))),
+                };
+            for piece in pieces {
+                let size = piece
+                    .as_ref()
+                    .ok()
+                    .and_then(Frame::data_ref)
+                    .map_or(0, Bytes::len);
+                let taken = tokio::select! {
+                    taken = Arc::clone(&room).acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX)) => taken,
+                    () = sender.closed() => return,
+                };
+                let Ok(taken) = taken else {
+                    return;
+                };
+                if sender.send((piece, taken)).is_err() {
+                    return;
+                }
+            }
+            if failed {
                 return;
             }
         }
@@ -5186,7 +5206,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let (body, ends) = tracked(Full::new(Bytes::from_static(
             b"data: {\"n\": 1}\n\ndata: [DONE]\n\n",
         )));
-        let unread = pumped(body);
+        let unread = pumped(body, ());
         assert_eq!(ended(&ends).await, [true], "ended, with nothing read");
         let read = unread.collect().await.unwrap().to_bytes();
         assert_eq!(
@@ -5209,22 +5229,67 @@ data: {"type":"message_start","message":{"content":[]}}
             line(b'b'),
             done,
         ])));
-        let mut unread = pumped(body);
+        let mut unread = pumped(body, ());
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(
-            ends.lock().unwrap().is_empty(),
-            "the second line waits for room"
-        );
-        assert!(unread.frame().await.is_some());
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(
-            ends.lock().unwrap().is_empty(),
-            "the last event waits for room"
-        );
-        assert!(unread.frame().await.is_some());
+        assert!(ends.lock().unwrap().is_empty(), "the rest waits for room");
+        let mut read = Vec::new();
+        while let Some(frame) = unread.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            assert!(data.len() <= TAIL, "{}", data.len());
+            read.extend_from_slice(&data);
+        }
         assert_eq!(ended(&ends).await, [true]);
-        let rest = unread.collect().await.unwrap().to_bytes();
-        assert!(rest.ends_with(b"data: [DONE]\n\n"));
+        assert!(read.ends_with(b"data: [DONE]\n\n"));
+    }
+
+    #[tokio::test]
+    async fn an_engines_slot_comes_back_only_once_at_most_the_tail_of_its_answer_waits_unread() {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let request = Request::post("/v1/responses")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "input": "hi", "stream": true}"#,
+            )))
+            .unwrap();
+        let call = tokio::spawn(gateway.clone().handle(request));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        // A Responses stream's last event repeats the whole answer, on one line.
+        let mut completed =
+            br#"data: {"type":"response.completed","response":{"output_text":""#.to_vec();
+        completed.resize(4 * TAIL, b'a');
+        completed.extend_from_slice(b"\"}}\n\ndata: [DONE]\n\n");
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            completed.len()
+        );
+        socket.write_all(head.as_bytes()).await.unwrap();
+        socket.write_all(&completed).await.unwrap();
+        drop(socket);
+        let mut unread = call.await.unwrap().unwrap().into_body();
+        let running = gateway.engines.lock()["engine-finance"].1.clone();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            running.available_permits(),
+            PARALLEL - 1,
+            "the slot came back with {} bytes unread",
+            completed.len()
+        );
+        let mut read = 0;
+        while let Some(frame) = unread.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            assert!(data.len() <= TAIL, "a piece of {} bytes", data.len());
+            read += data.len();
+        }
+        assert!(read >= completed.len() - 64, "{read}");
+        for _ in 0..500 {
+            if running.available_permits() == PARALLEL {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(running.available_permits(), PARALLEL);
     }
 
     #[tokio::test]
@@ -5232,7 +5297,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: {\"n\": 1}\n\n")));
         let frames = stream::iter([first]).chain(stream::pending());
         let (body, ends) = tracked(StreamBody::new(frames));
-        let mut unread = pumped(body);
+        let mut unread = pumped(body, ());
         assert!(unread.frame().await.is_some());
         drop(unread);
         assert_eq!(ended(&ends).await, [false]);
