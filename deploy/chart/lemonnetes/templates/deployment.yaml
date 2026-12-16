@@ -231,9 +231,16 @@ spec:
                 exit 1
               fi
               {{- with $builds.key }}
+              {{- if include "l8s.downloadsFirst" $ }}
               {{- /* The download Job installs them before Helm, or Argo CD, makes or changes this pod. */}}
               [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ] ||
                 { echo "l8s: this revision's engine builds, key {{ . }}, aren't on the models' volume; l8s logs download says why"; exit 1; }
+              {{- else }}
+              {{- /* Helm 3 makes this pod before an install's download installs them. */}}
+              [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ] ||
+                echo "l8s: waiting for the download Job to install this revision's engine builds, key {{ . }}; l8s logs download shows it"
+              until [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ]; do sleep 2; done
+              {{- end }}
               {{- end }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:

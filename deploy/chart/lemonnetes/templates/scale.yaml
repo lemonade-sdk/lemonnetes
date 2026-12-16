@@ -23,8 +23,8 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    {{- /* On one host, an install's download runs before Lemonade exists, so only an upgrade or a rollback stops it. */}}
-    helm.sh/hook: {{ ternary (ternary "post-install,pre-upgrade,pre-rollback" "pre-upgrade,pre-rollback" (not (empty .Values.hosts))) "post-install,post-rollback" (eq $replicas 0) }}
+    {{- /* Where an install downloads first, it runs before Lemonade exists, so only an upgrade or a rollback stops it. */}}
+    helm.sh/hook: {{ ternary (ternary "pre-upgrade,pre-rollback" "post-install,pre-upgrade,pre-rollback" (eq (include "l8s.downloadsFirst" .) "true")) "post-install,post-rollback" (eq $replicas 0) }}
     helm.sh/hook-weight: {{ ternary "-10" "10" (eq $replicas 0) | quote }}
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
     {{- if eq $replicas 0 }}

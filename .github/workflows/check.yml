@@ -339,6 +339,12 @@ jobs:
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false >/dev/null
           helm template lemonade deploy/chart/lemonnetes -f "$every" >/dev/null
+          # Helm 3 creates each resource, and fails on the volume a hook made first, so on one host with models its install
+          # downloads after Helm makes the release's resources, with no volume Job; Helm 4's server-side apply takes the volume over.
+          helm template lemonade deploy/chart/lemonnetes -f tests/e2e/models.yaml --set devices=null --set backend=cpu --set gateway.enabled=false \
+            --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" > "$RUNNER_TEMP/models.yaml"
+          [ "$(grep -c '^    helm.sh/hook: post-install,pre-upgrade,pre-rollback$' "$RUNNER_TEMP/models.yaml")" -gt 0 ]
+          [ "$(grep -c -e 'pre-install' -e '^  name: lemonade-volume$' "$RUNNER_TEMP/models.yaml")" = 0 ]
 
   rust:
     name: Rust

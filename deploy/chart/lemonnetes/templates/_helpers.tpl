@@ -381,8 +381,15 @@ app.kubernetes.io/component: download
 {{- /* When the download Job and what it needs run. On one host, before an install's resources, so Lemonade starts on
 models and builds already there and Helm's --wait sees its engines register; with hosts, after them, since the Job
 pushes to zot, which the install makes. */}}
+{{- /* Whether an install downloads before Helm makes the release's resources, so Helm 4's --wait sees the engines serve: on
+one host, with Helm 4, whose server-side apply takes over the volume the volume Job makes first. Helm 3 creates each
+resource, and fails on one a hook made; with hosts, the download pushes to the registry the install makes. */}}
+{{- define "l8s.downloadsFirst" -}}
+{{- if and (not .Values.hosts) (semverCompare ">=4.0.0-0" .Capabilities.HelmVersion.Version) }}true{{ end }}
+{{- end }}
+
 {{- define "l8s.downloadHooks" -}}
-{{- ternary "post-install,pre-upgrade,pre-rollback" "pre-install,pre-upgrade,pre-rollback" (not (empty .Values.hosts)) }}
+{{- ternary "pre-install,pre-upgrade,pre-rollback" "post-install,pre-upgrade,pre-rollback" (eq (include "l8s.downloadsFirst" .) "true") }}
 {{- end }}
 
 {{- define "l8s.scaleSelectorLabels" -}}
