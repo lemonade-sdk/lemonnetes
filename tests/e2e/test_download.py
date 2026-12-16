@@ -293,8 +293,21 @@ def lemonade_pod() -> dict:
         The pod.
     """
     kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
-    (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
-    return pod
+    # The rollout can end while the old pod still drains, for up to drainSeconds and the grace after.
+    deadline = time.monotonic() + 180
+    while True:
+        pods = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
+        if len(pods) == 1:
+            return pods[0]
+        assert time.monotonic() < deadline, [
+            (
+                p["metadata"]["name"],
+                p["status"].get("phase"),
+                p["metadata"].get("deletionTimestamp"),
+            )
+            for p in pods
+        ]
+        time.sleep(1)
 
 
 def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollback_restores_it(
@@ -825,8 +838,12 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
                 "Lemonade stayed in rotation with a file that differs from its pin"
             )
             time.sleep(1)
-        log = kubectl("logs", "deploy/lemonade", "-c", "register")
-        assert f"l8s: user.{name}'s files changed since their check" in log, log
+        # The pod goes unready as the registrar starts to unload the engines, and it logs this once they have.
+        said = f"l8s: user.{name}'s files changed since their check"
+        deadline = time.monotonic() + 60
+        while said not in (log := kubectl("logs", "deploy/lemonade", "-c", "register")):
+            assert time.monotonic() < deadline, log
+            time.sleep(1)
     finally:
         # A second flip restores the file, and its check passes again.
         on_the_volume("perl", "-e", FLIP, path)
