@@ -1006,6 +1006,24 @@ app.kubernetes.io/component: code-runner
 {{ include "l8s.chartLabels" . }}
 {{- end }}
 
+{{- /* With hostKinds, the mirrors of hosts' static pods already in the namespaces the no-node-pods policy
+covers, "namespace/name on node", one a line; the policy refuses a mirror only as it's created. */}}
+{{- define "l8s.mirrorPods" -}}
+{{- $namespaces := list .Release.Namespace (include "l8s.sandboxNamespace" .) }}
+{{- range (lookup "v1" "Namespace" "" "").items | default list }}
+{{- if eq (dig "metadata" "labels" "l8s.lemonade-server.ai/on-server" "" .) "true" }}
+{{- $namespaces = append $namespaces .metadata.name }}
+{{- end }}
+{{- end }}
+{{- range $namespace := $namespaces | uniq }}
+{{- range (lookup "v1" "Pod" $namespace "").items | default list }}
+{{- if hasKey (.metadata.annotations | default dict) "kubernetes.io/config.mirror" }}
+{{ $namespace }}/{{ .metadata.name }} on {{ .spec.nodeName }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- /* The code runner may exec in any pod there, and every pod there is denied all traffic, so it holds
 sandboxes alone. */}}
 {{- define "l8s.sandboxNamespace" -}}

@@ -123,3 +123,42 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: "\n\nThe port-forward ends with the pod, such as at an upgrade; start it again then\\. Every other step:\nhttps://github\\.com/lemonade-sdk/lemonnetes/blob/v[^/]+/docs/playbooks/lemonade-on-kubernetes\\.md#run-it-without-the-gateway\n?$"
+
+  - it: with several hosts, says to delete each mirror of a host's static pod from before the no-node-pods policy
+    set:
+      hostKinds: {cpu: {backend: cpu, devices: null}}
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: coder, labels: {l8s.lemonade-server.ai/on-server: "true"}}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: probe-host-b
+            namespace: ai
+            annotations: {kubernetes.io/config.mirror: abc}
+          spec: {nodeName: host-b}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: probe-host-a
+            namespace: coder
+            annotations: {kubernetes.io/config.mirror: def}
+          spec: {nodeName: host-a}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: team-ai-gateway-x, namespace: ai}
+          spec: {nodeName: server-a}
+    asserts:
+      - matchRegexRaw:
+          pattern: "Delete each now; the policy keeps its kubelet from creating it again:\n  kubectl -n ai delete pod probe-host-b\n  kubectl -n coder delete pod probe-host-a\n"
+      - notMatchRegexRaw:
+          pattern: "team-ai-gateway-x"
