@@ -887,6 +887,17 @@ jobs:
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
           bash .github/scripts/key-sidecar-pod.sh alice
 
+      - name: The blueprints README's K3s line imports an image archive, with busybox's in place of a blueprint's
+        if: matrix.shard == 'apps'
+        run: |
+          source .github/scripts/annotate-failures.sh 'K3s image import'
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          docker pull -q "$busybox"
+          docker save "$busybox" -o l8s-bp-check.tar
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$RUNNER_TEMP/k3s-import" --language bash --containing 'k3s ctr images import' --count 1 --replace '<name>' check
+          bash -euo pipefail "$RUNNER_TEMP/k3s-import/1.sh"
+          sudo k3s ctr images ls -q | grep -q '^docker.io/library/busybox'
+
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
         timeout-minutes: 10
