@@ -63,3 +63,9 @@ patches:
             volumes:
               - {name: nginx-cache, emptyDir: {}}
               - {name: nginx-run, emptyDir: {}}
+  # The chart gives both caches one size; SapBERT is 418 MB, GLiNER-BioMed 1.8 GB.
+  - target: {kind: PersistentVolumeClaim, name: aimsb-cda-clinical-embedding-hf-cache}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 1Gi

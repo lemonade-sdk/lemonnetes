@@ -1,4 +1,7 @@
-resources: [..]
+# The first install only: the NER and embedding services download their models as they start.
+namespace: bp-clinical
+resources: [../chart]
+components: [../../key-sidecar, ../../amd64]
 patches:
   - target: {kind: Deployment, name: aimsb-cda-clinical-ner}
     patch: |-

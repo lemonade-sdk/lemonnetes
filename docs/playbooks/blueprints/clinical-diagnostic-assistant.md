@@ -18,10 +18,12 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 
 ## Models
 
-AMD's default is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so Lemonnetes serves it with the `vllm` recipe, on a GPU, from a token of yours:
+[chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml) names Gemma-3-4b-it-GGUF, from the catalog, in `pipeline.llmModel`: it needs no Hugging Face token, runs on the CPU, and is what CI runs. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
+
+The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`, and it needs a Strix Halo-class host: its 27.4 billion 16-bit weights take about 55 GB of GPU memory, more than a 32 GB Radeon AI PRO R9700 holds. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so Lemonnetes serves it with the `vllm` recipe, on a GPU, from a token of yours:
 
 1. Accept Google's terms on [the model's page](https://huggingface.co/google/medgemma-27b-it), with your Hugging Face account.
-2. Give the download Job your token, as [Gated models](../models.md#gated-models) says.
+2. Create a read token in your Hugging Face account's settings, under Access Tokens, and put it in a Secret in Lemonnetes's namespace for the download Job, as [Gated models](../models.md#gated-models) says. Never put the token in a values file: Helm keeps a release's values, and `helm get values` prints them.
 3. Pin the model. Its revision is `main`'s commit, which Hugging Face's API gives anyone; on December 16, 2026, `2d3e00ea38b50018bf5dd3aa1009457cd2d5a48f`. Its files' pins need your token: on Linux, this prints each file's line for `files`, taking a large file's pin from Hugging Face and hashing a small one's download:
 
    ```bash
@@ -51,9 +53,9 @@ AMD's default is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publish
 
 5. Name it in `pipeline.llmModel` in [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml).
 
-- **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. Its 27.4 billion 16-bit weights take about 55 GB, more than a 32 GB Radeon AI PRO R9700 holds. A Strix Halo's 64 GB might hold them with room for its context; only a run will tell. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice, pinned the same way. The files' pins aren't in this playbook, since reading them needs a token.
+- **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice, pinned the same way. The files' pins aren't in this playbook, since reading them needs a token.
+- **Without a token,** Hugging Face answers 401, and the download fails on its first file, after 11 tries: `Download failed after 11 attempts. Last error: HTTP error 401 for URL: https://huggingface.co/google/medgemma-27b-it/resolve/...`, as Lemonade v2026.50.10 said when asked to pull it.
 - **When Google moves `main`,** the pinned model fails its next download, naming both commits, until you repeat step 3 with the new revision, as [Pins](../models.md#declare-models) says.
-- **On the CPU,** Gemma-3-4b-it-GGUF from the catalog stands in. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
 
 ## Install it
 
@@ -87,7 +89,8 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 3. Install it with [warm](../../../deploy/blueprints/clinical-diagnostic-assistant/warm/kustomization.yaml), which lets the NER and embedding services download their models as they start, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
-   kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant/warm | kubectl -n "$ns" apply -f -
+   kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant/warm -o blueprint.yaml
+   kubectl -n "$ns" apply -f blueprint.yaml
    kubectl -n "$ns" rollout status deployment/aimsb-cda-clinical-ner deployment/aimsb-cda-clinical-embedding deployment/aimsb-cda-clinical-orchestrator deployment/aimsb-cda-clinical-ui --timeout=20m
    ```
 
@@ -98,12 +101,13 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    ```bash
    kubectl -n "$ns" get secret l8s-key -o go-template='{{.data.key | base64decode}}' | l8s key close
    l8s connect "$ns" --user bob
-   kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant | kubectl -n "$ns" apply -f -
+   kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant -o blueprint.yaml
+   kubectl -n "$ns" apply -f blueprint.yaml
    kubectl -n "$ns" rollout restart deployment/aimsb-cda-clinical-orchestrator
    kubectl -n "$ns" rollout status deployment/aimsb-cda-clinical-ner deployment/aimsb-cda-clinical-embedding deployment/aimsb-cda-clinical-orchestrator --timeout=15m
    ```
 
-   The NER and embedding services restart with `HF_HUB_OFFLINE=1`, so they load the models from their volumes and never reach Hugging Face. The orchestrator restarts to take the new key. Run the third line again after any change to the kustomization or its values. Never apply warm again: it lets the two services reach Hugging Face.
+   The NER and embedding services restart with `HF_HUB_OFFLINE=1`, so they load the models from their volumes and never reach Hugging Face. The orchestrator restarts, so its sidecar takes the new key at once. Run the third and fourth lines again after any change to the kustomization or its values. Never apply warm again: it lets the two services reach Hugging Face.
 
 [The kustomization](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/kustomization.yaml) and [its values](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml) set:
 
@@ -111,9 +115,10 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 - **The model's time:** `pipeline.llmTimeout`, 900 seconds a request, the gateway's 300 seconds' wait for a slot and 600 for the answer, in place of 120. The page's proxy, nginx, waits 1,800 seconds for an analysis, in place of 190, through a copy of the chart's nginx settings, [ui-nginx.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/ui-nginx.yaml). The orchestrator answers only when every step is done.
 - **No Hugging Face token:** both models are public, so the kustomization removes the services' `HUGGING_FACE_HUB_TOKEN`, and the chart's `hf-token` Secret isn't needed.
 - **The page as user 1000:** nginx writes its temporary files and its process ID to empty volumes at `/var/cache/nginx` and `/run`. It listens on 8080 already.
+- **Memory:** NER 4 GiB requested and 6 GiB at most, embedding 1.25 GiB and 2 GiB, the orchestrator 384 MiB and 1 GiB, and the page 64 MiB and 256 MiB, each near its peak under [Measured](#measured), with no CPU limit. The chart asks for 2 GiB each for NER and embedding, 512 MiB for the orchestrator, and 128 MiB for the page, and limits their CPU.
 - **Other web pages kept out:** `corsOrigins` lets only the page itself, `http://localhost:8080`, read the orchestrator's answers. The chart's default, `*`, lets any web page read them.
 - **The images,** by digest. The chart names them by tag alone.
-- **The volumes** from `local-path`, K3s's storage class. The chart's default is the cluster's default class.
+- **The volumes** from `local-path`, K3s's storage class. The chart's default is the cluster's default class. The model caches ask for 4 GiB for GLiNER-BioMed's 1.8 GB, and 1 GiB for SapBERT's 418 MB, in place of 20 GiB each.
 
 ## Analyze a note
 
@@ -168,7 +173,7 @@ $byUrl = @{}; $bundle.entry | ForEach-Object { $byUrl[$_.fullUrl] = $_.resource 
 $bundle.entry.resource | Where-Object resourceType -eq "RiskAssessment" | ForEach-Object { "$($byUrl[$_.condition.reference].code.text): $($_.prediction[0].probabilityDecimal)" }
 ```
 
-The answer comes when every step is done: in 377 seconds on the CPU under [Measured](#measured).
+The answer comes when every step is done: in 65 seconds on the CPU under [Measured](#measured).
 
 ## What stays outside Lemonnetes
 
@@ -181,7 +186,15 @@ Before real patient data, read [Patient data](README.md#patient-data).
 
 ## Measured
 
-TODO after the as-written run, with the model Erika picks.
+On kind, on a 32-core host shared with other work, with Gemma-3-4b-it-GGUF on the CPU, as the stand-in, at the CPU's default `ctxSize` of 4,096, bob's key, and this playbook's steps as written, the shell's note above:
+
+- **Time:** 65 seconds from the request to the answer. The steps from setting up the namespace to the answer, with GLiNER-BioMed's and SapBERT's downloads, took 231 seconds.
+- **Requests:** 5 to the model, one at a time, with no errors. The largest took 2,023 tokens, prompt and answer.
+- **The answer:** a FHIR bundle of 25 resources, with 16 entities, and 2 of 8 candidate diagnoses past the confidence floor: Lyme at 0.7 and Lyme Disease at 0.6.
+- **Memory, at its peak:** NER 3,990 MiB, embedding 1,148 MiB, the orchestrator 281 MiB and its key sidecar 23 MiB, and the page 27 MiB, with no restarts.
+- **The page's health:** every service `ok`, the model's through the sidecar's answer to `/health`.
+
+Not measured yet: MedGemma on a GPU.
 
 ## Remove it
 

@@ -13,8 +13,26 @@ pipeline:
 medgemma:
   enabled: false
   existingService: http://127.0.0.1:13309
-  apiKey: placeholder
+  apiKey: l8s-key-sidecar
 storage:
   hfCache:
     storageClassName: local-path
+    size: 4Gi
 corsOrigins: http://localhost:8080
+# Requests near each container's measured peak, limits with headroom, and no CPU limit.
+ner:
+  resources:
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {cpu: null, memory: 6Gi}
+embedding:
+  resources:
+    requests: {cpu: "1", memory: 1280Mi}
+    limits: {cpu: null, memory: 2Gi}
+orchestrator:
+  resources:
+    requests: {cpu: 500m, memory: 384Mi}
+    limits: {cpu: null, memory: 1Gi}
+ui:
+  resources:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {cpu: null, memory: 256Mi}
