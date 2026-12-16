@@ -248,6 +248,16 @@ jobs:
           pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-lemonade:dry-run | sha256sum | cut -d' ' -f1)
           [ "$pushed" = "$(cat "$RUNNER_TEMP/image/lemonade-digest")" ]
 
+      - name: No compiler, linker, or apt in it
+        if: ${{ !matrix.again }}
+        run: |
+          found=$(docker run --rm localhost:5000/l8s-lemonade:dry-run sh -c \
+            'for tool in cc gcc c++ g++ clang ld as make apt apt-get; do command -v "$tool"; done; true')
+          if [ -n "$found" ]; then
+            echo "::error::The slim Lemonade image has ${found//$'\n'/, }"
+            exit 1
+          fi
+
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy
         if: ${{ !matrix.again && github.event_name != 'release' }}
         run: |
