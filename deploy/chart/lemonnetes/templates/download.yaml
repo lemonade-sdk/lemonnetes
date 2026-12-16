@@ -180,8 +180,12 @@ spec:
               {{- if not .Values.hosts }}
               touch "$LEMONADE_CACHE_DIR/l8s-installed"
               fi
-              {{- /* This key's builds, and the newest other key's, which a Lemonade still stopping may run. */}}
-              ls -t /var/lib/lemonade/builds 2>/dev/null | grep -vxF {{ $builds.key }} | tail -n +2 | while read -r old; do rm -rf "/var/lib/lemonade/builds/$old"; done
+              {{- /* This key's builds, the key Lemonade's pod runs, as Helm reads it, and the newest other key whose
+              download finished, which a Lemonade still stopping may run; with none finished, the newest other. */}}
+              finished=$( { ls -t /var/lib/lemonade/builds/*/l8s-downloaded 2>/dev/null | sed 's|/l8s-downloaded$||; s|.*/||'; ls -t /var/lib/lemonade/builds 2>/dev/null; } |
+                grep -vxF {{ $builds.key }} | head -n 1)
+              ls /var/lib/lemonade/builds 2>/dev/null | grep -vxF -e {{ $builds.key }} {{- with $builds.running }} -e {{ . }}{{ end }} -e "$finished" |
+                while read -r old; do rm -rf "/var/lib/lemonade/builds/$old"; done
               {{- end }}
               {{- end }}
               {{- /* Only this Job can delete from the volume. It deletes what its last success found undeclared, if still
@@ -232,6 +236,9 @@ spec:
               { grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models || true; } > /var/lib/lemonade/l8s/undeclared.new
               mv /var/lib/lemonade/l8s/undeclared.new /var/lib/lemonade/l8s/undeclared
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
+              {{- if not .Values.hosts }}
+              touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
+              {{- end }}
               {{- if .Values.hosts }}
               {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}
               {{- end }}

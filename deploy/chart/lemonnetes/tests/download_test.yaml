@@ -61,7 +61,7 @@ tests:
           pattern: ^/var/lib/lemonade/builds/[0-9a-f]{16}$
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'echo 3 > /var/lib/lemonade/l8s-download\n$'
+          pattern: 'echo 3 > /var/lib/lemonade/l8s-download\ntouch "\$LEMONADE_CACHE_DIR/l8s-downloaded"\n$'
       - equal:
           path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
           value: lemonade-models
@@ -175,7 +175,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\ndone < /etc/lemonade/models\.txt\n(.*\n)*done\n\{ grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models \|\| true; \} > /var/lib/lemonade/l8s/undeclared\.new\nmv /var/lib/lemonade/l8s/undeclared\.new /var/lib/lemonade/l8s/undeclared\necho 3 > /var/lib/lemonade/l8s-download\n$'
+          pattern: '\ndone < /etc/lemonade/models\.txt\n(.*\n)*done\n\{ grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models \|\| true; \} > /var/lib/lemonade/l8s/undeclared\.new\nmv /var/lib/lemonade/l8s/undeclared\.new /var/lib/lemonade/l8s/undeclared\necho 3 > /var/lib/lemonade/l8s-download\ntouch "\$LEMONADE_CACHE_DIR/l8s-downloaded"\n$'
 
   - it: installs the builds before it imports the models, since importing an flm model runs FastFlowLM's own download
     template: download.yaml
@@ -821,6 +821,20 @@ tests:
           value: lemonade-stop
         template: scale.yaml
         documentIndex: 4
+
+  - it: on one host, keeps the builds Lemonade's pod runs, and the newest other key whose download finished, and deletes the rest
+    template: download.yaml
+    documentIndex: 2
+    set:
+      image: example.com/lemonade-server:test
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      settings: {llamacpp: {vulkan_bin: b6500}}
+    kubernetesProvider: *running
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\nfinished=\$\( \{ ls -t /var/lib/lemonade/builds/\*/l8s-downloaded 2>/dev/null \| sed ''s\|/l8s-downloaded\$\|\|; s\|\.\*/\|\|''; ls -t /var/lib/lemonade/builds 2>/dev/null; \} \|\n  grep -vxF [0-9a-f]{16} \| head -n 1\)\nls /var/lib/lemonade/builds 2>/dev/null \| grep -vxF -e [0-9a-f]{16} -e 078febcd74933751 -e "\$finished" \|\n  while read -r old; do rm -rf "/var/lib/lemonade/builds/\$old"; done\n'
 
   - it: keys Lemonade's builds by values alone, the same whether or not Helm reads the cluster
     template: deployment.yaml

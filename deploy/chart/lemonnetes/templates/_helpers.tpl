@@ -818,7 +818,7 @@ lookup reads it; a renderer that doesn't read the cluster, such as Argo CD, find
 {{- end }}
 {{- end }}
 {{- $running := dig "spec" "template" "metadata" "annotations" "checksum/builds" "" (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name | default dict) }}
-{{- toJson (dict "list" $builds "key" $key "devices" $devices "changed" (and $devices (ne $running $key))) }}
+{{- toJson (dict "list" $builds "key" $key "running" $running "devices" $devices "changed" (and $devices (ne $running $key))) }}
 {{- end }}
 
 {{- /* The llama-server arguments a llamacpp model's own fields give, before its llamacpp_args, which
