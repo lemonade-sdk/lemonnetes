@@ -606,8 +606,33 @@ jobs:
           flavor: k3s
           # K3s's built-in ServiceLB serves the gateway at the host's address, as the README installs it.
           load-balancer: "true"
+          slim: "true"
           slow: "true"
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
+
+      - name: The slim Lemonade image answers as Lemonade's own image does
+        if: matrix.shard == 'read'
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh 'slim answers'
+          ask() {
+            jq -nc '{model: "user.Qwen3-0.6B", temperature: 0, seed: 42, max_tokens: 64,
+              messages: [{role: "user", content: "Name the capital of France and one fact about it. /no_think"}]}' |
+              kubectl -n lemonade exec -i deploy/lemonade -c lemonade -- sh -c "curl -sf -H \"Authorization: Bearer \$LEMONADE_API_KEY\" \
+                -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:13305/api/v1/chat/completions" |
+              jq -r '.choices[0].message.content'
+          }
+          image() { kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[0].image}'; }
+          [ "$(image)" = l8s-lemonade:ci ]
+          slim=$(ask)
+          # devices again, as the upgrade above sets it, since --reuse-values drops a null.
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reuse-values --set "devices.amd\.com/gpu=0" --set slim=false
+          kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+          [ "$(image)" = "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ]
+          full=$(ask)
+          echo "The slim image answered: $slim"
+          echo "Lemonade's own image answered: $full"
+          [ -n "$slim" ] && [ "$slim" = "$full" ]
 
       - name: The API server's audit log keeps a Session's create, the gateway's writes, others' reads of a Secret, and the gateway's own read of one, and none of its watches
         run: |
@@ -1053,7 +1078,7 @@ jobs:
         run: KUBECONFIG=~/.config/l8s/kubeconfig bash .github/scripts/cluster-state.sh k3s
 
   build:
-    name: The gateway's and the docs fetcher's images, and the CLI for Linux and Windows
+    name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI for Linux and Windows
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1088,6 +1113,7 @@ jobs:
           }
           build gateway -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
           build docs-fetch -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+          build lemonade -t l8s-lemonade:ci --platform linux/amd64 --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
           # For demo.sh on Windows, where nothing builds Linux images.
           build workspace -t l8s-workspace:ci --output "type=docker,dest=$out/workspace.tar" tests/e2e/workspace
           build cli --target cli --output "type=local,dest=$out" crates

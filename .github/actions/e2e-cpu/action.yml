@@ -23,6 +23,9 @@ inputs:
   proxy:
     description: An HTTP proxy at an IP address, which the download Job reaches the internet through.
     default: ""
+  slim:
+    description: Run the slim Lemonade image the build job built, with slim, in this commit's chart.
+    default: "false"
   slow:
     description: Also run the tests marked slow, which download more than 1 GB.
     default: "false"
@@ -64,6 +67,7 @@ runs:
         INSTALL_AS: ${{ inputs.install-as }}
         ENGINES: ${{ inputs.engines }}
         HOSTS: ${{ inputs.hosts }}
+        SLIM: ${{ inputs.slim }}
       run: |
         source .github/scripts/annotate-failures.sh "images and values"
         # On Windows, the job has already loaded them.
@@ -74,9 +78,17 @@ runs:
           bash .github/scripts/load-image.sh "$FLAVOR" l8s-gateway:ci
           bash .github/scripts/load-image.sh "$FLAVOR" l8s-docs-fetch:ci
         fi
+        if [ "$SLIM" = true ]; then
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          bash .github/scripts/load-image.sh "$FLAVOR" l8s-lemonade:ci
+        fi
         {
           echo "gateway: {enabled: true, image: l8s-gateway:ci}"
           echo "tools: {docsFetch: {image: l8s-docs-fetch:ci}}"
+          if [ "$SLIM" = true ]; then
+            echo "slim: true"
+            echo "slimImage: l8s-lemonade:ci"
+          fi
           if [ "$LOAD_BALANCER" = true ]; then
             echo "service: {type: LoadBalancer}"
           else
