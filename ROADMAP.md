@@ -20,6 +20,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 - **Tools at a label:** per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret per tool server that only it mounts, plus a short-lived token per call from the gateway naming the person and the Session. When a team asks ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53), [proposal](docs/proposals/tools.md)).
 - **Tools with side effects:** web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages. With the first tool that has side effects, or when a team asks.
+- **The docs fetcher behind a proxy:** when a team behind one needs it.
 - **The code runner's sandboxes in VMs:** with agents in microVMs, or code from untrusted sources.
 - **Agents in Firecracker microVMs:** no network device or key in the VM; when a review requires it, or an escape is published ([proposal](docs/proposals/firecracker-agents.md)).
 - **A key-holding sidecar for agents:** the key out of the workspace's container, as the blueprints' Envoy key sidecar keeps it out of their apps; when a review requires it.
