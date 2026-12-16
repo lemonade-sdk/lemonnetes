@@ -1727,7 +1727,7 @@ jobs:
           sudo /usr/local/bin/k3s-uninstall.sh
           rm -r ~/.config/l8s
 
-      - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which hardens it, encrypts Secrets, and keeps a running pod and a Secret
+      - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which gives K3s every flag of server.args and kubelet.args, encrypts Secrets, and keeps a running pod and a Secret
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh "l8s install over K3s on its networks"
@@ -1747,12 +1747,10 @@ jobs:
           sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver' > "$RUNNER_TEMP/starts.txt"
           "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci \
             --image-archive "$RUNNER_TEMP/build/gateway.tar" --model "$MODEL"
-          exec=$(systemctl show k3s -p ExecStart --value)
-          for flag in --protect-kernel-defaults --kubelet-arg=seccomp-default=true \
-            --kube-apiserver-arg=audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml \
-            --kube-apiserver-arg=admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml; do
-            grep -qF -- "$flag" <<< "$exec" || { echo "::error::K3s runs without $flag"; exit 1; }
-          done
+          args=$(systemctl show k3s -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
+          while read -r flag; do
+            grep -qF -- " $flag " <<< " $args " || { echo "::error::K3s runs without $flag"; exit 1; }
+          done < <(cat crates/cli/src/k3s/server.args crates/cli/src/k3s/kubelet.args)
           [ "$(sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver')" -gt "$(cat "$RUNNER_TEMP/starts.txt")" ]
           sudo test -s /var/lib/rancher/k3s/server/logs/audit.log
           # K3s reports the status once it has annotated the node with its encryption config's hash.
