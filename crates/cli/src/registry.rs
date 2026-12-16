@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use k8s_openapi::jiff::{Timestamp, ToSpan, Zoned, tz::TimeZone};
 use rcgen::{
@@ -80,23 +81,42 @@ pub struct Existing {
     pub backed_up: bool,
 }
 
+/// The file at `path`, if it's there, read through sudo where only root may read it, as a
+/// registries.yaml l8s merged into, which may hold a registry's password.
+pub fn read_root(path: &str) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            let output = Command::new("sudo")
+                .args(["cat", "--", path])
+                .stdin(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .output()
+                .map_err(|e| format!("sudo cat {path}: {e}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "{path}: only root may read it, and sudo cat {path} failed"
+                ));
+            }
+            String::from_utf8(output.stdout)
+                .map(Some)
+                .map_err(|e| format!("{path}: {e}"))
+        }
+        Err(e) => Err(format!("{path}: {e}")),
+    }
+}
+
 impl Existing {
     pub fn this() -> Result<Self, String> {
-        let read = |path: &str| match fs::read_to_string(path) {
-            Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!(
-                "{path}: {e}: l8s adds its entries to the file as it is, so it reads it first; let your user read it, such as with sudo chmod 644 {path}"
-            )),
-        };
-        let owned = match read(REGISTRIES_OWNED)? {
+        let owned = match read_root(REGISTRIES_OWNED)? {
             Some(text) => {
                 serde_json::from_str(&text).map_err(|e| format!("{REGISTRIES_OWNED}: {e}"))?
             }
             None => Owned::default(),
         };
         Ok(Self {
-            text: read(REGISTRIES)?,
+            text: read_root(REGISTRIES)?,
             owned,
             backed_up: Path::new(REGISTRIES_BACKUP).exists(),
         })
@@ -169,10 +189,12 @@ fn merged(existing: &Existing, registry: &str) -> Result<(String, Owned), String
 
 /// The steps that write registries.yaml for `registry` into `existing`'s, as `merged` says: a copy
 /// of the file as it was, the first time l8s changes it, then the file, and which entries l8s owns.
+/// A file with entries l8s didn't write, which may hold a registry's password, and its copy, only
+/// root may read.
 pub fn registries_steps(existing: &Existing, registry: &str) -> Result<Vec<Step>, String> {
     let (text, owned) = merged(existing, registry)?;
-    let install = |path: &str, bytes: Vec<u8>, shown: String| {
-        let mut run = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", path]);
+    let install = |path: &str, mode: &str, bytes: Vec<u8>, shown: String| {
+        let mut run = Run::root(["install", "-D", "-m", mode, "/dev/stdin", path]);
         run.stdin = Some(Input::Bytes { bytes, shown });
         Step::Run(run)
     };
@@ -183,12 +205,14 @@ pub fn registries_steps(existing: &Existing, registry: &str) -> Result<Vec<Step>
     if let Some(before) = others.filter(|_| !existing.backed_up) {
         steps.push(install(
             REGISTRIES_BACKUP,
+            "0600",
             before.as_bytes().to_vec(),
             format!("a copy of {REGISTRIES} as it is, before l8s adds its entries"),
         ));
     }
     steps.push(install(
         REGISTRIES,
+        if others.is_some() { "0600" } else { "0644" },
         text.into_bytes(),
         if others.is_some() {
             format!("registries.yaml: its entries as they are, and l8s's: pull from the other hosts, then from {registry} with that CA")
@@ -199,6 +223,7 @@ pub fn registries_steps(existing: &Existing, registry: &str) -> Result<Vec<Step>
     let record = serde_json::to_string(&owned).map_err(|e| e.to_string())?;
     steps.push(install(
         REGISTRIES_OWNED,
+        "0644",
         format!("{record}\n").into_bytes(),
         format!("the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {record}"),
     ));
@@ -301,6 +326,31 @@ mod tests {
     use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 
     const OTHERS: &str = "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\nconfigs:\n  \"mirror.example.lan:5000\":\n    auth:\n      username: alice\n      password: \"0123\"\n    tls:\n      insecure_skip_verify: false\n";
+
+    fn mode(steps: &[Step], path: &str) -> Option<String> {
+        steps.iter().find_map(|step| match step {
+            Step::Run(Run { argv, .. }) if argv.last().map(String::as_str) == Some(path) => argv
+                .iter()
+                .position(|arg| arg == "-m")
+                .and_then(|at| argv.get(at + 1))
+                .cloned(),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn only_root_reads_a_registries_yaml_with_others_entries_or_its_copy() {
+        let existing = Existing {
+            text: Some(OTHERS.to_owned()),
+            ..Existing::default()
+        };
+        let steps = registries_steps(&existing, "server.example.lan:30500").unwrap();
+        assert_eq!(mode(&steps, REGISTRIES).as_deref(), Some("0600"));
+        assert_eq!(mode(&steps, REGISTRIES_BACKUP).as_deref(), Some("0600"));
+        assert_eq!(mode(&steps, REGISTRIES_OWNED).as_deref(), Some("0644"));
+        let fresh = registries_steps(&Existing::default(), "server.example.lan:30500").unwrap();
+        assert_eq!(mode(&fresh, REGISTRIES).as_deref(), Some("0644"));
+    }
 
     fn written(steps: &[Step], path: &str) -> Option<String> {
         steps.iter().find_map(|step| match step {

@@ -436,7 +436,9 @@ pub async fn issue(
         return Err("l8s node token runs on the K3s server, a Linux host".to_owned());
     }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
-    let registry = registry_of(&read(REGISTRIES)?)?;
+    let registry = registry_of(&crate::registry::read_root(REGISTRIES)?.ok_or_else(|| {
+        format!("{REGISTRIES}: not there: run l8s install on the K3s server first")
+    })?)?;
     let registry_ca = read(REGISTRY_CA)?;
     check_ca(registry_ca.as_bytes())?;
     let kubeconfig = one_kubeconfig(

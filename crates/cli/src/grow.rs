@@ -5,7 +5,6 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use k8s_openapi::api::core::v1::{Node, Secret};
@@ -255,11 +254,9 @@ fn server_values(
     let mut values = Map::new();
     values.insert("node".to_owned(), json!(server));
     values.insert("zot".to_owned(), json!({"enabled": true, "affinity": pin}));
-    let registries = match fs::read_to_string(REGISTRIES) {
-        Ok(text) => Some(registry_of(&text)?),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("{REGISTRIES}: {e}")),
-    };
+    let registries = crate::registry::read_root(REGISTRIES)?
+        .map(|text| registry_of(&text))
+        .transpose()?;
     if let Some(registry) = &registries {
         values.insert("registry".to_owned(), registry_values(registry, clients)?);
     }
