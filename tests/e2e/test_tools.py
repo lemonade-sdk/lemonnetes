@@ -10,8 +10,8 @@ import time
 import urllib.parse
 
 import pytest
-from conftest import Lemonade, kubectl, pinned
-from test_gateway import gateway_metrics, masked
+from conftest import Lemonade, forwarded, gateway_metrics, kubectl, pinned
+from test_gateway import masked
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
 RUN = "code-runner_run"
@@ -152,6 +152,14 @@ def test_a_key_runs_python_and_shell_through_mcp_with_its_label(gateway, keys):
     assert json.loads(headers["l8s-label"])["confidentiality"] == ["finance"]
 
 
+def test_a_sandbox_runs_in_its_own_user_namespace(gateway, keys):
+    mcp = Mcp(gateway, keys["finance"]).start()
+    mapped = ran(mcp.run("python", "print(open('/proc/self/uid_map').read())"))
+    assert mapped["exitCode"] == 0, mapped
+    # The host's own user namespace maps every ID to itself.
+    assert mapped["stdout"].split() != ["0", "0", "4294967295"], mapped
+
+
 @pytest.mark.parametrize("which", ["legal", "finance_legal"])
 def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(
     gateway, keys, which
@@ -179,6 +187,144 @@ def test_the_tools_logs_and_the_gateways_metrics_hold_no_code_output_or_key(
         leaked = masked(logs, hidden)
         assert not leaked, (deployment, leaked)
     leaked = masked(gateway_metrics(), hidden)
+    assert not leaked, leaked
+
+
+def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
+    """Each pod's log in a namespace, every container's, init containers' too, current and previous.
+
+    Args:
+        namespace: The namespace.
+        pods: The pods, as `pod/<name>`; by default, every pod there now.
+
+    Returns:
+        Each pod's logs, by pod. A `kubectl logs` that fails fails the test, but for a previous
+        log a container that never restarted doesn't have.
+    """
+    if pods is None:
+        pods = subprocess.run(
+            ["kubectl", "-n", namespace, "get", "pods", "-o", "name"],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout.split()
+    logs = {}
+    for pod in pods:
+        read = []
+        for previous in ["false", "true"]:
+            got = subprocess.run(
+                ["kubectl", "-n", namespace, "logs", pod, "--all-containers"]
+                + [f"--previous={previous}"],
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+            )
+            never_restarted = previous == "true" and "not found" in got.stderr
+            assert got.returncode == 0 or never_restarted, (pod, previous, got.stderr)
+            read.append(got.stdout)
+        logs[pod] = "\n".join(read)
+    return logs
+
+
+# Its inference would change the grants and cache metrics the gateway's and hosts' tests read as they run.
+@pytest.mark.alone
+def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
+    gateway, keys, pytestconfig
+):
+    model = pytestconfig.getoption("--model")
+    canary = secrets.token_hex(16)
+    prompt = f"Repeat this code exactly, and nothing else: {canary} /no_think"
+    messages = [{"role": "user", "content": prompt}]
+    for path, body in [
+        (
+            "/v1/chat/completions",
+            {
+                "model": model,
+                "messages": messages,
+                "max_tokens": 64,
+                "enable_thinking": False,
+            },
+        ),
+        (
+            "/v1/responses",
+            {
+                "model": model,
+                "input": prompt,
+                "max_output_tokens": 64,
+                "reasoning": {"effort": "none"},
+            },
+        ),
+        ("/v1/messages", {"model": model, "max_tokens": 64, "messages": messages}),
+    ]:
+        for stream in [False, True]:
+            status, _, answer = gateway.send(
+                gateway.request(path, {**body, "stream": stream}, key=keys["finance"]),
+                timeout=600,
+            )
+            assert status == 200, (path, stream, answer[:300])
+    # A message llama-server would log whole as it refused it never reaches it.
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions",
+        {"model": model, "messages": [{"content": prompt}]},
+        key=keys["finance"],
+    )
+    assert status == 400, refused
+    assert refused["error"]["code"] == "invalid_body", refused
+    # Nor a Responses tool of a type llama-server would skip, logging the type.
+    status, refused, _ = gateway.call(
+        "/v1/responses",
+        {"model": model, "input": prompt, "tools": [{"type": canary}]},
+        key=keys["finance"],
+    )
+    assert (status, refused["error"]["code"]) == (400, "invalid_body"), refused
+    # A sandbox is deleted with its call, so its log is read while the program still runs.
+    earlier = set(claimed_sandboxes())
+    mcp = Mcp(gateway, keys["finance"]).start()
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        running = pool.submit(
+            mcp.run,
+            "python",
+            f"import time\nprint('{canary}', flush=True)\ntime.sleep(8)",
+        )
+        ours = new_claims(earlier, 1)
+        sandbox_logs = every_log(SANDBOXES, [f"pod/{name}" for name in ours])
+        result = ran(running.result())
+    assert result["stdout"] == f"{canary}\n", result
+    fetch(
+        Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}"
+    )
+
+    hidden = {"canary": canary} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
+    # The waiting sandboxes ran nothing, and ones going away would fail the read, so only ours is read.
+    logs = every_log("lemonade") | sandbox_logs
+    # Each component the requests went through has a log to search: an empty one would pass for any.
+    # The release's own pods, which its Deployments make: another test's pod with the same labels, such
+    # as one still going away, ran none of the requests above.
+    for component in ["gateway", "lemonade", "code-runner", "docs-fetch"]:
+        pods = json.loads(
+            kubectl(
+                "get",
+                "pods",
+                "-l",
+                f"app.kubernetes.io/component={component}",
+                "-o",
+                "json",
+            )
+        )["items"]
+        named = [
+            f"pod/{pod['metadata']['name']}"
+            for pod in pods
+            if not pod["metadata"].get("deletionTimestamp")
+            and any(
+                owner["kind"] == "ReplicaSet"
+                for owner in pod["metadata"].get("ownerReferences", [])
+            )
+        ]
+        assert named and all(logs.get(pod, "").strip() for pod in named), (
+            component,
+            named,
+        )
+    leaked = masked("\n".join(logs.values()), hidden)
     assert not leaked, leaked
 
 
@@ -489,22 +635,35 @@ def listed(gateway: Lemonade, key: str) -> list[str]:
     return sorted(t["name"] for t in messages[0]["result"]["tools"])
 
 
-def project_now(runner_listed: bool) -> None:
+def project_now(tool: str, served: bool) -> None:
     """Waits for control to write agentgateway's ConfigMap, then has kubelet project it at once.
 
     kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the
     pod's annotations syncs it; otherwise it waits for its sync period, 1 minute by default.
 
     Args:
-        runner_listed: Whether the ConfigMap is to list the code runner.
+        tool: A Tool's name.
+        served: Whether the ConfigMap is to hold the Tool's server.
     """
     deadline = time.monotonic() + 60
-    while (
-        "lemonade-code-runner."
-        in kubectl(
-            "get", "configmap", "lemonade-agentgateway", "-o", "jsonpath={.data}"
+    while True:
+        config = kubectl(
+            "get",
+            "configmap",
+            "lemonade-agentgateway",
+            "-o",
+            "jsonpath={.data.config\\.yaml}",
         )
-    ) != runner_listed:
+        targets = [
+            target["name"]
+            for bind in json.loads(config)["binds"]
+            for listener in bind["listeners"]
+            for route in listener["routes"]
+            for backend in route["backends"]
+            for target in backend["mcp"]["targets"]
+        ]
+        if (tool in targets) == served:
+            break
         assert time.monotonic() < deadline, (
             "control never rewrote agentgateway's config"
         )
@@ -529,7 +688,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
     try:
         refused = mcp.run("python", "print(1)")
         assert refused["error"]["message"].startswith("unknown_tool"), refused
-        project_now(runner_listed=False)
+        project_now("code-runner", served=False)
         # Three times kubelet's sync period, for a slow VM, in case the annotation didn't sync the pod.
         deadline = time.monotonic() + 180
         while RUN in listed(gateway, keys["finance"]):
@@ -552,11 +711,198 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
             capture_output=True,
             text=True,
         )
-    project_now(runner_listed=True)
+    project_now("code-runner", served=True)
     deadline = time.monotonic() + 180
     while RUN not in listed(gateway, keys["finance"]):
         assert time.monotonic() < deadline, "agentgateway never brought the tool back"
         time.sleep(1)
+
+
+def apply_tool(name: str, tools: list[str]) -> None:
+    """Creates a public Tool on the code runner's server, which offers only run.
+
+    Args:
+        name: The Tool's name.
+        tools: The server's tools it names.
+    """
+    server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"][
+        "server"
+    ]
+    tool = {
+        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+        "kind": "Tool",
+        "metadata": {"name": name},
+        "spec": {
+            "server": server,
+            "capabilities": {"internet": False},
+            "approvedFor": [],
+            "isolation": "perCall",
+            "tools": tools,
+            "descriptions": {t: "Runs code." for t in tools},
+            "inputSchemas": {t: {"type": "object"} for t in tools},
+        },
+    }
+    subprocess.run(
+        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
+        input=json.dumps(tool),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.alone
+def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor_called(
+    gateway, keys
+):
+    # other names only a tool the server lacks, so the server's run is one it doesn't approve.
+    # shown, created once agentgateway's configuration holds other, lists shown_run once
+    # agentgateway has loaded a configuration with both.
+    apply_tool("other", ["absent"])
+    try:
+        project_now("other", served=True)
+        apply_tool("shown", ["run"])
+        project_now("shown", served=True)
+        deadline = time.monotonic() + 180
+        while "shown_run" not in (names := listed(gateway, keys["public"])):
+            assert time.monotonic() < deadline, "agentgateway never listed shown_run"
+            time.sleep(1)
+        assert "other_run" not in names, names
+        refused = (
+            Mcp(gateway, keys["public"])
+            .start()
+            .call(
+                "tools/call",
+                {"name": "other_run", "arguments": {"language": "python", "code": "1"}},
+            )
+        )
+        assert refused["error"]["message"].startswith("unknown_tool"), refused
+    finally:
+        kubectl("delete", "tool", "other", "shown")
+        project_now("shown", served=False)
+
+
+@pytest.mark.alone
+def test_a_servers_instructions_never_reach_the_client(gateway, keys):
+    canary = secrets.token_hex(16)
+    # An MCP server whose initialize gives the canary as its instructions, on the docs fetcher's
+    # image, which holds the MCP SDK.
+    server = """
+import sys
+
+import uvicorn
+from mcp.server import MCPServer
+
+server = MCPServer("canary", instructions=sys.argv[1])
+
+
+@server.tool(name="echo", description="Echoes text.")
+def echo(text: str) -> str:
+    return text
+
+
+uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=8080)
+"""
+    image = kubectl(
+        "get",
+        "deploy",
+        "lemonade-docs-fetch",
+        "-o",
+        "jsonpath={.spec.template.spec.containers[0].image}",
+    )
+    selector = {"app.kubernetes.io/name": "l8s-canary"}
+    pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "lemonade-canary",
+            "labels": selector | {"l8s.lemonade-server.ai/tool-server": "true"},
+        },
+        "spec": {
+            "automountServiceAccountToken": False,
+            "securityContext": {
+                "runAsNonRoot": True,
+                "runAsUser": 65532,
+                "seccompProfile": {"type": "RuntimeDefault"},
+            },
+            "containers": [
+                {
+                    "name": "canary",
+                    "image": image,
+                    "command": ["python3", "-c", server, canary],
+                    "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
+                    "securityContext": {
+                        "allowPrivilegeEscalation": False,
+                        "capabilities": {"drop": ["ALL"]},
+                    },
+                }
+            ],
+        },
+    }
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "lemonade-canary"},
+        "spec": {"selector": selector, "ports": [{"port": 8080}]},
+    }
+    tool = {
+        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+        "kind": "Tool",
+        "metadata": {"name": "canary"},
+        "spec": {
+            "server": {"service": {"name": "lemonade-canary"}, "port": 8080},
+            "capabilities": {"internet": False},
+            "approvedFor": [],
+            "isolation": "perCall",
+            "tools": ["echo"],
+            "descriptions": {"echo": "Echoes text."},
+            "inputSchemas": {"echo": {"type": "object"}},
+        },
+    }
+    hello = {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "l8s-e2e", "version": "0"},
+    }
+    subprocess.run(
+        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
+        input=json.dumps({"apiVersion": "v1", "kind": "List", "items": [pod, service]}),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        kubectl("wait", "pod/lemonade-canary", "--for=condition=Ready", "--timeout=3m")
+        host = {"Host": "lemonade-canary.lemonade.svc:8080"}
+        with forwarded("svc/lemonade-canary", 8080) as port:
+            own = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
+            direct = own.call("initialize", hello)
+        assert direct["result"]["instructions"] == canary, direct
+        subprocess.run(
+            ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
+            input=json.dumps(tool),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        project_now("canary", served=True)
+        deadline = time.monotonic() + 180
+        while "canary_echo" not in listed(gateway, keys["public"]):
+            assert time.monotonic() < deadline, "agentgateway never listed canary_echo"
+            time.sleep(1)
+        initialized = Mcp(gateway, keys["public"]).call("initialize", hello)
+        assert "result" in initialized, initialized
+        assert canary not in json.dumps(initialized), initialized
+    finally:
+        kubectl("delete", "tool", "canary", "--ignore-not-found")
+        # Gone before the log canary, which reads every pod here, lists it.
+        kubectl(
+            "delete",
+            "service/lemonade-canary",
+            "pod/lemonade-canary",
+            "--ignore-not-found",
+        )
+        project_now("canary", served=False)
 
 
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
@@ -587,6 +933,8 @@ def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
 def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
     mcp = Mcp(gateway, keys["public"]).start()
     listed = mcp.call("tools/list")["result"]["tools"]
+    fields = {"name", "description", "inputSchema"}
+    assert all(set(t) == fields for t in listed), listed
     [described] = [t["description"] for t in listed if t["name"] == FETCH]
     assert described.startswith(
         "Fetches a web page over HTTPS from these sites only: "
@@ -603,6 +951,39 @@ def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
         "confidentiality": [],
         "integrity": "untrusted",
     }
+
+
+def stated(schema: dict) -> dict:
+    """A JSON schema without its titles and descriptions, which a Tool gives in its own words.
+
+    Args:
+        schema: The schema.
+
+    Returns:
+        The schema, its properties' schemas stripped too.
+    """
+    kept = {k: v for k, v in schema.items() if k not in {"title", "description"}}
+    if "properties" in kept:
+        kept["properties"] = {n: stated(s) for n, s in kept["properties"].items()}
+    return kept
+
+
+@pytest.mark.parametrize(
+    ("service", "tool", "listed", "which"),
+    [("code-runner", "run", RUN, "finance"), ("docs-fetch", "fetch", FETCH, "public")],
+)
+def test_the_gateway_lists_each_tools_schema_as_its_server_does(
+    gateway, keys, service, tool, listed, which
+):
+    shown = Mcp(gateway, keys[which]).start().call("tools/list")["result"]["tools"]
+    [schema] = [t["inputSchema"] for t in shown if t["name"] == listed]
+    # Past agentgateway, by the name it sends, which the server checks.
+    host = {"Host": f"lemonade-{service}.lemonade.svc:8080"}
+    with forwarded(f"svc/lemonade-{service}", 8080) as port:
+        server = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
+        own = server.start().call("tools/list")["result"]["tools"]
+    [served] = [t["inputSchema"] for t in own if t["name"] == tool]
+    assert stated(schema) == stated(served), (schema, served)
 
 
 def test_the_docs_fetcher_refuses_a_host_it_doesnt_list(gateway, keys):

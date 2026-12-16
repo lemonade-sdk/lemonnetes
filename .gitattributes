@@ -1,1 +1,4 @@
 *.sh text eol=lf
+crates/cli/src/k3s/* text eol=lf
+# Files the agents' workspace image copies in and runs on Linux, its git wrapper, which has no extension, among them.
+deploy/coder/claude-code/* text eol=lf

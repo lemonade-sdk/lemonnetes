@@ -1,5 +1,7 @@
 image:
-  tag: 0.13.5@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22
+  # The chart's default, named so Dependabot reads the image.
+  repository: ghcr.io/open-webui/open-webui
+  tag: 0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10
 ollama:
   enabled: false
 pipelines:
@@ -16,6 +18,15 @@ extraEnvVars:
     value: /etc/l8s-ca-bundle/ca.crt
   - name: OFFLINE_MODE
     value: "true"
+  # No analytics or telemetry: the image's own switches, kept if a later image drops them, and OpenTelemetry's.
+  - name: SCARF_NO_ANALYTICS
+    value: "true"
+  - name: DO_NOT_TRACK
+    value: "true"
+  - name: ANONYMIZED_TELEMETRY
+    value: "false"
+  - name: ENABLE_OTEL
+    value: "false"
   - name: ENABLE_PERSISTENT_CONFIG
     value: "false"
   # On the volume, since without root Open WebUI can't write it beside its code, the default.
@@ -24,6 +35,31 @@ extraEnvVars:
   # Otherwise Open WebUI looks for Ollama at host.docker.internal when it starts.
   - name: OLLAMA_BASE_URL
     value: http://localhost:11434
+  # The browser loads images and frames only from Open WebUI, so neither an answer's image URL nor a preview's
+  # meta refresh can carry the chat elsewhere.
+  - name: CONTENT_SECURITY_POLICY
+    value: "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+  # Previews of HTML, such as an answer's, run no script, which could navigate the preview to a URL carrying the chat.
+  - name: IFRAME_CSP
+    value: "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+  # No Python tools, functions, or code runs in the pod or the browser; MCP and OpenAPI tool servers stay on.
+  - name: ENABLE_TOOLS
+    value: "false"
+  - name: ENABLE_FUNCTIONS
+    value: "false"
+  - name: ENABLE_CODE_EXECUTION
+    value: "false"
+  - name: ENABLE_CODE_INTERPRETER
+    value: "false"
+  - name: ENABLE_COMMUNITY_SHARING
+    value: "false"
+  # The first account can still sign up; the admin adds the others.
+  - name: ENABLE_SIGNUP
+    value: "false"
+  - name: ENABLE_ADMIN_CHAT_ACCESS
+    value: "false"
+  - name: ENABLE_ADMIN_EXPORT
+    value: "false"
 readinessProbe:
   httpGet:
     path: /health

@@ -14,6 +14,17 @@ l8s install sets up for you; a member of the group leaves that line out:
 
 Lemonade serves only declared models: declare some, then upgrade.
 {{- end }}
+{{- if .Values.hosts }}
+{{- with include "l8s.mirrorPods" . | trim }}
+
+These pods are mirrors of hosts' static pods, from before the no-node-pods policy, which refuses them
+only as they're created. Delete each now; the policy keeps its kubelet from creating it again:
+{{- range splitList "\n" . }}
+{{- $pod := splitList " on " . | first | splitList "/" }}
+  kubectl -n {{ first $pod }} delete pod {{ last $pod }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if eq (include "l8s.tlsSource" .) "chart" }}
 
 The gateway's own certificate lasts 825 days: upgrade between its days 795 and 825, then give apps the new one.

@@ -43,9 +43,10 @@ jobs:
               --jq '.jobs[] | select(.conclusion == "failure") | [.check_run_url, .name, .html_url] | @tsv' |
               while IFS=$'\t' read -r check name url; do
                 echo "- [$name]($url)"
-                # The issue still opens, naming the job, if its annotations can't be read.
+                # The issue still opens, naming the job, if its annotations can't be read. Errors only: the cluster's
+                # state, in warnings, stays on the run's page.
                 gh api "${check#"$GITHUB_API_URL"/}/annotations" \
-                  --jq '.[] | select(.annotation_level != "notice") | "  - \(.message | split("\n")[0] | .[0:300])"' ||
+                  --jq '.[] | select(.annotation_level == "failure") | "  - \(.message | split("\n")[0] | .[0:300])"' ||
                   echo "  - (its annotations couldn't be read)"
               done
           } > "$body"

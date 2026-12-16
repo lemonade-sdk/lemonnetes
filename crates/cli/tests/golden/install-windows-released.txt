@@ -2,6 +2,7 @@ Steps that need root (each runs through sudo):
   none
 
 Plan:
+  [check] helm version --short is v3.14.0 or later
   [check] stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs containerd with Kubernetes off or at 1.37.1
   [you]   rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --wait --wait-timeout=330s > 'C:/Users/alice/AppData/Local/l8s/rdctl-start.log' 2>&1, stopped after 6 min
   [write] C:/Users/alice/AppData/Roaming/l8s/config.json: {"context":"rancher-desktop","namespace":"lemonade","release":"lemonade","as":"alice","asGroups":["l8s:operators"]}
@@ -12,3 +13,4 @@ Plan:
   [helm]  helm upgrade --install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' --namespace lemonade --kube-context rancher-desktop
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has
+  [kube]  wait for each of the release's engines' ModelDeployments in lemonade to be Ready, if the release has the gateway, for at most 15 min

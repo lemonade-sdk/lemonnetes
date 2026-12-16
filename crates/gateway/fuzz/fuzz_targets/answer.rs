@@ -1,8 +1,8 @@
 //! An engine's answer, as a compromised engine may send it: read whole, an answer the gateway
-//! renames is a JSON object naming only the client's model, and renames to itself. Streamed, in
-//! chunks its first byte sizes, it reads as it does in one piece, each line, ended by a carriage
-//! return, a line feed, or both, goes on as one line, and a renamed `data` line keeps its field and
-//! line ending.
+//! gives its client is a JSON object naming only the client's model and nothing of its prompt's
+//! cache or timing, and gives itself again unchanged. Streamed, in chunks its first byte sizes, it
+//! reads as it does in one piece, each line, ended by a carriage return, a line feed, or both, goes
+//! on as one line, and a rewritten `data` line keeps its field and line ending.
 
 #![no_main]
 
@@ -38,8 +38,9 @@ fn lines(stream: &[u8]) -> Vec<&[u8]> {
     lines
 }
 
-/// Checks an answer, or an event's data, that `with_model` renamed to `renamed`. Its fields stay
-/// raw JSON, as the gateway keeps them, so a number past f64's range in one is no failure.
+/// Checks an answer, or an event's data, that `for_client` rewrote to `renamed`. Its fields stay
+/// raw JSON, as the gateway keeps them, so a number past f64's range in one is no failure. The
+/// cache's fields are looked up by key, since a reply's text may hold their names.
 fn renamed_well(renamed: &str) {
     let answer: HashMap<String, &RawValue> =
         serde_json::from_str(renamed).expect("a renamed answer is a JSON object");
@@ -55,12 +56,52 @@ fn renamed_well(renamed: &str) {
                 "an answer names another model: {renamed}"
             );
         }
+        for field in ["timings", "prompt_progress"] {
+            assert!(
+                !object.contains_key(field),
+                "{field} reached the client: {renamed}"
+            );
+        }
+        if let Some(usage) = object.get("usage")
+            && let Ok(usage) = serde_json::from_str::<HashMap<String, &RawValue>>(usage.get())
+        {
+            for field in [
+                "prompt_tokens_details",
+                "input_tokens_details",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ] {
+                assert!(
+                    !usage.contains_key(field),
+                    "usage's {field} reached the client: {renamed}"
+                );
+            }
+        }
     }
+    let again =
+        fields::for_client(renamed.as_bytes(), MODEL).expect("a rewritten answer reads again");
     assert_eq!(
-        fields::with_model(renamed.as_bytes(), MODEL).as_deref(),
-        Some(renamed),
-        "renaming twice changed it"
+        again.as_deref().unwrap_or(renamed),
+        renamed,
+        "rewriting twice changed it"
     );
+}
+
+/// A line's `data` value, as the gateway reads a line: its field is what comes before the first
+/// colon, or the whole line without one, and its value what follows, less one space.
+fn data_value(text: &[u8]) -> Option<&[u8]> {
+    let (field, value) = text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
+    let value = value.strip_prefix(b":").unwrap_or(value);
+    (field == b"data").then(|| value.strip_prefix(b" ").unwrap_or(value))
+}
+
+/// What the gateway passes on of a streamed line's `data`: rewritten, as it came, or nothing, if it
+/// can't be read. `[DONE]` goes on as it came.
+fn passed_data(value: &[u8]) -> Result<Option<String>, fields::Unreadable> {
+    if value == b"[DONE]" {
+        return Ok(None);
+    }
+    fields::for_client(value, MODEL)
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -70,10 +111,13 @@ fuzz_target!(|data: &[u8]| {
 
     // Read whole. A body nested past the gateway's depth may outrun a plain parser's.
     let shallow = fields::within_depth(answer).is_ok();
-    if let Some(renamed) = fields::with_model(answer, MODEL)
-        && shallow
-    {
-        renamed_well(&renamed);
+    match fields::for_client(answer, MODEL) {
+        Ok(Some(renamed)) if shallow => renamed_well(&renamed),
+        // Nothing to rewrite, so the answer goes on as it came.
+        Ok(None) if shallow => {
+            renamed_well(std::str::from_utf8(answer).expect("an answer passed as it came is UTF-8"))
+        }
+        _ => {}
     }
     // serde_json leaves the text of skipped strings unchecked, so this checks JSON's syntax alone.
     if fields::usage(answer).is_some() || fields::carries_output(answer) {
@@ -85,7 +129,7 @@ fuzz_target!(|data: &[u8]| {
 
     // Streamed.
     let mut whole = Events::new(MODEL.to_owned());
-    let Some(mut once) = whole.read(answer) else {
+    let Ok(mut once) = whole.read(answer) else {
         return;
     };
     once.extend(whole.rest());
@@ -95,7 +139,7 @@ fuzz_target!(|data: &[u8]| {
         pieces.extend(
             chunked
                 .read(chunk)
-                .expect("a chunk's line was too long, the whole's not"),
+                .expect("a chunk failed to read, the whole didn't"),
         );
     }
     pieces.extend(chunked.rest());
@@ -104,7 +148,16 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(whole.usage, chunked.usage);
     assert_eq!(whole.first_output.is_some(), chunked.first_output.is_some());
 
-    let sent = lines(answer);
+    let mut sent = lines(answer);
+    // A last line left open, with data that can't be read, is withheld.
+    if let Some(last) = sent.last()
+        && !last.ends_with(b"\n")
+        && !last.ends_with(b"\r")
+        && let Some(value) = data_value(last)
+        && passed_data(value).is_err()
+    {
+        sent.pop();
+    }
     let passed = lines(&once);
     assert_eq!(sent.len(), passed.len(), "lines merged or split");
     for (sent, passed) in sent.into_iter().zip(passed) {
@@ -114,9 +167,8 @@ fuzz_target!(|data: &[u8]| {
             .find_map(|ending| sent.strip_suffix(*ending))
             .unwrap_or(sent);
         let ending = &sent[text.len()..];
-        let renamed = text.strip_prefix(b"data:").and_then(|value| {
-            let value = value.strip_prefix(b" ").unwrap_or(value);
-            let renamed = fields::with_model(value, MODEL)?;
+        let renamed = data_value(text).and_then(|value| {
+            let renamed = passed_data(value).expect("a line the stream passed reads")?;
             if fields::within_depth(value).is_ok() {
                 renamed_well(&renamed);
             }

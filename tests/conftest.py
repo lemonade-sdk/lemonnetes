@@ -1,16 +1,23 @@
 """Fixtures for the end-to-end tests, which run against a live Lemonnetes install."""
 
+import contextlib
 import dataclasses
 import email.message
+import http.client
 import json
 import os
+import pathlib
+import queue
 import re
 import ssl
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from typing import Self
 
 import pytest
 import pytest_timeout
@@ -125,6 +132,181 @@ class Lemonade:
         return sum(used) if used else None
 
 
+@dataclasses.dataclass(frozen=True)
+class Answered:
+    """How one request of a `Load` went, by the monotonic clock."""
+
+    started: float
+    status: int | None
+    first_event: float | None
+    ended: float
+    ending: str
+    detail: str
+
+
+class Load:
+    """Chat completions through the gateway on several threads, each starting its next request as
+    its last ends, with how each ended. Streamed, `whole` only for `[DONE]` after a chunk with a
+    `finish_reason`, and `truncated` for any other end of a 200; not streamed, `whole` for a 200
+    whose choice has a `finish_reason`; and `error` for anything else.
+    """
+
+    def __init__(
+        self,
+        gateway: Lemonade,
+        key: str,
+        model: str,
+        threads: int,
+        max_tokens: int = 64,
+        name: str = "load",
+        stream: bool = True,
+    ) -> None:
+        self.gateway = gateway
+        self.key = key
+        self.model = model
+        self.max_tokens = max_tokens
+        self.name = name
+        self.stream = stream
+        self.answered: list[Answered] = []
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.threads = [
+            threading.Thread(target=self.loop, daemon=True) for _ in range(threads)
+        ]
+
+    def __enter__(self) -> Self:
+        for thread in self.threads:
+            thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stopping.set()
+        for thread in self.threads:
+            thread.join(timeout=900)
+        folder = os.environ.get("RUNNER_TEMP")
+        if folder:
+            out = pathlib.Path(folder) / "load" / f"{self.name}.jsonl"
+            out.parent.mkdir(exist_ok=True)
+            out.write_text(
+                "".join(json.dumps(dataclasses.asdict(a)) + "\n" for a in self.answered)
+            )
+
+    def loop(self) -> None:
+        while not self.stopping.is_set():
+            answered = self.one()
+            with self.lock:
+                self.answered.append(answered)
+
+    def one(self) -> Answered:
+        """Streams one answer.
+
+        Returns:
+            How it went.
+        """
+        body = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": "Count from 1 to 100."}],
+            "max_tokens": self.max_tokens,
+            "enable_thinking": False,
+            "stream": self.stream,
+        }
+        request = self.gateway.request("/v1/chat/completions", body, key=self.key)
+        started = time.monotonic()
+        if not self.stream:
+            try:
+                status, _, answer = self.gateway.send(request, timeout=900)
+            except (OSError, http.client.HTTPException) as error:
+                return Answered(
+                    started, None, None, time.monotonic(), "error", repr(error)
+                )
+            ended = time.monotonic()
+            try:
+                finished = (
+                    status == 200
+                    and bool(choices := json.loads(answer)["choices"])
+                    and all(c.get("finish_reason") for c in choices)
+                )
+            except (ValueError, KeyError):
+                finished = False
+            ending = "whole" if finished else "error"
+            detail = "" if finished else answer.decode(errors="replace")[:500]
+            return Answered(started, status, ended, ended, ending, detail)
+        first = None
+        status = None
+        finished = False
+        done = False
+        try:
+            with urllib.request.urlopen(
+                request, timeout=900, context=self.gateway.context
+            ) as answer:
+                status = answer.status
+                for line in answer:
+                    if not line.startswith(b"data: "):
+                        continue
+                    first = first or time.monotonic()
+                    event = line.removeprefix(b"data: ").strip()
+                    if event == b"[DONE]":
+                        done = True
+                        continue
+                    chunk = json.loads(event)
+                    if "error" in chunk:
+                        return Answered(
+                            started,
+                            status,
+                            first,
+                            time.monotonic(),
+                            "error",
+                            event.decode(),
+                        )
+                    finished |= any(
+                        c.get("finish_reason") for c in chunk.get("choices", [])
+                    )
+        except urllib.error.HTTPError as error:
+            return Answered(
+                started,
+                error.code,
+                first,
+                time.monotonic(),
+                "error",
+                error.read().decode(errors="replace"),
+            )
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            ending = "error" if first is None else "truncated"
+            return Answered(
+                started, status, first, time.monotonic(), ending, repr(error)
+            )
+        ending = "whole" if finished and done else "truncated"
+        return Answered(started, status, first, time.monotonic(), ending, "")
+
+    def between(self, start: float, end: float) -> list[Answered]:
+        """The requests that were open at any time from `start` to `end`.
+
+        Args:
+            start: A monotonic time.
+            end: A later one.
+
+        Returns:
+            Those requests, in the order they ended.
+        """
+        with self.lock:
+            return [a for a in self.answered if a.started <= end and a.ended >= start]
+
+
+def endings(answered: list[Answered]) -> dict[str, int]:
+    """Counts requests by how they ended.
+
+    Args:
+        answered: From `Load.between`.
+
+    Returns:
+        The count of each ending.
+    """
+    counted: dict[str, int] = {}
+    for a in answered:
+        counted[a.ending] = counted.get(a.ending, 0) + 1
+    return counted
+
+
 def kubectl(*args: str) -> str:
     """Runs kubectl in the install's namespace.
 
@@ -140,6 +322,88 @@ def kubectl(*args: str) -> str:
         capture_output=True,
         encoding="utf-8",
     ).stdout
+
+
+def gateway_metrics(path: str = "/metrics") -> str:
+    """The gateway's metrics, or Lemonade's it relays, read through a port-forward to its metrics port.
+
+    Args:
+        path: `/metrics` for the gateway's own, or `/metrics/lemonade` for Lemonade's.
+
+    Returns:
+        The metrics' text.
+    """
+    with (
+        forwarded("deploy/lemonade-gateway", 13310) as port,
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{port}{path}", timeout=30
+        ) as response,
+    ):
+        return response.read().decode()
+
+
+@contextlib.contextmanager
+def forwarded(target: str, port: int) -> Iterator[int]:
+    """A kubectl port-forward to a target in the install's namespace, open while the block runs.
+
+    Args:
+        target: Such as `deploy/lemonade-gateway` or `svc/lemonade-code-runner`.
+        port: The target's port.
+
+    Yields:
+        The local port on 127.0.0.1.
+    """
+    with subprocess.Popen(
+        ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+    ) as forward:
+        try:
+            first: queue.Queue[str] = queue.Queue()
+            threading.Thread(
+                target=lambda: first.put(forward.stdout.readline()), daemon=True
+            ).start()
+            try:
+                line = first.get(timeout=60)
+            except queue.Empty:
+                line = ""
+            # kubectl prints "Forwarding from 127.0.0.1:<port> -> <target's port>" once it listens,
+            # or its IPv6 line first, with the same port.
+            listening = re.search(
+                r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
+            )
+            if listening is None:
+                forward.terminate()
+                forward.wait(timeout=10)
+                pytest.fail(
+                    f"kubectl port-forward didn't come up: {line.strip()!r}, "
+                    f"{forward.stderr.read().strip()!r}"
+                )
+            yield int(listening[1])
+        finally:
+            forward.terminate()
+
+
+def engine_cache(deployment: str) -> tuple[int, int]:
+    """The prompt tokens of an engine's latest request, and how many its prompt cache served, as
+    Lemonade counts them.
+
+    Args:
+        deployment: The engine's ModelDeployment.
+
+    Returns:
+        The prompt's tokens, and its cached tokens.
+    """
+    counts = {}
+    for line in gateway_metrics("/metrics/lemonade").splitlines():
+        name, _, rest = line.partition("{")
+        if name in ("lemonade_model_prompt_tokens", "lemonade_model_cache_tokens") and (
+            f'model_name="{deployment}"' in rest
+        ):
+            counts[name] = int(float(rest.rsplit(" ", 1)[1]))
+    assert len(counts) == 2, f"Lemonade reports no prompt for {deployment}"
+    return counts["lemonade_model_prompt_tokens"], counts["lemonade_model_cache_tokens"]
 
 
 def pinned(image: str) -> str:
@@ -201,6 +465,11 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "load_balancer: reaches the gateway through its Service across a rollout, which a port-forward to one "
+        "pod can't follow; deselected when --gateway is a port-forward's localhost",
+    )
+    config.addinivalue_line(
+        "markers",
         "upgrades: upgrades the install and rolls it back, so it runs only with --upgrades",
     )
     config.addinivalue_line(
@@ -210,6 +479,15 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         "alone: takes away what other tests use, or an upgrade would undo it, so CI runs it with no other test at once",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_upgrade: a download test of a failed upgrade, its recovery, or a rollback; CI runs these in one job",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_change: a download test of a change Lemonade takes without a restart, or of its pin checks; CI runs "
+        "these in another",
     )
 
 
@@ -243,6 +521,14 @@ def pytest_collection_modifyitems(
                     reason="run with --upgrades, which upgrades the install and rolls it back"
                 )
             )
+    gateway = config.getoption("--gateway")
+    if gateway and urllib.parse.urlsplit(gateway).hostname in (
+        "localhost",
+        "127.0.0.1",
+    ):
+        forwarded = [i for i in items if i.get_closest_marker("load_balancer")]
+        config.hook.pytest_deselected(items=forwarded)
+        items[:] = [item for item in items if item not in forwarded]
     needing = [item for item in items if item.get_closest_marker("engines")]
     declared = declared_engines() if needing else None
     if declared is None:
@@ -259,10 +545,10 @@ def pytest_collection_modifyitems(
 
 
 ANNOTATIONS = {"left": 10}
-# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: any
-# run of 8 hex digits, and whatever follows l8s-.
+# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: a key, l8s- and
+# 64 hex digits, and any run of 8 hex digits. Names such as l8s-ca stay.
 KEYLIKE = re.compile(
-    r"l8s[-_][^\s'\"]*|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
+    r"l8s[-_][0-9a-fA-F]{8,}|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
     r"|(?i:api[-_]?key)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+"
 )
 # The arguments pytest prints for a failing frame, one name = value per line, such as the keys.

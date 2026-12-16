@@ -1,18 +1,16 @@
 {{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
-download's pod can hold its devices, and start it again after. With hosts, the download needs no
-host's devices, so only a host that builds for its GPU family stops. */}}
+download's pod can hold its devices; the Deployment's own count starts it again on an upgrade, and a Job
+after an install or a rollback. With hosts, the download needs no host's devices, so only a host that
+builds for its GPU family stops. Argo CD runs a Helm hook marked post-install at the end of every sync
+as well, so Argo CD's own annotation makes the stop run once per sync, before it. */}}
 {{- define "l8s.scaleJob" -}}
 {{- $root := index . 0 }}
 {{- $replicas := index . 1 }}
-{{- $targets := list }}
+{{- $names := list }}
 {{- range index . 2 }}
-{{- $targets = append $targets (printf "%s:%s" .name .host) }}
+{{- $names = append $names .name }}
 {{- end }}
 {{- with $root }}
-{{- $selector := list }}
-{{- range $key, $value := include "l8s.selectorLabels" . | fromYaml }}
-{{- $selector = append $selector (printf "%s=%s" $key $value) }}
-{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -21,9 +19,13 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: {{ ternary "pre-upgrade,pre-rollback" "post-install,post-upgrade,post-rollback" (eq $replicas 0) }}
+    {{- /* Where an install downloads first, it runs before Lemonade exists, so only an upgrade or a rollback stops it. */}}
+    helm.sh/hook: {{ ternary (ternary "pre-upgrade,pre-rollback" "post-install,pre-upgrade,pre-rollback" (eq (include "l8s.downloadsFirst" .) "true")) "post-install,post-rollback" (eq $replicas 0) }}
     helm.sh/hook-weight: {{ ternary "-10" "10" (eq $replicas 0) | quote }}
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    {{- if eq $replicas 0 }}
+    argocd.argoproj.io/hook: PreSync
+    {{- end }}
 spec:
   backoffLimit: 2
   template:
@@ -45,59 +47,8 @@ spec:
       {{- end }}
       containers:
         - name: scale
-          image: {{ .Values.image }}
-          command:
-            - sh
-            - -c
-            - |
-              set -eu
-              host=$KUBERNETES_SERVICE_HOST
-              case $host in *:*) host="[$host]" ;; esac
-              {{- if not .Values.hosts }}
-              api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/{{ .Release.Name }}"
-              {{- end }}
-              call() {
-                curl -sS --fail-with-body --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
-                  -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" "$@"
-              }
-              {{- if .Values.hosts }}
-              for target in {{ $targets | join " " }}; do
-                api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/${target%%:*}"
-                {{- if eq $replicas 0 }}
-                {{- /* A host this upgrade adds has no Deployment yet, and nothing to stop. */}}
-                code=$(call -o /dev/null -w '%{http_code}' "$api" 2>/dev/null) || [ "$code" = 404 ] ||
-                  { echo "l8s: the API server answered $code for ${target%%:*}"; exit 1; }
-                [ "$code" != 404 ] || { echo "l8s: ${target%%:*} isn't there yet, so nothing stops"; continue; }
-                {{- end }}
-                call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
-                {{- if eq $replicas 0 }}
-                until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
-                  exit !($d->{kind} eq "Deployment" && $s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
-                  call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }},l8s.lemonade-server.ai/host=${target##*:}" \
-                    "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
-                  perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
-                  sleep 1
-                done
-                {{- end }}
-              done
-              {{- else }}
-              call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
-              {{- end }}
-              {{- if and (eq $replicas 0) (not .Values.hosts) }}
-              {{- /* Until no pod is left, terminating ones included, which the status counts only with the DeploymentReplicaSetTerminatingReplicas feature gate. */}}
-              until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
-                exit !($d->{kind} eq "Deployment" && $s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
-                call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }}" \
-                  "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
-                perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
-                sleep 1
-              done
-              {{- end }}
-              {{- if eq $replicas 0 }}
-              echo "l8s: Lemonade stopped for the download"
-              {{- else }}
-              echo "l8s: Lemonade started again"
-              {{- end }}
+          image: {{ required "set gateway.image: the Jobs that stop and start Lemonade run its binary" .Values.gateway.image }}
+          args: {{ prepend $names (ternary "stop" "start" (eq $replicas 0)) | toJson }}
           resources:
             requests:
               cpu: 10m
@@ -115,9 +66,9 @@ spec:
 {{- $deployments = append $deployments .name }}
 {{- end }}
 {{- /* Every revision starts every host, so a rollback to one that built nothing brings back a host that a
-later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it,
-which runs its build Job again. */}}
-{{- $stop := $lemonades }}
+later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it.
+On one host, Lemonade stops only for an install that needs its devices, and only when its builds change. */}}
+{{- $stop := ternary $lemonades (list) (include "l8s.builds" . | fromJson).changed }}
 {{- if .Values.hosts }}
 {{- $stop = list }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}
@@ -132,9 +83,10 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -144,9 +96,10 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 rules:
   - apiGroups: [apps]
     resources: [deployments/scale]
@@ -171,9 +124,10 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -191,9 +145,10 @@ metadata:
     {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PreSync
 spec:
   podSelector:
     matchLabels:

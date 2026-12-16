@@ -42,13 +42,14 @@ Upgrade with the file:
 l8s install --values models.yaml
 ```
 
-Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet:
+Through Helm's hooks, a download Job runs at every install, upgrade, and rollback. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet:
 
-1. Before every upgrade or rollback, even one that changes no model, a Job stops Lemonade, ending what it serves, and waits for its pod to go. A first install creates Lemonade stopped.
-2. The download Job takes Lemonade's devices and volume, runs Lemonade to download the models the volume lacks and their engine builds, and checks that each pinned model has exactly the pinned files, each matching its pin.
-3. Helm applies the release, and a last Job starts Lemonade, whose pod checks the pins again before serving each model.
+1. When the engine builds change and installing them needs Lemonade's devices, as with a `backend` of `auto`, `rocm`, or `cuda`, or an `flm` model, a Job first stops Lemonade, which drains its open answers, and waits for its pod to go, so the download Job can take its devices. A renderer that doesn't read the cluster, such as Argo CD, can't tell whether they changed, so this stop comes at every sync. With `cpu` or `vulkan`, Lemonade keeps serving.
+2. The download Job runs Lemonade on the volume to download the models the volume lacks, installs each new set of engine builds in a directory of its own, beside the builds Lemonade runs, and checks that each pinned model has exactly the pinned files, each matching its pin. It deletes a model values no longer declare at the next upgrade, once its engines have stopped.
+3. Helm applies the release. Helm 4's `--wait` then waits until Lemonade's pod is ready, each Job has finished, the volume is bound, and each ModelDeployment is `Ready`, which it is once its engine serves. Helm 3's `--wait` reads no ModelDeployment, and waits for Jobs only with `--wait-for-jobs`, so after it, `l8s status` says when the engines serve. On one host with Helm 4, an install's download runs before this, so `helm install --wait` ends with the models serving; with `hosts`, or with Helm 3, it runs after, so install without `--wait` ([Troubleshooting](troubleshooting.md)). New engine builds restart it once, onto them, after a drain; otherwise it keeps running. After a rollback, or with `hosts` an install, that stopped Lemonade, a last Job starts it. With the gateway, a container in Lemonade's pod checks each model's files against their pins before it registers the model, then registers its engines, once the kubelet delivers the new list. It checks a model again within 10 s whenever any of its files changes, and while one that Lemonade serves differs from its pins, Lemonade's pod is unready, so no request reaches it. Without it, the pod checks every pin before Lemonade starts.
 
 - **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
+- **A failed download,** such as a wrong pin, leaves Lemonade serving its previous models, unless it stopped for engine builds that need its devices. `l8s install` then prints why and rolls back to the last revision that deployed, as [Troubleshooting](troubleshooting.md) says.
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.
 - **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
 - **Fields:** `weightsMiB`, `kvCacheKiBPerToken`, `kvCacheMiBPerSlot`, `computeKiBPerToken`, and `computeMiB` size Lemonade's memory request on the CPU, and the first three, the check against a host's GPU memory on a device; `ctxSize` is an engine's default context on a device ([Size engines](#size-engines)). `thinking`, `sampling`, and `thinkingSampling` set how its engines start ([Thinking and sampling](#thinking-and-sampling)). `moe: true` marks a mixture-of-experts model, for [the batch size it takes](#what-lemonade-features-work-and-how-to-set-them). `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` are Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md) fields. A vision model adds an `mmproj` role beside `main`.
@@ -61,7 +62,7 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
 
   With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build.
 - **`vllm` and `flm` models have no `files`:** Lemonade lists a vLLM model as one snapshot directory, and FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
-- **Engine builds:** the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
+- **Engine builds:** when they change, the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
 - **Pins:** name each file by its path in the repository. Pin every file a role loads, each shard of a split GGUF included. A `kokoro` model pins its `index.json`, and the `model` and `voices` files it names. Quote each pin, so YAML reads it as text.
   - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`:
 
@@ -70,13 +71,38 @@ Through Helm's hooks, a download Job takes turns with Lemonade. Only it, the ROC
     ```
 
   - For a file with no `lfs` entry, pin a downloaded copy's `sha256sum`.
-- **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run and each start of Lemonade. Network storage takes longer.
-- **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade stays stopped, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade` restores the previous models.
+- **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run, and to each check in Lemonade's pod: at each start, and whenever its files change. Network storage takes longer.
+- **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade keeps serving what it served, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade <revision>`, with the revision before the failed one from `helm -n lemonade history lemonade`, restores the previous models.
 
-  A file changed later keeps Lemonade's pod from starting, with a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c download`, or with `hosts`, `kubectl -n lemonade logs deploy/lemonade-<node> -c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
-- **A model deleted through Lemonade's API** keeps its files, and Lemonade's pod from starting until an upgrade registers it again.
-- **Changing a model:** declared models never update on their own: Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. When an upgrade changes a model's checkpoint or recipe, in values or in the catalog, the download Job deletes its old registration, then downloads and checks the new files. A changed `source` fails the import, so give that model a new name.
-- **Removing a model** from `models` deletes its files at that upgrade, except files another model uses. With no models left, no Job runs, and the files stay until an upgrade declares one.
+  A file changed later keeps its model's engines unready, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, and a `FAILED` line in `kubectl -n lemonade logs deploy/lemonade -c register`, or with `hosts`, `deploy/lemonade-<node>`. Lemonade's other engines keep serving. Without the gateway, it keeps Lemonade's pod from starting, with the line in `-c import`. Check the pin, or rerun `l8s install`, with the flags you installed with, such as `--cpu` or `--no-k3s`, to download each differing file again.
+- **A model deleted through Lemonade's API** keeps its files, which only the download Job deletes, and is registered again when Lemonade's pod restarts.
+- **Changing a model:** declared models never update on their own: Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. When an upgrade changes a model's checkpoint or recipe, in values or in the catalog, the download Job deletes its old registration, then downloads and checks the new files, and Lemonade's pod drops its own old registration before it registers the new one. Its engines get new names, so they're added and the old ones removed. A changed `source` fails the import, so give that model a new name.
+- **Removing a model** from `models` leaves its files on the volume until the upgrade after, which deletes them, except files another model uses, so its engines can finish their answers first. With no models left, no Job runs, and the files stay until an upgrade declares one.
+
+## What restarts Lemonade
+
+With the gateway, adding, removing, or changing a model or an engine leaves Lemonade running: its pod registers new engines, and unloads removed ones once their answers end. A new engine registers once those have unloaded, so Lemonade's memory holds no more engines than its request counts; the gateway holds requests for it meanwhile, up to `gateway.holdSeconds`. With several hosts, that holds on a host that already has the engine's model. The rest restarts Lemonade, which first gives its open answers up to `drainSeconds`, while the gateway holds new requests up to `gateway.holdSeconds`:
+
+| Change | Restarts |
+| --- | --- |
+| `image`, `backend`, `settings`, `devices`, `deviceGroups`, `resources`, `priority`, or `drainSeconds` | Each Lemonade whose pod the value reaches |
+| A change of engine builds, such as `settings.llamacpp.vulkan_bin` | Lemonade, once, after a drain, onto builds the download Job installed beside it; with builds Lemonade picks by its devices, it stops while the Job installs them instead. With several hosts, each host whose build changes |
+| A rollback to the install's revision, with builds Lemonade picks by its devices | On one host, Lemonade stops while the download Job runs: Helm runs that revision's hooks as it rendered them at install, when it found no Lemonade to compare |
+| With several hosts, a model new to a host | That host's Lemonade, since its models are its pod's image volumes |
+| With several hosts, a host added or removed | That host's Lemonade. The first ROCm host also restarts the others, whose settings then name ROCm's install method |
+
+`engineParallel` and `engineMemoryMiB` restart nothing; a new `engineParallel` renames every llama.cpp engine, so each is added and the old one removed.
+
+### Engine builds, by backend
+
+On one host, what a change of engine builds costs depends on `backend`, and on each model's own backend in its `recipeOptions`:
+
+| Builds | When they change | Under Argo CD, or any tool that renders without reading the cluster |
+| --- | --- | --- |
+| `cpu` and `vulkan` | The download Job installs them beside a serving Lemonade, and Lemonade restarts once onto them, after a drain | The same: a sync that changes nothing stops nothing |
+| `auto`, `rocm`, `cuda`, and an `flm` model's | Lemonade picks these by the devices it sees, so the Job installs them holding those devices, and Lemonade stops while it runs | Lemonade stops at every sync, since the chart can't read whether they changed |
+
+The second row lasts until Lemonade can install a ROCm or CUDA build for a named GPU; today it installs one only where it sees that GPU. `l8s install` leaves `backend` at `auto`; to sync without a stop, set `backend: vulkan` or `cpu` yourself.
 
 ## What Lemonade features work, and how to set them
 
@@ -113,8 +139,8 @@ To configure Lemonade:
 - **`settings`:** Lemonade's settings, by their `config.json` names, such as `ctx_size` or `llamacpp.vulkan_args`.
 - **`recipeOptions`:** a model's own options, such as `ctx_size` or `llamacpp_args`.
 - **What the chart sets:**
-  - It refuses `settings.offline`, always on, and `settings.port`. Use `service.port`.
-  - At each start, Lemonade's pod drops a saved `model_catalogs`, `telemetry`, or `cloud_providers`, since they'd reach the network. It turns every model's `auto_update` off.
+  - It refuses `settings.offline`, always on, `settings.telemetry`, always off in every pod, since Lemonade's telemetry exports each request's prompt and answer, and `settings.port`. Use `service.port`.
+  - Lemonade saves settings only in its pod's own `emptyDir`, so each new pod starts from the chart's, with no `model_catalogs`, `telemetry`, `cloud_providers`, or `log_level` saved before. It turns every model's `auto_update` off.
   - An engine's `ctx_size` is its `ctxSize` times `engineParallel`. With engines, `max_loaded_models` defaults to their count.
   - Every `llamacpp` and `llamacpp-hrx` model runs with `--cache-ram 0` after its own arguments, with or without the gateway ([why](../design.md#llamacpps-host-memory-cache-off)).
   - Every `llamacpp` and `llamacpp-hrx` engine also gets `-fa on`, unless the model sets flash attention itself ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)).
@@ -136,7 +162,7 @@ The catalog marks `thinking: optional` on a model whose chat template takes `ena
 | `/v1/responses` | `reasoning.effort` | The same |
 | `/v1/messages` | `thinking` | Stays off |
 
-The gateway takes the mode the engine will use: off for an effort of `none` or `off`, which llama-server holds over `enable_thinking`, and on chat completions for Lemonade's own `enable_thinking` or `thinking` of false; else `enable_thinking`; else the effort. It fills the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out. Without the gateway, llama-server turns thinking off for a `reasoning_effort` of `none` or `off`, and turns it on for none ([source](https://github.com/ggml-org/llama.cpp/blob/b12973/tools/server/server-common.cpp#L1653-L1671)). On `/v1/messages`, Lemonade drops both, so an engine for clients such as Claude Code sets `thinking: true`, which the chart takes only on a `thinking: optional` model. For a model you declare, set `thinking: optional` to start its engines without thinking.
+The gateway takes the mode the engine will use: off for an effort of `none` or `off`, which llama-server holds over `enable_thinking`, and on chat completions for Lemonade's own `enable_thinking` or `thinking` of false; else `enable_thinking`; else the effort. It fills the card's sampling for that mode, `thinkingSampling` or `sampling`, as the Model gives it when the request leaves the queue for its engine, in each field the request leaves out. Without the gateway, llama-server turns thinking off for a `reasoning_effort` of `none` or `off`, and turns it on for none ([source](https://github.com/ggml-org/llama.cpp/blob/b12973/tools/server/server-common.cpp#L1653-L1671)). On `/v1/messages`, Lemonade drops both, so an engine for clients such as Claude Code sets `thinking: true`, which the chart takes only on a `thinking: optional` model. For a model you declare, set `thinking: optional` to start its engines without thinking.
 
 Thinking counts in `max_tokens`: at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 
@@ -152,11 +178,7 @@ Each engine is a full copy of its model, with KV cache for `engineParallel` requ
 
 The catalog gives a chat model 65,536 or 32,768 tokens a slot where its 4 slots hold at most the 9,216 MiB of KV cache that 16,384 tokens give Qwen3-4B, its GGUF was trained on that context, and its engine, as the GPU check below counts it, fits the smallest of an R9700's 32,624 MiB and a Strix Halo's 64,042 MiB that it fit at 16,384. These fits are derived, not measured. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU.
 
-An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new Model and new engines under new names. Old engines keep their label until the upgrade deletes them. New ones take work once the old Model is gone. The upgrade restarts Lemonade, ending the old engines' processes and caches, so no engine holds data of two labels. The old registration stays on the volume until you delete it:
-
-```bash
-kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<old model>
-```
+An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new Model and new engines under new names. Old engines keep their label until the upgrade deletes them, and once a new version of an engine serves another label, the old one's answers not yet streamed are withheld, as for a retag. Removing an engine, or changing its context or model, lets its open answers finish. New ones take work once the old Model is gone. Lemonade's pod unloads each old engine once its open answers end, ending its process and cache, so no engine holds data of two labels. The old registration stays until Lemonade's pod restarts.
 
 ### On a GPU
 
@@ -178,7 +200,7 @@ Without `gpuMemoryMiB`, the chart checks nothing: on the CPU, on Windows, after 
 
 ### Lemonade's host memory
 
-With the gateway, Lemonade's pod requests 512 MiB of host memory. On a device, it adds `engineMemoryMiB` per engine, 1,024 by default, for the engine's process; that isn't measured. On the CPU, it adds each model's `weightsMiB` once, for its files' page cache, and for each engine ([findings](../findings.md#on-the-cpu-each-engine-holds-its-own-copy-of-its-weights-its-kv-cache-and-a-compute-buffer-its-batch-sizes-beside-one-page-cached-copy-of-the-files)):
+With the gateway, Lemonade's pod requests 512 MiB of host memory, plus what follows. The pod starts at 512 MiB, and control resizes the request in place as engines come and go, without a restart (`kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].spec.containers[0].resources.requests.memory}'` shows it). A new engine registers once the node has given the pod that memory, so one that doesn't fit waits, as `kubectl -n lemonade logs deploy/lemonade -c register` says. On a device, it adds `engineMemoryMiB` per engine, 1,024 by default, for the engine's process; that isn't measured. On the CPU, it adds each model's `weightsMiB` once, for its files' page cache, and for each engine ([findings](../findings.md#on-the-cpu-each-engine-holds-its-own-copy-of-its-weights-its-kv-cache-and-a-compute-buffer-its-batch-sizes-beside-one-page-cached-copy-of-the-files)):
 
 - the model's `weightsMiB` again, for the copy each llama.cpp engine repacks, or another recipe's engine loads;
 - `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, the fixed cache of sliding-window layers, such as Gemma's, a hybrid model's recurrent state, such as Qwen3.6's, and llama.cpp's output buffer, up to 1 MiB;

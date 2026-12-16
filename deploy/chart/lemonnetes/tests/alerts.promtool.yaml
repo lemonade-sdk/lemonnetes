@@ -144,3 +144,33 @@ tests:
               engine_service: lemonade-lemonade
             exp_annotations:
               summary: "The gateway in lemonade hasn't reached Lemonade behind lemonade-lemonade for 5 minutes."
+  - name: busy refusals for 10 minutes
+    interval: 1m
+    input_series:
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="gateway_busy"}
+        values: 0+6x30
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: L8sGatewayBusy
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: L8sGatewayBusy
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lemonade
+            exp_annotations:
+              summary: "The gateway in lemonade has refused requests as gateway_busy for 10 minutes, 100m a second: its body budget stays full."
+  - name: one burst of busy refusals stays quiet
+    interval: 1m
+    input_series:
+      # 20 refusals in one minute, then none.
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="messages", tags="", outcome="gateway_busy"}
+        values: 0x5 20x25
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: L8sGatewayBusy
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: L8sGatewayBusy
+        exp_alerts: []

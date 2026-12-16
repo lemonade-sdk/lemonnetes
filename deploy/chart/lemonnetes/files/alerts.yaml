@@ -40,3 +40,11 @@ groups:
           severity: warning
         annotations:
           summary: "The gateway in {{ $labels.namespace }} hasn't reached Lemonade behind {{ $labels.engine_service }} for 5 minutes."
+      # Each gateway_busy refusal follows 30 s of waiting for room in the body budget, so refusals in every 5 minutes for 10 mean the budget stays full: stalled or large bodies, or queues behind full engines at several labels.
+      - alert: L8sGatewayBusy
+        expr: sum by (namespace) (rate(l8s_gateway_requests_total{outcome="gateway_busy"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gateway in {{ $labels.namespace }} has refused requests as gateway_busy for 10 minutes, {{ $value | humanize }} a second: its body budget stays full."

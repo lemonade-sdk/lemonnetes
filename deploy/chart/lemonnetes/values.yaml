@@ -3,7 +3,7 @@ image: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39
 # Lemonade's llama.cpp backend: auto, vulkan, rocm, cuda, or cpu, which puts whisper.cpp and stable-diffusion.cpp on the CPU too.
 backend: auto
 
-# More of Lemonade's settings, by their names in its config.json; stored in a ConfigMap, so no credentials.
+# More of Lemonade's settings, by their names in its config.json; stored in a ConfigMap, so no credentials. log_level takes info or quieter: at debug, Lemonade logs parts of requests and answers.
 settings: {}
 
 # The models Lemonade serves, each pinned file by file or named from catalog.yaml: docs/playbooks/models.md.
@@ -19,6 +19,9 @@ engineParallel: 4
 # engine; not measured. On the CPU, the pod requests each engine's memory from its model's sizes instead:
 # docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
+
+# Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.
+drainSeconds: 60
 
 # The GPU memory the engines on Lemonade's host may take together, in MiB: GTT on an APU, such as a Strix
 # Halo, else VRAM. l8s install sets it. With hosts, each host's own applies, and this is ignored. 0: no check.
@@ -46,7 +49,7 @@ registry:
   existingSecret: ""
   # ORAS, which pushes the images the download and ROCm build Jobs pack.
   oras:
-    image: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+    image: ghcr.io/oras-project/oras:v1.5.0@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
 
 # zot, the registry hosts pull from, from its own chart, with TLS from the Secret l8s-registry-tls.
 zot:
@@ -147,8 +150,9 @@ gateway:
   enabled: true
   # A released chart pins the gateway's image; a chart from the repository needs one built from crates/Dockerfile.
   image: ""
-  # Requests near its use, which peaked at 13.4 MiB through the gateway's end-to-end tests; the memory
-  # limit bounds what large requests at once take. Requests below the limits make it Burstable; set them equal for Guaranteed.
+  # Its memory request is its 128 MiB body budget, which it fills when busiest, so a node short of memory
+  # doesn't evict it first; it used 11.7 to 14.9 MiB idle and chatting. The memory limit bounds what large
+  # requests at once take. Requests below the limits make it Burstable; set them equal for Guaranteed.
   resources:
     requests:
       cpu: 100m
@@ -156,12 +160,16 @@ gateway:
     limits:
       cpu: "1"
       memory: 1Gi
-  # Seconds a streamed answer may be silent before it ends as cut off; on /v1/messages, at least 10 minutes.
+  # Seconds a streamed answer may be silent before it ends as cut off, on /v1/messages at least 10 minutes; and a client may read none of an answer before its connection closes.
   idleTimeoutSeconds: 60
   # Seconds a request waits for one of its engine's slots before 429 engine_busy: a model's load and a long answer ahead.
   slotWaitSeconds: 300
   # Seconds an answer that isn't streamed gets to load, prefill, and generate; also how long /v1/messages may be silent.
   headersTimeoutSeconds: 600
+  # Seconds a request waits for its engine to be ready, as while Lemonade restarts, before 503 not_ready.
+  holdSeconds: 120
+  # Seconds a gateway that a rollout replaces gives its open answers to finish: the headers timeout's.
+  drainSeconds: 600
   # Connections one client address may hold at once, of the gateway's 512.
   connectionsPerSource: 64
   # The API server's addresses and ports, for the gateway's and Lemonade's Jobs' NetworkPolicies. Empty: read at install.
@@ -179,7 +187,7 @@ tools:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 32Mi
       limits:
         memory: 256Mi
   # The sandboxes' namespace. Empty: this namespace's name followed by -sandboxes.
@@ -196,13 +204,14 @@ tools:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 32Mi
       limits:
         memory: 256Mi
     sandbox:
-      # An image with python3, sh, and cat.
-      image: docker.io/library/python:3.14-slim-trixie@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58
-      # A RuntimeClass for the sandboxes, such as a VM runtime's. Empty: the default, which shares the host's kernel.
+      # An image with python3, sh, cat, and sleep. distroless's debug variant: Python, and BusyBox for the rest.
+      image: gcr.io/distroless/python3-debian13:debug-nonroot@sha256:389e81ee3d6b80a161cd46cab81cf19f12975b5e36ab5f6bacdd865f8e687d03
+      # A RuntimeClass for the sandboxes, such as a VM runtime's, in place of a user namespace each. Empty: the
+      # default, which shares the host's kernel.
       runtimeClassName: ""
       resources:
         requests:
@@ -219,7 +228,7 @@ tools:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         memory: 512Mi
     proxy:
@@ -227,7 +236,7 @@ tools:
       resources:
         requests:
           cpu: 50m
-          memory: 64Mi
+          memory: 32Mi
         limits:
           memory: 256Mi
 
@@ -241,11 +250,27 @@ egress:
   # on the LAN; the docs fetcher's proxy never may.
   mirrorCIDRs: []
 
+# A corporate HTTP proxy the download and ROCm build Jobs reach the internet through, in place of
+# reaching it directly. Serving pods never reach the internet.
+proxy:
+  # Its URL, as HTTPS_PROXY, such as http://proxy.example.lan:3128, without any user, password, or token.
+  https: ""
+  # A Secret in the release's namespace whose key url holds the URL with its credentials, which the
+  # Jobs then take as HTTPS_PROXY in place of https, which still names the proxy.
+  existingSecret: ""
+  # What the Jobs reach directly besides localhost and Services by name, as NO_PROXY.
+  noProxy: []
+  # The proxy's addresses, which the Jobs' NetworkPolicy lets them reach at its port; a URL with an
+  # IP address needs none.
+  cidrs: []
+
 # Cluster DNS's Service address, which a new code-runner sandbox must fail to reach before it takes a
 # program. Empty: read at install from kube-system's Service labeled k8s-app: kube-dns; set it where
 # Helm can't read the cluster, as with helm template or a namespace admin.
 clusterDNS:
   serviceIP: ""
+  # The cluster's DNS domain, which agentgateway names its tools' Services under, absolutely.
+  domain: cluster.local
 
 tls:
   # auto, existing, cert-manager, or chart; auto takes existingSecret, then cert-manager, then the chart's own.
@@ -265,7 +290,8 @@ clusterResources: true
 
 # Devices for Lemonade's pod and the download Job, by resource name. Unset, one amd.com/gpu; a map
 # replaces it, such as {amd.com/gpu-pro-w7900: 1} under the device plugin's product naming; 0 leaves
-# one out, and null runs on the CPU. Left out here, since a default would merge with your map.
+# one out, and null or {} runs on the CPU: {} in values a custom resource holds, such as Argo CD's
+# valuesObject, which drops a null. Left out here, since a default would merge with your map.
 # devices: {amd.com/gpu: 1}
 
 # The host groups that may open those devices, such as the render group's ID; [] if none.

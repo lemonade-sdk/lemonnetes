@@ -1,5 +1,6 @@
-"""Several hosts: a label on two hosts takes the idler one and keeps each session on its own, and
-each host gets its models from the registry or another host, checked against their pins."""
+"""Several hosts: a label on two hosts takes the idler one and keeps each session on its own, each
+host gets its models from the registry or another host, checked against their pins, and an upgrade
+restarts only a host that gains a model, dropping no request."""
 
 import json
 import os
@@ -9,10 +10,11 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, kubectl, pinned
+from conftest import Lemonade, Load, endings, engine_cache, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
+UNTRUSTED = "k3d-l8s-agent-1"
 REGISTRY = f"{SERVER}:30500"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
@@ -177,17 +179,12 @@ def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
     _, second = keys
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = f"{os.urandom(8).hex()} {filler}Say yes."
-    first_answer, on = ask(gateway, second, prompt)
-    again, again_on = ask(gateway, second, prompt)
+    _, on = ask(gateway, second, prompt)
+    _, again_on = ask(gateway, second, prompt)
     assert again_on == on
-    usage = again["usage"]
+    prompt_tokens, cached = engine_cache(grants()[-1]["l8s.deployment"])
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
-    assert (
-        usage["prompt_tokens_details"]["cached_tokens"] == usage["prompt_tokens"] - 1
-    ), (
-        first_answer["usage"],
-        usage,
-    )
+    assert cached == prompt_tokens - 1, (prompt_tokens, cached)
 
 
 def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
@@ -218,7 +215,7 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
 
 
 @pytest.mark.smoke
-def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_the_other_host(
+def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_and_a_copy_comes_from_the_other_host(
     gateway,
 ):
     node = "k3d-l8s-agent-1"
@@ -250,27 +247,34 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     try:
         kubectl("scale", f"deploy/lemonade-{node}", "--replicas=1")
         deadline = time.monotonic() + 300
-        terminated = None
-        while terminated is None and time.monotonic() < deadline:
+        log = ""
+        while "differs from its pins" not in log and time.monotonic() < deadline:
             time.sleep(2)
-            for pod in json.loads(
-                kubectl(
-                    "get",
-                    "pods",
-                    "-l",
-                    f"l8s.lemonade-server.ai/host={node}",
-                    "-o",
-                    "json",
-                )
-            )["items"]:
-                for state in pod["status"].get("initContainerStatuses", []):
-                    ended = (state.get("lastState") or {}).get("terminated") or (
-                        state.get("state") or {}
-                    ).get("terminated")
-                    terminated = ended or terminated
-        assert terminated, "the import container never ended"
-        assert terminated["exitCode"] == 2, terminated
-        assert "differs from its pins" in terminated.get("message", ""), terminated
+            log = subprocess.run(
+                ["kubectl", "-n", "lemonade", "logs", f"deploy/lemonade-{node}"]
+                + ["-c", "register"],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).stdout
+        assert "differs from its pins" in log, log
+        deadline = time.monotonic() + 60
+        while True:
+            reasons = [
+                [
+                    c["reason"]
+                    for c in item.get("status", {}).get("conditions", [])
+                    if c["type"] == "Ready"
+                ]
+                for item in json.loads(
+                    kubectl("get", "modeldeployments", "-o", "json")
+                )["items"]
+                if item["spec"]["node"] == node
+            ]
+            if reasons and all(r == ["NotRegistered"] for r in reasons):
+                break
+            assert time.monotonic() < deadline, reasons
+            time.sleep(2)
     finally:
         scale(node, 0)
         subprocess.run(
@@ -309,6 +313,451 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     )
 
 
+def restricted(name: str, spec: dict) -> str:
+    """kubectl run's override for a pod `name` that restricted Pod Security, which K3s enforces in a
+    namespace with no level of its own, admits, with `spec`'s fields too."""
+    return json.dumps(
+        {
+            "spec": {
+                **spec,
+                "securityContext": {
+                    "runAsNonRoot": True,
+                    "runAsUser": 65534,
+                    "seccompProfile": {"type": "RuntimeDefault"},
+                },
+                "containers": [
+                    {
+                        "name": name,
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "capabilities": {"drop": ["ALL"]},
+                        },
+                    }
+                ],
+            }
+        }
+    )
+
+
+# Pods that would land on the untrusted host but for a pin, such as one a spoofed label satisfies.
+PREFER_UNTRUSTED = {
+    "affinity": {
+        "nodeAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+                {
+                    "weight": 100,
+                    "preference": {
+                        "matchFields": [
+                            {
+                                "key": "metadata.name",
+                                "operator": "In",
+                                "values": [UNTRUSTED],
+                            }
+                        ]
+                    },
+                }
+            ]
+        }
+    }
+}
+
+
+@pytest.mark.smoke
+def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label_or_a_pod_names_a_host(
+    gateway,
+):
+    """A host's kubelet may set its own kubernetes.io/hostname label to the server's, so the chart
+    pins key-holding pods by the server's Node name."""
+    spoof = subprocess.run(
+        [
+            "docker",
+            "exec",
+            UNTRUSTED,
+            "kubectl",
+            "--kubeconfig",
+            "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+            "label",
+            "node",
+            UNTRUSTED,
+            f"kubernetes.io/hostname={SERVER}",
+            "--overwrite",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    namespace = f"l8s-pin-{os.urandom(3).hex()}"
+
+    try:
+        assert spoof.returncode == 0, spoof.stderr
+        subprocess.run(["kubectl", "create", "namespace", namespace], check=True)
+        subprocess.run(
+            [
+                "kubectl",
+                "label",
+                "namespace",
+                namespace,
+                "l8s.lemonade-server.ai/on-server=true",
+            ],
+            check=True,
+        )
+        for n in range(6):
+            subprocess.run(
+                [
+                    "kubectl",
+                    "-n",
+                    namespace,
+                    "run",
+                    f"holder-{n}",
+                    "--restart=Never",
+                    f"--image={pinned('docker.io/library/busybox')}",
+                    "--override-type=strategic",
+                    f"--overrides={restricted(f'holder-{n}', PREFER_UNTRUSTED)}",
+                    "--",
+                    "sleep",
+                    "600",
+                ],
+                check=True,
+                capture_output=True,
+            )
+        deadline = time.monotonic() + 120
+        while True:
+            placed_on = subprocess.run(
+                [
+                    "kubectl",
+                    "-n",
+                    namespace,
+                    "get",
+                    "pods",
+                    "-o",
+                    "jsonpath={.items[*].spec.nodeName}",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()
+            if len(placed_on) == 6 or time.monotonic() > deadline:
+                break
+            time.sleep(2)
+        assert placed_on == [SERVER] * 6, placed_on
+        # A pod that names its Node skips the scheduler, and the kubelet there reads its Secrets.
+        named = subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "named",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('named', {'nodeName': UNTRUSTED})}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert named.returncode != 0, named.stdout
+        assert "names or is bound to no other Node" in named.stderr, named.stderr
+        # Nor may anyone bind one to another Node, as a scheduler does; to the server, they may.
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "unscheduled",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('unscheduled', {'schedulerName': 'l8s-none'})}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        for node, refused in [(UNTRUSTED, True), (SERVER, False)]:
+            bound = subprocess.run(
+                [
+                    "kubectl",
+                    "create",
+                    "--raw",
+                    f"/api/v1/namespaces/{namespace}/pods/unscheduled/binding",
+                    "-f",
+                    "-",
+                ],
+                input=json.dumps(
+                    {
+                        "apiVersion": "v1",
+                        "kind": "Binding",
+                        "metadata": {"name": "unscheduled"},
+                        "target": {"apiVersion": "v1", "kind": "Node", "name": node},
+                    }
+                ),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if refused:
+                assert bound.returncode != 0, bound.stdout
+                assert "names or is bound to no other Node" in bound.stderr, (
+                    bound.stderr
+                )
+            else:
+                assert bound.returncode == 0, bound.stderr
+        # An empty term of a pod's own matches no Node, and the pin mustn't make it match the server.
+        windows_or_nothing = {
+            "affinity": {
+                "nodeAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": {
+                        "nodeSelectorTerms": [
+                            {
+                                "matchExpressions": [
+                                    {
+                                        "key": "kubernetes.io/os",
+                                        "operator": "In",
+                                        "values": ["windows"],
+                                    }
+                                ]
+                            },
+                            {},
+                        ]
+                    }
+                }
+            }
+        }
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "unmatched",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('unmatched', windows_or_nothing)}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        terms = json.loads(
+            subprocess.run(
+                ["kubectl", "-n", namespace, "get", "pod", "unmatched", "-o", "json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        pin = {"key": "metadata.name", "operator": "In", "values": [SERVER]}
+        assert terms[0]["matchFields"] == [pin], terms
+        assert not terms[1].get("matchFields"), terms
+        assert not terms[1].get("matchExpressions"), terms
+    finally:
+        subprocess.run(
+            [
+                "kubectl",
+                "label",
+                "node",
+                UNTRUSTED,
+                f"kubernetes.io/hostname={UNTRUSTED}",
+                "--overwrite",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["kubectl", "delete", "namespace", namespace, "--wait=false"],
+            check=False,
+        )
+
+
+def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gateway(
+    gateway,
+):
+    namespace = f"l8s-app-{os.urandom(3).hex()}"
+    try:
+        subprocess.run(
+            ["l8s", "connect", namespace, "--user", "alice", "--expires", "1h"],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "app",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('app', PREFER_UNTRUSTED)}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        app = ["kubectl", "-n", namespace]
+        subprocess.run(
+            [*app, "wait", "--for=condition=Ready", "pod/app", "--timeout=2m"],
+            check=True,
+            capture_output=True,
+        )
+        pod = json.loads(
+            subprocess.run(
+                [*app, "get", "pod", "app", "-o", "json"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        )
+        assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
+        env = {e["name"]: e["value"] for e in pod["spec"]["containers"][0]["env"]}
+        assert env["SSL_CERT_FILE"] == "/etc/l8s-ca-bundle/ca-certificates.crt", env
+        mounted = subprocess.run(
+            [*app, "exec", "app", "--", "cat", "/etc/l8s-ca-bundle/ca.crt"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert (
+            mounted.strip()
+            == pathlib.Path(os.environ["GATEWAY_CA"]).read_text().strip()
+        )
+    finally:
+        key = subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "get",
+                "secret",
+                "l8s-key",
+                "-o",
+                "go-template={{.data.key | base64decode}}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        if key:
+            subprocess.run(["l8s", "key", "close"], input=key, text=True, check=True)
+        subprocess.run(
+            ["kubectl", "delete", "namespace", namespace, "--wait=false"],
+            check=False,
+        )
+
+
+@pytest.mark.parametrize(
+    ("namespace", "app"),
+    [
+        ("agent-sandbox-system", "agent-sandbox-controller"),
+        ("kube-system", "local-path-provisioner"),
+    ],
+)
+def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinned_by_its_node_name(
+    gateway, namespace, app
+):
+    """Its token creates pods in every namespace, so pods that mount any Secret, and a host's root
+    could read it there."""
+    pods = json.loads(
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "get",
+                "pods",
+                "-l",
+                f"app={app}",
+                "-o",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )["items"]
+    assert pods
+    pin = {"key": "metadata.name", "operator": "In", "values": [SERVER]}
+    for pod in pods:
+        terms = pod["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        assert all(pin in term.get("matchFields", []) for term in terms), terms
+        assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
+
+
+def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_host(
+    gateway,
+):
+    """A binding's admission sees the Binding, which carries none of its pod's labels, so a binding
+    could take an unscheduled provisioner pod, and the provisioner's token, to a host."""
+    name = f"provisioner-{os.urandom(3).hex()}"
+    pod = ["kubectl", "-n", "kube-system"]
+    try:
+        subprocess.run(
+            [
+                *pod,
+                "run",
+                name,
+                "--restart=Never",
+                "--labels=app=local-path-provisioner",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                '--overrides={"spec": {"schedulerName": "l8s-none"}}',
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        bound = subprocess.run(
+            [
+                "kubectl",
+                "create",
+                "--raw",
+                f"/api/v1/namespaces/kube-system/pods/{name}/binding",
+                "-f",
+                "-",
+            ],
+            input=json.dumps(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Binding",
+                    "metadata": {"name": name},
+                    "target": {"apiVersion": "v1", "kind": "Node", "name": UNTRUSTED},
+                }
+            ),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        node = subprocess.run(
+            [*pod, "get", "pod", name, "-o", "jsonpath={.spec.nodeName}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert bound.returncode != 0, bound.stdout
+        assert node == SERVER, node
+    finally:
+        subprocess.run([*pod, "delete", "pod", name, "--wait=false"], check=False)
+
+
 def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
     status, body = registry(f"/v2/{MODEL_IMAGE}/tags/list")
     assert status == 200, body
@@ -318,21 +767,46 @@ def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
         )
         assert status == 401, body
     # A pod in another namespace doesn't reach zot at all.
+    name = f"reach-{os.urandom(3).hex()}"
     reach = subprocess.run(
         [
             "kubectl",
             "-n",
             "default",
             "run",
-            f"reach-{os.urandom(3).hex()}",
+            name,
             "--rm",
             "-i",
             "--restart=Never",
             f"--image={pinned('docker.io/library/busybox')}",
-            "--",
-            "sh",
-            "-c",
-            "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
+            # The restricted Pod Security K3s enforces in default.
+            "--overrides="
+            + json.dumps(
+                {
+                    "spec": {
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 65534,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [
+                            {
+                                "name": name,
+                                "image": pinned("docker.io/library/busybox"),
+                                "args": [
+                                    "sh",
+                                    "-c",
+                                    "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
+                                ],
+                                "securityContext": {
+                                    "allowPrivilegeEscalation": False,
+                                    "capabilities": {"drop": ["ALL"]},
+                                },
+                            }
+                        ],
+                    }
+                }
+            ),
         ],
         capture_output=True,
         text=True,
@@ -525,4 +999,160 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     assert (available()[added[0]]["status"], available()[added[0]]["reason"]) == (
         "True",
         "InRegistry",
+    )
+
+
+def lemonades() -> dict[str, str]:
+    """Each host's Lemonade pod UID, by its node."""
+    pods = json.loads(
+        kubectl("get", "pods", "-l", "l8s.lemonade-server.ai/host", "-o", "json")
+    )["items"]
+    return {
+        p["spec"]["nodeName"]: p["metadata"]["uid"]
+        for p in pods
+        if not p["metadata"].get("deletionTimestamp")
+    }
+
+
+def upgraded_with(added: dict) -> int:
+    """Upgrades the install with one more engine, and returns the revision before.
+
+    Args:
+        added: The engine, of a model the install declares.
+
+    Returns:
+        The revision to roll back to.
+    """
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    history = subprocess.run(
+        ["helm", "-n", "lemonade", "history", "lemonade", "-o", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    subprocess.run(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--wait",
+            "--timeout",
+            "20m",
+            "--set-json",
+            f"engines={json.dumps([*values['engines'], added])}",
+        ],
+        check=True,
+    )
+    return json.loads(history)[-1]["revision"]
+
+
+def rolled_back(revision: int) -> None:
+    """Rolls the install back to `revision`, and waits for every host's Lemonade."""
+    subprocess.run(
+        ["helm", "-n", "lemonade", "rollback", "lemonade", str(revision), "--wait"]
+        + ["--timeout", "20m"],
+        check=True,
+    )
+    for node in ("k3d-l8s-agent-0", "k3d-l8s-agent-1"):
+        kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
+
+
+@pytest.mark.timeout(2400, method="thread")
+def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
+    legal = os.environ.get("KEY_LEGAL")
+    if not legal:
+        raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
+    before = lemonades()
+    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-engine") as load:
+        time.sleep(5)
+        started = time.monotonic()
+        revision = upgraded_with(
+            {
+                "name": "legal-0",
+                "model": "Qwen3-0.6B",
+                "tags": ["legal"],
+                "ctxSize": 2048,
+                "host": "k3d-l8s-agent-0",
+            }
+        )
+        try:
+            status, answer, _ = gateway.call(
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen3-0.6B",
+                    "messages": [{"role": "user", "content": "Say yes."}],
+                    "max_tokens": 4,
+                    "enable_thinking": False,
+                },
+                key=legal,
+                timeout=300,
+            )
+            assert status == 200, answer
+            ended = time.monotonic()
+        finally:
+            after = lemonades()
+            rolled_back(revision)
+    assert after == before, "an engine of a model its host has restarted a Lemonade"
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )
+
+
+@pytest.mark.timeout(2400, method="thread")
+def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
+    gateway, keys
+):
+    before = lemonades()
+    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-model") as load:
+        time.sleep(5)
+        started = time.monotonic()
+        revision = upgraded_with(
+            {
+                "name": "embeddings-1",
+                "model": "nomic-embed-text-v1-GGUF",
+                "tags": ["finance"],
+                "ctxSize": 2048,
+                "host": "k3d-l8s-agent-1",
+            }
+        )
+        try:
+            kubectl(
+                "rollout",
+                "status",
+                "deploy/lemonade-k3d-l8s-agent-1",
+                "--timeout=10m",
+            )
+            ended = time.monotonic()
+        finally:
+            after = lemonades()
+            rolled_back(revision)
+    assert after["k3d-l8s-agent-0"] == before["k3d-l8s-agent-0"], (
+        "another host's Lemonade restarted"
+    )
+    assert after["k3d-l8s-agent-1"] != before["k3d-l8s-agent-1"], (
+        "a model new to its host left its Lemonade running, so its volumes lack the model"
+    )
+    answered = load.between(started, ended)
+    counted = endings(answered)
+    assert answered and counted == {"whole": len(answered)}, (
+        counted,
+        [a for a in answered if a.ending != "whole"][:5],
+    )
+    print(
+        "the longest wait to a first event was "
+        f"{max(a.first_event - a.started for a in answered):.1f} s"
     )

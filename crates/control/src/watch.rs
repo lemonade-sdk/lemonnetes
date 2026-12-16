@@ -28,6 +28,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::control::{CONDITION_TYPES, Control, Shown, Stores};
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
+use crate::lemonades;
 use crate::sync::Mutex;
 
 const FIELD_MANAGER: &str = "l8s-control";
@@ -206,6 +207,15 @@ async fn deadlines(control: Control) {
     }
 }
 
+/// Sends on `trigger` each time the engines a Lemonade has registered change.
+async fn registered(control: Control, mut trigger: mpsc::Sender<()>) {
+    let mut changes = control.registrations_changed();
+    while changes.changed().await.is_ok() {
+        // A full channel already holds a pending run of what it triggers.
+        let _ = trigger.try_send(());
+    }
+}
+
 impl Control {
     /// Watches `namespace`, and the cluster's Nodes, through a client made from `config` with
     /// its read timeout set; keeps each `ModelDeployment`'s and `Tool`'s status current, and with
@@ -218,7 +228,7 @@ impl Control {
         mut config: Config,
         namespace: &str,
         max_session_lifetime: Duration,
-        tools_config: Option<String>,
+        tools_config: Option<Agentgateway>,
     ) -> Result<(Self, JoinSet<()>), kube::Error> {
         config.read_timeout = Some(READ_TIMEOUT);
         config.reset_reader_on_write = true;
@@ -281,6 +291,9 @@ impl Control {
             control.clone(),
             vec![deployments_trigger.clone()],
         ));
+        // And the engines each Lemonade has registered, as the gateway reads them.
+        tasks.spawn(registered(control.clone(), deployments_trigger.clone()));
+        tasks.spawn(lemonades::tend(client.clone(), control.clone()));
         tasks.spawn(mirror(
             Api::<EndpointSlice>::namespaced(client.clone(), namespace),
             all().labels(SERVICE_SLICES),
@@ -306,10 +319,10 @@ impl Control {
         tasks.spawn(judge(deployments, control.clone(), deployments_triggered));
         tasks.spawn(judge(tools, control.clone(), tools_triggered));
         match tools_config {
-            Some(name) => {
+            Some(agentgateway) => {
                 tasks.spawn(configure_tools(
                     Api::namespaced(client, namespace),
-                    name,
+                    agentgateway,
                     control.clone(),
                     config_triggered,
                 ));
@@ -469,20 +482,33 @@ fn error_policy<K: Judged>(
     Action::requeue(retry.min(MAX_RETRY))
 }
 
-/// Keeps agentgateway's configuration, `config.yaml` in the `ConfigMap` `name`, equal to
-/// `tools_config`, once control's caches have synced, and again after each change to the Tools.
-/// The chart makes the `ConfigMap`; control owns its data, and writes only a change.
+/// Where control writes agentgateway's configuration, and what its tools' Services are named under.
+#[derive(Debug, Clone)]
+pub struct Agentgateway {
+    /// The `ConfigMap` that holds it, as `config.yaml`.
+    pub config_map: String,
+    /// The cluster's DNS domain, such as `cluster.local`.
+    pub cluster_domain: String,
+}
+
+/// Keeps agentgateway's configuration, `config.yaml` in its `ConfigMap`, equal to `tools_config`,
+/// once control's caches have synced, and again after each change to the Tools. The chart makes
+/// the `ConfigMap`; control owns its data, and writes only a change.
 async fn configure_tools(
     api: Api<ConfigMap>,
-    name: String,
+    agentgateway: Agentgateway,
     control: Control,
     mut triggered: mpsc::Receiver<()>,
 ) {
+    let Agentgateway {
+        config_map: name,
+        cluster_domain,
+    } = agentgateway;
     control.synced().await;
     let mut written = None;
     let mut failures = 0u32;
     loop {
-        let wanted = control.tools_config().to_string();
+        let wanted = control.tools_config(&cluster_domain).to_string();
         if written.as_ref() != Some(&wanted) {
             let patch = json!({
                 "apiVersion": "v1",

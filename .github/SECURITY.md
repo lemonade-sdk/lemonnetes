@@ -16,7 +16,16 @@ Include what you can:
 - steps to reproduce, or a minimal proof of concept
 - a fix or mitigation, if you have one
 
-We'll acknowledge your report as soon as we can and keep you updated while we fix it.
+## How reports are handled
+
+The maintainers listed in [GOVERNANCE.md](GOVERNANCE.md#maintainers) handle every report, in its private advisory:
+
+1. A maintainer acknowledges the report within 14 days.
+2. They confirm it, reproducing it where they can, and agree its severity with you.
+3. They fix it on a private fork of the advisory, with a test that fails without the fix, and merge the fix with the next release.
+4. They publish the advisory, with a CVE from GitHub where one applies, once the fixed release is out, on a date agreed with you, and credit you unless you ask not to be named.
+
+The release notes list security fixes under **Security**, from the pull requests labeled `security`.
 
 ## Supported versions
 

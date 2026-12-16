@@ -1,6 +1,8 @@
 coder:
   image:
-    digest: sha256:175abc3dde31fdfa258069c30c23b168a02add283cac732bcefda58a0519a0ef
+    # The chart's default tag, named so the lint job can hold it to the pins file's.
+    tag: v2.40.2
+    digest: sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5
   env:
     - name: CODER_PG_CONNECTION_URL
       valueFrom:
@@ -11,6 +13,12 @@ coder:
       value: http://coder.coder.svc
     - name: CODER_TELEMETRY_ENABLE
       value: "false"
+    # Path apps serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as the viewer.
+    - name: CODER_DISABLE_PATH_APPS
+      value: "true"
+    # Otherwise Coder's owners can open anyone's workspace, and so read its person's key.
+    - name: CODER_DISABLE_OWNER_WORKSPACE_ACCESS
+      value: "true"
   securityContext:
     capabilities:
       drop:

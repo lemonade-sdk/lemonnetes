@@ -20,6 +20,8 @@ metadata:
     helm.sh/hook: post-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "5"
     helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   backoffLimit: 1
   podFailurePolicy:
@@ -80,6 +82,7 @@ spec:
               value: /var/lib/lemonade
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/download.json
+            {{- include "l8s.proxyEnv" . | nindent 12 }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           resources:

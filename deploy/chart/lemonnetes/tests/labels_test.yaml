@@ -1,0 +1,68 @@
+suite: Kubernetes's recommended labels on every object the chart makes
+templates:
+  - "*.yaml"
+chart:
+  version: 1.2.3-test
+release:
+  name: lemonade
+  namespace: lemonade
+capabilities:
+  majorVersion: "1"
+  minorVersion: "37"
+tests:
+  - it: labels every object with every value set
+    values:
+      - all-values.yaml
+    asserts: &labelled
+      - exists:
+          path: metadata.labels["app.kubernetes.io/name"]
+        documentSelector: &every {path: metadata.name, matchMany: true, skipEmptyTemplates: true}
+      - exists:
+          path: metadata.labels["app.kubernetes.io/component"]
+        documentSelector: *every
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: lemonade
+        documentSelector: *every
+      - equal:
+          path: metadata.labels["app.kubernetes.io/version"]
+          value: 1.2.3-test
+        documentSelector: *every
+      - equal:
+          path: metadata.labels["app.kubernetes.io/part-of"]
+          value: l8s
+        documentSelector: *every
+      - equal:
+          path: metadata.labels["app.kubernetes.io/managed-by"]
+          value: Helm
+        documentSelector: *every
+      - equal:
+          path: metadata.labels["helm.sh/chart"]
+          value: lemonnetes-1.2.3-test
+        documentSelector: *every
+  - it: labels every object on several hosts, one with ROCm, and with tools
+    values:
+      - hosts-values.yaml
+    set:
+      hosts:
+        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        - {node: host-c, backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+      tools.enabled: true
+      clusterDNS.serviceIP: 10.43.0.10
+    asserts: *labelled
+  - it: labels every object without the gateway
+    set:
+      deviceGroups: [992]
+      gateway.enabled: false
+      metrics.podMonitor.enabled: true
+    asserts: *labelled
+  - it: labels every object with cert-manager's certificate
+    values:
+      - all-values.yaml
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    asserts: *labelled

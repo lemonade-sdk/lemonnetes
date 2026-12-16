@@ -28,54 +28,15 @@
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* On one host, the builds the download Job installed for this revision's values, by their key. */}}
+{{- $builds := ternary (include "l8s.builds" . | fromJson) dict (and (not $lemonade.host) (not (empty .Values.models))) }}
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
-memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. */}}
-{{- if and .Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
-{{- $memory := 512 }}
-{{- if or (eq $lemonade.backend "cpu") (empty $lemonade.devices) }}
-{{- /* On the CPU, the pod's memory holds each model's files once, in the page cache, and each engine its
-own copy of its weights, which llama.cpp repacks, its KV cache, and its compute buffer, all from the model's
-sizes: findings.md, section 1. */}}
-{{- $models := dict }}
-{{- range include "l8s.models" . | fromJsonArray }}
-{{- $_ := set $models .name . }}
-{{- end }}
-{{- $files := dict }}
-{{- range $engine := $lemonade.engines }}
-{{- with get $models $engine.model }}
-{{- $weights := required (printf "model %s needs weightsMiB, its files' size: on the CPU, Lemonade's memory request holds engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB }}
-{{- $_ := set $files .name $weights }}
-{{- $memory = add $memory $weights }}
-{{- if $engine.ctxSize }}
-{{- $memory = add $memory (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) }}
-{{- end }}
-{{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
-{{- $flags := include "l8s.llamaArgs" . | fromJson }}
-{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
-{{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
-{{- end }}
-{{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
-{{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $.Values.engineParallel) }}
-{{- $ubatch := include "l8s.ubatch" (list . $engine $.Values.engineParallel) | atoi }}
-{{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
-{{- $memory = add $memory (div (add (mul $ubatch (add (mul (required (printf "model %s needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's compute buffer. %s" .name $engine.name $measure) .computeKiBPerToken) 1024) (mul ($engine.ctxSize | default 0) 2))) 1048575) 1048576) }}
-{{- /* The most llama-server held beyond its weights, KV cache, recurrent state, and output and compute buffers: findings.md, section 1. */}}
-{{- $memory = add $memory 27 }}
-{{- if hasKey .checkpoints "mmproj" }}
-{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds engine %s's vision projector's compute buffer. %s" .name $engine.name $measure) .computeMiB) }}
-{{- end }}
-{{- else }}
-{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- range $files }}
-{{- $memory = add $memory . }}
-{{- end }}
-{{- else }}
-{{- $memory = add $memory (mul (len $lemonade.engines) .Values.engineMemoryMiB) }}
-{{- end }}
-{{- $_ := set $requests "memory" (printf "%dMi" $memory) }}
+memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. The pod starts at
+Lemonade's own, and control resizes it in place to its engines' need, from its ConfigMap, so a change of
+engines never restarts it. */}}
+{{- $sized := include "l8s.memoryMiB" (list . $lemonade) }}
+{{- if $sized }}
+{{- $_ := set $requests "memory" "512Mi" }}
 {{- end }}
 {{- /* With the gateway, a CPU request lifts Lemonade's CPU weight off the minimum that pods without one share. */}}
 {{- if and .Values.gateway.enabled (not (hasKey $requests "cpu")) (not (hasKey $limits "cpu")) }}
@@ -108,14 +69,13 @@ metadata:
     {{- with $lemonade.host }}
     l8s.lemonade-server.ai/host: {{ . }}
     {{- end }}
+  annotations:
+    {{- /* Argo CD makes it after the download, wave 1, and any ROCm build, wave 2, so it never holds the devices they need. */}}
+    argocd.argoproj.io/sync-wave: "3"
 spec:
-  {{- /* With models, Helm leaves the count to the Jobs that stop and start Lemonade around a download, and a first install
-  starts it after its download. Without models, no Job starts it again, even after a failed download, so Helm does. */}}
-  {{- if not .Values.models }}
+  {{- /* Every revision sets one, so after an upgrade's or a rollback's download Helm itself starts Lemonade again,
+  and its --wait sees it run. An install's pod waits for the download, which a Job stops it for and starts it after. */}}
   replicas: 1
-  {{- else if .Release.IsInstall }}
-  replicas: 0
-  {{- end }}
   strategy:
     type: Recreate
   # Kubernetes can't change a Deployment's selector, so an upgrade needs these labels unchanged.
@@ -133,14 +93,19 @@ spec:
         l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}
       annotations:
-        {{- if $lemonade.host }}
-        checksum/defaults: {{ include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | sha256sum }}
-        {{- else }}
-        checksum/defaults: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- /* With the gateway, Lemonade's pod registers engines as they change, so only its settings restart it. */}}
+        {{- $files := include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend) | fromJson }}
+        checksum/defaults: {{ ternary (get $files "defaults.json") (toJson $files) .Values.gateway.enabled | sha256sum }}
+        {{- with $builds.key }}
+        {{- /* A change of builds restarts Lemonade once, onto the builds the download Job installed under this key. */}}
+        checksum/builds: {{ . }}
         {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- /* The drain, then Lemonade's unload of each idle engine at SIGTERM, about 2.2 s each; fixed, since the
+      pod's spec can't follow its engines without restarting it. */}}
+      terminationGracePeriodSeconds: {{ add (.Values.drainSeconds | default 60) 30 }}
       securityContext:
         {{- include "l8s.podSecurityContext" . | nindent 8 }}
         {{- if $lemonade.host }}
@@ -159,20 +124,18 @@ spec:
       {{- with include "l8s.placement" (list . $lemonade.node) }}
       {{- . | nindent 6 }}
       {{- end }}
-      {{- if $lemonade.host }}
+      {{- if and $lemonade.host (eq $lemonade.backend "rocm") }}
       initContainers:
-        - name: import
+        - name: family
           image: {{ .Values.image }}
           command:
             - sh
             - -c
             - |
               set -eu
-              {{- include "l8s.offline" . | nindent 14 }}
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
-              {{- if eq $lemonade.backend "rocm" }}
               {{- /* The build holds one family's ROCm runtime, so every GPU Lemonade sees must be of that family. */}}
               info=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info) ||
                 { echo "l8s: http://127.0.0.1:13305/api/v1/system-info failed, with curl's exit code $?"; exit 1; }
@@ -184,47 +147,31 @@ spec:
                   exit 2
                 }
               done
-              {{- end }}
-              {{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them; the pins below check them. */}}
-              for model in /etc/lemonade/model-*.json /etc/lemonade/engine-*.json; do
-                {{- /* A host with no engines has neither. */}}
-                [ -e "$model" ] || continue
-                lemonade import "$model" > /tmp/import 2>&1 ||
-                  grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
-                  cat /tmp/import
-                  echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above"
-                  exit 1
-                }
-              done
-              {{- include "l8s.checkPins" . | nindent 14 }}
-          {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
           env:
             - name: HOME
               value: /var/lib/lemonade
+            - name: XDG_CONFIG_HOME
+              value: /tmp
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- /* On ROCm, the same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
-          {{- $importLimits := ternary $limits ((.Values.resources).limits | default dict) (eq $lemonade.backend "rocm") }}
-          {{- if or (.Values.resources).requests $importLimits }}
+          {{- /* The same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
           resources:
             {{- with (.Values.resources).requests }}
             requests:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-            {{- with $importLimits }}
             limits:
-              {{- toYaml . | nindent 14 }}
-            {{- end }}
-          {{- end }}
+              {{- toYaml $limits | nindent 14 }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
-      {{- else if .Values.models }}
+      {{- else if and (not .Values.gateway.enabled) .Values.models }}
+      {{- /* Without the gateway, clients reach every registered model, so each is checked before Lemonade starts. */}}
       initContainers:
-        - name: download
+        - name: import
           image: {{ .Values.image }}
           command:
             - sh
@@ -234,17 +181,33 @@ spec:
               trap 'exit 0' TERM
               echo "l8s: waiting for revision {{ .Release.Revision }}'s download; kubectl -n {{ .Release.Namespace }} logs job/{{ .Release.Name }}-download shows it"
               until [ "$(cat /var/lib/lemonade/l8s-download 2>/dev/null)" = {{ .Release.Revision }} ]; do sleep 2; done
-              {{- include "l8s.offline" . | nindent 14 }}
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
+              {{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them; the pins below check them. */}}
+              for model in /etc/lemonade/model-*.json; do
+                lemonade import "$model" > /tmp/import 2>&1 ||
+                  grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
+                  cat /tmp/import
+                  echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above"
+                  exit 1
+                }
+              done
               {{- include "l8s.checkPins" . | nindent 14 }}
+              check_pins "" || exit $?
+          {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
           env:
             - name: HOME
               value: /var/lib/lemonade
+            - name: XDG_CONFIG_HOME
+              value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/defaults.json
+            {{- with $builds.key }}
+            - name: LEMONADE_CACHE_DIR
+              value: /var/lib/lemonade/builds/{{ . }}
+            {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- with .Values.resources }}
@@ -271,10 +234,25 @@ spec:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              {{- include "l8s.offline" . | nindent 14 }}
+              {{- with $builds.key }}
+              {{- if include "l8s.downloadsFirst" $ }}
+              {{- /* The download Job installs them before Helm, or Argo CD, makes or changes this pod. */}}
+              [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ] ||
+                { echo "l8s: this revision's engine builds, key {{ . }}, aren't on the models' volume; l8s logs download says why"; exit 1; }
+              {{- else }}
+              {{- /* Helm 3 makes this pod before an install's download installs them. */}}
+              [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ] ||
+                echo "l8s: waiting for the download Job to install this revision's engine builds, key {{ . }}; l8s logs download shows it"
+              until [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ]; do sleep 2; done
+              {{- end }}
+              {{- end }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:
             {{- include "l8s.env" . | nindent 12 }}
+            {{- with $builds.key }}
+            - name: LEMONADE_CACHE_DIR
+              value: /var/lib/lemonade/builds/{{ . }}
+            {{- end }}
             - name: LEMONADE_ADMIN_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -302,6 +280,21 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 10
             failureThreshold: 30
+          {{- /* The pause lets control see the endpoint go unready, so nothing new arrives while the open answers end. */}}
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - sh
+                  - -c
+                  - |
+                    sleep 2
+                    end=$(($(date +%s) + {{ .Values.drainSeconds | default 60 }}))
+                    while [ "$(date +%s)" -lt "$end" ]; do
+                      health=$(curl -q -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health) || break
+                      printf '%s' "$health" | perl -MJSON::PP -0777 -ne 'exit !!grep { $_->{is_busy} } @{decode_json($_)->{all_models_loaded} // []}' && break
+                      sleep 1
+                    done
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- if or $requests $limits }}
@@ -318,13 +311,71 @@ spec:
           volumeMounts:
             {{- if $lemonade.host }}
             {{- include "l8s.volumeMounts" . | nindent 12 }}
+            - name: config
+              mountPath: /var/lib/lemonade-config
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
             {{- else }}
             {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
             {{- end }}
+        {{- if .Values.gateway.enabled }}
+        - name: register
+          image: {{ .Values.image }}
+          command:
+            - sh
+            - -c
+            - |
+              {{- include "l8s.register" . | nindent 14 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: LEMONADE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
+                  key: api-key
+            - name: LEMONADE_ADMIN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
+                  key: admin-api-key
+          {{- /* Not while it finds a registered model's files changed since their check; as often as its passes. */}}
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - '[ -z "$(ls -A /tmp/l8s-register/unverified 2>/dev/null)" ]'
+            periodSeconds: 2
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          {{- /* The files Lemonade resolves, read-only, and the ConfigMap whole, so the kubelet delivers its changes. */}}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/lemonade
+              readOnly: {{ empty $lemonade.host }}
+            {{- if $lemonade.host }}
+            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- end }}
+            - name: defaults
+              mountPath: /etc/lemonade
+              readOnly: true
+            - name: register
+              mountPath: /tmp
+            {{- if $sized }}
+            - name: pod
+              mountPath: /etc/l8s-pod
+              readOnly: true
+            {{- end }}
+        {{- end }}
       volumes:
         {{- if $lemonade.host }}
-        {{- /* Lemonade's settings and registrations start fresh each time, from values; models and builds come read-only from the registry. */}}
+        {{- /* Models and builds come read-only from the registry. */}}
         - name: data
           emptyDir: {}
         {{- range $j, $repo := keys $repos | sortAlpha }}
@@ -345,9 +396,25 @@ spec:
         - name: defaults
           configMap:
             name: {{ $lemonade.config }}
+        {{- /* Lemonade's settings and registrations, made at each start from values. */}}
+        - name: config
+          emptyDir: {}
         - name: run
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.gateway.enabled }}
+        - name: register
+          emptyDir: {}
+        {{- end }}
+        {{- if $sized }}
+        {{- /* The memory the kubelet has given Lemonade's container, as control reads it from the pod's status. */}}
+        - name: pod
+          downwardAPI:
+            items:
+              - path: memory-allocated
+                fieldRef:
+                  fieldPath: metadata.annotations['l8s.lemonade-server.ai/memory-allocated']
+        {{- end }}
 {{- end }}
 {{- end }}

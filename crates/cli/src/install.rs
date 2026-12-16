@@ -1,21 +1,26 @@
 //! `l8s install`: K3s, AMD's GPU device plugin, and the chart on Linux; Rancher Desktop and the
 //! chart on Windows.
 
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::core::v1::{Node, Secret};
 use k8s_openapi::api::networking::v1::ServiceCIDR;
 use kube::Api;
 use kube::api::ListParams;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::models;
 use crate::plan::{Input, Kube, Plan, Run, Step};
+use crate::status;
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -23,8 +28,37 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
-/// A PID cap per pod, so a fork bomb in an agent or a sandbox can't take the host's PIDs.
-pub const K3S_PID_CAP: &str = "pod-max-pids=4096";
+pub const K3S_DATA: &str = "/var/lib/rancher/k3s";
+pub const K3S_BINARY: &str = "/usr/local/bin/k3s";
+/// The kubelet's flags on every host, one a line, after K3s's CIS hardening guide: the kernel
+/// settings it needs checked rather than set; a PID cap per pod, so a fork bomb in an agent or a
+/// sandbox can't take the host's PIDs; the container runtime's seccomp profile for every pod; and
+/// only TLS ciphers with forward secrecy and authenticated encryption.
+const K3S_KUBELET: &str = include_str!("k3s/kubelet.args");
+/// The K3s server's own flags, after K3s's CIS hardening guide, one a line, as CI's K3s takes them
+/// too.
+const K3S_SERVER_ARGS: &str = include_str!("k3s/server.args");
+/// The kernel settings the kubelet sets itself unless `--protect-kernel-defaults` has it only
+/// check them, all six, though K3s's hardening guide lists four.
+const KUBELET_SYSCTLS: &str = include_str!("k3s/90-kubelet.conf");
+const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
+const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
+const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
+/// The K3s server's own directory, which K3s keeps for root alone and `k3s-uninstall.sh` removes with the
+/// cluster, and the files the API server
+/// reads there, at the paths K3s's hardening guide gives them.
+pub const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
+const K3S_AUDIT_POLICY: &str = "/var/lib/rancher/k3s/server/audit.yaml";
+const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
+/// Each request's metadata, its user, verb, object, and answer's code, never a body, so a Secret's
+/// value never reaches the log; Leases, which every host and controller renews every few seconds,
+/// would crowd out the rest.
+const AUDIT_POLICY: &str = include_str!("k3s/audit.yaml");
+const AUDIT_GATEWAY: &str = "system:serviceaccount:lemonade:lemonade-gateway";
+const AUDIT_NAMESPACES: &str = r#"namespaces: ["lemonade", ""]"#;
+/// Restricted Pod Security in every namespace that doesn't set its own, but kube-system, where
+/// K3s's and the device plugin's pods run; and a cap on the events the API server takes.
+const ADMISSION: &str = include_str!("k3s/psa.yaml");
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
@@ -35,6 +69,9 @@ pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
 pub const RANCHER_DESKTOP_CONTEXT: &str = "rancher-desktop";
 /// How long Rancher Desktop may take to start, as CI allows it; its start can hang on Windows.
 pub const RANCHER_DESKTOP_START: Duration = Duration::from_mins(6);
+/// The oldest Helm with every flag l8s passes: `helm upgrade --reset-then-reuse-values` came in
+/// 3.14.0. CI's Helm 3 job runs this one.
+pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
 /// The device plugin's chart archive at `DEVICE_PLUGIN_VERSION`, as its Helm repository's index
 /// lists it.
@@ -62,16 +99,488 @@ impl Os {
     }
 }
 
+/// What a kernel panic or oops does to a host running K3s, whose kubelet sets `kernel.panic=10` and
+/// `kernel.panic_on_oops=1` as it starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Panic {
+    /// Reboots it, with those settings kept from boot and the kubelet refusing to start without
+    /// them, as K3s's CIS hardening guide has it.
+    #[default]
+    Reboot,
+    /// Hangs it, with a unit that sets them back to 0 after each start of K3s, as on a shared
+    /// machine.
+    Hang,
+}
+
+impl Panic {
+    /// The kubelet's flags, `K3S_KUBELET`'s, without `--protect-kernel-defaults` to hang.
+    pub fn kubelet_flags(self) -> String {
+        K3S_KUBELET
+            .lines()
+            .filter(|flag| self == Panic::Reboot || *flag != "--protect-kernel-defaults")
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The steps before K3s starts as `service`, such as `k3s-agent`: to reboot, the kernel
+    /// settings the kubelet checks, kept for every boot, then set, after removing the unit, if
+    /// `unit_here`, from an earlier hang; to hang, that unit, in place of those settings.
+    pub fn steps(self, service: &str, unit_here: bool) -> Vec<Step> {
+        match self {
+            Panic::Reboot => [
+                Step::Run(Run::root([
+                    "systemctl",
+                    "disable",
+                    "--now",
+                    NO_PANIC_REBOOT,
+                ])),
+                Step::Run(Run::root(["rm", "-f", NO_PANIC_REBOOT_UNIT])),
+            ]
+            .into_iter()
+            .filter(|_| unit_here)
+            .chain([
+                root_file(
+                    KUBELET_SYSCTLS_FILE,
+                    "0644",
+                    KUBELET_SYSCTLS,
+                    format!(
+                        "the kernel settings the kubelet checks: {}",
+                        KUBELET_SYSCTLS.trim_end().replace('\n', ", ")
+                    ),
+                ),
+                Step::Run(Run::root(["sysctl", "-p", KUBELET_SYSCTLS_FILE])),
+            ])
+            .collect(),
+            Panic::Hang => vec![
+                root_file(
+                    NO_PANIC_REBOOT_UNIT,
+                    "0644",
+                    no_panic_reboot_unit(service),
+                    format!(
+                        "a unit that, at each start of {service}, sets kernel.panic and kernel.panic_on_oops to 0 once its kubelet has set them"
+                    ),
+                ),
+                Step::Run(Run::root(["rm", "-f", KUBELET_SYSCTLS_FILE])),
+                Step::Run(Run::root(["systemctl", "enable", NO_PANIC_REBOOT])),
+            ],
+        }
+    }
+}
+
+/// The unit that keeps a kernel panic from rebooting a host running K3s as `service`. The kubelet
+/// sets `kernel.panic` and `kernel.panic_on_oops` once per start, so at each start of `service`,
+/// the unit sets them to 0, and once they change, 2 s on, sets them to 0 again and exits; one that
+/// changed before it started stays 0. It gives up after 10 minutes.
+pub fn no_panic_reboot_unit(service: &str) -> String {
+    format!(
+        "[Unit]\nDescription=Hang rather than reboot on a kernel panic, after {service}'s kubelet sets it to reboot\nAfter={service}.service\nPartOf={service}.service\n\n[Service]\nType=oneshot\nTimeoutStartSec=11min\nSuccessExitStatus=SIGTERM\nExecStart=/bin/sh -c 'z() {{ sysctl -qw kernel.panic=0 kernel.panic_on_oops=0; }}; z; for i in $$(seq 600); do if [ \"$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)\" != 00 ]; then sleep 2; z; exit; fi; sleep 1; done'\n\n[Install]\nWantedBy={service}.service\n"
+    )
+}
+
+/// Where K3s's installer reads the proxy from, and so K3s and its containerd, as K3s's docs say.
+const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
+/// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
+const PROXY_SECRET: &str = "l8s-proxy";
+/// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
+/// and other hosts, as K3s's docs advise; l8s's pod and Service networks; and Services by name.
+const DIRECT: [&str; 9] = [
+    "localhost",
+    "127.0.0.0/8",
+    "::1",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    ".svc",
+    ".cluster.local",
+];
+
+/// The proxy a host reaches the internet through, from its shell's `HTTPS_PROXY`, `HTTP_PROXY`, and
+/// `NO_PROXY`, or their lowercase names, as curl and Helm read them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proxy {
+    pub https: String,
+    pub http: Option<String>,
+    pub no: Vec<String>,
+    /// What `https`'s host resolves to, which the chart's Jobs may reach.
+    pub addresses: Vec<IpAddr>,
+}
+
+impl Proxy {
+    /// This shell's proxy, if `HTTPS_PROXY` names one.
+    pub fn from_env() -> Option<Self> {
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// The proxy `env` gives, if its `HTTPS_PROXY` names one, with its host's addresses.
+    fn from_vars(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let var = |name: &str| {
+            [name.to_owned(), name.to_lowercase()]
+                .iter()
+                .find_map(|name| env(name).filter(|value| !value.is_empty()))
+        };
+        // curl and Go read a proxy without a scheme as http://, and its user information is found only after one.
+        let url = |name: &str| {
+            var(name).map(|value| {
+                if value.contains("://") {
+                    value
+                } else {
+                    format!("http://{value}")
+                }
+            })
+        };
+        let https = url("HTTPS_PROXY")?;
+        let authority = https
+            .split_once("://")
+            .map_or(https.as_str(), |(_, rest)| rest);
+        let authority = authority.split('/').next().unwrap_or_default();
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        let addresses = (host, 0)
+            .to_socket_addrs()
+            .or_else(|_| host.to_socket_addrs())
+            .map_or_else(
+                |_| Vec::new(),
+                |found| found.map(|address| address.ip()).collect(),
+            );
+        Some(Self {
+            addresses,
+            https,
+            http: url("HTTP_PROXY"),
+            no: var("NO_PROXY")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+
+    /// `NO_PROXY`: `DIRECT`, then `direct`, such as the registry's host, then the shell's own.
+    pub fn no_proxy(&self, direct: &[&str]) -> String {
+        let mut entries: Vec<&str> = Vec::new();
+        for entry in DIRECT
+            .iter()
+            .chain(direct)
+            .copied()
+            .chain(self.no.iter().map(String::as_str))
+        {
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        entries.join(",")
+    }
+
+    /// The chart's `proxy` values, for its download and build Jobs, in `path`, a file only you may
+    /// read.
+    /// A URL that carries a user, a password, or a token in its place names the Secret
+    /// `PROXY_SECRET`, which holds it, and the proxy without them.
+    pub fn chart_values(&self, path: PathBuf) -> Step {
+        let (https, secret) = match without_credentials(&self.https) {
+            Some(bare) => (bare, PROXY_SECRET),
+            None => (self.https.clone(), ""),
+        };
+        let text = json!({"proxy": {
+            "https": https,
+            "existingSecret": secret,
+            "noProxy": self.no,
+            "cidrs": self.addresses.iter().map(|address| match address {
+                IpAddr::V4(_) => format!("{address}/32"),
+                IpAddr::V6(_) => format!("{address}/128"),
+            }).collect::<Vec<_>>(),
+        }})
+        .to_string();
+        Step::Private {
+            path,
+            shown: text.clone(),
+            text,
+        }
+    }
+
+    /// The Secret `PROXY_SECRET` in `namespace`, holding the URL, if it carries a password.
+    pub fn secret(&self, namespace: &str) -> Option<Step> {
+        without_credentials(&self.https)?;
+        Some(Step::Kube(Kube::ProxySecret {
+            namespace: namespace.to_owned(),
+            name: PROXY_SECRET.to_owned(),
+            url: Input::Bytes {
+                bytes: self.https.clone().into_bytes(),
+                shown: "the proxy's URL".to_owned(),
+            },
+        }))
+    }
+
+    /// Root writes the proxy for K3s's installer to pass to K3s, with `direct` reached directly too.
+    pub fn k3s_env(&self, direct: &[&str]) -> Step {
+        let quoted = |value: &str| format!("'{}'", value.replace('\'', r"'\''"));
+        let mut lines = vec![("HTTPS_PROXY", self.https.as_str())];
+        if let Some(http) = &self.http {
+            lines.push(("HTTP_PROXY", http));
+        }
+        let no = self.no_proxy(direct);
+        lines.push(("NO_PROXY", &no));
+        let text = lines
+            .iter()
+            .map(|(name, value)| format!("{name}={}\n", quoted(value)))
+            .collect::<Vec<_>>()
+            .concat();
+        let shown = lines
+            .iter()
+            .map(|(name, value)| match *name {
+                "NO_PROXY" => format!("{name}={value}"),
+                _ => format!("{name}={}", redacted(value)),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        root_file(
+            K3S_PROXY_ENV,
+            "0600",
+            text,
+            format!("the proxy for K3s: {shown}"),
+        )
+    }
+}
+
+/// `url` without its user information, a user and password or a token, if it carries any.
+pub fn without_credentials(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (_, host) = authority.rsplit_once('@')?;
+    Some(format!("{scheme}://{host}{path}"))
+}
+
+/// `url` with any user information in it replaced, for a plan to print.
+pub fn redacted(url: &str) -> String {
+    without_credentials(url)
+        .map_or_else(|| url.to_owned(), |bare| bare.replacen("://", "://***@", 1))
+}
+
 /// What the plan depends on about this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
     pub os: Os,
+    /// The CPU's architecture, as Rust names it, such as `x86_64`.
+    pub arch: &'static str,
     /// Who keys are issued as, in `l8s:operators`.
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
+    /// The unit from an earlier `--no-panic-reboot` is here.
+    pub panic_unit: bool,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
     pub gpu_memory_mib: Option<u64>,
+    /// The proxy this host reaches the internet through, if any.
+    pub proxy: Option<Proxy>,
+    /// The K3s already here.
+    pub k3s: K3sHere,
+}
+
+/// The K3s a host already has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum K3sHere {
+    #[default]
+    None,
+    /// A K3s server, whose kubeconfig root may read.
+    Server,
+    /// K3s's binary or data, with no server's kubeconfig: an agent, or what's left of one.
+    NoServer,
+}
+
+impl K3sHere {
+    pub fn this() -> Self {
+        if Path::new(K3S_KUBECONFIG).exists() {
+            Self::Server
+        } else if Path::new(K3S_DATA).exists() || Path::new(K3S_BINARY).exists() {
+            Self::NoServer
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// The K3s server on this host, as `l8s install` finds it before it changes anything.
+pub struct K3sServer {
+    pub nodes: Vec<Node>,
+    pub services: ServiceCIDR,
+    /// Its version, such as v1.37.2+k3s1.
+    pub version: String,
+    pub traefik: bool,
+    /// Its service's arguments after `server`.
+    pub args: Vec<String>,
+}
+
+impl K3sServer {
+    /// Reads the cluster at `kubeconfig`, K3s's own, and its service's command line.
+    pub async fn read(settings: &Settings, kubeconfig: &Path) -> Result<Self, String> {
+        let unreachable = |e: kube::Error| {
+            format!(
+                "K3s is on this host, but its API server didn't answer ({e}), so l8s can't tell whether it may set K3s up again: start it with sudo systemctl start k3s and run l8s install again, or install on a cluster of your own with l8s install --no-k3s"
+            )
+        };
+        let client = Settings {
+            kubeconfig: Some(kubeconfig.to_owned()),
+            context: None,
+            ..settings.clone()
+        }
+        .client(false)
+        .await?;
+        let version = client
+            .apiserver_version()
+            .await
+            .map_err(unreachable)?
+            .git_version;
+        let nodes = Api::<Node>::all(client.clone())
+            .list(&ListParams::default())
+            .await
+            .map_err(unreachable)?
+            .items;
+        let services = Api::<ServiceCIDR>::all(client.clone())
+            .get("kubernetes")
+            .await
+            .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
+        let traefik = Api::<Deployment>::namespaced(client, "kube-system")
+            .get_opt("traefik")
+            .await
+            .map_err(|e| format!("reading Deployment kube-system/traefik: {e}"))?
+            .is_some();
+        let shown = Command::new("systemctl")
+            .args(["show", "k3s", "--property=ExecStart", "--value"])
+            .output()
+            .map_err(|e| format!("systemctl show k3s: {e}"))?;
+        Ok(Self {
+            nodes,
+            services,
+            version,
+            traefik,
+            args: service_args(&String::from_utf8_lossy(&shown.stdout)),
+        })
+    }
+
+    /// Refuses a K3s that `flags`, K3s's installer's for this install, would change past what it
+    /// can take: its networks, which a running cluster can't move, a version back or more than
+    /// one minor on, Traefik, or flags of its own.
+    pub fn check(&self, flags: &[String]) -> Result<(), String> {
+        let ours = on_k3s_networks(&self.nodes, &self.services);
+        let mut changes = Vec::new();
+        if !ours {
+            let pods: Vec<&str> = self
+                .nodes
+                .iter()
+                .flat_map(|node| {
+                    node.spec
+                        .iter()
+                        .flat_map(|spec| spec.pod_cidrs.iter().flatten())
+                })
+                .map(String::as_str)
+                .collect();
+            let services: Vec<&str> = self
+                .services
+                .spec
+                .iter()
+                .flat_map(|spec| spec.cidrs.iter().flatten())
+                .map(String::as_str)
+                .collect();
+            // A Node has no pod network for a moment after it's Ready.
+            let moved: Vec<String> = [("pods", pods), ("Services", services)]
+                .into_iter()
+                .map(|(what, ranges)| {
+                    if ranges.is_empty() {
+                        format!("its {what}, which have no network yet,")
+                    } else {
+                        format!("its {what} from {}", ranges.join(", "))
+                    }
+                })
+                .collect();
+            changes.push(format!(
+                "move {} to {} and {}, which K3s can't do to a running cluster",
+                moved.join(" and "),
+                k3s_network("--cluster-cidr"),
+                k3s_network("--service-cidr")
+            ));
+        }
+        let (here, pinned) = (k3s_release(&self.version), k3s_release(K3S_VERSION));
+        if here > pinned {
+            changes.push(format!(
+                "take it back from {} to {K3S_VERSION}, which Kubernetes doesn't support",
+                self.version
+            ));
+        } else if here.0 + 1 < pinned.0 {
+            changes.push(format!(
+                "take it from {} to {K3S_VERSION}, more than one minor version at once, which Kubernetes doesn't support; upgrade it one minor version at a time first",
+                self.version
+            ));
+        } else if !ours && here != pinned {
+            changes.push(format!("take it from {} to {K3S_VERSION}", self.version));
+        }
+        if !ours {
+            if self.traefik {
+                changes.push("remove Traefik".to_owned());
+            }
+            let dropped: Vec<&str> = self
+                .args
+                .iter()
+                .filter(|arg| !flags.contains(arg))
+                .map(String::as_str)
+                .collect();
+            if !dropped.is_empty() {
+                changes.push(format!("drop its flags {}", dropped.join(" ")));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "K3s {} already runs here, and l8s install would {}. To install Lemonnetes on it as it is, run l8s install --no-k3s; to let l8s install set K3s up, remove it and all it runs with sudo k3s-uninstall.sh, and run l8s install again",
+            self.version,
+            changes.join("; ")
+        ))
+    }
+}
+
+/// A K3s version's minor, patch, and K3s build, such as (37, 2, 1) for v1.37.2+k3s1.
+fn k3s_release(version: &str) -> (u32, u32, u32) {
+    let (kubernetes, build) = version
+        .trim_start_matches('v')
+        .split_once("+k3s")
+        .unwrap_or((version, "0"));
+    let mut numbers = kubernetes
+        .split('.')
+        .skip(1)
+        .map(|number| number.parse().unwrap_or(0));
+    (
+        numbers.next().unwrap_or(0),
+        numbers.next().unwrap_or(0),
+        build.parse().unwrap_or(0),
+    )
+}
+
+/// The arguments after `server` in `systemctl show k3s --property=ExecStart --value`'s output.
+fn service_args(shown: &str) -> Vec<String> {
+    shown
+        .split(" ; ")
+        .find_map(|field| field.trim().strip_prefix("argv[]="))
+        .map_or_default(|argv| {
+            argv.split_whitespace()
+                .skip_while(|arg| *arg != "server")
+                .skip(1)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+/// Reads the K3s server here, at `kubeconfig`, a copy of its own that only this check reads, then
+/// refuses what [`K3sServer::check`] refuses.
+pub async fn check_k3s_here(
+    settings: &Settings,
+    kubeconfig: &Path,
+    flags: &[String],
+) -> Result<(), String> {
+    let read = K3sServer::read(settings, kubeconfig).await;
+    let _ = fs::remove_file(kubeconfig);
+    read?.check(flags)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,14 +594,33 @@ pub struct Options {
     pub device_groups: Vec<u32>,
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
+    pub panic: Panic,
+    /// Lets an upgrade with `values` remove models and engines the release has.
+    pub allow_removal: bool,
 }
 
 impl Options {
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let upgrading = upgrades(self, settings)?;
+        let upgrading = upgrades(self, settings, Path::new(K3S_SERVER))?;
         let (plan, installed) = if upgrading {
-            (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+            check_helm(&settings.helm)?;
+            let plan = upgrade(self, settings, RELEASE_VERSION)?;
+            let removals = Removals::of(&plan, settings)?;
+            (
+                removals.allowed(plan, self.allow_removal)?,
+                settings.clone(),
+            )
+        } else if self.no_k3s {
+            plan(
+                &Host::this(self, Path::new("/sys"))?,
+                self,
+                &settings.pinned(
+                    std::env::var_os("KUBECONFIG").as_deref(),
+                    std::env::home_dir().as_deref(),
+                )?,
+                RELEASE_VERSION,
+            )?
         } else {
             plan(
                 &Host::this(self, Path::new("/sys"))?,
@@ -101,10 +629,29 @@ impl Options {
                 RELEASE_VERSION,
             )?
         };
+        if self.no_k3s && !upgrading && !dry_run && installed.context.is_none() {
+            return Err("the kubeconfig names no current context, so l8s can't tell which cluster to install on: name it with --context".to_owned());
+        }
+        let context = installed
+            .context
+            .clone()
+            .or_else(|| installed.context_name())
+            .unwrap_or_else(|| {
+                if self.no_k3s {
+                    "none, since the kubeconfig names no current context".to_owned()
+                } else {
+                    "this host's K3s, once the plan installs it".to_owned()
+                }
+            });
+        let cluster = match &installed.kubeconfig {
+            Some(path) => format!("cluster: {context}, in {}", path.display()),
+            None => format!("cluster: {context}"),
+        };
         if dry_run {
+            println!("{cluster}");
             print!("{plan}");
         } else {
-            check_helm(&installed.helm)?;
+            eprintln!("l8s: {cluster}");
             plan.run(&installed).await?;
             if upgrading {
                 eprintln!("l8s: upgraded {} with the values given.", installed.release);
@@ -132,6 +679,7 @@ impl Host {
         let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
+            check_panic(options.panic, systemd())?;
         }
         let render_gid = if local_gpu && options.device_groups.is_empty() {
             Some(render_gid()?)
@@ -140,11 +688,19 @@ impl Host {
         };
         Ok(Self {
             os,
+            arch: std::env::consts::ARCH,
             login,
             render_gid,
+            panic_unit: os == Os::Linux && panic_unit_here(),
             gpu_memory_mib: local_gpu
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
+            proxy: Proxy::from_env(),
+            k3s: if os == Os::Linux {
+                K3sHere::this()
+            } else {
+                K3sHere::None
+            },
         })
     }
 }
@@ -216,21 +772,69 @@ pub fn check_rancher_desktop(settings: Option<&Value>) -> Result<(), String> {
     ))
 }
 
-/// Refuses an install whose Helm doesn't run, before any step changes the host: K3s and Rancher
-/// Desktop bring none of their own.
+/// Refuses a plan whose Helm doesn't run, or is older than [`HELM_MINIMUM`], before any step
+/// changes the host: K3s and Rancher Desktop bring none of their own.
 pub fn check_helm(helm: &Path) -> Result<(), String> {
-    match Command::new(helm).arg("version").output() {
-        Ok(output) if output.status.success() => Ok(()),
+    match Command::new(helm).args(["version", "--short"]).output() {
+        Ok(output) if output.status.success() => {
+            check_helm_version(String::from_utf8_lossy(&output.stdout).trim())
+        }
         Ok(output) => Err(format!(
-            "{} version failed: {}",
+            "{} version --short failed: {}",
             helm.display(),
             String::from_utf8_lossy(&output.stderr).trim()
         )),
         Err(e) => Err(format!(
-            "l8s install runs Helm, and {} doesn't start ({e}): install Helm, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM",
+            "l8s runs Helm, and {} doesn't start ({e}): install Helm, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM",
             helm.display()
         )),
     }
+}
+
+/// Refuses `short`, what `helm version --short` printed, below [`HELM_MINIMUM`] or not a version,
+/// as Helm 2's `Client: v2.17.0+ga690bad` isn't.
+pub fn check_helm_version(short: &str) -> Result<(), String> {
+    match helm_version(short) {
+        Some(version) if version >= HELM_MINIMUM => Ok(()),
+        _ => {
+            let (major, minor, patch) = HELM_MINIMUM;
+            Err(format!(
+                "l8s needs Helm {major}.{minor}.{patch} or later; you have {short}: install a newer one, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM"
+            ))
+        }
+    }
+}
+
+/// The major, minor, and patch of a Helm version, such as `v3.22.1+g1234abc` or `v4.0.0`.
+pub fn helm_version(short: &str) -> Option<(u64, u64, u64)> {
+    let core = short.strip_prefix('v')?.split(['+', '-']).next()?;
+    let mut parts = core.split('.').map(|part| part.parse().ok());
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) => {
+            Some((major, minor, patch))
+        }
+        _ => None,
+    }
+}
+
+/// Refuses a hang on a host without `systemd` running, which runs its unit.
+pub fn check_panic(panic: Panic, systemd: bool) -> Result<(), String> {
+    if panic == Panic::Hang && !systemd {
+        return Err(
+            "--no-panic-reboot runs a systemd unit, and this host doesn't run systemd".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// Whether systemd runs this host.
+pub fn systemd() -> bool {
+    Path::new("/run/systemd/system").exists()
+}
+
+/// Whether the unit from an earlier `--no-panic-reboot` is on this host.
+pub fn panic_unit_here() -> bool {
+    Path::new(NO_PANIC_REBOOT_UNIT).exists()
 }
 
 /// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
@@ -287,37 +891,6 @@ pub fn on_k3s_networks(nodes: &[Node], services: &ServiceCIDR) -> bool {
             .all(|range| within(range, k3s_network("--cluster-cidr")))
 }
 
-/// Refuses to install K3s where a cluster already answers at `installed`'s kubeconfig with pods or
-/// Services outside `K3S_NETWORKS`'s networks, since K3s's installer would restart it on networks
-/// it can't move to.
-pub async fn check_k3s_networks(installed: &Settings) -> Result<(), String> {
-    let Some(path) = installed.kubeconfig.as_ref().filter(|path| path.exists()) else {
-        return Ok(());
-    };
-    let client = installed.client(false).await?;
-    let nodes = match Api::<Node>::all(client.clone())
-        .list(&ListParams::default())
-        .await
-    {
-        Ok(nodes) => nodes.items,
-        Err(e @ kube::Error::Api(_)) => return Err(format!("listing Nodes: {e}")),
-        Err(_) => return Ok(()),
-    };
-    let services = Api::<ServiceCIDR>::all(client)
-        .get("kubernetes")
-        .await
-        .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
-    if on_k3s_networks(&nodes, &services) {
-        return Ok(());
-    }
-    Err(format!(
-        "the cluster at {} puts pods or Services outside {} and {}, the networks l8s install gives K3s, which can't move a cluster's: to install on it as it is, run l8s install --no-k3s; to move it, remove K3s and all it runs with sudo k3s-uninstall.sh, and run l8s install again",
-        path.display(),
-        k3s_network("--cluster-cidr"),
-        k3s_network("--service-cidr")
-    ))
-}
-
 pub fn render_gid() -> Result<u32, String> {
     let output = Command::new("getent")
         .args(["group", "render"])
@@ -356,12 +929,7 @@ pub fn plan(
     } = chosen;
     let k3s = !options.no_k3s && host.os == Os::Linux;
     let rancher_desktop = !options.no_k3s && host.os == Os::Windows;
-    if host.os == Os::Other && !options.no_k3s {
-        return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
-    }
-    if options.image_archive.is_some() && !k3s {
-        return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
-    }
+    refuse_what_doesnt_apply(host, options)?;
     let cpu = options.cpu || rancher_desktop;
     let mut steps = Vec::new();
     let kubeconfig = settings
@@ -394,16 +962,10 @@ pub fn plan(
             import.stdin = Some(Input::File(archive.clone()));
             Step::Run(import)
         });
-        steps.push(Step::K3sNetworks);
-        steps.extend(k3s_steps(
-            settings,
-            K3S_VERSION,
-            import,
-            &[format!(
-                "INSTALL_K3S_EXEC=--disable=traefik --secrets-encryption --flannel-backend=wireguard-native --embedded-registry --kubelet-arg={K3S_PID_CAP} {K3S_NETWORKS}"
-            )],
-            None,
-        ));
+        if host.k3s == K3sHere::Server {
+            steps.extend(k3s_here_steps(settings, options.panic));
+        }
+        steps.extend(k3s_server_steps(settings, import, options.panic, host));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(kubeconfig.clone());
@@ -427,10 +989,21 @@ pub fn plan(
         file: file.clone(),
         ..settings.clone()
     };
+    // The proxy the cluster's Jobs reach the internet through, as this host does; Rancher Desktop proxies its own.
+    let proxy = host
+        .proxy
+        .as_ref()
+        .filter(|_| !rancher_desktop)
+        .map(|proxy| {
+            let path = settings.dirs.cache.join("proxy-values.json");
+            steps.push(proxy.chart_values(path.clone()));
+            (path, proxy)
+        });
     steps.extend(chart_steps(
         &installed,
         chart,
         options,
+        proxy.as_ref().map(|(path, proxy)| (path.as_path(), *proxy)),
         (!cpu).then(|| {
             if options.device_groups.is_empty() {
                 host.render_gid.filter(|_| k3s).into_iter().collect()
@@ -443,14 +1016,43 @@ pub fn plan(
     Ok((Plan(steps), installed))
 }
 
+/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, or off
+/// x86-64, which Lemonade's image needs; and settings for a K3s l8s doesn't install here.
+fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String> {
+    let k3s = !options.no_k3s && host.os == Os::Linux;
+    if host.os == Os::Other && !options.no_k3s {
+        return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
+    }
+    if !options.no_k3s && host.arch != "x86_64" {
+        return Err(format!(
+            "Lemonade's image is x86-64 only, so l8s installs K3s or Rancher Desktop only on an x86-64 host, not {}; here, pass --no-k3s to install on an x86-64 cluster your kubeconfig reaches",
+            host.arch
+        ));
+    }
+    if options.panic == Panic::Hang && !k3s {
+        return Err("--no-panic-reboot sets up the kubelet of the K3s l8s installs on Linux, and this install runs none".to_owned());
+    }
+    if options.image_archive.is_some() && !k3s {
+        return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
+    }
+    if k3s && host.k3s == K3sHere::NoServer {
+        return Err(format!(
+            "K3s is on this host ({K3S_DATA} or {K3S_BINARY} exists), but not a K3s server l8s can read ({K3S_KUBECONFIG} doesn't), as on a host l8s join added: install on the cluster your kubeconfig reaches with l8s install --no-k3s, or remove K3s with sudo k3s-agent-uninstall.sh, which deletes its pods and data, and run l8s install again"
+        ));
+    }
+    Ok(())
+}
+
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
-/// `gpu_memory_mib` is the GPU memory the chart checks the engines against.
+/// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy`, the proxy and
+/// its values file, which Helm reads first.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
+    proxy: Option<(&Path, &Proxy)>,
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
@@ -494,6 +1096,7 @@ fn chart_steps(
         installed.chart_version.as_ref(),
     ));
     steps.push(Step::Kube(Kube::Namespace(installed.namespace.clone())));
+    steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
@@ -529,9 +1132,10 @@ fn chart_steps(
         set("backend", json!("cpu"));
     }
     chart_args.extend(
-        options
-            .values
-            .iter()
+        proxy
+            .map(|(values, _)| values)
+            .into_iter()
+            .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
     steps.push(Step::Helm(helm(
@@ -543,8 +1147,9 @@ fn chart_steps(
     steps
 }
 
-/// Waits for each Lemonade, then the gateway, if the release has one.
-fn rollout_steps(installed: &Settings) -> [Step; 2] {
+/// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
+/// register once Lemonade's pod has their memory.
+fn rollout_steps(installed: &Settings) -> [Step; 3] {
     [
         Step::Kube(Kube::Lemonades {
             namespace: installed.namespace.clone(),
@@ -553,6 +1158,10 @@ fn rollout_steps(installed: &Settings) -> [Step; 2] {
         Step::Kube(Kube::Rollout {
             namespace: installed.namespace.clone(),
             deployment: format!("{}-gateway", installed.release),
+        }),
+        Step::Kube(Kube::Engines {
+            namespace: installed.namespace.clone(),
+            selector: installed.selector("lemonade"),
         }),
     ]
 }
@@ -572,10 +1181,17 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
 
 /// Whether `l8s install --values` upgrades the release in place: it exists on the cluster l8s
 /// installed here before, or on the one the kubeconfig reaches with `--no-k3s`. On a first run,
-/// the kubeconfig's cluster isn't the one the install would make, so `installed` never runs then.
-pub fn upgrades(options: &Options, settings: &Settings) -> Result<bool, String> {
+/// or once `k3s-uninstall.sh` removed `k3s_server`, the datastore of the K3s whose kubeconfig l8s
+/// keeps, the kubeconfig's cluster isn't the one the install would make, so `installed` never runs
+/// then. config.json pins no context for the K3s l8s installs, so a kubeconfig there with a
+/// pinned context, as `--no-k3s` leaves, is another cluster's.
+pub fn upgrades(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
+    let uninstalled = settings.file.context.is_none()
+        && settings.kubeconfig.as_deref()
+            == Some(settings.dirs.config.join("kubeconfig").as_path())
+        && !k3s_server.exists();
     Ok(!options.values.is_empty()
-        && (options.no_k3s || settings.dirs.file().exists())
+        && (options.no_k3s || (settings.dirs.file().exists() && !uninstalled))
         && installed(settings)?)
 }
 
@@ -586,6 +1202,12 @@ pub fn upgrade(
     settings: &Settings,
     version: Option<&str>,
 ) -> Result<Plan, String> {
+    if options.panic == Panic::Hang {
+        return Err(format!(
+            "release {} exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic",
+            settings.release
+        ));
+    }
     if !options.models.is_empty()
         || options.cpu
         || options.gateway_image.is_some()
@@ -656,9 +1278,304 @@ pub fn upgrade_with(
             .map(str::to_owned),
     );
     args.extend(values);
-    steps.push(Step::Helm(helm(settings, args, &settings.namespace)));
+    steps.push(Step::HelmUpgrade(helm(settings, args, &settings.namespace)));
     steps.extend(rollout_steps(settings));
     Ok(Plan(steps))
+}
+
+/// An object in a release's manifest, by kind and name.
+#[derive(Deserialize)]
+struct ManifestObject {
+    kind: Option<String>,
+    metadata: Option<ManifestMetadata>,
+}
+
+#[derive(Deserialize)]
+struct ManifestMetadata {
+    name: Option<String>,
+}
+
+/// The models a release's values declare, and the engines its manifest serves, that an upgrade
+/// removes, each by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removals {
+    pub models: Vec<String>,
+    pub engines: Vec<String>,
+}
+
+impl fmt::Display for Removals {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if !self.models.is_empty() {
+            parts.push(format!("models {}", self.models.join(", ")));
+        }
+        if !self.engines.is_empty() {
+            parts.push(format!("engines {}", self.engines.join(", ")));
+        }
+        write!(f, "{}", parts.join(" and "))
+    }
+}
+
+impl Removals {
+    /// What `plan`'s upgrade removes from the release `settings` name, from the release's values
+    /// and manifest, and from Helm's server-side dry run of the same upgrade.
+    pub fn of(plan: &Plan, settings: &Settings) -> Result<Self, String> {
+        let upgrade = plan
+            .upgrade()
+            .ok_or("the plan has no one helm upgrade of the release")?;
+        let (program, args) = upgrade.argv.split_first().ok_or("no helm")?;
+        let output = Command::new(program)
+            .args(args)
+            .args(["--dry-run=server", "--output", "json"])
+            .output()
+            .map_err(|e| format!("{program}: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{upgrade} --dry-run=server failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let new: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
+        let values = models::release_values(settings)?;
+        let manifest = helm_output(settings, &["get", "manifest", &settings.release])?;
+        Self::between(&settings.release, &values, &manifest, &new)
+    }
+
+    /// The models in `values` but not in `new`'s config, and the engines in `manifest` but not in
+    /// `new`'s, where `new` is a Helm release as `helm upgrade --output json` prints it.
+    pub fn between(
+        release: &str,
+        values: &Value,
+        manifest: &str,
+        new: &Value,
+    ) -> Result<Self, String> {
+        let models = |values: &Value| -> Vec<String> {
+            values["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|model| model.as_str().or_else(|| model["name"].as_str()))
+                .map(str::to_owned)
+                .collect()
+        };
+        let engines = |manifest: &str| -> Result<Vec<String>, String> {
+            let objects: Vec<Option<ManifestObject>> = serde_saphyr::from_multiple(manifest)
+                .map_err(|e| format!("the release's manifest: {e}"))?;
+            Ok(objects
+                .into_iter()
+                .flatten()
+                .filter(|object| object.kind.as_deref() == Some("ModelDeployment"))
+                .filter_map(|object| object.metadata?.name)
+                // Named release-engine-hash, where the hash is of the engine's spec.
+                .filter_map(|name| {
+                    let engine = name.strip_prefix(&format!("{release}-"))?;
+                    Some(
+                        engine
+                            .rsplit_once('-')
+                            .map_or(engine, |(engine, _)| engine)
+                            .to_owned(),
+                    )
+                })
+                .collect())
+        };
+        let new_manifest = new["manifest"]
+            .as_str()
+            .ok_or("helm upgrade --dry-run=server printed no manifest")?;
+        let kept_models = models(&new["config"]);
+        let kept_engines = engines(new_manifest)?;
+        let mut removed = Self {
+            models: models(values)
+                .into_iter()
+                .filter(|model| !kept_models.contains(model))
+                .collect(),
+            engines: engines(manifest)?
+                .into_iter()
+                .filter(|engine| !kept_engines.contains(engine))
+                .collect(),
+        };
+        removed.models.sort();
+        removed.models.dedup();
+        removed.engines.sort();
+        removed.engines.dedup();
+        Ok(removed)
+    }
+
+    /// `plan`, saying what it removes, if `allow`; otherwise refuses a plan that removes anything.
+    pub fn allowed(self, plan: Plan, allow: bool) -> Result<Plan, String> {
+        if self.models.is_empty() && self.engines.is_empty() {
+            return Ok(plan);
+        }
+        if !allow {
+            return Err(format!(
+                "this upgrade removes {self} from the release, since a values file's models and engines replace the release's: list the ones to keep in the file too, or pass --allow-removal to remove them"
+            ));
+        }
+        let mut steps = vec![Step::Removes(self)];
+        steps.extend(plan.0);
+        Ok(Plan(steps))
+    }
+}
+
+/// The label l8s puts on its `helm upgrade` of a release, with a value of its own for each upgrade.
+pub const ATTEMPT: &str = "l8s-attempt";
+
+/// The release's revisions, oldest first, as `helm history` lists them, or none if it can't.
+fn revisions(settings: &Settings) -> Vec<Value> {
+    helm_output(settings, &["history", &settings.release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default()
+}
+
+/// What `recover` does after a failed upgrade, from the revision the upgrade made, if any, and
+/// Helm's history of the release, oldest first.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Recovery {
+    /// Helm made no revision, as when it refused the upgrade, or another operation held the
+    /// release, whose revisions a rollback would cut short.
+    NoRevision,
+    /// The revision Helm made isn't failed, so it's no failure of this upgrade's to undo.
+    NotFailed { made: i64, status: String },
+    /// Another operation made a newer revision, which a rollback would undo or cut short.
+    Superseded { made: i64, newer: i64 },
+    /// The revision failed, and no revision ever deployed.
+    NoneDeployed,
+    /// The revision failed: roll back to the last that deployed.
+    RollBack { to: i64 },
+}
+
+/// What to do after an upgrade whose revision is `made`, with the release's `history` as `helm
+/// history` lists it.
+pub fn recovery(made: Option<i64>, history: &[Value]) -> Recovery {
+    let Some(made) = made else {
+        return Recovery::NoRevision;
+    };
+    if let Some(newer) = history
+        .iter()
+        .filter_map(|r| r["revision"].as_i64())
+        .filter(|&revision| revision > made)
+        .max()
+    {
+        return Recovery::Superseded { made, newer };
+    }
+    let status = history
+        .iter()
+        .find(|r| r["revision"].as_i64() == Some(made))
+        .and_then(|r| r["status"].as_str())
+        .unwrap_or("unknown");
+    if status != "failed" {
+        return Recovery::NotFailed {
+            made,
+            status: status.to_owned(),
+        };
+    }
+    history
+        .iter()
+        .rev()
+        .find(|r| r["status"] == "deployed")
+        .and_then(|r| r["revision"].as_i64())
+        .map_or(Recovery::NoneDeployed, |to| Recovery::RollBack { to })
+}
+
+/// After an upgrade, labeled with `attempt`, failed with `failed`: why its revision's download Job
+/// failed, if it did, then a rollback to the last revision Helm deployed, which downloads that
+/// revision's models and starts Lemonade on them, if Helm made a revision and marked it failed.
+pub async fn recover(settings: &Settings, failed: String, attempt: &str) -> String {
+    let mut message = failed;
+    let client = settings.client(false).await.ok();
+    let release = &settings.release;
+    // Helm labels the Secret that records a revision with its upgrade's labels, and keeps them on
+    // a later revision made from that one, so the lowest with this attempt's label is the one it
+    // made.
+    let mut made = None;
+    if let Some(client) = &client
+        && let Ok(secrets) = Api::<Secret>::namespaced(client.clone(), &settings.namespace)
+            .list(
+                &ListParams::default()
+                    .labels(&format!("owner=helm,name={release},{ATTEMPT}={attempt}")),
+            )
+            .await
+    {
+        made = secrets
+            .items
+            .iter()
+            .filter_map(|s| {
+                s.metadata
+                    .labels
+                    .as_ref()?
+                    .get("version")?
+                    .parse::<i64>()
+                    .ok()
+            })
+            .min();
+    }
+    if let (Some(client), Some(made)) = (client, made)
+        && let Some(lines) = status::download_failure(client, settings, made).await
+    {
+        message.push_str("\nThe download Job failed:\n");
+        message.push_str(&lines);
+    }
+    let revision = match recovery(made, &revisions(settings)) {
+        Recovery::NoRevision => {
+            message.push_str(
+                "\nHelm made no new revision for this upgrade, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
+            );
+            return message;
+        }
+        Recovery::NotFailed { made, status } => {
+            return format!(
+                "{message}\nHelm's revision {made} is {status}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
+                settings.namespace
+            );
+        }
+        Recovery::Superseded { made, newer } => {
+            return format!(
+                "{message}\nHelm's revision {made} failed, but another operation has since made revision {newer}, so l8s rolls nothing back; helm -n {} history {release} shows them.",
+                settings.namespace
+            );
+        }
+        Recovery::NoneDeployed => {
+            message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
+            return message;
+        }
+        Recovery::RollBack { to } => to,
+    };
+    // helm rollback acts on the release's latest revision, so the history is read again just before
+    // it: another operation that began since then is still caught by Helm, which refuses a rollback
+    // while a revision is pending, but one that finished in between isn't.
+    if recovery(made, &revisions(settings)) != (Recovery::RollBack { to: revision }) {
+        return format!(
+            "{message}\nThe release changed after l8s read its history, so l8s rolls nothing back; helm -n {} history {release} shows what changed.",
+            settings.namespace
+        );
+    }
+    eprintln!("l8s: rolling {release} back to revision {revision}, the last that deployed");
+    let rolled = match helm_output(
+        settings,
+        &[
+            "rollback",
+            release,
+            &revision.to_string(),
+            "--timeout",
+            "30m",
+        ],
+    ) {
+        Ok(_) => format!(
+            "l8s rolled {release} back to revision {revision}, and Lemonade serves its models again once l8s status says so. Fix the values, and run l8s install again."
+        ),
+        Err(e) => format!(
+            "Rolling back to revision {revision} failed too, so Lemonade may stay stopped: {e}\nRoll back by hand once that's fixed: {}",
+            helm(
+                settings,
+                ["rollback".to_owned(), release.clone(), revision.to_string()],
+                &settings.namespace
+            )
+        ),
+    };
+    message.push('\n');
+    message.push_str(&rolled);
+    message
 }
 
 /// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls
@@ -719,13 +1636,15 @@ fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
 
 /// K3s's install script at `K3S_VERSION`, downloaded, then the steps `before` it, such as an image
 /// for K3s to import as it starts, then the script checked and passed to root with `variables`,
-/// such as `INSTALL_K3S_EXEC`, installing K3s `version`; with `deadline`, stopped after it.
+/// such as `INSTALL_K3S_EXEC`, installing K3s `version`; with `deadline`, stopped after it; with
+/// `proxy`, the proxy and what to reach directly, which the script passes on to K3s.
 pub fn k3s_steps(
     settings: &Settings,
     version: &str,
     before: impl IntoIterator<Item = Step>,
     variables: &[String],
     deadline: Option<(Duration, &'static str)>,
+    proxy: Option<(&Proxy, &[&str])>,
 ) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
     let mut steps = vec![Step::Run(Run::new([
@@ -737,17 +1656,131 @@ pub fn k3s_steps(
         format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
     ]))];
     steps.extend(before);
+    let shell = match proxy {
+        Some((proxy, direct)) => {
+            steps.push(proxy.k3s_env(direct));
+            // The proxy's settings reach the script from a file only root reads, never the command line.
+            vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                format!("set -a && . {K3S_PROXY_ENV} && set +a && exec sh -s -"),
+            ]
+        }
+        None => ["sh", "-s", "-"].map(str::to_owned).to_vec(),
+    };
     let mut run = Run::root(
         ["env".to_owned(), format!("INSTALL_K3S_VERSION={version}")]
             .into_iter()
             .chain(variables.iter().cloned())
-            .chain(["sh", "-s", "-"].map(str::to_owned)),
+            .chain(shell),
     );
     run.stdin = Some(Input::File(script));
     run.stdin_sha256 = Some(K3S_INSTALL_SH_SHA256);
     run.deadline = deadline;
     steps.push(Step::Run(run));
     steps
+}
+
+/// Reads the K3s server already here, through a copy of its own kubeconfig, and stops if K3s's
+/// installer, with the flags for `panic`, would change it past what it can take.
+fn k3s_here_steps(settings: &Settings, panic: Panic) -> [Step; 2] {
+    let here = settings.dirs.cache.join("k3s-here.yaml");
+    let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
+    copy.stdout = Some(here.clone());
+    [
+        Step::Run(copy),
+        Step::K3sHere {
+            kubeconfig: here,
+            flags: k3s_server_flags(panic),
+        },
+    ]
+}
+
+/// The flags K3s's installer gives the K3s server: its own, the kubelet's for `panic`, and the networks.
+fn k3s_server_flags(panic: Panic) -> Vec<String> {
+    K3S_SERVER_ARGS
+        .lines()
+        .chain(panic.kubelet_flags().split(' '))
+        .chain(K3S_NETWORKS.split(' '))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The API server's audit policy, which leaves out the watches of `settings`' release's gateway.
+fn audit_policy(settings: &Settings) -> String {
+    AUDIT_POLICY
+        .replace(
+            AUDIT_GATEWAY,
+            &format!(
+                "system:serviceaccount:{}:{}-gateway",
+                settings.namespace, settings.release
+            ),
+        )
+        .replace(
+            AUDIT_NAMESPACES,
+            &format!(r#"namespaces: ["{}", ""]"#, settings.namespace),
+        )
+}
+
+/// K3s's install script, as root, for the K3s server, with `before` it, such as an image for K3s
+/// to import, and the files its kubelet and API server read.
+fn k3s_server_steps(
+    settings: &Settings,
+    before: Option<Step>,
+    panic: Panic,
+    host: &Host,
+) -> Vec<Step> {
+    let server_files = [
+        Step::Run(Run::root([
+            "install",
+            "-d",
+            "-m",
+            "0700",
+            K3S_SERVER,
+            &format!("{K3S_SERVER}/logs"),
+        ])),
+        root_file(
+            K3S_AUDIT_POLICY,
+            "0600",
+            audit_policy(settings),
+            "the API server's audit policy: each request's metadata, never its body; no Leases, nor the gateway's watches",
+        ),
+        root_file(
+            K3S_ADMISSION,
+            "0600",
+            ADMISSION,
+            "admission: restricted Pod Security outside kube-system, and at most 5,000 events a second",
+        ),
+    ];
+    k3s_steps(
+        settings,
+        K3S_VERSION,
+        before
+            .into_iter()
+            .chain(panic.steps("k3s", host.panic_unit))
+            .chain(server_files),
+        &[format!(
+            "INSTALL_K3S_EXEC={}",
+            k3s_server_flags(panic).join(" ")
+        )],
+        None,
+        host.proxy.as_ref().map(|proxy| (proxy, &[][..])),
+    )
+}
+
+/// Root writes `text` to `path` with `mode`, which the plan names as `shown`.
+pub fn root_file(
+    path: &str,
+    mode: &str,
+    text: impl Into<String>,
+    shown: impl Into<String>,
+) -> Step {
+    let mut run = Run::root(["install", "-D", "-m", mode, "/dev/stdin", path]);
+    run.stdin = Some(Input::Bytes {
+        bytes: text.into().into_bytes(),
+        shown: shown.into(),
+    });
+    Step::Run(run)
 }
 
 /// Helm with `args`, on the cluster `settings` names, in `namespace`.
@@ -775,11 +1808,106 @@ pub fn is_local(chart: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
-    use crate::plan::golden;
+    use crate::plan::{golden, quote};
     use crate::test_support::FORK;
+
+    #[test]
+    fn the_wait_for_engines_selects_only_this_release_s_in_a_namespace_two_share() {
+        let engines = |release: &str| {
+            let installed = linux_settings(Flags {
+                namespace: Some("shared".to_owned()),
+                release: Some(release.to_owned()),
+                ..local_chart()
+            });
+            rollout_steps(&installed)
+                .into_iter()
+                .find_map(|step| match step {
+                    Step::Kube(Kube::Engines {
+                        namespace,
+                        selector,
+                    }) => Some((namespace, selector)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (alpha, beta) = (engines("alpha"), engines("beta"));
+        assert_eq!(alpha.0, "shared");
+        assert_eq!(beta.0, "shared");
+        assert_eq!(
+            alpha.1,
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=alpha,app.kubernetes.io/component=lemonade"
+        );
+        assert_eq!(
+            beta.1,
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=beta,app.kubernetes.io/component=lemonade"
+        );
+    }
+
+    #[test]
+    fn a_failed_upgrade_rolls_back_only_the_failed_revision_it_made_to_the_last_deployed() {
+        let history = |rows: &[(i64, &str)]| -> Vec<Value> {
+            rows.iter()
+                .map(|(revision, status)| serde_json::json!({"revision": revision, "status": status}))
+                .collect()
+        };
+        let made_and_failed = history(&[(1, "superseded"), (2, "deployed"), (3, "failed")]);
+        assert_eq!(recovery(None, &made_and_failed), Recovery::NoRevision);
+        assert_eq!(
+            recovery(Some(3), &made_and_failed),
+            Recovery::RollBack { to: 2 }
+        );
+        // Another operation's revision, still pending, or one Helm hasn't recorded.
+        let pending = history(&[(2, "deployed"), (3, "pending-upgrade")]);
+        assert_eq!(
+            recovery(Some(3), &pending),
+            Recovery::NotFailed {
+                made: 3,
+                status: "pending-upgrade".to_owned()
+            }
+        );
+        assert_eq!(
+            recovery(Some(4), &pending),
+            Recovery::NotFailed {
+                made: 4,
+                status: "unknown".to_owned()
+            }
+        );
+        // The last deployed, not the newest, nor one only superseded.
+        let several = history(&[
+            (1, "superseded"),
+            (2, "deployed"),
+            (3, "failed"),
+            (4, "failed"),
+        ]);
+        assert_eq!(recovery(Some(4), &several), Recovery::RollBack { to: 2 });
+        // Another operator's revision after this attempt's failed one, pending or done: a rollback
+        // would act on that newest one.
+        assert!(!matches!(
+            recovery(
+                Some(3),
+                &history(&[(2, "deployed"), (3, "failed"), (4, "pending-upgrade")])
+            ),
+            Recovery::RollBack { .. }
+        ));
+        for status in ["pending-upgrade", "deployed", "failed"] {
+            assert_eq!(
+                recovery(
+                    Some(3),
+                    &history(&[(2, "superseded"), (3, "failed"), (4, status)])
+                ),
+                Recovery::Superseded { made: 3, newer: 4 },
+                "{status}"
+            );
+        }
+        assert_eq!(
+            recovery(Some(1), &history(&[(1, "failed")])),
+            Recovery::NoneDeployed
+        );
+    }
 
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
         Settings::resolve(
@@ -795,9 +1923,13 @@ mod tests {
     fn linux() -> Host {
         Host {
             os: Os::Linux,
+            arch: "x86_64",
             login: "alice".to_owned(),
             render_gid: Some(992),
+            panic_unit: false,
+            proxy: None,
             gpu_memory_mib: Some(64_042),
+            k3s: K3sHere::None,
         }
     }
 
@@ -828,6 +1960,596 @@ mod tests {
                 .unwrap()
                 .0,
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_machine_hangs_on_a_panic_with_a_unit_in_place_of_the_kernel_settings() {
+        let options = Options {
+            cpu: true,
+            panic: Panic::Hang,
+            ..Options::default()
+        };
+        let hang = plan(&linux(), &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-no-panic-reboot", &hang);
+        let reboot = plan(
+            &linux(),
+            &Options {
+                panic: Panic::Reboot,
+                ..options
+            },
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(!hang.to_string().contains("--protect-kernel-defaults"));
+        assert!(!reboot.contains(NO_PANIC_REBOOT));
+        assert!(reboot.contains("--protect-kernel-defaults --kubelet-arg"));
+        let unit = no_panic_reboot_unit("k3s-agent");
+        for line in [
+            "After=k3s-agent.service",
+            "PartOf=k3s-agent.service",
+            "WantedBy=k3s-agent.service",
+            "Type=oneshot",
+            r#"if [ "$$(cat /proc/sys/kernel/panic)$$(cat /proc/sys/kernel/panic_on_oops)" != 00 ]; then sleep 2; z; exit; fi"#,
+        ] {
+            assert!(unit.contains(line), "{line}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reinstall_without_no_panic_reboot_removes_its_unit_and_reboots_on_a_panic() {
+        let host = Host {
+            panic_unit: true,
+            ..linux()
+        };
+        let options = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        let undone = plan(&host, &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-undo-no-panic-reboot", &undone);
+        let undone = undone.to_string();
+        let removed = undone
+            .find("sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service")
+            .unwrap();
+        assert!(
+            undone
+                .find("sudo systemctl disable --now l8s-no-panic-reboot.service")
+                .unwrap()
+                < removed
+        );
+        assert!(removed < undone.find("sudo sysctl -p").unwrap());
+        let kept = plan(
+            &host,
+            &Options {
+                panic: Panic::Hang,
+                ..options
+            },
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(!kept.contains("disable --now"), "{kept}");
+    }
+
+    #[test]
+    fn a_hang_needs_systemd_and_a_reboot_doesn_t() {
+        assert!(
+            check_panic(Panic::Hang, false)
+                .unwrap_err()
+                .contains("doesn't run systemd")
+        );
+        assert_eq!(check_panic(Panic::Hang, true), Ok(()));
+        assert_eq!(check_panic(Panic::Reboot, false), Ok(()));
+    }
+
+    #[test]
+    fn a_hang_writes_and_enables_the_unit_for_its_service_and_a_reboot_removes_it() {
+        let written = |steps: &[Step]| -> Vec<(String, Vec<u8>)> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Run(Run {
+                        argv,
+                        stdin: Some(Input::Bytes { bytes, .. }),
+                        ..
+                    }) => Some((argv.last()?.clone(), bytes.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let commands = |steps: &[Step]| -> Vec<String> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Run(run) if run.stdin.is_none() => Some(run.argv.join(" ")),
+                    _ => None,
+                })
+                .collect()
+        };
+        for service in ["k3s", "k3s-agent"] {
+            let hang = Panic::Hang.steps(service, false);
+            assert_eq!(
+                written(&hang),
+                [(
+                    NO_PANIC_REBOOT_UNIT.to_owned(),
+                    no_panic_reboot_unit(service).into_bytes()
+                )]
+            );
+            assert_eq!(
+                commands(&hang),
+                [
+                    format!("rm -f {KUBELET_SYSCTLS_FILE}"),
+                    format!("systemctl enable {NO_PANIC_REBOOT}")
+                ]
+            );
+            assert_eq!(Panic::Hang.steps(service, true), hang);
+        }
+        let reboot = Panic::Reboot.steps("k3s", true);
+        assert_eq!(
+            commands(&reboot),
+            [
+                format!("systemctl disable --now {NO_PANIC_REBOOT}"),
+                format!("rm -f {NO_PANIC_REBOOT_UNIT}"),
+                format!("sysctl -p {KUBELET_SYSCTLS_FILE}")
+            ]
+        );
+        assert_eq!(
+            written(&reboot),
+            [(
+                KUBELET_SYSCTLS_FILE.to_owned(),
+                KUBELET_SYSCTLS.as_bytes().to_vec()
+            )]
+        );
+        assert_eq!(
+            commands(&Panic::Reboot.steps("k3s", false)),
+            [format!("sysctl -p {KUBELET_SYSCTLS_FILE}")]
+        );
+        assert!(
+            Panic::Reboot
+                .kubelet_flags()
+                .starts_with("--protect-kernel-defaults --kubelet-arg=")
+        );
+        assert!(
+            !Panic::Hang
+                .kubelet_flags()
+                .contains("protect-kernel-defaults")
+        );
+    }
+
+    fn proxy() -> Proxy {
+        Proxy {
+            https: "http://alice:s3cret@proxy.example.lan:3128".to_owned(),
+            http: None,
+            no: vec!["corp.example".to_owned(), "localhost".to_owned()],
+            addresses: vec!["10.1.2.3".parse().unwrap()],
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn behind_a_proxy_k3s_gets_it_from_a_file_only_root_reads_and_the_plan_hides_its_password() {
+        let host = Host {
+            proxy: Some(proxy()),
+            ..linux()
+        };
+        let options = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        let planned = plan(&host, &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-proxy", &planned);
+        assert!(!planned.to_string().contains("s3cret"), "{planned}");
+        let written = planned
+            .0
+            .iter()
+            .find_map(|step| match step {
+                Step::Run(Run {
+                    argv,
+                    stdin: Some(Input::Bytes { bytes, .. }),
+                    ..
+                }) if argv.last().map(String::as_str) == Some(K3S_PROXY_ENV) => {
+                    Some((argv.clone(), String::from_utf8(bytes.clone()).unwrap()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(written.0[..4], ["install", "-D", "-m", "0600"]);
+        assert_eq!(
+            written.1,
+            "HTTPS_PROXY='http://alice:s3cret@proxy.example.lan:3128'\nNO_PROXY='localhost,127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,198.18.0.0/15,.svc,.cluster.local,corp.example'\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn k3s_s_installer_runs_with_the_proxy_its_file_holds() {
+        let dir = std::env::temp_dir().join(format!("l8s-proxy-env-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("l8s-proxy.env");
+        let steps = k3s_steps(
+            &linux_settings(local_chart()),
+            K3S_VERSION,
+            [],
+            &[],
+            None,
+            Some((&proxy(), &["server.example.lan"])),
+        );
+        let mut runs = steps.iter().filter_map(|step| match step {
+            Step::Run(run) => Some(run),
+            _ => None,
+        });
+        let Some(Input::Bytes { bytes, .. }) = &runs
+            .find(|run| run.argv.last().map(String::as_str) == Some(K3S_PROXY_ENV))
+            .unwrap()
+            .stdin
+        else {
+            panic!("no proxy file")
+        };
+        fs::write(&file, bytes).unwrap();
+        let installer = runs.find(|run| run.stdin_sha256.is_some()).unwrap();
+        let argv: Vec<String> = installer
+            .argv
+            .iter()
+            .map(|arg| arg.replace(K3S_PROXY_ENV, file.to_str().unwrap()))
+            .collect();
+        let mut script = Command::new(&argv[0])
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(
+            &mut script.stdin.take().unwrap(),
+            br#"echo "$INSTALL_K3S_VERSION $HTTPS_PROXY $NO_PROXY""#,
+        )
+        .unwrap();
+        let output = script.wait_with_output().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!(
+                "{K3S_VERSION} {} {}\n",
+                proxy().https,
+                proxy().no_proxy(&["server.example.lan"])
+            )
+        );
+    }
+
+    #[test]
+    fn the_proxy_comes_from_either_case_of_each_variable_with_its_address() {
+        let env = |vars: &[(&str, &str)]| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect();
+            move |name: &str| {
+                vars.iter()
+                    .find(|(given, _)| given == name)
+                    .map(|(_, value)| value.clone())
+            }
+        };
+        assert_eq!(Proxy::from_vars(env(&[("NO_PROXY", "a")])), None);
+        assert_eq!(Proxy::from_vars(env(&[("HTTPS_PROXY", "")])), None);
+        assert_eq!(
+            Proxy::from_vars(env(&[
+                ("https_proxy", "http://bob:pw@10.1.2.3:3128/"),
+                ("no_proxy", " corp.example, ,.lan ")
+            ])),
+            Some(Proxy {
+                https: "http://bob:pw@10.1.2.3:3128/".to_owned(),
+                http: None,
+                no: vec!["corp.example".to_owned(), ".lan".to_owned()],
+                addresses: vec!["10.1.2.3".parse().unwrap()],
+            })
+        );
+        let upper = Proxy::from_vars(env(&[
+            ("HTTPS_PROXY", "http://[fd00::3]:3128"),
+            ("https_proxy", "http://ignored:1"),
+            ("HTTP_PROXY", "http://[fd00::3]:3128"),
+        ]))
+        .unwrap();
+        assert_eq!(upper.https, "http://[fd00::3]:3128");
+        assert_eq!(upper.http.as_deref(), Some("http://[fd00::3]:3128"));
+        assert_eq!(upper.addresses, ["fd00::3".parse::<IpAddr>().unwrap()]);
+    }
+
+    #[test]
+    fn a_proxy_without_a_scheme_is_http_and_its_password_still_goes_to_a_secret() {
+        let given = Proxy::from_vars(|name| {
+            (name == "HTTPS_PROXY" || name == "HTTP_PROXY")
+                .then(|| "alice:s3cret@10.1.2.3:3128".to_owned())
+        })
+        .unwrap();
+        assert_eq!(given.https, "http://alice:s3cret@10.1.2.3:3128");
+        assert_eq!(
+            given.http.as_deref(),
+            Some("http://alice:s3cret@10.1.2.3:3128")
+        );
+        assert_eq!(given.addresses, ["10.1.2.3".parse::<IpAddr>().unwrap()]);
+        let Step::Private { text, .. } = given.chart_values(PathBuf::from("v.json")) else {
+            unreachable!()
+        };
+        let values: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(values["proxy"]["https"], "http://10.1.2.3:3128");
+        assert_eq!(values["proxy"]["existingSecret"], PROXY_SECRET);
+        assert!(given.secret("lemonade").is_some());
+        let shown = format!("{}", given.k3s_env(&[]));
+        assert!(!shown.contains("s3cret"), "{shown}");
+        assert!(shown.contains("http://***@10.1.2.3:3128"), "{shown}");
+    }
+
+    #[test]
+    fn a_proxy_s_password_goes_to_a_secret_and_never_into_helm_s_values() {
+        let values = |proxy: &Proxy| {
+            let Step::Private { text, shown, .. } = proxy.chart_values(PathBuf::from("v.json"))
+            else {
+                unreachable!()
+            };
+            assert_eq!(text, shown);
+            serde_json::from_str::<Value>(&text).unwrap()["proxy"].clone()
+        };
+        let with = proxy();
+        let given = values(&with);
+        assert_eq!(given["https"], "http://proxy.example.lan:3128");
+        assert_eq!(given["existingSecret"], PROXY_SECRET);
+        assert!(!given.to_string().contains("s3cret"), "{given}");
+        let Some(Step::Kube(Kube::ProxySecret {
+            namespace,
+            name,
+            url: Input::Bytes { bytes, .. },
+        })) = with.secret("ai")
+        else {
+            panic!("no Secret for a proxy with a password")
+        };
+        assert_eq!((namespace.as_str(), name.as_str()), ("ai", PROXY_SECRET));
+        assert_eq!(bytes, with.https.as_bytes());
+        let without = Proxy {
+            https: "http://proxy.example.lan:3128".to_owned(),
+            ..proxy()
+        };
+        assert_eq!(values(&without)["https"], "http://proxy.example.lan:3128");
+        assert_eq!(values(&without)["existingSecret"], "");
+        assert!(without.secret("ai").is_none());
+        let token = Proxy {
+            https: "http://TOKEN@proxy.example.lan:3128".to_owned(),
+            ..proxy()
+        };
+        assert_eq!(values(&token)["https"], "http://proxy.example.lan:3128");
+        assert_eq!(values(&token)["existingSecret"], PROXY_SECRET);
+        assert!(token.secret("ai").is_some());
+        assert!(!format!("{}", token.k3s_env(&[])).contains("TOKEN"));
+        for (url, bare) in [
+            (
+                "http://alice:s3cret@proxy:3128/",
+                Some("http://proxy:3128/"),
+            ),
+            ("http://TOKEN@proxy:3128", Some("http://proxy:3128")),
+            ("http://proxy:3128", None),
+            ("proxy:3128", None),
+        ] {
+            assert_eq!(without_credentials(url).as_deref(), bare, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_url_s_password_never_reaches_a_plan() {
+        for (url, shown) in [
+            (
+                "http://alice:s3cret@proxy.example.lan:3128",
+                "http://***@proxy.example.lan:3128",
+            ),
+            ("http://alice:p@ss@proxy:3128/", "http://***@proxy:3128/"),
+            ("http://TOKEN@proxy:3128", "http://***@proxy:3128"),
+            (
+                "http://proxy.example.lan:3128",
+                "http://proxy.example.lan:3128",
+            ),
+            ("proxy:3128", "proxy:3128"),
+        ] {
+            assert_eq!(redacted(url), shown);
+        }
+        let quoted = Proxy {
+            https: "http://bob:it's@proxy:3128".to_owned(),
+            ..proxy()
+        }
+        .k3s_env(&[]);
+        let Step::Run(Run {
+            stdin: Some(Input::Bytes { bytes, .. }),
+            ..
+        }) = quoted
+        else {
+            unreachable!()
+        };
+        assert!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .starts_with(r"HTTPS_PROXY='http://bob:it'\''s@proxy:3128'")
+        );
+    }
+
+    #[test]
+    fn the_audit_log_never_takes_a_body() {
+        let policy: Value = serde_saphyr::from_str(AUDIT_POLICY).unwrap();
+        let rules = policy["rules"].as_array().unwrap();
+        assert_eq!(rules.last().unwrap()["level"], "Metadata");
+        for rule in rules {
+            assert!(
+                ["None", "Metadata"].contains(&rule["level"].as_str().unwrap()),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_audit_log_leaves_out_only_the_release_s_gateway_s_watches_of_what_it_may_read() {
+        assert!(AUDIT_POLICY.contains(AUDIT_GATEWAY));
+        assert!(AUDIT_POLICY.contains(AUDIT_NAMESPACES));
+        let settings = Settings {
+            namespace: "ai".to_owned(),
+            release: "team".to_owned(),
+            ..linux_settings(released())
+        };
+        let policy: Value = serde_saphyr::from_str(&audit_policy(&settings)).unwrap();
+        let gateway = policy["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rule| rule.get("users").is_some())
+            .unwrap();
+        assert_eq!(
+            gateway,
+            &json!({
+                "level": "None",
+                "users": ["system:serviceaccount:ai:team-gateway"],
+                "verbs": ["list", "watch"],
+                "namespaces": ["ai", ""],
+                "resources": [
+                    {"group": "l8s.lemonade-server.ai", "resources": ["users", "sessions", "models", "modeldeployments", "tools"]},
+                    {"group": "discovery.k8s.io", "resources": ["endpointslices"]},
+                    {"group": "", "resources": ["nodes"]},
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn pod_security_restricts_every_namespace_but_kube_system() {
+        let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
+        let config = &admission["plugins"][0]["configuration"];
+        assert_eq!(admission["plugins"][0]["name"], "PodSecurity");
+        assert_eq!(
+            config["defaults"],
+            json!({
+                "enforce": "restricted",
+                "enforce-version": "latest",
+                "audit": "restricted",
+                "audit-version": "latest",
+                "warn": "restricted",
+                "warn-version": "latest",
+            })
+        );
+        assert_eq!(config["exemptions"], json!({"namespaces": ["kube-system"]}));
+    }
+
+    #[test]
+    fn the_api_server_reads_the_files_the_install_writes_before_k3s_starts() {
+        let steps = plan(
+            &linux(),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .0;
+        let k3s = steps
+            .iter()
+            .position(|step| matches!(step, Step::Run(run) if run.stdin_sha256.is_some()))
+            .unwrap();
+        let Step::Run(install) = &steps[k3s] else {
+            unreachable!()
+        };
+        let flags = install.argv.join(" ");
+        let written: Vec<(&str, Vec<u8>)> = steps[..k3s]
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run(Run {
+                    argv,
+                    stdin: Some(Input::Bytes { bytes, .. }),
+                    ..
+                }) => Some((argv.last()?.as_str(), bytes.clone())),
+                _ => None,
+            })
+            .collect();
+        for (path, text, flag) in [
+            (K3S_AUDIT_POLICY, AUDIT_POLICY, "audit-policy-file"),
+            (K3S_ADMISSION, ADMISSION, "admission-control-config-file"),
+        ] {
+            assert!(
+                written.contains(&(path, text.as_bytes().to_vec())),
+                "{path}"
+            );
+            assert!(flags.contains(&format!("{flag}={path} ")), "{flags}");
+        }
+        assert!(
+            written
+                .iter()
+                .any(|(path, _)| *path == KUBELET_SYSCTLS_FILE)
+        );
+        let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
+        let plugins: Vec<&str> = admission["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|plugin| plugin["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(plugins, ["PodSecurity", "EventRateLimit"]);
+        assert!(flags.contains("enable-admission-plugins=NodeRestriction,EventRateLimit,"));
+    }
+
+    #[test]
+    fn the_playbook_s_k3s_server_is_hardened_as_the_install_s() {
+        let playbook = include_str!("../../../docs/playbooks/several-hosts.md")
+            .replace('\r', "")
+            .replace("\n   ", "\n");
+        for text in [AUDIT_POLICY, ADMISSION, &no_panic_reboot_unit("k3s")] {
+            assert!(playbook.contains(text), "{text}");
+        }
+        assert!(playbook.contains(&format!(
+            "printf '%s\\n' {} |",
+            KUBELET_SYSCTLS.trim_end().replace('\n', " ")
+        )));
+        let installed = plan(
+            &linux(),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        let (_, exec) = installed.split_once("'INSTALL_K3S_EXEC=").unwrap();
+        let (exec, _) = exec.split_once('\'').unwrap();
+        let mut installed: Vec<String> = exec.split(' ').map(str::to_owned).collect();
+        let (_, config) = playbook
+            .split_once("sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF\n")
+            .unwrap();
+        let (config, _) = config.split_once("\nEOF\n").unwrap();
+        let config: serde_json::Map<String, Value> = serde_saphyr::from_str(config).unwrap();
+        let mut written: Vec<String> = config
+            .into_iter()
+            .filter(|(key, _)| !["node-name", "tls-san"].contains(&key.as_str()))
+            .flat_map(|(key, value)| {
+                let values = match value {
+                    Value::Array(values) => values,
+                    value => vec![value],
+                };
+                values.into_iter().map(move |value| match value {
+                    Value::Bool(true) => format!("--{key}"),
+                    Value::String(value) => format!("--{key}={value}"),
+                    value => format!("--{key}={value}"),
+                })
+            })
+            .collect();
+        installed.sort();
+        written.sort();
+        assert_eq!(written, installed);
     }
 
     #[test]
@@ -880,23 +2602,112 @@ mod tests {
         ));
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn k3s_installs_where_no_cluster_answers_at_the_kubeconfig() {
-        let dir = std::env::temp_dir().join(format!("l8s-k3s-networks-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let kubeconfig = dir.join("kubeconfig");
-        let installed = Settings {
-            kubeconfig: Some(kubeconfig.clone()),
-            ..linux_settings(local_chart())
+    #[test]
+    #[cfg(unix)]
+    fn a_k3s_server_already_here_is_read_before_anything_changes() {
+        let plan_on = |k3s| {
+            plan(
+                &Host { k3s, ..linux() },
+                &Options::default(),
+                &linux_settings(local_chart()),
+                None,
+            )
         };
-        check_k3s_networks(&installed).await.unwrap();
-        fs::write(
-            &kubeconfig,
-            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
+        let (here_plan, _) = plan_on(K3sHere::Server).unwrap();
+        golden("install-linux-k3s-here", &here_plan);
+        let Plan(steps) = here_plan;
+        let here = PathBuf::from("/home/alice/.cache/l8s/k3s-here.yaml");
+        let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
+        copy.stdout = Some(here.clone());
+        assert_eq!(steps[0], Step::Run(copy));
+        assert_eq!(
+            steps[1],
+            Step::K3sHere {
+                kubeconfig: here,
+                flags: k3s_server_flags(Panic::Reboot),
+            }
+        );
+        let (Plan(fresh), _) = plan_on(K3sHere::None).unwrap();
+        assert!(
+            !fresh
+                .iter()
+                .any(|step| matches!(step, Step::K3sHere { .. }))
+        );
+        let agent = plan_on(K3sHere::NoServer).unwrap_err();
+        assert!(agent.contains("l8s install --no-k3s"), "{agent}");
+    }
+
+    #[test]
+    fn a_k3s_server_here_is_refused_unless_on_l8s_s_networks_and_at_most_one_minor_back() {
+        let server = |pods: &str, services: &str, version: &str, args: &[&str]| K3sServer {
+            nodes: vec![serde_json::from_value(json!({"spec": {"podCIDRs": [pods]}})).unwrap()],
+            services: serde_json::from_value(
+                json!({"metadata": {"name": "kubernetes"}, "spec": {"cidrs": [services]}}),
+            )
+            .unwrap(),
+            version: version.to_owned(),
+            traefik: !args.contains(&"--disable=traefik"),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        };
+        let flags = k3s_server_flags(Panic::Reboot);
+        let foreign = server(
+            "10.42.0.0/24",
+            "10.43.0.0/16",
+            "v1.36.4+k3s1",
+            &["--tls-san=k3s.example.lan"],
         )
-        .unwrap();
-        check_k3s_networks(&installed).await.unwrap();
-        fs::remove_dir_all(&dir).unwrap();
+        .check(&flags)
+        .unwrap_err();
+        assert_eq!(
+            foreign,
+            "K3s v1.36.4+k3s1 already runs here, and l8s install would move its pods from 10.42.0.0/24 and its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which K3s can't do to a running cluster; take it from v1.36.4+k3s1 to v1.37.2+k3s1; remove Traefik; drop its flags --tls-san=k3s.example.lan. To install Lemonnetes on it as it is, run l8s install --no-k3s; to let l8s install set K3s up, remove it and all it runs with sudo k3s-uninstall.sh, and run l8s install again"
+        );
+        let mut unassigned = server(
+            "10.42.0.0/24",
+            "10.43.0.0/16",
+            "v1.37.2+k3s1",
+            &["--disable=traefik"],
+        );
+        unassigned.nodes = vec![serde_json::from_value(json!({"spec": {}})).unwrap()];
+        let refused = unassigned.check(&flags).unwrap_err();
+        assert!(
+            refused.contains("would move its pods, which have no network yet, and its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which"),
+            "{refused}"
+        );
+        let ours = [
+            "--disable=traefik",
+            "--cluster-cidr=198.18.0.0/16",
+            "--service-cidr=198.19.0.0/17",
+        ];
+        for version in ["v1.37.2+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
+            server("198.18.0.0/24", "198.19.0.0/17", version, &ours)
+                .check(&flags)
+                .unwrap();
+        }
+        for (version, refused) in [
+            (
+                "v1.37.2+k3s2",
+                "take it back from v1.37.2+k3s2 to v1.37.2+k3s1",
+            ),
+            ("v1.38.0+k3s1", "take it back from v1.38.0+k3s1"),
+            ("v1.35.5+k3s1", "more than one minor version at once"),
+        ] {
+            let error = server("198.18.0.0/24", "198.19.0.0/17", version, &ours)
+                .check(&flags)
+                .unwrap_err();
+            assert!(error.contains(refused), "{error}");
+            assert!(error.contains("l8s install --no-k3s"), "{error}");
+        }
+    }
+
+    #[test]
+    fn k3s_s_service_arguments_come_from_systemctl_show() {
+        let shown = "{ path=/usr/local/bin/k3s ; argv[]=/usr/local/bin/k3s server --tls-san=k3s.example.lan --disable=traefik ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n";
+        assert_eq!(
+            service_args(shown),
+            ["--tls-san=k3s.example.lan", "--disable=traefik"]
+        );
+        assert_eq!(service_args(""), Vec::<String>::new());
     }
 
     fn released() -> Flags {
@@ -935,7 +2746,88 @@ mod tests {
         };
         let first = linux_settings(released());
         assert!(!first.dirs.file().exists());
-        assert!(!upgrades(&options, &first).unwrap());
+        assert!(!upgrades(&options, &first, Path::new(K3S_SERVER)).unwrap());
+    }
+
+    /// After `k3s-uninstall.sh`, config.json still names the kubeconfig l8s copied from the removed
+    /// K3s, whose server no longer answers; real Helm runs against it, so only the datastore's
+    /// absence keeps the install from failing as unreachable.
+    #[cfg(unix)]
+    #[test]
+    fn values_files_install_afresh_once_k3s_s_datastore_is_gone_whatever_config_json_says() {
+        let cluster = UnreachableCluster::new();
+        let dir = std::env::temp_dir().join(format!("l8s-uninstalled-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::copy(&cluster.0, &kubeconfig).unwrap();
+        let file = File {
+            kubeconfig: Some(kubeconfig),
+            ..File::default()
+        };
+        file.write(&dir.join("config.json")).unwrap();
+        let installed = Settings::resolve(
+            Flags::default(),
+            file,
+            Dirs {
+                config: dir.clone(),
+                cache: dir.join("cache"),
+            },
+        );
+        let options = Options {
+            values: vec![PathBuf::from("upgrade.yaml")],
+            ..Options::default()
+        };
+        let removed = dir.join("server");
+        let fresh = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &removed)
+        };
+        fs::create_dir_all(&removed).unwrap();
+        let unreachable = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &removed)
+        };
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fresh, Ok(false));
+        let refused = unreachable.unwrap_err();
+        assert!(refused.contains("cluster unreachable"), "{refused}");
+    }
+
+    /// `--no-k3s` pins the context of the kubeconfig it used, which may sit where l8s keeps the
+    /// one it copies from K3s, as on kind in Your first hour's check.
+    #[cfg(unix)]
+    #[test]
+    fn values_files_upgrade_a_no_k3s_install_whose_kubeconfig_sits_where_l8s_keeps_k3s_s() {
+        let cluster = UnreachableCluster::new();
+        let dir = std::env::temp_dir().join(format!("l8s-no-k3s-here-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::copy(&cluster.0, &kubeconfig).unwrap();
+        let file = File {
+            kubeconfig: Some(kubeconfig),
+            context: Some("l8s-test".to_owned()),
+            ..File::default()
+        };
+        file.write(&dir.join("config.json")).unwrap();
+        let installed = Settings::resolve(
+            Flags::default(),
+            file,
+            Dirs {
+                config: dir.clone(),
+                cache: dir.join("cache"),
+            },
+        );
+        let options = Options {
+            values: vec![PathBuf::from("engines.yaml")],
+            ..Options::default()
+        };
+        let upgrading = {
+            let _fork = FORK.lock().unwrap();
+            upgrades(&options, &installed, &dir.join("server"))
+        };
+        fs::remove_dir_all(&dir).unwrap();
+        let refused = upgrading.unwrap_err();
+        assert!(refused.contains("cluster unreachable"), "{refused}");
     }
 
     #[cfg(unix)]
@@ -952,6 +2844,15 @@ mod tests {
             "install-values-upgrade",
             &upgrade(&options, &linux_settings(released()), None).unwrap(),
         );
+        let hang = Options {
+            values: options.values.clone(),
+            panic: Panic::Hang,
+            ..Options::default()
+        };
+        assert_eq!(
+            upgrade(&hang, &linux_settings(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic"
+        );
         let with_model = Options {
             models: vec!["Qwen3-0.6B-GGUF".to_owned()],
             ..options
@@ -960,6 +2861,31 @@ mod tests {
             upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_values_upgrade_has_exactly_one_upgrade_and_the_removal_check_reads_it() {
+        let options = Options {
+            values: vec![PathBuf::from("upgrade.yaml")],
+            ..Options::default()
+        };
+        let upgraded = upgrade(&options, &linux_settings(released()), None).unwrap();
+        let read = upgraded.upgrade().unwrap();
+        assert_eq!(read.argv[1..3], ["upgrade", "lemonade"]);
+        assert!(read.argv.contains(&"upgrade.yaml".to_owned()), "{read}");
+        // A second one, which no plan has, leaves the check nothing to pick.
+        let mut twice = upgraded.clone();
+        twice.0.push(Step::HelmUpgrade(read.clone()));
+        assert!(twice.upgrade().is_none());
+        // An install's helm upgrade --install upgrades no existing release.
+        let installing = Options {
+            models: vec!["Qwen3-0.6B-GGUF".to_owned()],
+            ..Options::default()
+        };
+        let (installed, _) =
+            plan(&linux(), &installing, &linux_settings(released()), None).unwrap();
+        assert!(installed.upgrade().is_none());
     }
 
     /// This host's own checks, on a Strix Halo's KFD files: a K3s install on its GPU reads them,
@@ -1046,15 +2972,20 @@ mod tests {
     #[cfg(unix)]
     impl UnreachableCluster {
         fn new() -> Self {
+            static MADE: AtomicUsize = AtomicUsize::new(0);
             let port = TcpListener::bind("127.0.0.1:0")
                 .unwrap()
                 .local_addr()
                 .unwrap()
                 .port();
-            let path = std::env::temp_dir().join(format!(
-                "l8s-install-unreachable-{}.yaml",
-                std::process::id()
+            // A directory of its own, since tests in one process run several at once.
+            let dir = std::env::temp_dir().join(format!(
+                "l8s-install-unreachable-{}-{}",
+                std::process::id(),
+                MADE.fetch_add(1, Ordering::Relaxed)
             ));
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join("kubeconfig.yaml");
             fs::write(
                 &path,
                 format!(
@@ -1080,7 +3011,9 @@ mod tests {
     #[cfg(unix)]
     impl Drop for UnreachableCluster {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+            if let Some(dir) = self.0.parent() {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
     }
 
@@ -1152,9 +3085,13 @@ mod tests {
     fn windows_starts_rancher_desktop_and_runs_on_the_cpu() {
         let host = Host {
             os: Os::Windows,
+            arch: "x86_64",
             login: "alice".to_owned(),
             render_gid: None,
+            panic_unit: false,
+            proxy: None,
             gpu_memory_mib: None,
+            k3s: K3sHere::None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1270,6 +3207,91 @@ mod tests {
     }
 
     #[test]
+    fn only_an_x86_64_host_installs_k3s_or_rancher_desktop_since_lemonade_s_image_is_x86_64_only() {
+        for os in [Os::Linux, Os::Windows] {
+            let arm = Host {
+                os,
+                arch: "aarch64",
+                ..linux()
+            };
+            let refused = plan(
+                &arm,
+                &Options::default(),
+                &linux_settings(local_chart()),
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                refused.contains("x86-64 only") && refused.contains("--no-k3s"),
+                "{refused}"
+            );
+            let elsewhere = Options {
+                no_k3s: true,
+                ..Options::default()
+            };
+            assert!(plan(&arm, &elsewhere, &linux_settings(local_chart()), None).is_ok());
+        }
+    }
+
+    #[test]
+    fn no_panic_reboot_is_refused_where_l8s_installs_no_k3s() {
+        let hang = |no_k3s| Options {
+            panic: Panic::Hang,
+            no_k3s,
+            ..Options::default()
+        };
+        let windows = Host {
+            os: Os::Windows,
+            ..linux()
+        };
+        for (host, options) in [(linux(), hang(true)), (windows, hang(false))] {
+            let refused = plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err();
+            assert!(refused.contains("--no-panic-reboot"), "{refused}");
+        }
+        assert!(plan(&linux(), &hang(false), &linux_settings(local_chart()), None).is_ok());
+    }
+
+    #[test]
+    fn the_chart_gets_the_shell_s_proxy_with_no_k3s_too_but_not_in_rancher_desktop() {
+        let options = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
+        let behind = |os| Host {
+            os,
+            proxy: Some(proxy()),
+            ..linux()
+        };
+        let settings = linux_settings(local_chart());
+        let elsewhere = plan(&behind(Os::Linux), &options, &settings, None)
+            .unwrap()
+            .0
+            .to_string();
+        // Joined and quoted as the plan does, so Windows' separator passes too.
+        let values = settings.dirs.cache.join("proxy-values.json");
+        let given = format!("-f {}", quote(&values.display().to_string()));
+        assert!(elsewhere.contains(&given), "{given} in {elsewhere}");
+        assert_eq!(
+            format!("-f {}", quote(r"/home/alice/.cache/l8s\proxy-values.json")),
+            r"-f '/home/alice/.cache/l8s\proxy-values.json'"
+        );
+        assert!(!elsewhere.contains("l8s-proxy.env"), "{elsewhere}");
+        let rancher_desktop = plan(
+            &behind(Os::Windows),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            !rancher_desktop.contains("proxy-values"),
+            "{rancher_desktop}"
+        );
+    }
+
+    #[test]
     fn what_doesnt_apply_is_refused() {
         let archive = Options {
             image_archive: Some(PathBuf::from("gateway.tar")),
@@ -1316,9 +3338,13 @@ mod tests {
     fn a_released_l8s_installs_its_release_s_chart_on_windows() {
         let host = Host {
             os: Os::Windows,
+            arch: "x86_64",
             login: "alice".to_owned(),
             render_gid: None,
+            panic_unit: false,
+            proxy: None,
             gpu_memory_mib: None,
+            k3s: K3sHere::None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1420,6 +3446,75 @@ mod tests {
         );
     }
 
+    /// The chart as real Helm renders it with `values`, on the CPU on one node.
+    #[cfg(unix)]
+    fn rendered(values: &Value) -> String {
+        let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+        let output = {
+            let _fork = FORK.lock().unwrap();
+            Command::new("helm")
+                .arg("template")
+                .arg("lemonade")
+                .arg(&chart)
+                .args(["--kube-version", "1.37.0", "--set", "node=host-1"])
+                .args(["--set", "gateway.image=l8s-gateway:test", "--set-json"])
+                .arg(r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#)
+                .args(["--set-json", &format!("models={}", values["models"])])
+                .args(["--set-json", &format!("engines={}", values["engines"])])
+                .args([
+                    "--set",
+                    "backend=cpu",
+                    "--set-json",
+                    r#"devices={"amd.com/gpu":0}"#,
+                ])
+                .output()
+                .unwrap()
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Real Helm renders both releases, as `helm get manifest` and `helm upgrade --dry-run` give them.
+    #[cfg(unix)]
+    #[test]
+    fn a_values_file_that_leaves_out_a_model_removes_it_and_its_engine_and_l8s_refuses_it() {
+        let old =
+            json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let release = |values: &Value| json!({"config": values, "manifest": rendered(values)});
+        let only_new = json!({"models": ["Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let removed =
+            Removals::between("lemonade", &old, &rendered(&old), &release(&only_new)).unwrap();
+        assert_eq!(removed.models, ["Qwen3-0.6B-GGUF"]);
+        assert_eq!(removed.engines, ["qwen3-0-6b-gguf-cbe189"]);
+        let refused = removed.clone().allowed(Plan::default(), false).unwrap_err();
+        assert_eq!(
+            refused,
+            "this upgrade removes models Qwen3-0.6B-GGUF and engines qwen3-0-6b-gguf-cbe189 from the release, since a values file's models and engines replace the release's: list the ones to keep in the file too, or pass --allow-removal to remove them"
+        );
+        let allowed = removed.allowed(Plan::default(), true).unwrap().to_string();
+        assert!(
+            allowed.contains("[check] the upgrade removes models Qwen3-0.6B-GGUF and engines qwen3-0-6b-gguf-cbe189, as --allow-removal allows"),
+            "{allowed}"
+        );
+        // A new model, and a changed engine under the same name, remove nothing.
+        let more = json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF", "Llama-3.2-3B-Instruct-GGUF"], "engines": []});
+        let kept = Removals::between("lemonade", &old, &rendered(&old), &release(&more)).unwrap();
+        assert_eq!(kept, Removals::default());
+        let engine = |ctx: u32| json!({"models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "chat", "model": "Qwen3-0.6B-GGUF", "tags": [], "ctxSize": ctx}]});
+        let changed = Removals::between(
+            "lemonade",
+            &engine(4096),
+            &rendered(&engine(4096)),
+            &release(&engine(8192)),
+        )
+        .unwrap();
+        assert_eq!(changed, Removals::default());
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_install_without_helm_stops_before_it_starts() {
@@ -1429,6 +3524,34 @@ mod tests {
         }
         .unwrap_err();
         golden("install-no-helm", &format!("{refused}\n"));
+    }
+
+    #[test]
+    fn helm_versions_parse_from_helm_version_short() {
+        assert_eq!(helm_version("v3.22.1+g8cfa3c3"), Some((3, 22, 1)));
+        assert_eq!(helm_version("v4.3.2+g8346aaa"), Some((4, 3, 2)));
+        assert_eq!(helm_version("v3.14.0"), Some((3, 14, 0)));
+        assert_eq!(helm_version("v3.15.0-rc.1+gabc"), Some((3, 15, 0)));
+        assert_eq!(helm_version("3.14.0"), None);
+        assert_eq!(helm_version("v3.14"), None);
+        assert_eq!(helm_version("v3.14.0.1"), None);
+        assert_eq!(helm_version("v3.x.0"), None);
+        assert_eq!(helm_version(""), None);
+    }
+
+    #[test]
+    fn helm_below_the_minimum_stops_the_plan() {
+        for new_enough in ["v3.14.0+g3fc9f4b", "v3.22.1+g8cfa3c3", "v4.0.0+g99cd196"] {
+            assert_eq!(check_helm_version(new_enough), Ok(()));
+        }
+        let refused = [
+            "v3.13.3+gc8b9489",
+            "v3.0.0+ge29ce2a",
+            "Client: v2.17.0+ga690bad",
+        ]
+        .map(|old| check_helm_version(old).unwrap_err())
+        .join("\n");
+        golden("helm-too-old", &format!("{refused}\n"));
     }
 
     #[test]

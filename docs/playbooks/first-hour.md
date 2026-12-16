@@ -94,7 +94,7 @@ Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   2.6 GiB       
 Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   7.1 GiB       11.4 GiB       chat, tool-calling
 ```
 
-Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade stops while it downloads, so requests fail until it's back, which took under two minutes here. It's done when the command returns:
+Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downloads. Once the command returns, a request for the new model waits at the gateway until Lemonade has registered it:
 
 ```bash
 l8s models add Qwen3-0.6B-GGUF
@@ -112,12 +112,12 @@ Ask the new one, with alice's key loaded:
 
 ```bash
 echo '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
-curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" -d @hello-small.json
+printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello-small.json
 ```
 
 ```powershell
 Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello-small.json"
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello-small.json"
 ```
 
 Its answer also has `reasoning_content`: asked with a `reasoning_effort`, Qwen3-0.6B-GGUF thinks aloud before it replies. Without one, it answers at once ([why](models.md#thinking-and-sampling)).
@@ -160,14 +160,14 @@ A **tag** names a kind of data, such as `legal`, and a key's **label** is its se
 l8s user add bob --clearance legal
 export L8S_KEY=$(l8s key create --user bob --label legal)
 eval "$(l8s env)"
-curl --cacert "$L8S_CA" -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models"
+printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
 ```
 
 ```powershell
 l8s user add bob --clearance legal
 $env:L8S_KEY = l8s key create --user bob --label legal
 l8s env | Invoke-Expression
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA -H "Authorization: Bearer $env:OPENAI_API_KEY" "$env:OPENAI_BASE_URL/models"
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
 ```
 
 The list is empty, since no engine serves `legal` yet:
@@ -190,10 +190,10 @@ engines:
     ctxSize: 4096
 ```
 
-Upgrade with it:
+Upgrade with it. `--allow-removal` lets it replace the default engines, which l8s otherwise refuses to remove:
 
 ```bash
-l8s install --values engines.yaml
+l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 

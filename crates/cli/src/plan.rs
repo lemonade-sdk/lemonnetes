@@ -10,8 +10,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use control::crd::ModelDeployment;
+use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
@@ -19,15 +22,17 @@ use kube::{Api, Client};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_k3s_networks, check_rancher_desktop,
-    k3s_network, rancher_desktop_settings,
+    self, HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm,
+    check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
+use crate::status::condition;
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
 /// How often a rollout's wait asks whether the scheduler has found no Node with room for a pod.
 const SCHEDULING_POLL: Duration = Duration::from_secs(10);
+const ENGINES_POLL: Duration = Duration::from_secs(2);
 
 /// What a command reads on standard input.
 #[derive(Clone, PartialEq, Eq)]
@@ -315,6 +320,19 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// A Secret in `namespace` whose key `url` holds the proxy's URL with its password, which the
+    /// download and build Jobs read, so the password stays out of Helm's values.
+    ProxySecret {
+        namespace: String,
+        name: String,
+        url: Input,
+    },
+    /// Every engine's `ModelDeployment` the release has, Ready once its Lemonade has registered it,
+    /// as the gateway sees it; none without the gateway.
+    Engines {
+        namespace: String,
+        selector: String,
+    },
 }
 
 impl fmt::Display for Kube {
@@ -324,6 +342,12 @@ impl fmt::Display for Kube {
                 f,
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
+            ),
+            Kube::ProxySecret {
+                namespace, name, ..
+            } => write!(
+                f,
+                "apply Secret {namespace}/{name}, holding the proxy's URL with its password, for the download and build Jobs"
             ),
             Kube::Namespace(name) => write!(
                 f,
@@ -347,6 +371,11 @@ impl fmt::Display for Kube {
                 "apply the custom resource definitions in {} server-side, as field manager helm, taking their fields",
                 path.display()
             ),
+            Kube::Engines { namespace, .. } => write!(
+                f,
+                "wait for each of the release's engines' ModelDeployments in {namespace} to be Ready, if the release has the gateway, for at most {}",
+                spoken(ROLLOUT_TIMEOUT)
+            ),
         }
     }
 }
@@ -362,6 +391,10 @@ fn spoken(duration: Duration) -> String {
 pub enum Step {
     Run(Run),
     Helm(Run),
+    /// The `helm upgrade` of an existing release with values files, which the removal check reruns
+    /// as a dry run. If it fails, l8s says why the download Job failed, then rolls back to the last
+    /// revision Helm deployed, so Lemonade serves that revision's models again.
+    HelmUpgrade(Run),
     /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
     Check {
         path: PathBuf,
@@ -371,12 +404,24 @@ pub enum Step {
         path: PathBuf,
         file: Box<File>,
     },
+    /// Writes `text` to `path`, a file only you may read, which the plan prints as `shown`.
+    Private {
+        path: PathBuf,
+        text: String,
+        shown: String,
+    },
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
-    /// Stops if a cluster answers at the kubeconfig the plan installs for, on networks other than
-    /// those l8s install gives K3s.
-    K3sNetworks,
+    /// Stops if the K3s server already here, read at `kubeconfig`, a copy of its own, would change
+    /// past what it can take under K3s's installer with `flags`.
+    K3sHere {
+        kubeconfig: PathBuf,
+        flags: Vec<String>,
+    },
+    /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
+    /// lets it.
+    Removes(Removals),
 }
 
 impl Step {
@@ -384,9 +429,11 @@ impl Step {
         match self {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
-            Step::Helm(_) => "helm",
-            Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks => "check",
-            Step::Write { .. } => "write",
+            Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
+            Step::Check { .. } | Step::RancherDesktop | Step::K3sHere { .. } | Step::Removes(_) => {
+                "check"
+            }
+            Step::Write { .. } | Step::Private { .. } => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -399,6 +446,11 @@ impl fmt::Display for Step {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
+            Step::HelmUpgrade(run) => write!(
+                f,
+                "{run} --labels {}=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed",
+                install::ATTEMPT
+            ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Write { path, file } => write!(
                 f,
@@ -406,16 +458,22 @@ impl fmt::Display for Step {
                 path.display(),
                 serde_json::to_string(file).map_err(|_| fmt::Error)?
             ),
+            Step::Private { path, shown, .. } => write!(f, "{}: {shown}", path.display()),
             Step::Kube(kube) => write!(f, "{kube}"),
             Step::RancherDesktop => write!(
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
             ),
-            Step::K3sNetworks => write!(
+            Step::K3sHere { kubeconfig, .. } => write!(
                 f,
-                "stop if a cluster already answers at the kubeconfig with pods outside {} or Services outside {}",
+                "stop if the K3s here, read through {}, which this step then deletes, has pods outside {} or Services outside {}, or would go back a version or on more than one minor",
+                kubeconfig.display(),
                 k3s_network("--cluster-cidr"),
                 k3s_network("--service-cidr")
+            ),
+            Step::Removes(removals) => write!(
+                f,
+                "the upgrade removes {removals}, as --allow-removal allows"
             ),
         }
     }
@@ -439,8 +497,16 @@ impl fmt::Display for Plan {
             writeln!(f, "  {step}")?;
         }
         writeln!(f, "\nPlan:")?;
+        if let Some(helm) = self.helm() {
+            let (major, minor, patch) = HELM_MINIMUM;
+            writeln!(
+                f,
+                "  [check] {} version --short is v{major}.{minor}.{patch} or later",
+                helm.display()
+            )?;
+        }
         for step in &self.0 {
-            if let Step::Run(run) | Step::Helm(run) = step
+            if let Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) = step
                 && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
                 writeln!(
@@ -456,19 +522,59 @@ impl fmt::Display for Plan {
 }
 
 impl Plan {
+    /// The Helm the plan's first Helm step runs, which the plan checks before any step.
+    fn helm(&self) -> Option<&Path> {
+        self.0.iter().find_map(|step| match step {
+            Step::Helm(run) | Step::HelmUpgrade(run) => run.argv.first().map(Path::new),
+            _ => None,
+        })
+    }
+
+    /// The plan's upgrade of an existing release with values files, if it has exactly one.
+    pub fn upgrade(&self) -> Option<&Run> {
+        let mut upgrades = self.0.iter().filter_map(|step| match step {
+            Step::HelmUpgrade(run) => Some(run),
+            _ => None,
+        });
+        let upgrade = upgrades.next()?;
+        upgrades.next().is_none().then_some(upgrade)
+    }
+
     /// Runs each step in turn, saying which on standard error, and stops at the first that fails.
     pub async fn run(&self, settings: &Settings) -> Result<(), String> {
+        if let Some(helm) = self.helm() {
+            check_helm(helm)?;
+        }
         let mut client: Option<Client> = None;
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
                 Step::Run(run) | Step::Helm(run) => run.run()?,
+                Step::HelmUpgrade(run) => {
+                    let mut bytes = [0u8; 8];
+                    SystemRandom::new()
+                        .fill(&mut bytes)
+                        .map_err(|_| "the system's random source failed".to_owned())?;
+                    let attempt = hex::encode(bytes);
+                    let mut labeled = run.clone();
+                    labeled.argv.extend([
+                        "--labels".to_owned(),
+                        format!("{}={attempt}", install::ATTEMPT),
+                    ]);
+                    if let Err(failed) = labeled.run() {
+                        return Err(install::recover(settings, failed, &attempt).await);
+                    }
+                }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
+                Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
-                Step::K3sNetworks => check_k3s_networks(settings).await?,
+                Step::K3sHere { kubeconfig, flags } => {
+                    check_k3s_here(settings, kubeconfig, flags).await?;
+                }
+                Step::Removes(_) => {}
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -479,6 +585,62 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+/// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
+async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
+    let namespace = Namespace {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            labels: Some(
+                [(
+                    "pod-security.kubernetes.io/enforce".to_owned(),
+                    "restricted".to_owned(),
+                )]
+                .into(),
+            ),
+            ..ObjectMeta::default()
+        },
+        ..Namespace::default()
+    };
+    Api::<Namespace>::all(client)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER),
+            &Patch::Apply(&namespace),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Namespace {name}: {e}"))
+}
+
+/// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
+async fn apply_proxy_secret(
+    client: Client,
+    namespace: &str,
+    name: &str,
+    url: &Input,
+) -> Result<(), String> {
+    let Input::Bytes { bytes, .. } = url else {
+        return Err("the proxy's Secret takes the URL l8s holds, not a file".to_owned());
+    };
+    let secret = Secret {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            ..ObjectMeta::default()
+        },
+        data: Some([("url".to_owned(), ByteString(bytes.clone()))].into()),
+        ..Secret::default()
+    };
+    Api::<Secret>::namespaced(client, namespace)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER).force(),
+            &Patch::Apply(&secret),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Secret {namespace}/{name}: {e}"))
 }
 
 impl Kube {
@@ -500,31 +662,12 @@ impl Kube {
                     .await
                     .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
             }
-            Kube::Namespace(name) => {
-                let namespace = Namespace {
-                    metadata: ObjectMeta {
-                        name: Some(name.clone()),
-                        labels: Some(
-                            [(
-                                "pod-security.kubernetes.io/enforce".to_owned(),
-                                "restricted".to_owned(),
-                            )]
-                            .into(),
-                        ),
-                        ..ObjectMeta::default()
-                    },
-                    ..Namespace::default()
-                };
-                Api::<Namespace>::all(client)
-                    .patch(
-                        name,
-                        &PatchParams::apply(FIELD_MANAGER),
-                        &Patch::Apply(&namespace),
-                    )
-                    .await
-                    .map(drop)
-                    .map_err(|e| format!("applying Namespace {name}: {e}"))
-            }
+            Kube::Namespace(name) => apply_namespace(client, name).await,
+            Kube::ProxySecret {
+                namespace,
+                name,
+                url,
+            } => apply_proxy_secret(client, namespace, name, url).await,
             Kube::Rollout {
                 namespace,
                 deployment,
@@ -536,30 +679,7 @@ impl Kube {
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
-            Kube::Crds(path) => {
-                let text =
-                    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let definitions: Vec<CustomResourceDefinition> = serde_saphyr::from_multiple(&text)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                let api: Api<CustomResourceDefinition> = Api::all(client);
-                let apply = PatchParams::apply("helm").force();
-                for definition in definitions {
-                    let name = definition.metadata.name.clone().unwrap_or_default();
-                    match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
-                        Ok(_) => {}
-                        Err(kube::Error::Api(status)) if status.is_forbidden() => {
-                            eprintln!(
-                                "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
-                            );
-                            return Ok(());
-                        }
-                        Err(e) => {
-                            return Err(format!("applying CustomResourceDefinition {name}: {e}"));
-                        }
-                    }
-                }
-                Ok(())
-            }
+            Kube::Crds(path) => apply_crds(client, path).await,
             Kube::Lemonades {
                 namespace,
                 selector,
@@ -578,8 +698,38 @@ impl Kube {
                 }
                 rollout(client, namespace, &names).await
             }
+            Kube::Engines {
+                namespace,
+                selector,
+            } => engines_ready(client, namespace, selector).await,
         }
     }
+}
+
+/// Applies the custom resource definitions in `path` server-side, as field manager helm, taking
+/// their fields; a user who may not apply them keeps the cluster's.
+async fn apply_crds(client: Client, path: &Path) -> Result<(), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let definitions: Vec<CustomResourceDefinition> =
+        serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let api: Api<CustomResourceDefinition> = Api::all(client);
+    let apply = PatchParams::apply("helm").force();
+    for definition in definitions {
+        let name = definition.metadata.name.clone().unwrap_or_default();
+        match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.is_forbidden() => {
+                eprintln!(
+                    "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
+                );
+                return Ok(());
+            }
+            Err(e) => {
+                return Err(format!("applying CustomResourceDefinition {name}: {e}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
@@ -649,6 +799,64 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
             spoken(ROLLOUT_TIMEOUT)
         ))
     })
+}
+
+/// Waits for every `ModelDeployment` in `namespace` that `selector` picks to be Ready, for at most
+/// `ROLLOUT_TIMEOUT`, saying which it waits for and why, each time that changes.
+async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Result<(), String> {
+    let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
+    let mut said = Vec::new();
+    let started = Instant::now();
+    loop {
+        let engines = match api.list(&ListParams::default().labels(selector)).await {
+            Ok(listed) => listed.items,
+            // Without the gateway, the release has no ModelDeployments, nor their definition.
+            Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
+            Err(e) => return Err(format!("listing ModelDeployments: {e}")),
+        };
+        let waiting = unready(&engines);
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        if waiting != said {
+            for (engine, why) in &waiting {
+                eprintln!("l8s: waiting for engine {engine}, {why}");
+            }
+            said = waiting;
+        }
+        if started.elapsed() >= ROLLOUT_TIMEOUT {
+            return Err(format!(
+                "{} weren't Ready in {}; l8s status says why",
+                said.iter()
+                    .map(|(e, _)| e.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                spoken(ROLLOUT_TIMEOUT)
+            ));
+        }
+        tokio::time::sleep(ENGINES_POLL).await;
+    }
+}
+
+/// Each of `engines` that isn't Ready, with its `Ready` condition's reason; `l8s status` gives the
+/// whole of why.
+pub fn unready(engines: &[ModelDeployment]) -> Vec<(String, String)> {
+    engines
+        .iter()
+        .filter(|engine| condition(engine.status.as_ref(), "Ready").is_err())
+        .map(|engine| {
+            let reason = engine
+                .status
+                .iter()
+                .flat_map(|s| &s.conditions)
+                .find(|c| c.type_ == "Ready")
+                .map_or("not yet seen by the gateway", |c| c.reason.as_str());
+            (
+                engine.metadata.name.clone().unwrap_or_default(),
+                reason.to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// A pod the scheduler found no Node with free memory for.
@@ -1157,6 +1365,36 @@ mod tests {
         assert_eq!(fs::read_to_string(&out).unwrap(), "before");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_install_waits_for_each_engine_not_yet_ready_and_says_its_reason() {
+        let engine = |name: &str, ready: Option<(&str, &str)>| -> ModelDeployment {
+            serde_json::from_value(serde_json::json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "ModelDeployment",
+                "metadata": {"name": name},
+                "spec": {"node": "node-a", "model": "m", "trustedFor": []},
+                "status": {"conditions": ready.map_or_else(Vec::new, |(status, reason)| vec![serde_json::json!({
+                    "type": "Ready", "status": status, "reason": reason, "message": "why",
+                    "lastTransitionTime": "2026-12-16T00:00:00Z"
+                })])}
+            }))
+            .unwrap()
+        };
+        let engines = [
+            engine("ready", Some(("True", "EngineReady"))),
+            engine("registering", Some(("False", "NotRegistered"))),
+            engine("new", None),
+        ];
+        assert_eq!(
+            unready(&engines),
+            [
+                ("registering".to_owned(), "NotRegistered".to_owned()),
+                ("new".to_owned(), "not yet seen by the gateway".to_owned()),
+            ]
+        );
+        assert_eq!(unready(&engines[..1]), []);
     }
 
     #[test]

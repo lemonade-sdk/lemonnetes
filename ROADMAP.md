@@ -67,7 +67,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **GPU regression tests and alerts:** nightly, on a dedicated Strix Halo; when CI misses a GPU regression.
 - **GPU memory per pod on the dashboard:** when an exporter maps DRM fdinfo to pods.
 - **Timings in the audit line:** when a slow request can't be placed.
-- **A restore runbook:** so revoked keys stay revoked; when a team backs up a cluster.
+- **A restore runbook:** so keys revoked after a backup stay revoked on its restore, as the upgrade playbook's move closes them again by hand; when a team backs up a cluster.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review:** before a beta release.
 

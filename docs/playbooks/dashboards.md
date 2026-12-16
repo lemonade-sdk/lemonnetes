@@ -13,7 +13,12 @@ The dashboard opens with a row of tiles: whether nodes, engines, control, and Le
 
 Work in a clone of the repository at the release's tag, such as the one [Run the demo](agents-with-coder.md#run-the-demo) makes.
 
-If your cluster enforces the baseline or restricted Pod Security level by default, run `kubectl create namespace monitoring` and `kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged` first. node-exporter reads the host's `/proc` and `/sys`, which those levels forbid.
+If your cluster enforces the baseline or restricted Pod Security level by default, as K3s does where `l8s install` or the several-hosts playbook installs it, make the namespace first, at a level that lets node-exporter read the host's `/proc` and `/sys`:
+
+```bash
+kubectl create namespace monitoring
+kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged
+```
 
 Download both charts, and check each by its SHA-256:
 
@@ -146,7 +151,7 @@ Green, yellow, and red mark only the tiles with a limit:
 | GPU memory | The fullest AMD GPU's share in use of the pool holding most of its memory: GTT on an APU such as a Strix Halo, VRAM on a discrete GPU or an APU with a large carve-out. GTT is the system memory the GPU maps. |
 | GPUs, GPU busy, GPU memory used | Each AMD GPU's busy percentage, and its GTT and VRAM in use, with each pool's size. |
 | CPU and GPU temperature, Power | Each host's hottest CPU and AMD GPU sensor, in °C. Power is the watts its sensors report: an AMD GPU's, which is the whole chip's on an APU. Empty where the kernel reports none, as in a virtual machine. The CPU's RAPL counters aren't shown, since only root can read them and node-exporter isn't root. |
-| Model download | The download Job's state (succeeded, failed, running, or retrying), host, start, and duration, and how many Models are declared. The Job fetches every declared Model at each install and upgrade, while Lemonade is stopped. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model. |
+| Model download | The download Job's state (succeeded, failed, running, or retrying), host, start, and duration, and how many Models are declared. The Job fetches every declared Model at each install and upgrade, beside a serving Lemonade, unless engine builds that need its devices change. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model. |
 | Models declared | Each Model by its served name, with its recipe. On several hosts, also its `Available` condition: `InRegistry` or `NotInRegistry`. |
 | Nodes not ready | Nodes not Ready, `false` or `unknown`, and cordoned nodes. `kubectl describe node` gives the reason. |
 | Engines not ready | Engines control doesn't find ready, with their node and reason, such as `NodeNotReady` or `EndpointNotReady`. `kubectl -n lemonade describe modeldeployments` explains it. |
@@ -155,7 +160,7 @@ Green, yellow, and red mark only the tiles with a limit:
 | Time to first token | From a request's arrival at the gateway to its streamed answer's first output, text or a tool call. Agents' requests offer tools, as Claude Code's do. Chat's don't. |
 | Requests by tags and outcome | Requests per second by their key's tags and outcome. An outcome is `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway). An unknown key has no tags. |
 | Wait for an engine | Requests' wait for a slot, and each engine's longest in 5 minutes, as `l8s status` shows. A request that waits 300 s (`gateway.slotWaitSeconds`) is refused as `engine_busy`, and counts in both. |
-| Request bodies held | Bytes the gateway holds, twice each body's length, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`. |
+| Request bodies held | Bytes the gateway holds, twice each body's length while it's read, then the size it sends on, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`. |
 | Generation speed, First token by engine | Each engine's latest answer within a day, held through a restart of Lemonade. Speed is its own tokens per second, whatever else it ran. First token is timed from the request's arrival at Lemonade, without the wait in the gateway. |
 | Prompt cache hits | The share of each engine's prompt tokens that its prompt cache served, skipping their prefill, over 5 minutes and 24 hours. |
 | Busy slots and deferred requests | For each llama.cpp engine, the average busy slots per decode step, up to `engineParallel`, and the requests it deferred because every slot was busy. |
@@ -173,6 +178,7 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
 | `L8sControlStale` | Control hasn't been current for 2 minutes. The gateway refuses every request. Its log names the failing watch. |
 | `L8sInvalidKeys` | More than 1 request a second with an unknown key, for 5 minutes. Keys are 256 random bits, and the OpenAI and Anthropic SDKs don't retry a refused key. So it's a scan, or a script retrying a revoked key. The requests graph's `invalid_api_key` line shows its course. |
 | `L8sLemonadeUnreachable` | The gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart. Lemonade is down. |
+| `L8sGatewayBusy` | The gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes. Its 128 MiB body budget stays full, from bodies that arrive slowly or not at all, or from queues behind full engines at several labels. The **Request bodies held** graph shows the budget, and the requests graph's `gateway_busy` line shows the refusals. |
 
 ### What the metrics name
 

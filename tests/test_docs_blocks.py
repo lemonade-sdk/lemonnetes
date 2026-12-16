@@ -114,3 +114,26 @@ def test_powershell_gets_a_check_after_each_complete_statement(lines, checks):
     script = docs_blocks.checked(lines, "docs/guide.md", 1)
     checked_lines = re.findall(r"docs/guide\.md:(\d+) exited with", script)
     assert [int(n) for n in checked_lines] == checks, script
+
+
+def test_one_block_goes_to_a_file_in_a_folder_not_yet_made(tmp_path):
+    (tmp_path / "guide.md").write_text(GUIDE)
+    out = tmp_path / "new" / "install.ps1"
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "block",
+            "guide.md",
+            "## Install",
+            str(out),
+            "--containing",
+            "echo install",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "echo install" in out.read_text(encoding="utf-8-sig")

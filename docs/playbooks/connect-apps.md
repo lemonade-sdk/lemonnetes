@@ -2,7 +2,7 @@
 
 Every app needs four things. For an app in the cluster, `l8s connect` sets them up ([below](#apps-in-the-cluster)); for one elsewhere, `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
 
-- **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it. Yours must too.
+- **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it. Yours must too. An app set up by Lemonade's own guides, ending in `/api/v1`, works as well: the gateway answers each of its `/v1` routes there too, but Anthropic's `/v1/messages`.
 - **A key,** `OPENAI_API_KEY`. Everyone who uses the app acts as the key's person, at its tags.
 - **A model name** from the install's [`models`](models.md#declare-models). An app's model list shows only those the key's tags may use.
 - **The certificate,** at the path in `L8S_CA`. Outside the cluster, trust it for this URL only, never system-wide.
@@ -35,9 +35,9 @@ kubectl -n demo-app rollout restart deployment
 
 ## Open WebUI
 
-[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.13.5, from its Helm chart 18.5.0, in the cluster. [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
+[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.14.0, from its Helm chart 19.0.0, in the cluster. [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
 
-Its server sends one key for all its users, so install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
+One install shares one key: its server sends the same key for everyone signed in to it, so the gateway can't tell them apart. They all act as the key's person, at its label, and the gateway's audit records every chat in the install under that one person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace. A key per person needs direct connections from each browser, with CORS, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)).
 
 Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the release's tag, for its `deploy/open-webui/values.yaml`. [Run the demo](agents-with-coder.md#run-the-demo) makes one.
 
@@ -47,26 +47,14 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
    l8s connect open-webui --user alice
    ```
 
-2. Download Open WebUI's chart, and check its SHA-256. bash prints `open-webui-18.5.0.tgz: OK`:
+2. Install Open WebUI's chart, 19.0.0, from its registry by digest, so Helm takes no other bytes, in either shell. The first install downloads a 1.5 GB image:
 
    ```bash
-   curl -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   echo "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53  open-webui-18.5.0.tgz" | sha256sum -c
-   ```
-
-   ```powershell
-   curl.exe -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
-   if ((Get-FileHash open-webui-18.5.0.tgz).Hash -ne "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53") { throw "open-webui-18.5.0.tgz doesn't match its SHA-256" }
-   ```
-
-   If the check passes, install it in either shell. The first install downloads a 1.6 GB image:
-
-   ```bash
-   helm install open-webui open-webui-18.5.0.tgz --namespace open-webui -f deploy/open-webui/values.yaml
+   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:1254d8f79b804c84a2c5bee68a7503e85394f6453ec52cdb81e3b422b0635cf5 --namespace open-webui -f deploy/open-webui/values.yaml
    kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
    ```
 
-3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
+3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. Sign-up then closes, and the admin adds other people in **Admin Panel**, **Users**. A person the admin adds sees no model until the admin makes it public: in **Admin Panel**, **Settings**, **Models**, the model's edit button, then **Access**, and **Public** in place of **Private**. That saves at once and lasts across restarts. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
 
    ```bash
    kubectl -n open-webui port-forward svc/open-webui 8080:80 >/dev/null &
@@ -76,7 +64,10 @@ Run these with `l8s`, `kubectl`, and Helm, in a clone of the repository at the r
 
 - **The URL and the key:** `openaiBaseApiUrl` is the `lemonade` install's address in the cluster, as `l8s connect` prints it, and the key comes from the `l8s-key` Secret. With `ENABLE_PERSISTENT_CONFIG` off, Open WebUI rereads both at each start, so a change in **Admin Settings** lasts until a restart. After each answer, it also asks the model, with the key, for the chat's title, tags, and follow-up questions.
 - **The certificate:** `AIOHTTP_CLIENT_SSL_CERT_FILE` names `ca.crt`, the gateway's CA alone, with verification on. Open WebUI's aiohttp connections, such as to models, sign-in providers, and webhooks, then trust only it. So do its MCP and other tool-server clients. Its other HTTP clients, such as the requests library some web loaders use, trust the bundle the policy names.
-- **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads. The image turns off telemetry, and `OLLAMA_BASE_URL` stops the search for Ollama. On kind, through startup, sign-in, and a chat, the pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Features that call outside services, such as web search, image generation, and outside sign-in, are off. The NetworkPolicy blocks them even if an admin turns them on.
+- **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads. `SCARF_NO_ANALYTICS`, `DO_NOT_TRACK`, and `ANONYMIZED_TELEMETRY` keep analytics and telemetry off, as the image already sets them, and `ENABLE_OTEL` keeps OpenTelemetry off. `OLLAMA_BASE_URL` stops the search for Ollama. On kind, through startup, sign-in, and a chat, the pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Features that call outside services, such as web search, image generation, and outside sign-in, are off. The NetworkPolicy blocks them even if an admin turns them on.
+- **No images or frames from elsewhere:** `CONTENT_SECURITY_POLICY` lets the browser load images, media, and frames only from Open WebUI. A model steered by a document or a tool can write a Markdown image whose URL carries the chat, and the browser, which no NetworkPolicy limits, would fetch it. Open WebUI has no setting to stop showing such images, so the header is the fix, and it works through a port-forward too. On kind, the browser fetched an answer's image from a listener in the cluster without the header. With it, Chromium, driven by Playwright, failed the image's request with reason `csp`, over HTTP and HTTPS, no request reached the listening server, and chats still streamed. Its `frame-src` also stops an HTML preview's `<meta http-equiv="refresh">`, which needs no script: in Chromium, against Open WebUI 0.14.0, a preview's refresh loaded a listener's URL into the frame without it, and with it the frame showed an error page and no request reached the listener. A page from another site that an answer embeds with an `<iframe>` doesn't load either.
+- **No code:** `ENABLE_TOOLS` and `ENABLE_FUNCTIONS` off refuse Python tools and functions, which would run in the pod, and `ENABLE_CODE_EXECUTION` and `ENABLE_CODE_INTERPRETER` off stop running an answer's code. They don't cover the preview of an answer's HTML, so `IFRAME_CSP` gives each preview a policy with no script and nothing from elsewhere. In Chromium, driven by Playwright, a preview's script reached a listener by navigating its frame, even with `CONTENT_SECURITY_POLICY` set; with `IFRAME_CSP`, the script didn't run, nothing reached the listener, and the preview's HTML and inline styles still showed. MCP and OpenAPI tool servers, such as the gateway's [shared tools](shared-tools.md), stay on. `ENABLE_COMMUNITY_SHARING` off removes sharing chats to Open WebUI's community site.
+- **Accounts and chats:** `ENABLE_SIGNUP` off closes sign-up once the first account exists. `ENABLE_ADMIN_CHAT_ACCESS` and `ENABLE_ADMIN_EXPORT` off stop the admin reading or exporting other people's chats in Open WebUI. **Stated risk:** an Open WebUI admin can reset a person's password and read their chats; the person notices because their password stops working. Anyone who can read the volume reads every chat.
 - **The network:** beside `l8s connect`'s NetworkPolicy, one that lets nothing reach the pod. A port-forward bypasses it.
 - **The pod:** no root, and a 2 GiB volume for its accounts and chats.
 

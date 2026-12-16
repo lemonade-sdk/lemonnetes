@@ -20,14 +20,18 @@ inputs:
   hosts:
     description: Install on a k3d server and two agents with tests/e2e/hosts.yaml, a Lemonade on each agent, with the registry's certificate in $RUNNER_TEMP/registry.
     default: "false"
+  proxy:
+    description: An HTTP proxy at an IP address, which the download Job reaches the internet through.
+    default: ""
   slow:
     description: Also run the tests marked slow, which download more than 1 GB.
     default: "false"
   suites:
     description: >-
       What to run once Lemonnetes is installed: all; smoke, the tests marked smoke and the NetworkPolicy check; read, the suites
-      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download, the
-      download Job's tests; or none, for a job whose own steps come next.
+      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download-upgrade,
+      the download tests of failed upgrades, their recovery, and rollbacks; download-change, the download tests of changes
+      Lemonade takes without a restart, and of its pin checks; or none, for a job whose own steps come next.
     default: all
   engines:
     description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, only those whose recipe is llamacpp. A test marked with engines the install doesn't declare is deselected.
@@ -47,7 +51,9 @@ runs:
 
     - name: The tests' Python packages, pinned by hash
       shell: bash
-      run: python -m pip install --require-hashes -r tests/requirements.txt
+      run: |
+        source .github/scripts/annotate-failures.sh "the tests' Python packages"
+        python -m pip install --require-hashes -r tests/requirements.txt
 
     - name: Load the build job's images, which the job downloaded, into the cluster, put its CLI on PATH, and write the gateway's values
       if: inputs.gateway == 'true'
@@ -59,7 +65,7 @@ runs:
         ENGINES: ${{ inputs.engines }}
         HOSTS: ${{ inputs.hosts }}
       run: |
-        source .github/scripts/annotate-failures.sh 'images and values'
+        source .github/scripts/annotate-failures.sh "images and values"
         # On Windows, the job has already loaded them.
         if [ "$RUNNER_OS" != Windows ]; then
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
@@ -105,21 +111,14 @@ runs:
         print(json.dumps(values))
         EOF
 
-    - name: Install agent-sandbox, which the gateway's tools need, as the playbook does
+    - name: Install agent-sandbox, which the gateway's tools need, with the playbook's steps as written
       if: inputs.gateway == 'true'
       shell: bash
-      env:
-        AGENT_SANDBOX: https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
-        AGENT_SANDBOX_SHA256: 1fe83dff2536a643edf7d001c4585d77155176f6d570204f408159d9ac9d0fe5
       run: |
-        source .github/scripts/annotate-failures.sh 'agent-sandbox'
-        curl -fsSL -o "$RUNNER_TEMP/agent-sandbox.yaml" "$AGENT_SANDBOX"
-        echo "$AGENT_SANDBOX_SHA256  $RUNNER_TEMP/agent-sandbox.yaml" | sha256sum -c
-        sed -i 's#image: registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.12$#&@sha256:b0ee91a42129919179baf5f429979fee3ab1a3dac6855110b4648a6ff4b44103#' "$RUNNER_TEMP/agent-sandbox.yaml"
-        kubectl apply --server-side -f "$RUNNER_TEMP/agent-sandbox.yaml"
-        # The code runner labels each sandbox's pod with its caller's kind, under l8s.lemonade-server.ai.
-        kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
-        kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
+        source .github/scripts/annotate-failures.sh "agent-sandbox"
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$RUNNER_TEMP/sandbox" \
+          --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+        (cd "$RUNNER_TEMP/sandbox" && bash -euo pipefail 1.sh && bash -euo pipefail 2.sh)
         kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
 
     - name: Install Lemonnetes on the CPU with the test model, and the gateway unless the base chart comes first
@@ -130,8 +129,9 @@ runs:
         GATEWAY: ${{ inputs.gateway }}
         INSTALL_AS: ${{ inputs.install-as }}
         HOSTS: ${{ inputs.hosts }}
+        PROXY: ${{ inputs.proxy }}
       run: |
-        source .github/scripts/annotate-failures.sh 'install'
+        source .github/scripts/annotate-failures.sh "install"
         kubectl create namespace lemonade
         kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
         values=(-f tests/e2e/models.yaml)
@@ -148,6 +148,9 @@ runs:
             --from-file="$RUNNER_TEMP/registry/tls.crt" --from-file="$RUNNER_TEMP/registry/tls.key" --from-file="$RUNNER_TEMP/registry/ca.crt"
           values+=(-f tests/e2e/hosts.yaml)
         fi
+        if [ -n "$PROXY" ]; then
+          values+=(--set "proxy.https=$PROXY")
+        fi
         # A fixed context keeps memory use the same everywhere: Lemonade's auto-tune reads /proc/meminfo, which ignores a container's memory limit.
         values=(--set devices=null --set backend=cpu --set settings.ctx_size=8192 "${values[@]}")
         if [ "$INSTALL_AS" = namespace-admin ]; then
@@ -163,7 +166,17 @@ runs:
           dns=$(kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.clusterIP}')
           values+=(--skip-crds --set clusterResources=false --set "gateway.apiServer.cidrs={${cidrs%,}}" --set "gateway.apiServer.ports={${ports%,}}" --set "clusterDNS.serviceIP=$dns" --kube-as-user ci-namespace-admin)
         fi
-        helm install lemonade "$CHART" --namespace lemonade "${values[@]}"
+        # Helm waits for the download hook; its default 5 m cut a slow runner's download short. Under every calling step's timeout, so Helm reports it.
+        # On one host, this chart's install downloads before Helm waits, so --wait ends with the engines Ready, as models.md says; with
+        # hosts, or the base chart, its download runs after Helm's wait, as troubleshooting.md says, so those install without it.
+        wait=()
+        [ -n "$UPGRADE_FROM" ] || [ "$HOSTS" = true ] || wait=(--wait)
+        helm install lemonade "$CHART" --namespace lemonade --timeout 20m "${wait[@]}" "${values[@]}"
+        if [ "${#wait[@]}" != 0 ] && [ "$GATEWAY" = true ]; then
+          # Helm 4's --wait returned, so each engine is Ready now, with nothing more to wait for.
+          kubectl -n lemonade get modeldeployments -o json |
+            jq -e '.items != [] and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))'
+        fi
         if [ "$INSTALL_AS" = namespace-admin ]; then
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain
@@ -175,6 +188,16 @@ runs:
           kubectl -n lemonade rollout status "$lemonade" --timeout=15m
         done
         [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+        if [ "$HOSTS" = true ]; then
+          # k3d started the hosts with the server, so K3s's local-path provisioner may be on one: the several-hosts playbook's restart pins it.
+          kubectl -n kube-system rollout restart deploy/local-path-provisioner
+          kubectl -n kube-system rollout status deploy/local-path-provisioner --timeout=5m
+        fi
+        if [ "$HOSTS" = true ] && [ "$GATEWAY" = true ]; then
+          # Installed before the chart, agent-sandbox's controller restarts after it, as the shared-tools playbook says, to be pinned to the server.
+          kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
+        fi
 
     - name: Upgrade to this commit's chart with the playbook's CPU-only command and the test model declared, which keeps the base chart's download and the keys
       if: inputs.upgrade-from
@@ -182,7 +205,7 @@ runs:
       env:
         BASE_CHART: ${{ inputs.upgrade-from }}
       run: |
-        source .github/scripts/annotate-failures.sh 'upgrade'
+        source .github/scripts/annotate-failures.sh "upgrade"
         # A release's value names are a promise: this chart must still take them.
         helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
@@ -200,6 +223,26 @@ runs:
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum -c "$RUNNER_TEMP/keys.sha256"
 
+    - name: Upgrades with Helm's --wait and --rollback-on-failure, with the engine builds unchanged and changed, end deployed with Lemonade serving
+      if: inputs.upgrade-from && contains(fromJSON('["all", "upgrade"]'), inputs.suites)
+      shell: bash
+      run: |
+        source .github/scripts/annotate-failures.sh 'upgrade with --wait'
+        # A llama.cpp backend setting changes the engine builds the download Job installs; null removes it, changing them back.
+        for change in "" "--set settings.llamacpp.backend=cpu" "--set settings.llamacpp.backend=null"; do
+          for mode in --wait --rollback-on-failure; do
+            read -ra extra <<< "$change"
+            echo "== helm upgrade ${change:-with the same values} $mode"
+            helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values "${extra[@]}" "$mode" --timeout 15m
+            status=$(helm -n lemonade status lemonade -o json | jq -r .info.status)
+            ready=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.status.readyReplicas}')
+            echo "The release is $status, with ${ready:-no} ready Lemonade."
+            [ "$status" = deployed ]
+            [ "$ready" = 1 ]
+            kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
+          done
+        done
+
     - name: Install the PodMonitor and PrometheusRule CRDs, then create the gateway's monitor, alerts, and dashboard with the dashboards playbook's command
       if: inputs.upgrade-from
       shell: bash
@@ -209,7 +252,7 @@ runs:
         PROMETHEUSRULE_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
         PROMETHEUSRULE_CRD_SHA256: 76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb
       run: |
-        source .github/scripts/annotate-failures.sh 'monitoring'
+        source .github/scripts/annotate-failures.sh "monitoring"
         curl -fsSL -o "$RUNNER_TEMP/podmonitors.yaml" "$PODMONITOR_CRD"
         echo "$PODMONITOR_CRD_SHA256  $RUNNER_TEMP/podmonitors.yaml" | sha256sum -c
         curl -fsSL -o "$RUNNER_TEMP/prometheusrules.yaml" "$PROMETHEUSRULE_CRD"
@@ -219,7 +262,10 @@ runs:
         # The dashboards playbook's upgrade, with the build job's CLI and this pull request's chart in place of the
         # release's; the dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
         tr -d '\r' < docs/playbooks/dashboards.md | grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
-        kubectl create namespace monitoring
+        # As the playbook makes it on a cluster that enforces restricted Pod Security by default, as K3s here does.
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/monitoring" \
+          --language bash --containing 'kubectl create namespace monitoring' --count 1
+        bash -euo pipefail "$RUNNER_TEMP/monitoring/1.sh"
         PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
         kubectl -n lemonade get podmonitor/lemonade-gateway prometheusrule/lemonade-gateway
         kubectl -n monitoring get configmap/lemonade-dashboard
@@ -229,9 +275,11 @@ runs:
       if: contains(fromJSON('["all", "smoke", "upgrade"]'), inputs.suites)
       shell: bash
       run: |
-        source .github/scripts/annotate-failures.sh 'network policy'
+        source .github/scripts/annotate-failures.sh "network policy"
         ips=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].status.podIP}')
         kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+        # As the dashboards playbook labels it, where the cluster enforces restricted Pod Security by default.
+        kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged --overwrite
         for pod in prometheus other; do
           kubectl -n monitoring run "$pod" --restart=Never --labels="app.kubernetes.io/name=$pod" \
             --image="$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" -- sleep 600
@@ -291,7 +339,7 @@ runs:
       env:
         GATEWAY: ${{ inputs.gateway }}
       run: |
-        source .github/scripts/annotate-failures.sh 'Lemonade tests'
+        source .github/scripts/annotate-failures.sh "Lemonade tests"
         export OPENAI_BASE_URL=http://localhost:13308/v1
         OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
         export OPENAI_API_KEY
@@ -324,7 +372,7 @@ runs:
         HOSTS: ${{ inputs.hosts }}
         SUITES: ${{ inputs.suites }}
       run: |
-        source .github/scripts/annotate-failures.sh 'gateway tests'
+        source .github/scripts/annotate-failures.sh "gateway tests"
         export PATH="$RUNNER_TEMP/bin:$PATH"
         l8s user add alice --clearance finance,legal
         l8s user add bob --clearance legal
@@ -436,12 +484,35 @@ runs:
         # A failing command rather than exit, so the failure's annotation shows the lines above.
         (exit "$status")
 
-    - name: The download Job, which takes turns with Lemonade; a wrong pin fails the upgrade, and an added model downloads before Lemonade serves it
-      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download"]'), inputs.suites)
+    - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
+      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download-upgrade", "download-change"]'), inputs.suites)
       shell: bash
+      env:
+        LOAD_BALANCER: ${{ inputs.load-balancer }}
+        SUITES: ${{ inputs.suites }}
       run: |
-        source .github/scripts/annotate-failures.sh 'download tests'
-        python -m pytest tests/e2e/test_download.py --upgrades
+        source .github/scripts/annotate-failures.sh "download tests"
+        export PATH="$RUNNER_TEMP/bin:$PATH" L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+        kubectl -n lemonade get user alice >/dev/null 2>&1 || l8s user add alice --clearance finance,legal
+        KEY_FINANCE=$(l8s key create --user alice --label finance --expires 2h)
+        KEY_LEGAL=$(l8s key create --user alice --label legal --expires 2h)
+        export KEY_FINANCE KEY_LEGAL
+        if [ "$LOAD_BALANCER" = true ]; then
+          kubectl -n lemonade wait --for=jsonpath='{.status.loadBalancer.ingress}' svc/lemonade --timeout=2m
+          eval "$(l8s env --shell sh)"
+          url=${OPENAI_BASE_URL%/v1}
+        else
+          l8s forward >"$RUNNER_TEMP/port-forward-download.log" 2>&1 &
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          url=https://localhost:13308
+        fi
+        export GATEWAY_CA=$L8S_CA
+        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+          { echo "the gateway didn't become ready at $url"; exit 1; }
+        # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
+        markers=()
+        [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
+        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}"
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()
@@ -462,3 +533,11 @@ runs:
         fi
         timeout 60 kubectl top node --request-timeout=30s || true
         timeout 60 kubectl top pod -A --request-timeout=30s || true
+
+    - name: Each request of the tests that serve under load, with how it ended
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: load-${{ github.job }}-${{ inputs.flavor }}-${{ inputs.install-as }}-${{ inputs.suites }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/load
+        if-no-files-found: ignore
