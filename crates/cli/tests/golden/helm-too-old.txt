@@ -1,0 +1,3 @@
+l8s needs Helm 3.14.0 or later; you have v3.13.3+gc8b9489: install a newer one, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM
+l8s needs Helm 3.14.0 or later; you have v3.0.0+ge29ce2a: install a newer one, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM
+l8s needs Helm 3.14.0 or later; you have Client: v2.17.0+ga690bad: install a newer one, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM

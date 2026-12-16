@@ -76,7 +76,7 @@ Issues labeled `good first issue` need no GPU, and each has a note on where to s
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements). Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](docs/playbooks/lemonade-on-kubernetes.md#behind-a-corporate-proxy) says.
 
-**On Linux,** you need `sudo`, `curl`, Helm, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
+**On Linux,** you need `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
 
 ```bash
 curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz

@@ -20,8 +20,8 @@ use kube::{Api, Client};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_k3s_networks, check_rancher_desktop,
-    k3s_network, rancher_desktop_settings,
+    HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_helm,
+    check_k3s_networks, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 
 pub const FIELD_MANAGER: &str = "l8s";
@@ -460,6 +460,14 @@ impl fmt::Display for Plan {
             writeln!(f, "  {step}")?;
         }
         writeln!(f, "\nPlan:")?;
+        if let Some(helm) = self.helm() {
+            let (major, minor, patch) = HELM_MINIMUM;
+            writeln!(
+                f,
+                "  [check] {} version --short is v{major}.{minor}.{patch} or later",
+                helm.display()
+            )?;
+        }
         for step in &self.0 {
             if let Step::Run(run) | Step::Helm(run) = step
                 && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
@@ -477,8 +485,19 @@ impl fmt::Display for Plan {
 }
 
 impl Plan {
+    /// The Helm the plan's first Helm step runs, which the plan checks before any step.
+    fn helm(&self) -> Option<&Path> {
+        self.0.iter().find_map(|step| match step {
+            Step::Helm(run) => run.argv.first().map(Path::new),
+            _ => None,
+        })
+    }
+
     /// Runs each step in turn, saying which on standard error, and stops at the first that fails.
     pub async fn run(&self, settings: &Settings) -> Result<(), String> {
+        if let Some(helm) = self.helm() {
+            check_helm(helm)?;
+        }
         let mut client: Option<Client> = None;
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
