@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::Api;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{RELEASE_VERSION, Settings};
 use crate::grow::HOST_KIND;
@@ -19,19 +20,41 @@ use crate::plan::{Kube, Plan, Step};
 /// The label that trusts a host for a tag's data, under the prefix `NodeRestriction` keeps from its
 /// own kubelet.
 pub const TAG: &str = "node-restriction.kubernetes.io/l8s-tag-";
-/// The `ConfigMap`, in kube-system, which only cluster admins may write, of each admitted host's join
-/// ID, by Node name: l8s install gives a kind, and so engines, to those hosts alone.
+/// The `ConfigMap`, in kube-system, which only cluster admins may write, of each admitted host's
+/// admission, by Node name: l8s install gives a kind, and so engines, to those hosts alone.
 pub const ADMITTED: &str = "l8s-admitted-hosts";
 const ADMITTED_NAMESPACE: &str = "kube-system";
 
-/// The admitted hosts' join IDs, by Node name.
-pub async fn admitted(client: kube::Client) -> Result<BTreeMap<String, String>, String> {
+/// What admits a host: the join ID its Node reported, and that Node's UID, so a Node made again
+/// under its name, which may report the same ID, needs admitting again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Admission {
+    pub join_id: String,
+    pub uid: String,
+}
+
+impl Admission {
+    /// `node`'s admission, if it reported a join ID.
+    pub fn of(node: &Node) -> Option<Self> {
+        Some(Self {
+            join_id: node.metadata.annotations.as_ref()?.get(JOIN_ID)?.clone(),
+            uid: node.metadata.uid.clone()?,
+        })
+    }
+}
+
+/// The admitted hosts' admissions, by Node name; an entry l8s didn't write admits nothing.
+pub async fn admitted(client: kube::Client) -> Result<BTreeMap<String, Admission>, String> {
     Ok(Api::<ConfigMap>::namespaced(client, ADMITTED_NAMESPACE)
         .get_opt(ADMITTED)
         .await
         .map_err(|e| format!("reading ConfigMap {ADMITTED_NAMESPACE}/{ADMITTED}: {e}"))?
         .and_then(|map| map.data)
-        .unwrap_or_default())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(name, text)| Some((name, serde_json::from_str(&text).ok()?)))
+        .collect())
 }
 
 /// What to say of `unadmitted`, Nodes that joined with no cluster admin admitting them, if any.
@@ -47,13 +70,13 @@ pub fn unadmitted_note(unadmitted: &[String]) -> Option<String> {
     })
 }
 
-/// A step that admits Node `name`, joined with `join_id`, or with none, no longer does.
-fn admit(name: &str, join_id: Option<&str>) -> Step {
+/// A step that admits Node `name` with `admission`, or with none, no longer does.
+fn admit(name: &str, admission: Option<Admission>) -> Step {
     Step::Kube(Kube::Admit {
         namespace: ADMITTED_NAMESPACE.to_owned(),
         config_map: ADMITTED.to_owned(),
         node: name.to_owned(),
-        join_id: join_id.map(str::to_owned),
+        admission,
     })
 }
 
@@ -109,14 +132,14 @@ pub fn came_through(node: &Node, join_id: &str, since: Timestamp) -> Result<Opti
 }
 
 /// Waits, saying so every half minute, for `ttl` and `JOIN_AFTER` more, for Node `name` to join
-/// through the token with `join_id`, made at `since`.
+/// through the token with `join_id`, made at `since`, and returns its admission.
 async fn wait_to_join(
     nodes: &Api<Node>,
     name: &str,
     join_id: &str,
     since: Timestamp,
     ttl: SignedDuration,
-) -> Result<(), String> {
+) -> Result<Admission, String> {
     let started = Instant::now();
     let deadline = Duration::try_from(ttl).unwrap_or_default() + JOIN_AFTER;
     let mut said = Instant::now();
@@ -126,8 +149,9 @@ async fn wait_to_join(
             .await
             .map_err(|e| format!("reading Node {name}: {e}"))?
             && came_through(&node, join_id, since)?.is_some()
+            && let Some(admission) = Admission::of(&node)
         {
-            return Ok(());
+            return Ok(admission);
         }
         if started.elapsed() > deadline {
             return Err(format!(
@@ -188,9 +212,9 @@ pub async fn add(
         "l8s: on {name}, run this, within {ttl:#}; it holds a token that joins the cluster, so keep it from others:"
     );
     println!("printf '%s\\n' '{line}' | l8s join --name {name}");
-    wait_to_join(&nodes, name, &token.join_id, since, ttl).await?;
+    let admission = wait_to_join(&nodes, name, &token.join_id, since, ttl).await?;
     eprintln!("l8s: {name} joined.");
-    Plan(vec![admit(name, Some(&token.join_id))])
+    Plan(vec![admit(name, Some(admission))])
         .run(settings)
         .await?;
     let mut steps: Vec<Step> = trust
@@ -328,14 +352,17 @@ pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Res
         .await
         .map_err(|e| format!("reading Node {name}: {e}"))?
         .ok_or_else(|| format!("no Node {name}: kubectl get nodes lists them"))?;
-    let annotations = node.metadata.annotations.unwrap_or_default();
-    let (Some(join_id), true) = (annotations.get(JOIN_ID), annotations.contains_key(HARDWARE))
-    else {
+    let reported = node
+        .metadata
+        .annotations
+        .as_ref()
+        .is_some_and(|annotations| annotations.contains_key(HARDWARE));
+    let (Some(admission), true) = (Admission::of(&node), reported) else {
         return Err(format!(
             "Node {name} didn't join with l8s join, which reports its hardware and its token's ID: join it with l8s node add, or give hostKinds in values and label it yourself"
         ));
     };
-    let admit = Plan(vec![admit(name, Some(join_id))]);
+    let admit = Plan(vec![admit(name, Some(admission))]);
     if dry_run {
         print!("{admit}");
         println!(

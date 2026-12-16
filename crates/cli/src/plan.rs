@@ -23,6 +23,7 @@ use crate::install::{
     RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_k3s_networks, check_rancher_desktop,
     k3s_network, rancher_desktop_settings,
 };
+use crate::node::Admission;
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -332,12 +333,12 @@ pub enum Kube {
         node: String,
         label: String,
     },
-    /// Sets, or with no ID removes, a Node's join ID in a `ConfigMap`, creating it if it isn't there.
+    /// Sets, or with none removes, a Node's admission in a `ConfigMap`, creating it if it isn't there.
     Admit {
         namespace: String,
         config_map: String,
         node: String,
-        join_id: Option<String>,
+        admission: Option<Admission>,
     },
     /// Removes an annotation from a Node, as a cluster admin.
     UnannotateNode {
@@ -390,16 +391,16 @@ impl fmt::Display for Kube {
                 namespace,
                 config_map,
                 node,
-                join_id: Some(id),
+                admission: Some(Admission { join_id, uid }),
             } => write!(
                 f,
-                "admit Node {node}, joined with ID {id}, in ConfigMap {namespace}/{config_map}"
+                "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
             ),
             Kube::Admit {
                 namespace,
                 config_map,
                 node,
-                join_id: None,
+                admission: None,
             } => write!(
                 f,
                 "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
@@ -595,7 +596,7 @@ async fn admit(
     namespace: &str,
     name: &str,
     node: &str,
-    join_id: Option<&str>,
+    admission: Option<&Admission>,
 ) -> Result<(), String> {
     let api: Api<ConfigMap> = Api::namespaced(client, namespace);
     let failed = |e: kube::Error| format!("writing ConfigMap {namespace}/{name}: {e}");
@@ -616,7 +617,11 @@ async fn admit(
             Err(e) => return Err(failed(e)),
         }
     }
-    let patch = json!({"data": {node: join_id}});
+    let value = admission
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let patch = json!({"data": {node: value}});
     api.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
         .await
         .map(drop)
@@ -718,8 +723,8 @@ impl Kube {
                 namespace,
                 config_map,
                 node,
-                join_id,
-            } => admit(client, namespace, config_map, node, join_id.as_deref()).await,
+                admission,
+            } => admit(client, namespace, config_map, node, admission.as_ref()).await,
             Kube::UnannotateNode { node, annotation } => {
                 unannotate_node(client, node, annotation).await
             }

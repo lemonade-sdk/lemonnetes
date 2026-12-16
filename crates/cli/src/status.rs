@@ -128,8 +128,11 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
 }
 
 /// What to say of the hosts that joined but no cluster admin admitted, of `nodes` and `admitted`,
-/// the admitted hosts' join IDs, or why they're unknown, such as to someone who can't read them.
-fn admission(nodes: &[Node], admitted: Result<BTreeMap<String, String>, String>) -> String {
+/// the admitted hosts' admissions, or why they're unknown, such as to someone who can't read them.
+fn admission(
+    nodes: &[Node],
+    admitted: Result<BTreeMap<String, crate::node::Admission>, String>,
+) -> String {
     match admitted {
         Ok(admitted) => crate::node::unadmitted_note(&crate::kinds::unadmitted(nodes, &admitted))
             .map_or_else(String::new, |note| format!("{note}.\n")),

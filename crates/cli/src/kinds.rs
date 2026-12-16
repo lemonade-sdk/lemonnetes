@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::grow::HOST_KIND;
 use crate::hardware::{HARDWARE, Report};
-use crate::join::JOIN_ID;
+use crate::node::Admission;
 
 /// The device plugin's resources, `amd.com/gpu`, or with its product naming, such as
 /// `amd.com/gpu-pro-w7900`.
@@ -25,14 +25,14 @@ pub struct Joined {
 }
 
 /// The host kinds and labels for each of `nodes`, but `server`, that reports its hardware, has no
-/// kind yet, and was admitted, its join ID in `admitted`, by Node name: a kind of `existing`,
+/// kind yet, and was admitted, its admission in `admitted`, by Node name: a kind of `existing`,
 /// hostKinds as the release has them, if one is the same,
 /// else a new one.
 pub fn joined(
     nodes: &[Node],
     server: &str,
     existing: &Map<String, Value>,
-    admitted: &BTreeMap<String, String>,
+    admitted: &BTreeMap<String, Admission>,
 ) -> Result<Joined, String> {
     let mut found = Joined::default();
     let mut named: Map<String, Value> = existing.clone();
@@ -81,18 +81,16 @@ pub fn joined(
     Ok(found)
 }
 
-/// Whether `node` is admitted: `admitted` holds the join ID it reports.
-fn is_admitted(node: &Node, admitted: &BTreeMap<String, String>) -> bool {
-    let id = node
-        .metadata
-        .annotations
-        .as_ref()
-        .and_then(|a| a.get(JOIN_ID));
-    id.is_some() && admitted.get(node.metadata.name.as_deref().unwrap_or_default()) == id
+/// Whether `node` is admitted: `admitted` holds the join ID it reports and its UID, so a Node made
+/// again under its name isn't.
+fn is_admitted(node: &Node, admitted: &BTreeMap<String, Admission>) -> bool {
+    Admission::of(node).is_some_and(|admission| {
+        admitted.get(node.metadata.name.as_deref().unwrap_or_default()) == Some(&admission)
+    })
 }
 
 /// The Nodes that joined, reporting their hardware, with no kind and not admitted, by name.
-pub fn unadmitted(nodes: &[Node], admitted: &BTreeMap<String, String>) -> Vec<String> {
+pub fn unadmitted(nodes: &[Node], admitted: &BTreeMap<String, Admission>) -> Vec<String> {
     let mut names: Vec<String> = nodes
         .iter()
         .filter(|node| {
@@ -176,6 +174,7 @@ fn base_name(kind: &Value, report: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::join::JOIN_ID;
 
     fn node(name: &str, report: &str, gpus: &[(&str, &str)], kind: Option<&str>) -> Node {
         let allocatable: Map<String, Value> = gpus
@@ -187,18 +186,28 @@ mod tests {
             labels.insert(HOST_KIND.to_owned(), json!(kind));
         }
         serde_json::from_value(json!({
-            "metadata": {"name": name, "annotations": {HARDWARE: report, JOIN_ID: format!("id-{name}")}, "labels": labels},
+            "metadata": {"name": name, "uid": format!("uid-{name}"), "annotations": {HARDWARE: report, JOIN_ID: format!("id-{name}")}, "labels": labels},
             "status": {"allocatable": allocatable},
         }))
         .unwrap()
     }
 
-    /// Every host but `except`, admitted with its own join ID.
-    fn admitted(except: &[&str]) -> BTreeMap<String, String> {
+    fn admission(join_id: &str, uid: &str) -> Admission {
+        Admission {
+            join_id: join_id.to_owned(),
+            uid: uid.to_owned(),
+        }
+    }
+
+    /// Every host but `except`, admitted with its own join ID and UID.
+    fn admitted(except: &[&str]) -> BTreeMap<String, Admission> {
         (2..=6)
             .map(|n| format!("host-{n}"))
             .filter(|name| !except.contains(&name.as_str()))
-            .map(|name| (name.clone(), format!("id-{name}")))
+            .map(|name| {
+                let admitted = admission(&format!("id-{name}"), &format!("uid-{name}"));
+                (name, admitted)
+            })
             .collect()
     }
 
@@ -269,13 +278,19 @@ mod tests {
             node("host-2", HALO, &[("amd.com/gpu", "1")], None),
             node("host-3", HALO, &[("amd.com/gpu", "1")], None),
             node("host-4", HALO, &[("amd.com/gpu", "1")], None),
+            node("host-5", HALO, &[("amd.com/gpu", "1")], None),
         ];
-        // host-3 joined with host-2's token, under its own name; host-4 was never admitted.
+        // host-3 joined with host-2's token, under its own name; host-4 was never admitted; host-5's
+        // Node was made again, under its name, reporting the join ID admitted for the one before.
         let mut admitted = admitted(&["host-4"]);
-        admitted.insert("host-3".to_owned(), "id-host-2".to_owned());
+        admitted.insert("host-3".to_owned(), admission("id-host-2", "uid-host-3"));
+        admitted.insert(
+            "host-5".to_owned(),
+            admission("id-host-5", "uid-of-the-node-before"),
+        );
         let found = joined(&nodes, "server", &Map::new(), &admitted).unwrap();
         assert_eq!(found.labels, [("host-2".to_owned(), "gfx1151".to_owned())]);
-        assert_eq!(found.unadmitted, ["host-3", "host-4"]);
+        assert_eq!(found.unadmitted, ["host-3", "host-4", "host-5"]);
     }
 
     #[test]

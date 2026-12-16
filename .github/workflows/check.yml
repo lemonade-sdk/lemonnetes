@@ -1703,7 +1703,9 @@ jobs:
             exit 1
           fi
           { l8s status || true; } | grep -F 'k3d-l8s-agent-0 joined, but no cluster admin admitted it'
-          [ "$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath="{.data.$host}")" = "$id" ]
+          admission=$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath="{.data.$host}")
+          [ "$(jq -r .joinId <<< "$admission")" = "$id" ]
+          [ "$(jq -r .uid <<< "$admission")" = "$(kubectl get node "$host" -o jsonpath='{.metadata.uid}')" ]
           sleep 30
 
       - name: Shrink, with l8s node remove
@@ -1908,7 +1910,9 @@ jobs:
           id=$(sed -n "s/^printf '%s\\\\n' '\(.*\)' | l8s join --name host-5\$/\1/p" "$RUNNER_TEMP/add-5.out" | jq -r .joinId)
           [ "$(k get node host-5 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" = true ]
           [ "$(k get node host-5 -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/join-id}')" = "$id" ]
-          [ "$(k -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.host-5}')" = "$id" ]
+          admission=$(k -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.host-5}')
+          [ "$(jq -r .joinId <<< "$admission")" = "$id" ]
+          [ "$(jq -r .uid <<< "$admission")" = "$(k get node host-5 -o jsonpath='{.metadata.uid}')" ]
           # host-6's token, used as another name, joins nothing, and node add, still waiting for host-6, trusts nothing.
           add host-6 --trust finance > "$RUNNER_TEMP/add-6.out" 2> "$RUNNER_TEMP/add-6.err" &
           waiting=$!
