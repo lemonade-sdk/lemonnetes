@@ -147,8 +147,9 @@ gateway:
   enabled: true
   # A released chart pins the gateway's image; a chart from the repository needs one built from crates/Dockerfile.
   image: ""
-  # Requests near its use, which peaked at 13.4 MiB through the gateway's end-to-end tests; the memory
-  # limit bounds what large requests at once take. Requests below the limits make it Burstable; set them equal for Guaranteed.
+  # Its memory request is its 128 MiB body budget, which it fills when busiest, so a node short of memory
+  # doesn't evict it first; it used 11.7 to 14.9 MiB idle and chatting. The memory limit bounds what large
+  # requests at once take. Requests below the limits make it Burstable; set them equal for Guaranteed.
   resources:
     requests:
       cpu: 100m
@@ -179,7 +180,7 @@ tools:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 32Mi
       limits:
         memory: 256Mi
   # The sandboxes' namespace. Empty: this namespace's name followed by -sandboxes.
@@ -196,7 +197,7 @@ tools:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 32Mi
       limits:
         memory: 256Mi
     sandbox:
@@ -220,7 +221,7 @@ tools:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         memory: 512Mi
     proxy:
@@ -228,7 +229,7 @@ tools:
       resources:
         requests:
           cpu: 50m
-          memory: 64Mi
+          memory: 32Mi
         limits:
           memory: 256Mi
 
