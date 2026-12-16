@@ -6,5 +6,5 @@ Plan:
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF",{"name":"Qwen3-0.6B-GGUF","recipe":"llamacpp"},"Qwen3-30B-A3B-Instruct-2507-GGUF"]' --namespace lemonade
-  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless no Node has the memory a pod requests
-  [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless no Node has the memory its pod requests
+  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
+  [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has

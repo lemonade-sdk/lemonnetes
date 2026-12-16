@@ -1055,7 +1055,10 @@ impl Gateway {
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
         self.remember(opened.session, engine.deployment.clone());
-        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment)));
+        let sent = Bytes::from(checked.body_for(
+            &format!("user.{}", engine.deployment),
+            engine.thinking.as_ref(),
+        ));
         let sent_type = checked.content_type();
         drop(checked);
         drop(json);
@@ -1767,6 +1770,9 @@ mod tests {
                     },
                 )]),
                 approved_for: vec!["finance".to_owned()],
+                thinking: None,
+                sampling: None,
+                thinking_sampling: None,
             },
             status: None,
         };

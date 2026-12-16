@@ -37,7 +37,7 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 
 ### On a Strix Halo, the GPU's memory is system memory, capped at 62.5 GiB, and Lemonade's default context fills it
 
-- **Evidence:** beyond a 512 MiB carve-out, the GPU works in GTT, capped by default at 62.5 GiB (64,000 MiB) of the 125 GiB Linux sees. Lemonade's default, `ctx_size: -1`, sizes each engine's context to the free GTT: Qwen3-4B got 262,144 tokens and 40,155 MiB, and a second engine, in a second pod, the remaining 136,154 tokens and 22,197 MiB, bringing GTT in use to 62,390 MiB, 1,610 MiB under the cap.
+- **Evidence:** beyond a 512 MiB carve-out, the GPU works in GTT, capped by default at 62.5 GiB (64,042 MiB) of the 125 GiB Linux sees. Lemonade's default, `ctx_size: -1`, sizes each engine's context to the free GTT: Qwen3-4B got 262,144 tokens and 40,155 MiB, and a second engine, in a second pod, the remaining 136,154 tokens and 22,197 MiB, bringing GTT in use to 62,390 MiB, 1,610 MiB under the cap.
 - **Conditions:** two Lemonade v2026.47.1 pods (llama.cpp b12109), one load each, one model. Lemonade refuses `--ctx-size` among an engine's arguments; only `ctx_size` changes the context.
 - **Grade:** one session.
 
@@ -93,6 +93,18 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 - **Conditions:** llama-server b12233, `-ngl 99 -c 8192 -np 1`, a 1,995-token prompt, 256 output tokens, greedy, no prompt cache, one request at a time; one start per setting, n = 10 requests each. The b12633 runs (Lemonade v2026.49.0's Vulkan build, 2026-12-09): `-fa on` in both settings, a 1,989-token prompt (1,733 on gpt-oss-20b), 4 randomized blocks of fresh starts serving 5 requests each, n = 20 per setting, medians, power profile `balanced`, two other engines loaded and idle; Qwen3.6-35B-A3B ran with one, Qwen3-8B, and a 1,981-token prompt.
 - **Limits:** one draft model at two lengths. `-fa on` decoded within 1% of the build's unnamed default (−0.4% on Qwen3-4B, +0.8% on Qwen3-30B-A3B), and on Qwen3-4B prefilled 2.3% slower (2,040 against 2,087 tok/s), within the 1.5–2.3% the thread, priority, poll, and CPU-mask flags showed; on b12633 it matched the default (`auto`) within 0.15%. The batch size wasn't measured on gpt-oss-120b or Qwen3-Coder-30B-A3B, both marked `moe: true`.
 - **Grade:** replicated for `-b 2048 -ub 2048` on Qwen3-30B-A3B, across two builds, and seen on gpt-oss-20b and Qwen3.6-35B-A3B; one session otherwise.
+
+### On an R9700, Qwen3.6-35B-A3B answered as accurately with thinking off as on, in three tasks, with 5 to 29 times fewer output tokens
+
+- **Device:** a Radeon AI PRO R9700 (gfx1201, 32 GB of VRAM).
+- **Evidence:** the same prompts and seeds in three arms, scored against ground truth: Qwen3.6-35B-A3B thinking, its default; the same with `chat_template_kwargs: {"enable_thinking": false}`; and Qwen3-30B-A3B-Instruct-2507, which never thinks. Each arm used its card's sampling.
+  - A blueprint's step that extracts a JSON filter, 10 prompts with 3 seeds each: thinking off and Instruct-2507 were right in 30 of 30. Thinking on was right in 29 of 30 at `max_tokens` 8,192, and in 14 of 30 at the blueprint's own 1,024, where 16 answers ran out of tokens while thinking.
+  - GSM8K, 100 items at `max_tokens` 8,192: 95 right with thinking off, 95 with Instruct-2507, and 88 with thinking on (exact McNemar p = 0.016 against off). 7 of thinking's 12 misses ran out of tokens.
+  - IFEval, 100 prompts, prompt-level strict: 85 off, 85 on (p = 1), and 84 with Instruct-2507.
+  - Thinking took 5 times the output tokens on GSM8K, 9 times on IFEval, and 29 times on the blueprint's step.
+- **Conditions:** Lemonade v2026.50.10, llama.cpp b12973 on Vulkan, slots of 16,384 tokens, 4 at once; Qwen3.6-35B-A3B at UD-Q4_K_XL and Instruct-2507 at Q4_K_M; 2026-12-10.
+- **Limits:** the tasks sit near the ceiling of a 30B-class model without thinking. Harder reasoning, competition math, code, agents' tool use, and long contexts weren't measured, nor thinking at its card's 32,768-token output. Each item ran once per arm, and differences under about 7 points aren't resolved.
+- **Grade:** one session.
 
 ## 2. What happens when agents and people share one host?
 
@@ -363,7 +375,7 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - More context, a second slot, and `preserve_thinking` false changed neither passes nor compactions; median wall time rose from 28.4 s to 36.5 s in run order.
 - **Compaction,** one uncapped session per setting (8 turns of a 4,250-word file, the first holding a planted code, then a recall turn): the first and fourth settings compacted on turns 2 and 6 and recalled the code; the second never compacted, but didn't read the file on turn 1 and later said it never had; the third compacted on turn 6, its last summary keeping the code, but named another file as the first it read. One session each: possibilities, not rates.
 - **Conditions:** 2026-12-02 (uncapped, 2026-12-01); Lemonade 2026.48.3 on Vulkan, llama-server b12233, `radv_clear_lds=true`, installed by the chart with the agents playbook's Qwen3.6-35B-A3B entry (unsloth's UD-Q4_K_XL with its F16 `mmproj`) and `engineParallel` 1 or 2, so `--ctx-size` was 32,768, 65,536, or 131,072; no engine flags, so Lemonade's Qwen3.6 defaults, `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.00 --repeat-penalty 1.0` and `preserve_thinking` true; `--cache-ram 0 --no-cache-idle-slots`. Claude Code 2.1.334 in the agents workspace image with Python 3.13 and, for this run, pytest (the uncapped run's image had none, so its tests ran outside), its other settings the template's ([design.md](design.md#claude-codes-settings)); each run `claude -p "<task>" --output-format stream-json --verbose --max-turns 30 --allowedTools Read Write Edit Bash` in a new repository, the 15 in one random order for every setting. GTT read from the host; TTFT and cache reads from Lemonade's log.
-- **Limits:** one host; n = 3 per task and setting; one compaction session each; settings in sequence, so the wall-time rise isn't separated from drift; one uncapped failure couldn't run its tests for lack of pytest, so its 2 failures aren't the cap's alone, though its compactions are; small synthetic tasks, no long sessions, no one else on the engine.
+- **Limits:** one host; n = 3 per task and setting; one compaction session each; the third and fourth settings shared one KV cache across their two slots with `--kv-unified`, which the chart now refuses; settings in sequence, so the wall-time rise isn't separated from drift; one uncapped failure couldn't run its tests for lack of pytest, so its 2 failures aren't the cap's alone, though its compactions are; small synthetic tasks, no long sessions, no one else on the engine.
 - **Grade:** one session, with the runs in randomized order.
 
 ### At the demo's two slots of 131,072 on a Strix Halo's GPU, Claude Code finished the demo's task in 3 of 3 runs and never compacted

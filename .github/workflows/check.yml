@@ -103,6 +103,49 @@ jobs:
           docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart \
             l8s-workspace-tools helm unittest lemonnetes
+          # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
+          # renders, and a catalog changed to give any other is refused.
+          names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
+          rendered=(--set gateway.enabled=false --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
+            --set "gateway.apiServer.ports={6443}" --set-json "models=$names")
+          helm template lemonade deploy/chart/lemonnetes "${rendered[@]}" > /dev/null
+          for change in \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).recipeOptions.llamacpp_args = "--kv-unified"' \
+            '(.models[] | select(.name == "Qwen-Image-GGUF")).recipeOptions.sdcpp_args = "--diffusion-fa --slot-save-path /tmp"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.repeat_last_n = 0' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.temperature = "0.7 --kv-unified"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).thinking = "--kv-unified"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).ctxSize = "8192 --kv-unified"' \
+            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).recipeOptions.save_options = true'; do
+            changed=$(mktemp -d)
+            cp -r deploy/chart/lemonnetes "$changed/"
+            yq -i "$change" "$changed/lemonnetes/catalog.yaml"
+            if helm template lemonade "$changed/lemonnetes" "${rendered[@]}" > /dev/null 2> "$changed/error"; then
+              echo "a catalog changed by $change rendered"
+              exit 1
+            fi
+            grep -F "the chart's catalog gives model" "$changed/error"
+          done
+          # The engines' values past their schema are refused before anything renders, each naming the value.
+          model='{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}'
+          while IFS='|' read -r at bad; do
+            if helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set-json "$bad" > /dev/null 2> "$RUNNER_TEMP/schema"; then
+              echo "values $bad rendered"
+              exit 1
+            fi
+            grep -F "at '$at'" "$RUNNER_TEMP/schema"
+          done <<EOF
+          /gpuMemoryMiB|gpuMemoryMiB=-1
+          /gpuMemoryMiB|gpuMemoryMiB=64042.5
+          /hosts/0/gpuMemoryMiB|hosts=[{"node": "host-a", "gpuMemoryMiB": -1}]
+          /engineOverheadMiB|engineOverheadMiB=-1
+          /engines/0/thinking|engines=[{"name": "q", "model": "m", "tags": [], "thinking": "on"}]
+          /models/0/ctxSize|models=[$model, "ctxSize": 256}]
+          /models/0/sampling|models=[$model, "sampling": {"repeat_penalty": 1.1}}]
+          /models/0/thinkingSampling|models=[$model, "thinkingSampling": {"repeat_penalty": 1.1}}]
+          /models/0/sampling/top_k|models=[$model, "sampling": {"top_k": -1}}]
+          /models/0/thinkingSampling/top_k|models=[$model, "thinkingSampling": {"top_k": -1}}]
+          EOF
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
           # the stack's recording rules; the dashboard's tests must use its queries word for word.
           prometheus=$(grep -om1 'quay.io/prometheus/prometheus:[^ ]*' .github/pins/Dockerfile)
@@ -723,7 +766,8 @@ jobs:
           said=$(grep -o 'asks Kubernetes for [0-9,]* MiB of memory for the two' docs/playbooks/lemonade-on-kubernetes.md | tr -dc 0-9)
           asked=$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[?(@.name=="lemonade")].resources.requests.memory}')
           echo "With the two engines, Lemonade's pod asks for $asked, and the playbook says ${said:-nothing} MiB."
-          [ -n "$said" ] && [ "$asked" = "${said}Mi" ]
+          [ -n "$said" ]
+          [ "$asked" = "${said}Mi" ]
           key=$(bash -euo pipefail "$dir/key/3.sh")
           models=$(source "$dir/key/4.sh")
           echo "The gateway lists these models for alice's finance key: $(jq -c '[.data[].id]' <<< "$models")"
@@ -1806,7 +1850,7 @@ jobs:
           env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
 
-          # 3. The catalog lists the model, add it, and it answers, thinking aloud.
+          # 3. The catalog lists the model, add it, and asked with a reasoning effort, it answers, thinking aloud.
           source "$dir/model/1.sh" | tee catalog.txt
           grep -qE '^Qwen3-0.6B-GGUF +llamacpp ' catalog.txt
           source "$dir/model/2.sh"

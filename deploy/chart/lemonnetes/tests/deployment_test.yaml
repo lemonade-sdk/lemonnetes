@@ -215,7 +215,7 @@ tests:
         ctx_size: 8192
         llamacpp:
           backend: rocm
-          vulkan_args: "-fa on"
+          vulkan_args: "-t 8"
     asserts:
       - matchRegex:
           path: data["defaults.json"]
@@ -225,7 +225,7 @@ tests:
           pattern: '"backend": "vulkan"'
       - matchRegex:
           path: data["defaults.json"]
-          pattern: '"vulkan_args": "-fa on"'
+          pattern: '"vulkan_args": "-t 8"'
 
   - it: refuses a port in settings, which would move Lemonade off the pod's port
     template: deployment.yaml
@@ -709,6 +709,34 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B turns flash attention off"
 
+  - it: on the CPU, refuses flash attention disabled, which llama.cpp reads as off
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: -fa disabled
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B turns flash attention off"
+
   - it: on the CPU, reads the model's own -ub however Lemonade reads it, quoted or after two spaces
     template: deployment.yaml
     set:
@@ -738,6 +766,76 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 3191Mi
+
+  - it: refuses a flag spelled two ways, since Lemonade sorts its arguments and either may reach llama.cpp
+    template: download.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: --ubatch_size 4096 --ubatch-size 512 -b 4096
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B's llama-server arguments spell --ubatch-size two ways, --ubatch_size and --ubatch-size"
+
+  - it: refuses a flag spelled two ways in Lemonade's settings, naming the settings
+    template: deployment.yaml
+    set:
+      deviceGroups: [992]
+      settings:
+        llamacpp:
+          args: --batch_size 1 --batch-size 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "Lemonade's settings' llama-server arguments spell --batch-size two ways, --batch_size and --batch-size"
+
+  - it: on the CPU, reads a -ub of 0 as the batch before taking the larger of -ub and --ubatch-size
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: -b 4096 --ubatch-size 512 -ub 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # Lemonade may pass -ub 0 last, which llama.cpp reads as the batch, 4,096: 512 + 365 for the files + 365 + 1,792,
+      # a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3321Mi
 
   - it: on the CPU, caps a model's own -ub at llama.cpp's default batch of 2,048 when it sets no -b
     template: deployment.yaml
@@ -769,6 +867,66 @@ tests:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 3191Mi
 
+  - it: on the CPU, sizes a model's -ub 0 as its -b, as llama.cpp reads it
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: -b 4096 -ub 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3321Mi
+
+  - it: on the CPU, reads a long option's underscores as llama.cpp does, so --ubatch_size is --ubatch-size
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: --batch_size 4096 --ubatch_size 4096
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 3321Mi
+
   - it: refuses a batch in Lemonade's settings for every llama.cpp model, past what the chart sizes each engine by
     template: download.yaml
     set:
@@ -799,6 +957,133 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "settings.llamacpp.cpu_args sets -b, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead"
+
+  - it: refuses flash attention in Lemonade's settings, whose -fa off would win over a model's --flash-attn on
+    template: download.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      settings:
+        llamacpp:
+          cpu_args: -fa off
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_args: --flash-attn on
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_args sets -fa, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead"
+
+  - it: refuses a shared KV cache in Lemonade's settings for every llama.cpp model, spelled with underscores
+    template: download.yaml
+    set:
+      node: node-a
+      devices: null
+      backend: cpu
+      settings:
+        llamacpp:
+          cpu_args: --kv_unified
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's --kv-unified, which shares one KV cache across its slots"
+
+  - it: refuses Lemonade's eviction in its settings, which would unload engines the gateway counts as loaded
+    template: download.yaml
+    set:
+      node: node-a
+      settings:
+        auto_evict: true
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.auto_evict is Lemonade's eviction, which the chart doesn't support yet"
+
+  - it: refuses Lemonade's eviction in a recipe's settings
+    template: download.yaml
+    set:
+      node: node-a
+      settings:
+        llamacpp:
+          evict_idle_timeout: 60
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.evict_idle_timeout is Lemonade's eviction, which the chart doesn't support yet"
+
+  - it: refuses Lemonade's eviction in a model's recipe options
+    template: download.yaml
+    set:
+      node: node-a
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            pinned: true
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B's recipeOptions.pinned is Lemonade's eviction, which the chart doesn't support yet"
 
   - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
     template: download.yaml

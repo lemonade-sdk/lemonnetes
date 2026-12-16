@@ -70,6 +70,8 @@ pub struct Host {
     pub login: String,
     /// The group that may open the GPU's device files.
     pub render_gid: Option<u32>,
+    /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
+    pub gpu_memory_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -92,7 +94,12 @@ impl Options {
         let (plan, installed) = if upgrading {
             (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
         } else {
-            plan(&Host::this(self)?, self, settings, RELEASE_VERSION)?
+            plan(
+                &Host::this(self, Path::new("/sys"))?,
+                self,
+                settings,
+                RELEASE_VERSION,
+            )?
         };
         if dry_run {
             print!("{plan}");
@@ -112,8 +119,8 @@ impl Options {
 }
 
 impl Host {
-    /// This host, checked for what the install needs.
-    pub fn this(options: &Options) -> Result<Self, String> {
+    /// This host, checked for what the install needs, with its GPU memory from `sysfs`.
+    pub fn this(options: &Options, sysfs: &Path) -> Result<Self, String> {
         let os = Os::this();
         let variable = if os == Os::Windows {
             "USERNAME"
@@ -122,16 +129,22 @@ impl Host {
         };
         let login = std::env::var(variable)
             .map_err(|_| format!("can't tell who you are: set {variable}"))?;
-        let local_gpu =
-            os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
+        let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
         }
-        let render_gid = if local_gpu { Some(render_gid()?) } else { None };
+        let render_gid = if local_gpu && options.device_groups.is_empty() {
+            Some(render_gid()?)
+        } else {
+            None
+        };
         Ok(Self {
             os,
             login,
             render_gid,
+            gpu_memory_mib: local_gpu
+                .then(|| crate::live::gpu_memory_mib(sysfs))
+                .flatten(),
         })
     }
 }
@@ -425,6 +438,7 @@ pub fn plan(
                 options.device_groups.clone()
             }
         }),
+        host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
     Ok((Plan(steps), installed))
 }
@@ -432,11 +446,13 @@ pub fn plan(
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
+/// `gpu_memory_mib` is the GPU memory the chart checks the engines against.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
     device_groups: Option<Vec<u32>>,
+    gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     steps.push(Step::Kube(Kube::WaitNode));
@@ -504,6 +520,9 @@ fn chart_steps(
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
+        }
+        if let Some(mib) = gpu_memory_mib {
+            set("gpuMemoryMiB", json!(mib));
         }
     } else {
         set("devices", json!({"amd.com/gpu": 0}));
@@ -778,6 +797,7 @@ mod tests {
             os: Os::Linux,
             login: "alice".to_owned(),
             render_gid: Some(992),
+            gpu_memory_mib: Some(64_042),
         }
     }
 
@@ -942,6 +962,33 @@ mod tests {
         );
     }
 
+    /// This host's own checks, on a Strix Halo's KFD files: a K3s install on its GPU reads them,
+    /// with its device groups given or not, and one on the CPU doesn't.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gpu_install_here_reads_the_gpu_memory_with_or_without_device_groups_given() {
+        let sysfs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo");
+        let given = Options {
+            device_groups: vec![992],
+            ..Options::default()
+        };
+        assert_eq!(
+            Host::this(&given, &sysfs).unwrap().gpu_memory_mib,
+            Some(64_042)
+        );
+        let cpu = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        assert_eq!(Host::this(&cpu, &sysfs).unwrap().gpu_memory_mib, None);
+        let elsewhere = Options {
+            no_k3s: true,
+            device_groups: vec![992],
+            ..Options::default()
+        };
+        assert_eq!(Host::this(&elsewhere, &sysfs).unwrap().gpu_memory_mib, None);
+    }
+
     #[test]
     fn an_upgrade_persists_an_explicit_chart_or_version_but_not_the_released_default() {
         let options = Options {
@@ -1065,6 +1112,7 @@ mod tests {
         };
         let host = Host {
             render_gid: None,
+            gpu_memory_mib: None,
             ..linux()
         };
         let released = Flags {
@@ -1106,6 +1154,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            gpu_memory_mib: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -1269,6 +1318,7 @@ mod tests {
             os: Os::Windows,
             login: "alice".to_owned(),
             render_gid: None,
+            gpu_memory_mib: None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
