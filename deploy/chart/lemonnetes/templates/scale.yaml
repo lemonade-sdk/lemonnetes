@@ -57,8 +57,8 @@ spec:
               api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/{{ .Release.Name }}"
               {{- end }}
               call() {
-                curl -sS --fail-with-body --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
-                  -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" "$@"
+                printf 'Authorization: Bearer %s\n' "$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" |
+                  curl -sS --fail-with-body --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt -H @- "$@"
               }
               {{- if .Values.hosts }}
               for target in {{ $targets | join " " }}; do

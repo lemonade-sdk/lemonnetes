@@ -39,7 +39,7 @@ const LEMONADE_SCRIPT: &str = r#"for card in /dev/dri/card*; do
   done
 done
 for path in models health; do
-  printf '%s %s\n' "$path" "$(curl -q -sf -m 5 -H "Authorization: Bearer $LEMONADE_API_KEY" "http://127.0.0.1:13305/api/v1/$path" | tr -d '\n')"
+  printf '%s %s\n' "$path" "$(printf 'Authorization: Bearer %s\n' "$LEMONADE_API_KEY" | curl -q -sf -m 5 -H @- "http://127.0.0.1:13305/api/v1/$path" | tr -d '\n')"
 done
 "#;
 

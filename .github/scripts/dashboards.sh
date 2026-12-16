@@ -39,7 +39,7 @@ kubectl -n lemonade port-forward deploy/lemonade 13398:13305 >"$RUNNER_TEMP/port
 forward=$!
 curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13398/live
 for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
-  curl -fsS -o /dev/null --max-time 600 -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+  printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -o /dev/null --max-time 600 -H @- -H 'Content-Type: application/json' \
     -d "{\"model\": \"user.$engine\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say hi.\"}]}" \
     http://localhost:13398/v1/chat/completions
 done
