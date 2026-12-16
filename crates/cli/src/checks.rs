@@ -25,7 +25,7 @@ use crate::status::why_not_ready;
 
 const TROUBLESHOOTING: &str = "docs/playbooks/troubleshooting.md";
 
-/// Hosts' clocks further apart than this, beyond the kubelet's 10 s between lease renewals.
+/// A host's clock further from the API server's than this.
 const SKEW_SECONDS: i64 = 30;
 
 /// How long before the gateway's certificate expires `l8s status` warns, as cert-manager renews
@@ -33,9 +33,9 @@ const SKEW_SECONDS: i64 = 30;
 const EXPIRY_WARNING_DAYS: i64 = 30;
 const CERT_MANAGER_WARNING_DAYS: i64 = 7;
 
-/// What a pod's reasons, its scheduler's message, or a failed Job's log line say, and what to do;
-/// the first that matches is given.
-const ADVICE: [(&str, &str); 12] = [
+/// What a pod's reasons and messages, or its events, say, and what to do; the first that matches
+/// is given. Never matched against a log, whose words are an app's own.
+const ADVICE: [(&str, &str); 11] = [
     (
         "Insufficient memory",
         "no host has the memory the pod requests free: free some, or make engines smaller (docs/playbooks/models.md, \"Size engines\")",
@@ -54,7 +54,7 @@ const ADVICE: [(&str, &str); 12] = [
     ),
     (
         "UnexpectedAdmissionError",
-        "the kubelet admitted it before the device plugin offered the GPU again, after a reboot; a replacement runs: kubectl -n {namespace} delete pod --field-selector=status.phase=Failed",
+        "the kubelet admitted it before the device plugin offered the GPU again, after a reboot; a replacement runs: kubectl -n {namespace} delete pod -l app.kubernetes.io/component=lemonade --field-selector=status.phase=Failed",
     ),
     (
         "ImagePull",
@@ -76,10 +76,6 @@ const ADVICE: [(&str, &str); 12] = [
     (
         "unbound immediate PersistentVolumeClaims",
         "its volume isn't bound: kubectl -n {namespace} get pvc says why",
-    ),
-    (
-        "Couldn't resolve host",
-        "pods can't resolve names, even if the host can (docs/playbooks/troubleshooting.md, \"The download Job fails with \"Couldn't resolve host name\"\")",
     ),
 ];
 
@@ -138,14 +134,14 @@ pub async fn problems(client: Client, settings: &Settings, nodes: &[Node]) -> Ve
         pod_problems(client.clone(), settings),
         job_problems(client.clone(), settings),
         engine_problems(client.clone(), settings),
-        clock_problem(client.clone(), nodes),
+        clock_problems(client.clone(), nodes),
         definition_problems(client),
     );
     let mut found = node_problems(nodes);
     found.extend(pods.unwrap_or_default());
     found.extend(jobs.unwrap_or_default());
     found.extend(engines.unwrap_or_default());
-    found.extend(skew.ok().flatten());
+    found.extend(skew.unwrap_or_default());
     found.extend(definitions.unwrap_or_default());
     found.extend(helm_problem(settings));
     found
@@ -274,9 +270,12 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
         .iter()
         .flatten()
         .any(|c| c.type_ == "PodScheduled" && c.status == "True");
-    // A scheduler's warning from before the pod found its host is out of date.
+    // A scheduler's warning from before the pod found its host is out of date, and one from before
+    // the pod was made is about another of the same name.
+    let created = pod.metadata.creation_timestamp.as_ref().map(|t| t.0);
     let warning = warning
         .filter(|e| !(scheduled && e.reason.as_deref() == Some("FailedScheduling")))
+        .filter(|e| created.is_none_or(|created| event_time(e) >= Some(created)))
         .map(|e| {
             format!(
                 "{}: {}",
@@ -411,8 +410,9 @@ pub fn podless(
 /// The line of a failed Job's `log` that says why: the last of l8s's own, with the line before it
 /// when it points there, else the last line.
 pub fn why_failed(log: &str) -> Option<String> {
+    // Progress bars redraw with carriage returns.
     let lines: Vec<&str> = log
-        .lines()
+        .split(['\n', '\r'])
         .map(str::trim_end)
         .filter(|l| !l.is_empty())
         .collect();
@@ -427,6 +427,41 @@ pub fn why_failed(log: &str) -> Option<String> {
     Some(match before {
         Some(before) => format!("{before}; {own}"),
         None => (*own).to_owned(),
+    })
+}
+
+/// A failed Job's problem: when it failed, and the line of its `log` that says why, masked, since
+/// people paste this into issues and a proxy's URL in a log can hold its password; then what to do.
+pub fn job_problem(
+    name: &str,
+    failed_at: Option<Timestamp>,
+    log: Option<&str>,
+    namespace: &str,
+) -> Problem {
+    let when = failed_at.map_or(String::new(), |t| {
+        format!(" at {}", t.strftime("%Y-%m-%d %H:%M UTC"))
+    });
+    let line = log.and_then(why_failed).map(|line| redact(&line));
+    let fix = if line
+        .as_deref()
+        .is_some_and(|l| l.contains("Couldn't resolve host"))
+    {
+        format!(
+            "pods can't resolve names, even if the host can ({TROUBLESHOOTING}, \"The download Job fails with \"Couldn't resolve host name\"\")"
+        )
+    } else if name.ends_with("-download") || name.contains("-build-") {
+        format!(
+            "fix the values and upgrade again, or roll back ({TROUBLESHOOTING}, \"An install, upgrade, or rollback fails on a hook\")"
+        )
+    } else {
+        format!("kubectl -n {namespace} logs job/{name} shows its log")
+    };
+    Problem::new(match line {
+        Some(line) => format!(
+            "Job {name} failed{when}: {}; {fix}",
+            line.trim_end_matches('.')
+        ),
+        None => format!("Job {name} failed{when}; {fix}"),
     })
 }
 
@@ -472,7 +507,7 @@ async fn job_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
                 })
                 .map(|c| (pod.name_any(), c.name.clone()))
         });
-        let line = match container {
+        let log = match container {
             Some((pod, container)) => pods
                 .logs(
                     &pod,
@@ -483,23 +518,17 @@ async fn job_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
                     },
                 )
                 .await
-                .ok()
-                .and_then(|log| why_failed(&log)),
+                .ok(),
             None => None,
         };
-        let text = match line {
-            // People paste this into issues, and a proxy's URL in a log can hold its password.
-            Some(line) => format!("Job {name} failed: {}", redact(&line)),
-            None => format!("Job {name} failed"),
-        };
-        let otherwise = if name.ends_with("-download") || name.contains("-build-") {
-            format!(
-                "fix the values and upgrade again, or roll back ({TROUBLESHOOTING}, \"An install, upgrade, or rollback fails on a hook\")"
-            )
-        } else {
-            format!("kubectl -n {namespace} logs job/{name} shows its log")
-        };
-        found.push(Problem::new(with_advice(&text, namespace, Some(otherwise))));
+        let failed_at = job
+            .status
+            .iter()
+            .flat_map(|s| s.conditions.iter().flatten())
+            .find(|c| c.type_ == "Failed")
+            .and_then(|c| c.last_transition_time.as_ref())
+            .map(|t| t.0);
+        found.push(job_problem(&name, failed_at, log.as_deref(), namespace));
     }
     Ok(found)
 }
@@ -559,39 +588,42 @@ async fn engine_problems(client: Client, settings: &Settings) -> Result<Vec<Prob
     Ok(engines.iter().filter_map(engine_problem).collect())
 }
 
-/// How far apart the clocks of `nodes` that are Ready run, from the times their kubelets stamp on
-/// their leases, each renewed every 10 s; none with one host.
-pub fn skew(nodes: &[Node], leases: &[Lease]) -> Option<Problem> {
+/// Each Ready host whose clock runs more than [`SKEW_SECONDS`] from the API server's: its
+/// kubelet stamps its lease's `renewTime` by its own clock, and the API server stamps the same
+/// write's `managedFields` time by its own.
+pub fn skew(nodes: &[Node], leases: &[Lease]) -> Vec<Problem> {
     let ready: BTreeSet<String> = nodes
         .iter()
         .filter(|n| is_ready(n))
         .map(ResourceExt::name_any)
         .collect();
-    let renewed: Vec<(i64, String)> = leases
+    leases
         .iter()
         .filter(|l| ready.contains(&l.name_any()))
-        .filter_map(|l| {
-            Some((
-                l.spec.as_ref()?.renew_time.as_ref()?.0.as_second(),
-                l.name_any(),
-            ))
+        .filter_map(|lease| {
+            let renewed = lease.spec.as_ref()?.renew_time.as_ref()?.0.as_second();
+            let written = lease
+                .metadata
+                .managed_fields
+                .iter()
+                .flatten()
+                .filter(|f| f.manager.as_deref() == Some("kubelet"))
+                .filter_map(|f| Some(f.time.as_ref()?.0.as_second()))
+                .max()?;
+            let ahead = renewed - written;
+            (ahead.abs() > SKEW_SECONDS).then(|| {
+                let way = if ahead > 0 { "ahead of" } else { "behind" };
+                Problem::new(format!(
+                    "Host {}'s clock runs about {} s {way} the API server's. Keys expire and certificates start by them, and logs compare them: sync every host to the same time server (docs/playbooks/several-hosts.md, \"Set up the hosts\")",
+                    lease.name_any(),
+                    ahead.abs()
+                ))
+            })
         })
-        .collect();
-    let earliest = renewed.iter().min()?;
-    let latest = renewed.iter().max()?;
-    let apart = latest.0 - earliest.0;
-    (apart > SKEW_SECONDS).then(|| {
-        Problem::new(format!(
-            "The hosts' clocks disagree by about {apart} s: {}'s runs ahead of {}'s. Keys expire and certificates start by them, and logs compare them: sync every host to the same time server (docs/playbooks/several-hosts.md, \"Set up the hosts\")",
-            latest.1, earliest.1
-        ))
-    })
+        .collect()
 }
 
-async fn clock_problem(client: Client, nodes: &[Node]) -> Result<Option<Problem>, String> {
-    if nodes.len() < 2 {
-        return Ok(None);
-    }
+async fn clock_problems(client: Client, nodes: &[Node]) -> Result<Vec<Problem>, String> {
     let leases = Api::<Lease>::namespaced(client, "kube-node-lease")
         .list(&ListParams::default())
         .await
@@ -688,12 +720,18 @@ pub fn certificate_problem(
     expires: i64,
     renew_after: Option<i64>,
     cert_manager: bool,
+    secret: &str,
     now: Timestamp,
 ) -> Option<Problem> {
     let now = now.as_second();
-    let fix = format!(
-        "upgrade for a new one ({TROUBLESHOOTING}, \"Apps fail with an expired certificate\")"
-    );
+    // The chart marks its own certificate with when to renew it; Helm never replaces one of yours.
+    let fix = if renew_after.is_some() {
+        format!(
+            "upgrade for a new one ({TROUBLESHOOTING}, \"Apps fail with an expired certificate\")"
+        )
+    } else {
+        format!("put a renewed certificate in Secret {secret}, then give apps its CA if it changed")
+    };
     if expires <= now {
         return Some(Problem {
             failing: true,
@@ -825,6 +863,22 @@ mod tests {
     }
 
     #[test]
+    fn a_warning_from_before_the_pod_was_made_is_another_pod_s() {
+        let remade = pod(serde_json::json!({
+            "metadata": {"name": "lemonade-registry-0", "creationTimestamp": "2026-12-16T11:00:00Z"},
+            "status": {"phase": "Pending", "containerStatuses": [{
+                "name": "registry", "ready": false, "restartCount": 0, "image": "i", "imageID": "",
+                "state": {"waiting": {"reason": "ContainerCreating"}}
+            }]}
+        }));
+        let old = warning(
+            "FailedMount",
+            "MountVolume.SetUp failed for volume \"data\"",
+        );
+        assert_eq!(pod_problem(&remade, Some(&old), "lemonade"), None);
+    }
+
+    #[test]
     fn a_pod_failed_after_a_reboot_says_how_to_clear_it() {
         let failed = pod(serde_json::json!({
             "metadata": {"name": "lemonade-1"},
@@ -833,7 +887,7 @@ mod tests {
         }));
         assert_eq!(
             pod_problem(&failed, None, "ai").unwrap().text,
-            "Pod lemonade-1: failed: UnexpectedAdmissionError: Allocate failed due to no healthy devices present; the kubelet admitted it before the device plugin offered the GPU again, after a reboot; a replacement runs: kubectl -n ai delete pod --field-selector=status.phase=Failed"
+            "Pod lemonade-1: failed: UnexpectedAdmissionError: Allocate failed due to no healthy devices present; the kubelet admitted it before the device plugin offered the GPU again, after a reboot; a replacement runs: kubectl -n ai delete pod -l app.kubernetes.io/component=lemonade --field-selector=status.phase=Failed"
         );
     }
 
@@ -888,6 +942,10 @@ mod tests {
             "curl: (6) Couldn't resolve host name"
         );
         assert_eq!(why_failed(""), None);
+        assert_eq!(
+            why_failed("10%\r50%\r100%\rl8s: Lemonade didn't start\n").unwrap(),
+            "l8s: Lemonade didn't start"
+        );
     }
 
     fn engine(conditions: &serde_json::Value) -> ModelDeployment {
@@ -981,34 +1039,53 @@ mod tests {
     }
 
     #[test]
-    fn hosts_clocks_further_apart_than_their_lease_renewals_are_skewed() {
+    fn a_host_whose_kubelet_stamps_times_far_from_the_api_server_s_is_skewed() {
         let ready = serde_json::json!([{"type": "Ready", "status": "True"}]);
-        let nodes = [
-            node("host-1", &ready),
-            node("host-2", &ready),
-            node("host-5", &ready),
-        ];
-        let lease = |name: &str, renewed: &str| -> Lease {
+        let nodes = [node("host-1", &ready), node("host-2", &ready)];
+        let lease = |name: &str, renewed: &str, written: &str| -> Lease {
             serde_json::from_value(serde_json::json!({
-                "metadata": {"name": name, "namespace": "kube-node-lease"},
+                "metadata": {"name": name, "namespace": "kube-node-lease", "managedFields": [
+                    {"manager": "kube-controller-manager", "operation": "Update", "time": "2026-12-16T09:00:00Z"},
+                    {"manager": "kubelet", "operation": "Update", "time": written}
+                ]},
                 "spec": {"holderIdentity": name, "renewTime": renewed}
             }))
             .unwrap()
         };
-        let close = [
-            lease("host-1", "2026-12-16T10:00:00.000000Z"),
-            lease("host-2", "2026-12-16T10:00:09.500000Z"),
-            lease("host-5", "2026-12-16T10:00:04.000000Z"),
+        // A renewal written late, as a stalled kubelet's is, is no skew: both clocks agree on it.
+        let late = [
+            lease(
+                "host-1",
+                "2026-12-16T10:00:00.400000Z",
+                "2026-12-16T10:00:00Z",
+            ),
+            lease(
+                "host-2",
+                "2026-12-16T09:59:20.100000Z",
+                "2026-12-16T09:59:20Z",
+            ),
         ];
-        assert_eq!(skew(&nodes, &close), None);
+        assert_eq!(skew(&nodes, &late), Vec::new());
         let apart = [
-            lease("host-1", "2026-12-16T10:00:00.000000Z"),
-            lease("host-2", "2026-12-16T10:01:30.000000Z"),
-            lease("host-5", "2026-12-16T10:00:04.000000Z"),
+            lease(
+                "host-1",
+                "2026-12-16T10:00:00.400000Z",
+                "2026-12-16T10:00:00Z",
+            ),
+            lease(
+                "host-2",
+                "2026-12-16T10:01:30.000000Z",
+                "2026-12-16T10:00:00Z",
+            ),
         ];
-        assert!(skew(&nodes, &apart).unwrap().text.starts_with(
-            "The hosts' clocks disagree by about 90 s: host-2's runs ahead of host-1's."
-        ));
+        let found = skew(&nodes, &apart);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0]
+                .text
+                .starts_with("Host host-2's clock runs about 90 s ahead of the API server's."),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -1038,34 +1115,79 @@ mod tests {
     fn an_expired_certificate_fails_and_one_close_to_it_warns() {
         let now = Timestamp::from_second(1_800_000_000).unwrap();
         let day = 86_400;
-        let expired = certificate_problem(1_800_000_000 - day, None, false, now).unwrap();
+        let chart_s = Some(1_800_000_000 + 300 * day);
+        let problem = |expires: i64, renew_after: Option<i64>, cert_manager: bool| {
+            certificate_problem(
+                expires,
+                renew_after,
+                cert_manager,
+                "lemonade-gateway-tls",
+                now,
+            )
+        };
+        let expired = problem(1_800_000_000 - day, chart_s, false).unwrap();
         assert!(expired.failing);
         assert_eq!(
             expired.text,
             "The gateway's certificate has expired, so apps can't connect: upgrade for a new one (docs/playbooks/troubleshooting.md, \"Apps fail with an expired certificate\")"
         );
-        let soon = certificate_problem(1_800_000_000 + 12 * day, None, false, now).unwrap();
+        let soon = problem(1_800_000_000 + 12 * day, chart_s, false).unwrap();
         assert!(!soon.failing);
         assert!(
             soon.text
                 .starts_with("The gateway's certificate expires in 12 days: upgrade")
         );
+        assert_eq!(problem(1_800_000_000 + 12 * day, None, true), None);
+        assert_eq!(problem(1_800_000_000 + 400 * day, chart_s, false), None);
+        assert!(problem(1_800_000_000 + 400 * day, Some(1_800_000_000 - day), false).is_some());
+    }
+
+    #[test]
+    fn your_own_certificate_is_renewed_in_your_secret_not_by_an_upgrade() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let expired = certificate_problem(1_800_000_000 - 1, None, false, "our-tls", now).unwrap();
+        assert!(expired.failing);
         assert_eq!(
-            certificate_problem(1_800_000_000 + 12 * day, None, true, now),
-            None
+            expired.text,
+            "The gateway's certificate has expired, so apps can't connect: put a renewed certificate in Secret our-tls, then give apps its CA if it changed"
         );
+    }
+
+    #[test]
+    fn a_failed_job_says_when_and_why_with_passwords_and_keys_masked() {
+        let at = Timestamp::from_second(1_797_422_400).unwrap();
+        let log = "Downloading\ncurl: (56) CONNECT via http://alice:hunter2@proxy.example:3128 failed: l8s-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
         assert_eq!(
-            certificate_problem(1_800_000_000 + 400 * day, None, false, now),
-            None
+            job_problem("lemonade-download", Some(at), Some(log), "lemonade").text,
+            format!(
+                "Job lemonade-download failed at {}: curl: (56) CONNECT via http://<redacted>@proxy.example:3128 failed: <redacted>; fix the values and upgrade again, or roll back (docs/playbooks/troubleshooting.md, \"An install, upgrade, or rollback fails on a hook\")",
+                at.strftime("%Y-%m-%d %H:%M UTC")
+            )
         );
         assert!(
-            certificate_problem(
-                1_800_000_000 + 400 * day,
-                Some(1_800_000_000 - day),
-                false,
-                now
+            job_problem(
+                "lemonade-download",
+                None,
+                Some("curl: (6) Couldn't resolve host name huggingface.co\n"),
+                "lemonade"
             )
-            .is_some()
+            .text
+            .ends_with("\"The download Job fails with \"Couldn't resolve host name\"\")")
+        );
+        assert_eq!(
+            job_problem("lemonade-stop", None, None, "ai").text,
+            "Job lemonade-stop failed; kubectl -n ai logs job/lemonade-stop shows its log"
+        );
+        // Lemonade's own words never pick the scheduler's advice.
+        assert!(
+            !job_problem(
+                "lemonade-download",
+                None,
+                Some("Insufficient memory to load model\n"),
+                "lemonade"
+            )
+            .text
+            .contains("Size engines")
         );
     }
 

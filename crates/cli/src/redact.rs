@@ -1,14 +1,16 @@
-//! Masking for what l8s shows from logs and messages: what CI's failure annotations mask, and
-//! JSON Web Tokens and URLs' passwords.
+//! Masking for what l8s shows from logs and messages, which people paste into issues: keys,
+//! tokens, and credentials, built from what CI's failure annotations mask.
 
 const CREDENTIAL_LINE: &str = "<a line naming a credential, redacted>";
 const REDACTED: &str = "<redacted>";
 
-/// `text` with what CI's failure annotations mask masked: each line naming a credential, in
-/// JSON, escaped JSON, or JavaScript's printed objects; keys, `l8s-` or `l8s_` and 8 or more hex
-/// digits; JSON Web Tokens; what follows a bearer or an `api_key`; a URL's user and password,
-/// as a proxy's URL holds them; and any other run of 8 hex digits or more, such as part of a key.
-/// Names such as l8s-ca stay.
+/// `text` with each line naming a credential replaced, as `auth`, `token`, `password`, or
+/// `secret` before a colon or an equals sign, in any case and in JSON, escaped JSON, or
+/// JavaScript's printed objects; and masked: keys, `l8s-` or `l8s_` and 8 or more hex digits;
+/// JSON Web Tokens; Hugging Face tokens; what follows a bearer, a basic, or an `api_key`; a URL's
+/// user and password, as a proxy's URL holds them; and runs of 16 or more hex digits with a
+/// letter among them, such as a key cut short, which byte counts and dates aren't. Names such
+/// as l8s-ca stay.
 pub fn redact(text: &str) -> String {
     let mut lines = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
@@ -22,25 +24,35 @@ pub fn redact(text: &str) -> String {
     }
     // One pass after another, as annotate.sh's sed runs its expressions, so each masks what the
     // ones before left.
-    let passes: [Pass; 6] = [web_token, key, bearer, api_key, userinfo, hex];
+    let passes: [Pass; 8] = [
+        web_token,
+        key,
+        hugging_face,
+        bearer,
+        basic,
+        api_key,
+        userinfo,
+        hex,
+    ];
     passes
         .into_iter()
         .fold(lines, |text, pass| substitute(&text, pass))
 }
 
-/// Whether `line` names a credential as redact-credentials.sh finds one: `auth`, `identitytoken`,
-/// `registrytoken`, or `password`, then any backslashes, a quote, and spaces, then a colon.
+/// Whether `line` names a credential, as redact-credentials.sh finds one and more: `auth`,
+/// `token`, `password`, or `secret`, in any case, then any backslashes, a quote, and spaces,
+/// then a colon or an equals sign.
 fn names_a_credential(line: &str) -> bool {
-    ["auth", "identitytoken", "registrytoken", "password"]
-        .iter()
-        .any(|word| {
-            line.match_indices(word).any(|(at, _)| {
-                let rest = line.get(at + word.len()..).unwrap_or_default();
-                let rest = rest.trim_start_matches('\\');
-                let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
-                rest.trim_start_matches(is_space).starts_with(':')
-            })
+    // ASCII's lowercase keeps every byte where it was.
+    let lower = line.to_ascii_lowercase();
+    ["auth", "token", "password", "secret"].iter().any(|word| {
+        lower.match_indices(word).any(|(at, _)| {
+            let rest = lower.get(at + word.len()..).unwrap_or_default();
+            let rest = rest.trim_start_matches('\\');
+            let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
+            rest.trim_start_matches(is_space).starts_with([':', '='])
         })
+    })
 }
 
 /// A space within a line, as sed's `[[:space:]]` matches one.
@@ -192,7 +204,41 @@ fn userinfo(bytes: &[u8]) -> Option<(usize, String)> {
 
 fn hex(bytes: &[u8]) -> Option<(usize, String)> {
     let digits = run(bytes, |b| b.is_ascii_hexdigit());
-    (digits >= 8).then(|| (digits, REDACTED.to_owned()))
+    let lettered = bytes
+        .get(..digits)
+        .is_some_and(|run| run.iter().any(u8::is_ascii_alphabetic));
+    (digits >= 16 && lettered).then(|| (digits, REDACTED.to_owned()))
+}
+
+/// A Hugging Face token, `hf_` and 30 or more letters and digits.
+fn hugging_face(bytes: &[u8]) -> Option<(usize, String)> {
+    let rest = bytes.strip_prefix(b"hf_")?;
+    let taken = run(rest, |b| b.is_ascii_alphanumeric());
+    (taken >= 30).then(|| (3 + taken, REDACTED.to_owned()))
+}
+
+/// What follows a basic, as in `Proxy-Authorization: Basic` and a user and password in base64,
+/// which holds a digit, `+`, `/`, or `=`, as words such as "authentication" don't.
+fn basic(bytes: &[u8]) -> Option<(usize, String)> {
+    let word = bytes
+        .get(..5)
+        .filter(|w| w.eq_ignore_ascii_case(b"basic"))?;
+    let rest = bytes.get(5..)?;
+    let spaces = run(rest, |b| is_space(char::from(b)));
+    let encoded_part = rest.get(spaces..)?;
+    let taken = run(encoded_part, |b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
+    });
+    let encoded = encoded_part.get(..taken).is_some_and(|t| {
+        t.iter()
+            .any(|b| b.is_ascii_digit() || matches!(b, b'+' | b'/' | b'='))
+    });
+    (spaces > 0 && taken >= 8 && encoded).then(|| {
+        (
+            5 + spaces + taken,
+            format!("{} {REDACTED}", String::from_utf8_lossy(word)),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -210,7 +256,7 @@ mod tests {
              token {jwt} expired\n\
              x-api-key: sk-local-secret, api_key=\"quoted\"\n\
              {{\"auths\":{{\"ghcr.io\":{{\"auth\":\"Zm9vOmJhcg==\"}}}}}}\n\
-             a fragment 0123abcd of a key, l8s_ab12cd34ef cut\n\
+             a fragment 0123abcd4567ef89 of a key, l8s_ab12cd34ef cut\n\
              the CA is l8s-ca, in Secret lemonade-gateway-tls; 1234567 stays\n"
         );
         assert_eq!(
@@ -234,6 +280,42 @@ mod tests {
         assert_eq!(
             redact("HTTPS_PROXY=https://tok_Zm9vYmFy@proxy:3128 and https://example.com/a@b"),
             "HTTPS_PROXY=https://<redacted>@proxy:3128 and https://example.com/a@b"
+        );
+    }
+
+    #[test]
+    fn credentials_in_any_case_basic_and_hugging_face_tokens_are_masked() {
+        let token = "hf_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+        for line in [
+            "Password: hunter2",
+            "PASSWORD=hunter2",
+            "REGISTRY_PASSWORD=Zx9QwErTyUiOpAsDfGhJkLzXcVbNmQwE",
+            "\"token\": \"abc\"",
+            "client_secret = abc",
+        ] {
+            assert_eq!(redact(line), CREDENTIAL_LINE, "{line}");
+        }
+        assert_eq!(
+            redact("sent Proxy-Authorization: Basic YWxpY2U6aHVudGVyMg== upstream"),
+            "sent Proxy-Authorization: Basic <redacted> upstream"
+        );
+        assert_eq!(redact(&format!("HF {token} set")), "HF <redacted> set");
+        for kept in [
+            "Basic authentication required",
+            "max_tokens 32, n_tokens 512",
+            "volume \"x\": secret \"lemonade-api-key\" not found",
+        ] {
+            assert_eq!(redact(kept), kept);
+        }
+    }
+
+    #[test]
+    fn numbers_and_dates_stay_and_long_hex_with_a_letter_goes() {
+        let line = "need 17179869184 bytes, 2147483648 free, on 20261216";
+        assert_eq!(redact(line), line);
+        assert_eq!(
+            redact("sha256 3a3ea51ea8a25d862b3abba1af025bc5 differs"),
+            "sha256 <redacted> differs"
         );
     }
 

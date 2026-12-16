@@ -115,7 +115,7 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
             .as_ref()
             .and_then(|data| data.get("tls.crt"))
             .ok_or_else(|| format!("Secret {name} has no tls.crt"))
-            .and_then(|tls| certificate_line(&tls.0, secret.annotations(), Timestamp::now()))
+            .and_then(|tls| certificate_line(&tls.0, secret.annotations(), &name, Timestamp::now()))
             .map_or_else(
                 |e| format!("Gateway certificate: unknown, {e}\n"),
                 |(line, problem)| {
@@ -686,6 +686,7 @@ pub async fn gateway_certificates(
 fn certificate_line(
     tls: &[u8],
     annotations: &BTreeMap<String, String>,
+    secret: &str,
     now: Timestamp,
 ) -> Result<(String, Option<Problem>), String> {
     let der = CertificateDer::pem_slice_iter(tls)
@@ -719,7 +720,7 @@ fn certificate_line(
     };
     Ok((
         format!("Gateway certificate: expires {}{renew}\n", date(expires)?),
-        checks::certificate_problem(expires, renew_after, cert_manager, now),
+        checks::certificate_problem(expires, renew_after, cert_manager, secret, now),
     ))
 }
 
@@ -1337,10 +1338,12 @@ mod tests {
         let leaf = include_bytes!("../tests/fixtures/gateway.pem");
         let now = Timestamp::from_second(1_797_422_400).unwrap();
         let certificate_line = |tls: &[u8], annotations: &BTreeMap<String, String>| {
-            certificate_line(tls, annotations, now).map(|(line, problem)| {
-                assert_eq!(problem, None);
-                line
-            })
+            certificate_line(tls, annotations, "lemonade-gateway-tls", now).map(
+                |(line, problem)| {
+                    assert_eq!(problem, None);
+                    line
+                },
+            )
         };
         let annotations = |pairs: &[(&str, &str)]| {
             pairs
