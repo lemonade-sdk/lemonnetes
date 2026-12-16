@@ -1,7 +1,7 @@
 """Reads the grow job's requests and marks, checks that every request outside the switch to several
 hosts succeeded with the one key, and measures the switch's pauses: each run of failed requests,
-and the slowest success, which waited at the gateway for an engine. Each request counts in the part
-it started in, and a pause lasts until its last failed request ended."""
+and the slowest success, which waited at the gateway for an engine. Each request counts in the first
+part it ran during, and a pause lasts until its last failed request ended."""
 
 import argparse
 import sys
@@ -19,23 +19,22 @@ with open(args.requests, encoding="utf-8") as file:
 with open(args.marks, encoding="utf-8") as file:
     marks = {name: float(at) for name, at in (line.split() for line in file)}
 
+# The parts, in order, by their marks; a request in flight at a part's start, or still running at
+# its end, counts in the first it ran during.
+PARTS = [("switch", "switched"), ("join", "joined"), ("shrink", "shrunk")]
+parts = {begin: [] for begin, _ in PARTS}
+for r in requests:
+    for begin, end in PARTS:
+        if begin in marks and r[1] >= marks[begin] and r[0] <= marks[end]:
+            parts[begin].append(r)
+            break
 
 problems = []
-# Started in the switch, for its numbers; any that ran during it may fail.
-switch = [
-    r
-    for r in requests
-    if "switch" in marks and marks["switch"] <= r[0] <= marks["switched"]
-]
-during = [
-    r
-    for r in requests
-    if "switch" in marks and r[1] >= marks["switch"] and r[0] <= marks["switched"]
-]
+switch = parts["switch"]
 refused = [r for r in requests if r[2] in ("401", "403")]
 if refused:
     problems.append(f"alice's key was refused {len(refused)} times: {refused[:3]}")
-failed_outside = [r for r in requests if r not in during and r[2] != "200"]
+failed_outside = [r for r in requests if r not in switch and r[2] != "200"]
 if failed_outside:
     problems.append(
         f"{len(failed_outside)} requests outside the switch to several hosts failed, the first {failed_outside[:3]}"
@@ -44,8 +43,8 @@ after = [r for r in requests if r[0] > marks["shrunk"]]
 if not after or any(r[2] != "200" for r in after):
     problems.append("the requests after the shrink didn't all succeed")
 
-# Runs of failed requests that started in the switch, each from its first failure's start to its
-# last failure's end, however long that request hung.
+# Runs of failed requests in the switch, each from its first failure's start to its last failure's
+# end, however long that request hung.
 windows = []
 run = None
 for start, end, code in switch:
@@ -72,7 +71,7 @@ if "switch" in marks:
     )
     for n, (begin, end) in enumerate(windows, 1):
         print(
-            f"  - Pause {n}: requests failed for {end - begin:.1f} s, from {begin - marks['switch']:.0f} s into it."
+            f"  - Pause {n}: requests failed for {end - begin:.1f} s, from {max(begin - marks['switch'], 0):.0f} s into it."
         )
     if not windows:
         print("  - No request failed.")
@@ -83,7 +82,7 @@ for begin, end, what in [
 ]:
     if begin not in marks:
         continue
-    these = [r for r in requests if marks[begin] <= r[0] <= marks[end]]
+    these = parts[begin]
     failed = sum(r[2] != "200" for r in these)
     slowest = max((r[1] - r[0] for r in these), default=0)
     print(

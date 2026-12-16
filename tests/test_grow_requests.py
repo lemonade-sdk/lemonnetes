@@ -1,5 +1,5 @@
-"""grow-requests.py's numbers, on requests as the grow job logs them: a request counts in the part it
-started in, and a pause lasts as long as its last failed request hung."""
+"""grow-requests.py's numbers, on requests as the grow job logs them: a request counts in the first
+part it ran during, and a pause lasts as long as its last failed request hung."""
 
 import pathlib
 import subprocess
@@ -48,3 +48,15 @@ def test_a_failure_outside_the_switch_fails_the_job(tmp_path):
     status, out = summary(tmp_path, requests, marks)
     assert status == 1
     assert "outside the switch to several hosts failed" in out
+
+
+def test_a_request_in_flight_as_the_switch_starts_counts_in_the_switch(tmp_path):
+    marks = {"switch": 100, "switched": 224, "shrink": 274, "shrunk": 291}
+    requests = [(t, t + 0.1, "200") for t in range(80, 100)]
+    # Sent just before the switch's mark, and hung until curl's 120 s limit.
+    requests.append((99.98, 219.98, "000"))
+    requests += [(t, t + 0.1, "200") for t in range(220, 330)]
+    status, out = summary(tmp_path, requests, marks)
+    assert status == 0, out
+    assert "Pause 1: requests failed for 120.0 s, from 0 s into it." in out
+    assert "No request failed." not in out
