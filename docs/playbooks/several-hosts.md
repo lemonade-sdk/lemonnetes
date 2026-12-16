@@ -208,22 +208,32 @@ kubectl -n kube-system patch daemonset amd-gpu-device-plugin-daemonset --type=js
 
 Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.com/gpu` again, and a Lemonade whose `devices` name a product can't schedule until patched again.
 
-## Upgrade, or move from one host
+## Upgrade, or grow from one host
 
 Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools such as Argo CD render without the cluster, as `helm template` does, so the chart refuses to render for them, since it would find no host; `renderWithoutCluster=true` renders without hosts, for checks only.
 
-Apply each new version's custom resource definitions before its upgrade, as [Add a host, or stop trusting one](#add-a-host-or-stop-trusting-one) does. An older ModelDeployment definition would drop the field control reads to check each engine's host labels, so the chart refuses to upgrade until it's applied.
+Apply each new version's custom resource definitions before its upgrade. An older ModelDeployment definition would drop the field control reads to check each engine's host labels, so the chart refuses to upgrade until it's applied:
 
-The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. It also refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' own registry password, since those Jobs run before the upgrade creates it. In either case:
+```bash
+helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
+```
 
-1. Uninstall with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions, the models' volume, `lemonade-models`, and zot's.
-2. Apply this chart's definitions, which a Model's `Available` condition needs; Helm installs them only on a first install:
+### Grow from one host, and back
+
+A host `l8s install` set up serves alone and is ready for others to join: before K3s started, it made the registry's CA, whose key it keeps in `~/.config/l8s`, off the cluster, and wrote K3s's `registries.yaml` naming the registry at the host's own address, or at `--registry-host`. A K3s server it installed before it did so restarts once when you run `l8s install` again: Kubernetes's API pauses while it restarts, and running pods keep serving. To add a host:
+
+1. Join it, with `l8s node token` on the server and `l8s join` on the host, as step 4 says, and label it, as step 5 does.
+2. On the server, write the kinds of host into values, as step 5's `hosts.yaml` does. Leave out `node`, `registry`, and `zot`, which l8s sets, unless you set them yourself. Then upgrade, naming the server's own kind with `--server-kind` if there's more than one:
 
    ```bash
-   helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
+   l8s install --values hosts.yaml
    ```
 
-3. Install as above.
+l8s then upgrades twice: first running zot on the server, with Secret `l8s-registry-tls` signed by its CA, then with your values, the server labeled a host of its kind. The second upgrade's download Job packs the models already on the server into zot while its Lemonade serves; Helm then replaces that Lemonade with the server's own host's, which mounts them from zot. Models, keys, and Users stay. Requests pause twice: while the first upgrade restarts the server's Lemonade, as every one-host upgrade does, and while its host's Lemonade loads its models. On a ROCm server, the first pause lasts through its build, which takes the GPU.
+
+To go back to one host, remove the host's `l8s-host-kind` label and run the same `l8s install --values hosts.yaml`. The server serves throughout.
+
+The chart refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' own registry password, since those Jobs run before the upgrade creates it. Uninstall that release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions, the models' volume, `lemonade-models`, and zot's, then install as above.
 
 The chart's policy refuses a host's static pod in its namespaces only as its kubelet creates the pod's mirror, so a mirror from before the policy stays, with the labels NetworkPolicy trusts. Helm then lists each to delete; once the policy is installed, the kubelet can't create it again, and the chart refuses an upgrade until it's gone.
 

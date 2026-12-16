@@ -1628,8 +1628,12 @@ jobs:
             pvc: {storage: 5Gi}
           EOF
           kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind=cpu
+          # The several-hosts playbook's command, on the cluster the kubeconfig reaches.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or grow from one host" "$RUNNER_TEMP/grow" --language bash --containing 'l8s install --values' --count 1 \
+            --replace 'l8s install --values' 'l8s install --no-k3s --values'
+          grep -qx 'l8s install --no-k3s --values hosts.yaml' "$RUNNER_TEMP/grow/1.sh"
           echo "grow $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          l8s install --no-k3s --values "$RUNNER_TEMP/hosts.yaml"
+          (cd "$RUNNER_TEMP" && bash -euo pipefail grow/1.sh)
           echo "grown $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u | paste -sd' ')
           echo "The public engine runs on: $nodes"

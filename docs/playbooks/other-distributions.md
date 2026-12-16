@@ -57,4 +57,4 @@ GitOps tools such as Argo CD render the chart without reading the cluster, so se
 - `node`, the addresses apps use, and `gateway.apiServer`, from `kubectl get endpointslice -n default kubernetes`.
 - With tools, `tools.agentgateway.existingSecret`, and `clusterDNS.serviceIP`, from `kubectl -n kube-system get service -l k8s-app=kube-dns`.
 
-Several hosts need the Helm CLI: the chart reads the hosts from the cluster, and refuses to render them without it, as [Upgrade, or move from one host](several-hosts.md#upgrade-or-move-from-one-host) says.
+Several hosts need the Helm CLI: the chart reads the hosts from the cluster, and refuses to render them without it, as [Upgrade, or grow from one host](several-hosts.md#upgrade-or-grow-from-one-host) says.

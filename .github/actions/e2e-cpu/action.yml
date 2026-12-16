@@ -205,7 +205,7 @@ runs:
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the several-hosts playbook says, from this commit's chart.
         version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-        python .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or move from one host" "$RUNNER_TEMP/crds" --language bash --count 1 \
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or grow from one host" "$RUNNER_TEMP/crds" --language bash --containing 'helm show crds' --count 1 \
           --replace "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version" deploy/chart/lemonnetes
         bash -euo pipefail "$RUNNER_TEMP/crds/1.sh"
         helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu -f tests/e2e/models.yaml \

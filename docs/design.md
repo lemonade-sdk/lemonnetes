@@ -57,7 +57,7 @@ flowchart TB
 
 ## The host and the cluster
 
-Everything runs on one host by default. With the chart's `hostKinds`, several hosts form one K3s cluster behind one gateway ([Run it on several hosts](playbooks/several-hosts.md)).
+Everything runs on one host by default. With the chart's `hostKinds`, several hosts form one K3s cluster behind one gateway ([Run it on several hosts](playbooks/several-hosts.md)); one `l8s install` grows a one-host install into several, keeping its models, keys, and Users, and shrinks it back ([how](playbooks/several-hosts.md#grow-from-one-host-and-back)).
 
 ### Several hosts
 
