@@ -612,12 +612,30 @@ jobs:
           mirror node-pods-elsewhere | kubectl "${as_node[@]}" create --dry-run=server -f -
           kubectl delete namespace node-pods-elsewhere --wait=false
 
-      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
+      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, and a second Coder owner kept out of it
         if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "demo"
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+          # CODER_DISABLE_OWNER_WORKSPACE_ACCESS: bob, a second owner, reads alice's workspace, but its agent refuses him a connection.
+          export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false
+          coder=.demo/bin/coder
+          url=$(cat "$CODER_CONFIG_DIR/url")
+          # On success, Coder's CLI prints bob's new password, so only its errors are shown.
+          created=$("$coder" users create --username bob --email bob@example.com 2>&1 > /dev/null) || { echo "$created"; exit 1; }
+          "$coder" users edit-roles bob --roles owner --yes
+          alice=$(cat "$CODER_CONFIG_DIR/session")
+          bob=$("$coder" tokens create --user bob --lifetime 1h --name ci)
+          demo=$("$coder" list -o json | jq -e -c '.[] | select(.name == "demo") | {id, agent: .latest_build.resources[].agents[]?.id}')
+          as() { printf 'Coder-Session-Token: %s\n' "$1" | curl -s -o /dev/null -w '%{http_code}' -H @- "$url$2"; }
+          reads=$(as "$bob" "/api/v2/workspaces/$(jq -r .id <<< "$demo")")
+          # An unknown version, which Coder refuses only past the connection's authorization, so no connection opens.
+          coordinate="/api/v2/workspaceagents/$(jq -r .agent <<< "$demo")/coordinate?version=x"
+          alice_connects=$(as "$alice" "$coordinate")
+          bob_connects=$(as "$bob" "$coordinate")
+          echo "bob reads alice's workspace with $reads, and connecting to its agent answers alice $alice_connects and bob $bob_connects."
+          [ "$reads" = 200 ] && [ "$alice_connects" = 400 ] && [ "$bob_connects" = 404 ]
 
       - name: The demo again, with Claude Code's own image, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
