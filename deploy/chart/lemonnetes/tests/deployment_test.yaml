@@ -889,7 +889,11 @@ tests:
       # a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 3321Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "3321"
+        template: configmap.yaml
 
   - it: on the CPU, caps a model's own -ub at llama.cpp's default batch of 2,048 when it sets no -b
     template: deployment.yaml
@@ -953,7 +957,11 @@ tests:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 3321Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "3321"
+        template: configmap.yaml
 
   - it: on the CPU, reads a long option's underscores as llama.cpp does, so --ubatch_size is --ubatch-size
     template: deployment.yaml
@@ -983,7 +991,11 @@ tests:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 3321Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "3321"
+        template: configmap.yaml
 
   - it: refuses a batch in Lemonade's settings for every llama.cpp model, past what the chart sizes each engine by
     template: download.yaml

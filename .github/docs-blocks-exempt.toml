@@ -33,7 +33,6 @@
 "l8s install --values models.yaml" = "The CPU jobs install with tests/e2e/models.yaml, which holds this models.yaml's full entry"
 
 ["docs/playbooks/models.md"."## Size engines"]
-"lemonade delete user.<old model>" = "Deletes the registration an engine's changed label left, which the reader names"
 "measure-compute.py --cache" = "Downloads the reader's model and runs llama.cpp on it at two contexts. tests/test_measure_compute.py tests the script"
 "/sys/class/kfd/kfd/topology/nodes" = "Reads a host's GPU memory from amdgpu's KFD, which CI's runners have no GPU for. live.rs's tests read the same files from a Strix Halo's capture"
 
@@ -66,3 +65,19 @@
 "l8s install --values ctx.yaml" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
 "gpu.yaml" = "Needs an AMD GPU"
 "k3s-killall.sh" = "Changes the host: stops K3s's pods, with sudo"
+
+["docs/playbooks/upgrade.md"."## Rename the models"]
+"helm -n lemonade get values lemonade" = "Prints the values the reader renames the models in. upgrade-windows checks this line, and installs with the YAML block after it"
+
+["docs/playbooks/upgrade.md"."## Upgrade in place"]
+"./l8s install --values upgrade.yaml" = "The Linux form of the PowerShell block, which upgrade-windows runs from the latest release's README install"
+".\\l8s.exe install --values upgrade.yaml" = "upgrade-windows checks this block's two lines, and runs its install line with the build job's CLI in place of the download"
+
+["docs/playbooks/upgrade.md"."## Move to the new networks"]
+"certificates.cert-manager.io" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+"mkdir -m 700 ~/l8s-upgrade" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+"> open-webui-volume.txt" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+"> gateway-tls.json" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+"sudo k3s-uninstall.sh" = "Uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+"~/l8s install --values values.yaml" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+"sudo mv /var/lib/l8s-upgrade/open-webui" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
