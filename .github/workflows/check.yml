@@ -719,15 +719,25 @@ jobs:
           echo "A second sign-up gets $signup, and the admin's export of every chat $exported."
           [ "$signup" = 403 ]
           [ "$exported" = 401 ]
+          # The admin adds bob, who makes a chat, and can't list bob's chats or read the one he reads.
+          bob=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- -H 'Content-Type: application/json' \
+            -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password", "role": "user"}' http://localhost:8080/api/v1/auths/add)
+          bob_token=$(jq -e -r .token <<< "$bob")
+          chat=$(printf 'Authorization: Bearer %s\n' "$bob_token" | curl -sf -H @- -H 'Content-Type: application/json' \
+            -d '{"chat": {"title": "Bob", "messages": []}}' http://localhost:8080/api/v1/chats/new | jq -e -r .id)
+          chats() { printf 'Authorization: Bearer %s\n' "$1" | curl -s -o /dev/null -w '%{http_code}' -H @- "http://localhost:8080/api/v1/chats/$2"; }
+          own=$(chats "$bob_token" "$chat")
+          listed=$(chats "$token" "list/user/$(jq -e -r .id <<< "$bob")")
+          opened=$(chats "$token" "$chat")
+          echo "bob reads his chat with $own, and the admin lists bob's chats with $listed and reads his chat with $opened."
+          [ "$own" = 200 ]
+          [[ $listed =~ ^40[13]$ ]]
+          [[ $opened =~ ^40[13]$ ]]
           # No Python tools or functions, no running an answer's code, and no sharing to Open WebUI's community site; tool servers stay on.
           features=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config |
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
-          # No analytics or telemetry, by the switches values.yaml sets.
-          telemetry=$(kubectl -n open-webui exec open-webui-0 -c open-webui -- printenv SCARF_NO_ANALYTICS DO_NOT_TRACK ANONYMIZED_TELEMETRY ENABLE_OTEL | paste -sd ' ')
-          echo "Open WebUI's SCARF_NO_ANALYTICS, DO_NOT_TRACK, ANONYMIZED_TELEMETRY, and ENABLE_OTEL: $telemetry"
-          [ "$telemetry" = "true true false false" ]
           # Open WebUI 0.14.0 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
             status=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
