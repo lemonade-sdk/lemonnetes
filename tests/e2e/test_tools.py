@@ -291,16 +291,32 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
     # The waiting sandboxes ran nothing, and ones going away would fail the read, so only ours is read.
     logs = every_log("lemonade") | sandbox_logs
     # Each component the requests went through has a log to search: an empty one would pass for any.
+    # The release's own pods, which its Deployments make: another test's pod with the same labels, such
+    # as one still going away, ran none of the requests above.
     for component in ["gateway", "lemonade", "code-runner", "docs-fetch"]:
-        named = kubectl(
-            "get",
-            "pods",
-            "-l",
-            f"app.kubernetes.io/component={component}",
-            "-o",
-            "name",
-        ).split()
-        assert named and all(logs[pod].strip() for pod in named), (component, named)
+        pods = json.loads(
+            kubectl(
+                "get",
+                "pods",
+                "-l",
+                f"app.kubernetes.io/component={component}",
+                "-o",
+                "json",
+            )
+        )["items"]
+        named = [
+            f"pod/{pod['metadata']['name']}"
+            for pod in pods
+            if not pod["metadata"].get("deletionTimestamp")
+            and any(
+                owner["kind"] == "ReplicaSet"
+                for owner in pod["metadata"].get("ownerReferences", [])
+            )
+        ]
+        assert named and all(logs.get(pod, "").strip() for pod in named), (
+            component,
+            named,
+        )
     leaked = masked("\n".join(logs.values()), hidden)
     assert not leaked, leaked
 
