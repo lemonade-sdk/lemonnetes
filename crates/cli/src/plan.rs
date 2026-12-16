@@ -26,9 +26,10 @@ use serde_json::{Value, json};
 use crate::config::{File, Settings};
 use crate::fits::Fits;
 use crate::install::{
-    self, HELM_MINIMUM, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
-    Removals, amd_device_plugin, check_helm, check_k3s_here, check_kubernetes_version,
-    check_rancher_desktop, check_release, k3s_network, rancher_desktop_settings,
+    self, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, INSTALLED_BY, KUBERNETES_MINIMUM,
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, amd_device_plugin, check_helm,
+    check_k3s_here, check_kubernetes_version, check_rancher_desktop, check_release, k3s_network,
+    rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
@@ -986,14 +987,22 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
 async fn device_plugin(client: Client, install: &Run) -> Result<(), String> {
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
-        .await;
-    let daemon_sets = Api::<DaemonSet>::all(client)
+        .await
+        .map_or_else(|_| Vec::new(), |list| list.items);
+    let daemon_sets = Api::<DaemonSet>::all(client.clone())
         .list(&ListParams::default())
-        .await;
-    // One who may not list them installs no plugin cluster-wide either, and Helm says so.
-    if let (Ok(nodes), Ok(daemon_sets)) = (nodes, daemon_sets)
-        && let Some(found) = amd_device_plugin(&nodes.items, &daemon_sets.items)
-    {
+        .await
+        .map_or_else(|_| Vec::new(), |list| list.items);
+    // Helm labels the Secret that records each revision with its upgrade's labels.
+    let own = Api::<Secret>::namespaced(client, "kube-system")
+        .list(&ListParams::default().labels(&format!(
+            "owner=helm,name={DEVICE_PLUGIN_RELEASE},{INSTALLED_BY}=l8s"
+        )))
+        .await
+        .is_ok_and(|list| !list.items.is_empty());
+    // A list l8s may not read tells nothing, so it decides from the others; with none, it installs,
+    // and Helm says why it can't.
+    if let Some(found) = amd_device_plugin(&nodes, &daemon_sets, own) {
         eprintln!(
             "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
         );
@@ -1056,7 +1065,7 @@ impl Kube {
                     .apiserver_version()
                     .await
                     .map_err(|e| format!("reading the cluster's Kubernetes version: {e}"))?;
-                check_kubernetes_version(&version.major, &version.minor)
+                check_kubernetes_version(&version.major, &version.minor, &version.git_version)
             }
             Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::ProxySecret {

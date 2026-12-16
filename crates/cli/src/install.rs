@@ -86,6 +86,10 @@ const CPU_ENGINE_PARALLEL: u32 = 2;
 /// The oldest Kubernetes the chart's `kubeVersion` takes.
 pub const KUBERNETES_MINIMUM: (u64, u64) = (1, 36);
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
+/// The device plugin's Helm release in kube-system, which l8s labels `INSTALLED_BY`, so a later
+/// install upgrades it and leaves a release of the same name it didn't make alone.
+pub const DEVICE_PLUGIN_RELEASE: &str = "amd-gpu";
+pub const INSTALLED_BY: &str = "l8s.lemonade-server.ai/installed-by";
 /// The device plugin's chart archive at `DEVICE_PLUGIN_VERSION`, as its Helm repository's index
 /// lists it.
 const DEVICE_PLUGIN_CHART_SHA256: &str =
@@ -1016,12 +1020,22 @@ pub fn check_helm_version(short: &str) -> Result<(), String> {
 }
 
 /// Refuses a cluster below [`KUBERNETES_MINIMUM`], from the API server's `major` and `minor`, such
-/// as `1` and `35`, or `35+` as some providers give it.
-pub fn check_kubernetes_version(major: &str, minor: &str) -> Result<(), String> {
+/// as `1` and `35`, or `35+` as some providers give it, or where a build leaves them empty, from
+/// its `git_version`, such as `v1.35.2+k3s1`.
+pub fn check_kubernetes_version(major: &str, minor: &str, git_version: &str) -> Result<(), String> {
+    let mut parts = git_version.trim_start_matches('v').split('.');
+    let (major, minor) = if major.is_empty() || minor.is_empty() {
+        (
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+        )
+    } else {
+        (major, minor)
+    };
     let number = |text: &str| {
-        text.trim_end_matches('+')
-            .parse::<u64>()
-            .map_err(|_| format!("the cluster's Kubernetes version, {major}.{minor}, isn't one"))
+        text.trim_end_matches('+').parse::<u64>().map_err(|_| {
+            format!("the cluster's Kubernetes version, {major}.{minor} ({git_version}), isn't one")
+        })
     };
     let (want_major, want_minor) = KUBERNETES_MINIMUM;
     if (number(major)?, number(minor)?) < KUBERNETES_MINIMUM {
@@ -1073,12 +1087,28 @@ pub fn check_ptrace_scope() -> Result<(), String> {
     Ok(())
 }
 
-/// What already runs AMD's GPU device plugin on a cluster, as `DaemonSet namespace/name`: one
-/// running its image, as its own manifest, a Helm release of its chart, and the AMD GPU Operator
-/// make; else, as `Node name`, a `Node` that offers an `amd.com/gpu` resource.
-pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet]) -> Option<String> {
+/// What already runs AMD's GPU device plugin on a cluster, other than the release l8s installs,
+/// `amd-gpu` in kube-system, when `own` says that release is l8s's: as `DaemonSet namespace/name`,
+/// one running its image, as its own manifest, a Helm release of its chart, and the AMD GPU
+/// Operator make; else, with no release of l8s's, as `Node name`, a `Node` with an allocatable
+/// `amd.com/gpu` resource; its capacity keeps one after its plugin is gone.
+pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet], own: bool) -> Option<String> {
+    let annotation = |daemon_set: &DaemonSet, key: &str| {
+        daemon_set
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(key).cloned())
+    };
     daemon_sets
         .iter()
+        .filter(|daemon_set| {
+            !(own
+                && annotation(daemon_set, "meta.helm.sh/release-name").as_deref()
+                    == Some(DEVICE_PLUGIN_RELEASE)
+                && annotation(daemon_set, "meta.helm.sh/release-namespace").as_deref()
+                    == Some("kube-system"))
+        })
         .find(|daemon_set| {
             daemon_set
                 .spec
@@ -1099,10 +1129,11 @@ pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet]) -> Option<St
         .or_else(|| {
             nodes
                 .iter()
+                .filter(|_| !own)
                 .find(|node| {
                     node.status
                         .iter()
-                        .flat_map(|status| status.capacity.iter().flatten())
+                        .flat_map(|status| status.allocatable.iter().flatten())
                         .any(|(resource, quantity)| {
                             resource.starts_with("amd.com/gpu") && quantity.0 != "0"
                         })
@@ -1361,10 +1392,12 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
                 [
                     "upgrade".to_owned(),
                     "--install".to_owned(),
-                    "amd-gpu".to_owned(),
+                    DEVICE_PLUGIN_RELEASE.to_owned(),
                     archive.display().to_string(),
                     "--set".to_owned(),
                     format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
+                    "--labels".to_owned(),
+                    format!("{INSTALLED_BY}=l8s"),
                 ],
                 "kube-system",
             );
@@ -2052,19 +2085,51 @@ pub fn check_release(settings: &Settings) -> Result<(), String> {
         .pointer("/info/status")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let (release, namespace) = (&settings.release, &settings.namespace);
-    let free = match state {
-        "pending-install" => format!(
+    if !matches!(
+        state,
+        "pending-install" | "pending-upgrade" | "pending-rollback" | "uninstalling"
+    ) {
+        return Ok(());
+    }
+    let history: Vec<Value> = helm_output(settings, &["history", &settings.release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default();
+    Err(release_advice(
+        state,
+        &history,
+        &settings.release,
+        &settings.namespace,
+    ))
+}
+
+/// What to say of a release Helm holds as `state`, such as `pending-upgrade`, with `history`, its
+/// revisions as `helm history -o json` lists them: how to free it, by the last revision Helm
+/// deployed, since a bare `helm rollback` returns to the one before the current, which after a
+/// stopped rollback can be the upgrade that failed.
+pub fn release_advice(state: &str, history: &[Value], release: &str, namespace: &str) -> String {
+    let deployed = history
+        .iter()
+        .rev()
+        .find(|revision| revision["status"] == "deployed")
+        .and_then(|revision| revision["revision"].as_i64());
+    let free = match (state, deployed) {
+        ("uninstalling", _) => format!(
+            "finish the uninstall with helm -n {namespace} uninstall {release}, which keeps the models' volume"
+        ),
+        ("pending-upgrade" | "pending-rollback", Some(revision)) => format!(
+            "return it to revision {revision}, the last Helm deployed, with helm -n {namespace} rollback {release} {revision}, which starts Lemonade again if the upgrade stopped it"
+        ),
+        ("pending-upgrade" | "pending-rollback", None) => format!(
+            "return it to the revision you mean, from helm -n {namespace} history {release}, with helm -n {namespace} rollback {release} <revision>"
+        ),
+        _ => format!(
             "remove it with helm -n {namespace} uninstall {release}, which keeps the models' volume"
         ),
-        "pending-upgrade" | "pending-rollback" => format!(
-            "return it to its last deployed revision with helm -n {namespace} rollback {release}, which starts Lemonade again if the upgrade stopped it"
-        ),
-        _ => return Ok(()),
     };
-    Err(format!(
-        "Helm holds release {release} in {namespace} as {state}: an install, upgrade, or rollback stopped partway, as when it was killed, and Helm changes no release it holds so. Unless another l8s install or helm command is running on it now, {free}, then run l8s install again"
-    ))
+    format!(
+        "Helm holds release {release} in {namespace} as {state}: an install, upgrade, rollback, or uninstall stopped partway, as when it was killed, and Helm changes no release it holds so. Unless another l8s install or helm command is running on it now, {free}, then run l8s install again"
+    )
 }
 
 /// Runs helm and returns what it printed.
@@ -4310,54 +4375,163 @@ mod tests {
 
     #[test]
     fn a_device_plugin_already_on_the_cluster_is_found_by_its_image_or_its_nodes_resource() {
-        let daemon_set = |namespace: &str, name: &str, image: &str| -> DaemonSet {
+        let daemon_set = |namespace: &str, name: &str, release: Option<&str>| -> DaemonSet {
             serde_json::from_value(json!({
-                "metadata": {"namespace": namespace, "name": name},
+                "metadata": {
+                    "namespace": namespace,
+                    "name": name,
+                    "annotations": release.map(|release| json!({
+                        "meta.helm.sh/release-name": release,
+                        "meta.helm.sh/release-namespace": namespace
+                    }))
+                },
                 "spec": {
                     "selector": {"matchLabels": {"app": name}},
-                    "template": {"spec": {"containers": [{"name": "c", "image": image}]}}
+                    "template": {"spec": {"containers": [{"name": "c", "image": "docker.io/rocm/k8s-device-plugin:1.31.0.9"}]}}
                 }
             }))
             .unwrap()
         };
-        let node = |name: &str, capacity: Value| -> Node {
+        let node = |name: &str, allocatable: Value| -> Node {
             serde_json::from_value(
-                json!({"metadata": {"name": name}, "status": {"capacity": capacity}}),
+                json!({"metadata": {"name": name}, "status": {"capacity": allocatable, "allocatable": allocatable}}),
             )
             .unwrap()
         };
-        let rocm = daemon_set(
+        let other: DaemonSet = serde_json::from_value(json!({
+            "metadata": {"namespace": "kube-system", "name": "kube-proxy"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "kube-proxy"}},
+                "template": {"spec": {"containers": [{"name": "c", "image": "registry.k8s.io/kube-proxy:v1.36.4"}]}}
+            }
+        }))
+        .unwrap();
+        let rocm = daemon_set("kube-system", "amdgpu-device-plugin-daemonset", None);
+        let ours = daemon_set(
             "kube-system",
-            "amdgpu-device-plugin-daemonset",
-            "docker.io/rocm/k8s-device-plugin:1.31.0.9",
-        );
-        let other = daemon_set(
-            "kube-system",
-            "kube-proxy",
-            "registry.k8s.io/kube-proxy:v1.36.4",
+            "amd-gpu-device-plugin-daemonset",
+            Some("amd-gpu"),
         );
         let cpu = node("cpu", json!({"cpu": "16"}));
+        let gpu = node("gpu", json!({"amd.com/gpu-pro-w7900": "1"}));
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&cpu), std::slice::from_ref(&other)),
+            amd_device_plugin(
+                std::slice::from_ref(&cpu),
+                std::slice::from_ref(&other),
+                false
+            ),
             None
         );
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&cpu), &[other.clone(), rocm]),
+            amd_device_plugin(
+                std::slice::from_ref(&cpu),
+                &[other.clone(), rocm.clone()],
+                false
+            ),
             Some("DaemonSet kube-system/amdgpu-device-plugin-daemonset".to_owned())
         );
         assert_eq!(
             amd_device_plugin(
-                &[
-                    cpu.clone(),
-                    node("gpu", json!({"amd.com/gpu-pro-w7900": "1"}))
-                ],
-                std::slice::from_ref(&other)
+                &[cpu.clone(), gpu.clone()],
+                std::slice::from_ref(&other),
+                false
             ),
             Some("Node gpu".to_owned())
         );
         assert_eq!(
-            amd_device_plugin(&[node("gone", json!({"amd.com/gpu": "0"}))], &[other]),
+            amd_device_plugin(
+                &[node("gone", json!({"amd.com/gpu": "0"}))],
+                std::slice::from_ref(&other),
+                false
+            ),
             None
+        );
+        // A plugin gone leaves its GPU in the Node's capacity, but none allocatable.
+        let stale: Node = serde_json::from_value(json!({
+            "metadata": {"name": "stale"},
+            "status": {"capacity": {"amd.com/gpu": "1"}, "allocatable": {"amd.com/gpu": "0"}}
+        }))
+        .unwrap();
+        assert_eq!(
+            amd_device_plugin(&[stale], std::slice::from_ref(&other), false),
+            None
+        );
+        // l8s's own release, labeled so, is upgraded: neither its DaemonSet nor the GPU it offers counts.
+        assert_eq!(
+            amd_device_plugin(
+                std::slice::from_ref(&gpu),
+                std::slice::from_ref(&ours),
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            amd_device_plugin(std::slice::from_ref(&gpu), &[ours.clone(), rocm], true),
+            Some("DaemonSet kube-system/amdgpu-device-plugin-daemonset".to_owned())
+        );
+        // A release named amd-gpu that l8s didn't label is someone else's.
+        assert_eq!(
+            amd_device_plugin(
+                std::slice::from_ref(&gpu),
+                std::slice::from_ref(&ours),
+                false
+            ),
+            Some("DaemonSet kube-system/amd-gpu-device-plugin-daemonset".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_pending_release_is_freed_by_the_last_revision_helm_deployed() {
+        let history = |statuses: &[&str]| -> Vec<Value> {
+            statuses
+                .iter()
+                .zip(1..)
+                .map(|(status, revision)| json!({"revision": revision, "status": status}))
+                .collect()
+        };
+        // A rollback that stopped after the upgrade it undid failed: a bare rollback would return to 3.
+        let advice = release_advice(
+            "pending-rollback",
+            &history(&["superseded", "deployed", "failed", "pending-rollback"]),
+            "lemonade",
+            "lemonade",
+        );
+        assert!(
+            advice.contains(
+                "revision 2, the last Helm deployed, with helm -n lemonade rollback lemonade 2,"
+            ),
+            "{advice}"
+        );
+        let advice = release_advice(
+            "pending-upgrade",
+            &history(&["failed", "pending-upgrade"]),
+            "lemonade",
+            "lemonade",
+        );
+        assert!(
+            advice.contains("from helm -n lemonade history lemonade, with helm -n lemonade rollback lemonade <revision>"),
+            "{advice}"
+        );
+        let advice = release_advice(
+            "uninstalling",
+            &history(&["uninstalling"]),
+            "lemonade",
+            "ai",
+        );
+        assert!(
+            advice.contains("as uninstalling")
+                && advice.contains("finish the uninstall with helm -n ai uninstall lemonade"),
+            "{advice}"
+        );
+        let advice = release_advice(
+            "pending-install",
+            &history(&["pending-install"]),
+            "lemonade",
+            "ai",
+        );
+        assert!(
+            advice.contains("remove it with helm -n ai uninstall lemonade"),
+            "{advice}"
         );
     }
 
@@ -4403,7 +4577,18 @@ mod tests {
 
         device_plugin.run(&installed).await.unwrap();
         assert!(ours().await.is_some(), "with no plugin, l8s installed none");
+        // Run again, as a later l8s install does, l8s upgrades its own release.
+        device_plugin.run(&installed).await.unwrap();
+        let revisions: Vec<Value> = serde_json::from_str(
+            &helm_output(&kube_system, &["history", "amd-gpu", "-o", "json"]).unwrap(),
+        )
+        .unwrap();
         helm_output(&kube_system, &["uninstall", "amd-gpu", "--wait"]).unwrap();
+        assert_eq!(
+            revisions.len(),
+            2,
+            "a second run left l8s's own plugin as it was"
+        );
 
         let namespace = "l8s-install-test-device-plugin";
         let namespaces = Api::<k8s_openapi::api::core::v1::Namespace>::all(client.clone());
@@ -4526,15 +4711,20 @@ mod tests {
 
     #[test]
     fn a_cluster_below_the_chart_s_kubernetes_is_refused() {
-        assert_eq!(check_kubernetes_version("1", "36"), Ok(()));
-        assert_eq!(check_kubernetes_version("1", "37+"), Ok(()));
-        assert_eq!(check_kubernetes_version("2", "0"), Ok(()));
-        let refused = check_kubernetes_version("1", "35").unwrap_err();
+        assert_eq!(check_kubernetes_version("1", "36", "v1.36.4"), Ok(()));
+        assert_eq!(
+            check_kubernetes_version("1", "37+", "v1.37.2-gke.1"),
+            Ok(())
+        );
+        assert_eq!(check_kubernetes_version("2", "0", "v2.0.0"), Ok(()));
+        assert_eq!(check_kubernetes_version("", "", "v1.37.2+k3s1"), Ok(()));
+        assert!(check_kubernetes_version("", "", "v1.35.2+k3s1").is_err());
+        let refused = check_kubernetes_version("1", "35", "v1.35.1").unwrap_err();
         assert!(
             refused.contains("runs Kubernetes 1.35, and Lemonnetes needs 1.36 or later"),
             "{refused}"
         );
-        assert!(check_kubernetes_version("1", "x").is_err());
+        assert!(check_kubernetes_version("1", "x", "").is_err());
         let chart = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/Chart.yaml"),
         )
