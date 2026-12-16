@@ -23,8 +23,8 @@ use x509_cert::der::Decode;
 
 use crate::config::Settings;
 use crate::install::{
-    Os, Panic, Proxy, check_panic, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks,
-    panic_unit_here, render_gid, root_file, systemd,
+    K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic, check_ptrace_scope, k3s_network,
+    k3s_steps, on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
 
@@ -34,8 +34,6 @@ const REGISTRIES: &str = "/etc/rancher/k3s/registries.yaml";
 const REGISTRY_CA: &str = "/etc/rancher/k3s/l8s-registry-ca.crt";
 /// K3s's token, which the agent reads at every start, so it stays.
 const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
-const K3S_DATA: &str = "/var/lib/rancher/k3s";
-const K3S_BINARY: &str = "/usr/local/bin/k3s";
 const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
 const UFW: &str = "/etc/ufw/ufw.conf";
 /// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
