@@ -1484,7 +1484,11 @@ tests:
       # 512 and the model's files, 365; its engine's weights, KV of 4 slots, compute buffer, and 27: 365 + 1,792 + 33 + 27.
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 3094Mi
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "3094"
+        template: configmap.yaml
 
   - it: requests no memory of its own without the gateway, as before it
     template: deployment.yaml

@@ -129,7 +129,7 @@ tests:
             hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-7c63cced
+          value: lemonade-qwen-0415b0fa
       - equal:
           path: spec
           value:
@@ -141,7 +141,7 @@ tests:
             hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-gemma-166bb623
+          value: lemonade-gemma-68da78af
       - equal:
           path: spec
           value:
@@ -153,7 +153,7 @@ tests:
             hostKind: cpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-3eaf765a
+          value: lemonade-qwen-53f63992
       # host-b's unprefixed tag label trusts it for nothing, so the finance engine isn't there.
       - equal:
           path: spec.model
@@ -561,7 +561,7 @@ tests:
         - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: gpu}
     documentSelector:
       path: metadata.name
-      value: lemonade-host-b
+      value: lemonade-host-b-defaults
     asserts:
       - notExists:
           path: data["engines.txt"]
@@ -593,6 +593,9 @@ tests:
       - notExists:
           path: data.surge
         template: configmap.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
 
   - it: lets the scale Job start every host's Lemonade, and stops none
     template: scale.yaml

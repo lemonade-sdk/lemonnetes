@@ -367,7 +367,7 @@ spec:
               mountPath: /var/lib/lemonade
               readOnly: {{ empty $lemonade.host }}
             {{- if $lemonade.host }}
-            {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
+            {{- include "l8s.imageMounts" (list $repos $mounted) | nindent 12 }}
             {{- end }}
             - name: defaults
               mountPath: /etc/lemonade
