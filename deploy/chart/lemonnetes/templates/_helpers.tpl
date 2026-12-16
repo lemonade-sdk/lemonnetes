@@ -578,6 +578,11 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if hasKey ($root.Values.settings | default dict) "telemetry" }}
 {{- fail "settings.telemetry is the chart's: Lemonade's telemetry exports each request's prompt and answer to an OTLP endpoint, so the chart keeps it off in every pod; the gateway's metrics and audit log cover what Lemonnetes records" }}
 {{- end }}
+{{- /* At debug and trace, Lemonade logs requests' tools, answers' tool calls, and the start of each
+answer's content (chat_completions.cpp), and transcripts (whispercpp_server.cpp). */}}
+{{- if has (get ($root.Values.settings | default dict) "log_level" | default "info") (list "debug" "trace") }}
+{{- fail (printf "settings.log_level is %s, at which Lemonade logs parts of requests and answers; the chart takes info, warning, error, fatal, or none" (get $root.Values.settings "log_level")) }}
+{{- end }}
 {{- /* Lemonade's eviction unloads or shrinks idle models, past the engines the gateway loads and counts. */}}
 {{- $eviction := list "auto_evict" "auto_evict_threshold_pct" "evict_idle_timeout" "downsize_idle_timeout" "evict_weight_factor" "pinned" }}
 {{- range $key, $value := $root.Values.settings | default dict }}
@@ -604,6 +609,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- end }}
 {{- end }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "settings.%s.%s, which Lemonade adds to every model's arguments," $section $key)) }}
+{{- include "l8s.refuseBodyLogs" (list $flags (printf "settings.%s.%s, which Lemonade adds to every model's arguments," $section $key)) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -667,6 +673,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
+{{- include "l8s.refuseBodyLogs" (list $flags (printf "model %s" $model.name)) }}
 {{- /* llama-server's default prompt cache takes up to 8 GiB of host memory, beyond the pod's own. */}}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model false)) $args "--cache-ram 0"))) }}
 {{- end }}
@@ -716,6 +723,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
+{{- include "l8s.refuseBodyLogs" (list $flags (printf "model %s" $model.name)) }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
 {{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
@@ -822,6 +830,24 @@ across an engine's slots or save the slots to disk. */}}
 {{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
 {{- if hasKey (index $ 0) $flag }}
 {{- fail (printf "%s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" (index $ 1) $flag) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Refuses, in llama-server flags (index . 0) that (index . 1) sets, those that log requests and
+answers: verbosity past trace, at which llama-server logs each request and streamed chunk
+(server-http.cpp), and a log file. */}}
+{{- define "l8s.refuseBodyLogs" -}}
+{{- range $flag := list "-v" "--verbose" "--log-verbose" "--log-file" }}
+{{- if hasKey (index $ 0) $flag }}
+{{- fail (printf "%s sets llama-server's %s, which logs requests and answers, against the chart's content-free logs (security.md)" (index $ 1) $flag) }}
+{{- end }}
+{{- end }}
+{{- range $flag := list "-lv" "--verbosity" "--log-verbosity" }}
+{{- range $level := get (index $ 0) $flag | default list }}
+{{- if gt (atoi $level) 4 }}
+{{- fail (printf "%s sets llama-server's %s %s, past trace (4), at which llama-server logs requests and answers, against the chart's content-free logs (security.md)" (index $ 1) $flag $level) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

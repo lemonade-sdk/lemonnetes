@@ -184,6 +184,7 @@ On every route, the gateway refuses the operator's top-level fields (`ctx_size`,
 
 - **Passed on purpose:** `cache_salt`, which only narrows vLLM's sharing within the label, and `n_discard`, whose out-of-bounds write (CVE-2026-21869) is fixed in llama.cpp b8908; the pinned Lemonade runs b12973 on Vulkan, the CPU, CUDA, and ROCm's stable channel.
 - **Responses API:** references to stored responses and items are refused, and `store` is forced off.
+- **Shapes llama-server logs:** on chat completions, a message that isn't an object with a role, content of another type than text, an array of parts with a type, or null, a tool call without type function and a named function, a tool of another shape, or a tool choice it doesn't know gets `invalid_body`: llama-server would log the whole message or every tool as it refused it.
 - **Chat template arguments:** `chat_template_kwargs` takes only `enable_thinking`, true or false, and only at the top level, since other keys change the prompt the engine renders, and one in `extra_params` would replace the request's own; anything else gets `template_argument`, which says the operator sets them with `--chat-template-kwargs`.
 - **The other engines' routes:** only the fields Lemonade's API reference lists, less `ctx_size`; any other gets `field_not_served`.
 - **Nesting:** a body, on every route and on `/mcp`, whose arrays and objects nest more than 64 deep gets `nesting_too_deep`, counted as the gateway scans its bytes, since deep nesting can exhaust an engine's parser.
