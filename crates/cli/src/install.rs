@@ -49,6 +49,8 @@ const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
 /// value never reaches the log; Leases, which every host and controller renews every few seconds,
 /// would crowd out the rest.
 const AUDIT_POLICY: &str = include_str!("k3s/audit.yaml");
+const AUDIT_GATEWAY: &str = "system:serviceaccount:lemonade:lemonade-gateway";
+const AUDIT_NAMESPACES: &str = r#"namespaces: ["lemonade", ""]"#;
 /// Restricted Pod Security in every namespace that doesn't set its own, but kube-system, where
 /// K3s's and the device plugin's pods run; and a cap on the events the API server takes.
 const ADMISSION: &str = include_str!("k3s/psa.yaml");
@@ -1379,6 +1381,22 @@ fn k3s_server_flags(panic: Panic) -> Vec<String> {
         .collect()
 }
 
+/// The API server's audit policy, which leaves out the watches of `settings`' release's gateway.
+fn audit_policy(settings: &Settings) -> String {
+    AUDIT_POLICY
+        .replace(
+            AUDIT_GATEWAY,
+            &format!(
+                "system:serviceaccount:{}:{}-gateway",
+                settings.namespace, settings.release
+            ),
+        )
+        .replace(
+            AUDIT_NAMESPACES,
+            &format!(r#"namespaces: ["{}", ""]"#, settings.namespace),
+        )
+}
+
 /// K3s's install script, as root, for the K3s server, with `before` it, such as an image for K3s
 /// to import, and the files its kubelet and API server read.
 fn k3s_server_steps(
@@ -1399,8 +1417,8 @@ fn k3s_server_steps(
         root_file(
             K3S_AUDIT_POLICY,
             "0600",
-            AUDIT_POLICY,
-            "the API server's audit policy: each request's metadata, never its body; no Leases",
+            audit_policy(settings),
+            "the API server's audit policy: each request's metadata, never its body; no Leases, nor the gateway's watches",
         ),
         root_file(
             K3S_ADMISSION,
@@ -1956,6 +1974,38 @@ mod tests {
                 "{rule}"
             );
         }
+    }
+
+    #[test]
+    fn the_audit_log_leaves_out_only_the_release_s_gateway_s_watches_of_what_it_may_read() {
+        assert!(AUDIT_POLICY.contains(AUDIT_GATEWAY));
+        assert!(AUDIT_POLICY.contains(AUDIT_NAMESPACES));
+        let settings = Settings {
+            namespace: "ai".to_owned(),
+            release: "team".to_owned(),
+            ..linux_settings(released())
+        };
+        let policy: Value = serde_saphyr::from_str(&audit_policy(&settings)).unwrap();
+        let gateway = policy["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rule| rule.get("users").is_some())
+            .unwrap();
+        assert_eq!(
+            gateway,
+            &json!({
+                "level": "None",
+                "users": ["system:serviceaccount:ai:team-gateway"],
+                "verbs": ["list", "watch"],
+                "namespaces": ["ai", ""],
+                "resources": [
+                    {"group": "l8s.lemonade-server.ai", "resources": ["users", "sessions", "models", "modeldeployments", "tools"]},
+                    {"group": "discovery.k8s.io", "resources": ["endpointslices"]},
+                    {"group": "", "resources": ["nodes"]},
+                ],
+            })
+        );
     }
 
     #[test]

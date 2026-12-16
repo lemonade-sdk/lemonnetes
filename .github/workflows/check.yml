@@ -593,6 +593,42 @@ jobs:
           slow: "true"
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
 
+      - name: The API server's audit log keeps a Session's create, the gateway's writes, others' reads of a Secret, and the gateway's own read of one, and none of its watches
+        run: |
+          source .github/scripts/annotate-failures.sh "audit log"
+          "$RUNNER_TEMP/bin/l8s" user add audit-probe
+          uid=$(kubectl -n lemonade get user audit-probe -o jsonpath='{.metadata.uid}')
+          # Expired, so the gateway deletes it, one of its writes.
+          expired=$(openssl rand -hex 32)
+          kubectl -n lemonade create --as ci-operator --as-group l8s:operators -f - <<EOF
+          apiVersion: l8s.lemonade-server.ai/v1alpha1
+          kind: Session
+          metadata:
+            name: $expired
+            ownerReferences: [{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: User, name: audit-probe, uid: $uid}]
+          spec: {label: [], expiresAt: "2026-01-01T00:00:00Z"}
+          EOF
+          kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
+          kubectl -n lemonade get secret lemonade-api-key -o name
+          # A stolen gateway token reading a Secret, which its RBAC refuses, with its token alone.
+          kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$RUNNER_TEMP/cluster-ca.crt"
+          token=$(kubectl -n lemonade create token lemonade-gateway --duration 10m)
+          if KUBECONFIG=/dev/null kubectl --server "$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')" \
+            --certificate-authority "$RUNNER_TEMP/cluster-ca.crt" --token "$token" -n kube-system get secret k3s-serving; then
+            echo "::error::the gateway's token read a Secret in kube-system"; exit 1
+          fi
+          sleep 5
+          sudo cat /var/lib/rancher/k3s/server/logs/audit.log | jq -s --arg session "$expired" '
+            "system:serviceaccount:lemonade:lemonade-gateway" as $gateway
+            | {created: map(select(.verb == "create" and .objectRef.resource == "sessions" and .objectRef.name == $session)) | length,
+               deleted: map(select(.verb == "delete" and .user.username == $gateway and .objectRef.name == $session)) | length,
+               secretRead: map(select(.verb == "get" and .objectRef.resource == "secrets" and .user.username != $gateway)) | length,
+               gatewaySecretRead: map(select(.verb == "get" and .objectRef.resource == "secrets" and .user.username == $gateway and .responseStatus.code == 403)) | length,
+               gatewayWatches: map(select(.user.username == $gateway and (.verb | IN("list", "watch"))
+                 and (.objectRef.resource | IN("users", "sessions", "models", "modeldeployments", "tools", "endpointslices", "nodes")))) | length}' > "$RUNNER_TEMP/audit.json"
+          cat "$RUNNER_TEMP/audit.json"
+          jq -e '.created > 0 and .deleted > 0 and .secretRead > 0 and .gatewaySecretRead > 0 and .gatewayWatches == 0' "$RUNNER_TEMP/audit.json"
+
       - name: A node can't run a pod in Lemonnetes's namespaces, which the no-node-pods policy refuses, and can elsewhere
         if: matrix.shard == 'read'
         run: |

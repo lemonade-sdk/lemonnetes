@@ -61,6 +61,18 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        resources:
          - group: coordination.k8s.io
            resources: [leases]
+     # The gateway's watches, and their lists every 10 s, of what its RBAC grants it, would fill the log in days; its other reads stay. l8s install names its release's.
+     - level: None
+       users: ["system:serviceaccount:lemonade:lemonade-gateway"]
+       verbs: [list, watch]
+       namespaces: ["lemonade", ""]
+       resources:
+         - group: l8s.lemonade-server.ai
+           resources: [users, sessions, models, modeldeployments, tools]
+         - group: discovery.k8s.io
+           resources: [endpointslices]
+         - group: ""
+           resources: [nodes]
      - level: Metadata
    EOF
    sudo install -m 600 /dev/stdin /var/lib/rancher/k3s/server/psa.yaml <<EOF
