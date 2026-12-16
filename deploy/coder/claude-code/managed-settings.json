@@ -9,6 +9,7 @@
   "strictPluginOnlyCustomization": ["skills", "agents", "hooks"],
   "strictKnownMarketplaces": [],
   "autoMemoryEnabled": false,
+  "cleanupPeriodDays": 30,
   "claudeMdExcludes": ["/home/coder/.claude/CLAUDE.md", "/home/coder/.claude/rules/**"],
   "allowedProviders": ["customEndpoint"],
   "apiKeyHelper": "printenv ANTHROPIC_AUTH_TOKEN",
