@@ -116,6 +116,10 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
 
 /// Top-level fields a body may have: no client sends more, and each is held while it waits.
 const MAX_FIELDS: usize = 128;
+/// Entries a body's tools, an `allowed_tools` choice's tools, or Messages' system blocks may hold:
+/// far past what clients send, `OpenAI`'s limit of 128 functions among them, and few enough that
+/// what the gateway keeps of each, at most 32 bytes, stays far under the body's own size.
+const MAX_ENTRIES: usize = 10_000;
 
 /// An image's pixels, at most: the largest default of Lemonade's stable-diffusion.cpp models,
 /// 1024 a side, since a step's work grows with them; wide and tall images share the budget.
@@ -1282,6 +1286,44 @@ pub fn within_depth(body: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// How many entries a JSON array holds, counted without keeping any.
+struct Entries(usize);
+
+impl<'de> Deserialize<'de> for Entries {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Counted;
+        impl<'de> Visitor<'de> for Counted {
+            type Value = Entries;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+                let mut count = 0;
+                while entries.next_element::<IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(Entries(count))
+            }
+        }
+        deserializer.deserialize_seq(Counted)
+    }
+}
+
+/// A tool choice's allowed tools, as far as their count goes.
+#[derive(Deserialize)]
+struct AllowedToolsCount<'a> {
+    #[serde(borrow)]
+    allowed_tools: Option<ToolsCount<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ToolsCount<'a> {
+    #[serde(borrow)]
+    tools: Option<&'a RawValue>,
+}
+
 /// Refuses `fields`, a body's or its `extra_params`', with one the operator sets, a grammar, or
 /// one past its route's bounds.
 fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result<(), Refusal> {
@@ -1302,6 +1344,32 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
             "unsupported_input",
             "grammar isn't served: llama-server would print one it can't parse to its log; send a JSON schema in response_format for structured output",
         ));
+    }
+    // The tools and system blocks are read into lists, so their count bounds what that takes.
+    let raw = |name: &str| {
+        checked
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.get())
+    };
+    let nested = raw("tool_choice")
+        .and_then(|choice| serde_json::from_str::<AllowedToolsCount>(choice).ok())
+        .and_then(|choice| choice.allowed_tools?.tools)
+        .map(RawValue::get);
+    for (field, array) in [
+        ("tools", raw("tools")),
+        ("system", raw("system")),
+        ("tool_choice's allowed_tools.tools", nested),
+    ] {
+        if array.is_some_and(|array| {
+            serde_json::from_str::<Entries>(array).is_ok_and(|entries| entries.0 > MAX_ENTRIES)
+        }) {
+            return Err(Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("{field} holds at most 10,000 entries"),
+            ));
+        }
     }
     within_bounds(route, checked)
 }
@@ -2792,10 +2860,62 @@ mod tests {
     }
 
     #[test]
+    fn an_array_of_more_entries_than_any_client_sends_is_refused_before_it_is_read_into_memory() {
+        // 16 MiB of empty objects: over 5 million entries, each of which the gateway would keep in
+        // a list of up to 32 bytes an entry, past the body's own size.
+        let empties = format!("[{}{{}}]", "{},".repeat((16 << 20) / 3));
+        let allowed = format!(
+            r#"{{"type": "allowed_tools", "allowed_tools": {{"mode": "auto", "tools": {empties}}}}}"#
+        );
+        for (route, body) in [
+            (
+                Route::ChatCompletions,
+                format!(r#"{{"model": "m", "messages": [], "tools": {empties}}}"#),
+            ),
+            (
+                Route::ChatCompletions,
+                format!(r#"{{"model": "m", "messages": [], "tool_choice": {allowed}}}"#),
+            ),
+            (
+                Route::Responses,
+                format!(r#"{{"model": "m", "input": "hi", "tools": {empties}}}"#),
+            ),
+            (
+                Route::Responses,
+                format!(
+                    r#"{{"model": "m", "input": "hi", "extra_params": {{"tools": {empties}}}}}"#
+                ),
+            ),
+            (
+                Route::Messages,
+                format!(r#"{{"model": "m", "max_tokens": 8, "messages": [], "tools": {empties}}}"#),
+            ),
+            (
+                Route::Messages,
+                format!(
+                    r#"{{"model": "m", "max_tokens": 8, "messages": [], "system": {empties}}}"#
+                ),
+            ),
+        ] {
+            let refusal = check(route, body.as_bytes()).err().unwrap();
+            assert_eq!(refusal.code, "invalid_body", "{}", refusal.message);
+            assert!(
+                refusal.message.contains("at most 10,000"),
+                "{}",
+                refusal.message
+            );
+        }
+        let most = vec![r#"{"type": "text", "text": "a"}"#; MAX_ENTRIES].join(",");
+        let body =
+            format!(r#"{{"model": "m", "max_tokens": 8, "messages": [], "system": [{most}]}}"#);
+        assert_eq!(refused(Route::Messages, &body), "");
+    }
+
+    #[test]
     fn a_tool_choice_among_many_tools_is_checked_in_time_linear_in_them() {
-        // 100,000 tools and an allowed_tools choice of each: about 10 billion name comparisons if
-        // each choice were checked against every tool.
-        let count = 100_000;
+        // The most tools a request holds, and an allowed_tools choice of each: 100 million name
+        // comparisons if each choice were checked against every tool.
+        let count = MAX_ENTRIES;
         let tools: Vec<Value> = (0..count)
             .map(|n| json!({"type": "function", "function": {"name": format!("f{n}")}}))
             .collect();
@@ -3317,10 +3437,15 @@ mod tests {
             );
         }
         // Nearly the largest body the gateway reads, 16 MiB: 8 million elements, which a list of
-        // their raw values would hold in 128 MiB.
+        // their raw values would hold in 128 MiB, are counted, not kept, and refused.
         let zeros = vec!["0"; ((16 << 20) - 64) / 2].join(",");
         let body = format!(r#"{{"model": "m", "messages": [], "tools": [{zeros}]}}"#);
-        assert!(check(Route::Messages, body.as_bytes()).unwrap().tools);
+        let refusal = check(Route::Messages, body.as_bytes()).err().unwrap();
+        assert!(
+            refusal.message.contains("at most 10,000"),
+            "{}",
+            refusal.message
+        );
     }
 
     #[test]
