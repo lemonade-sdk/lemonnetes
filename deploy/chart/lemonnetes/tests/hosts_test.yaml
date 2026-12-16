@@ -683,6 +683,32 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server
+      # Admission refuses a pod the policy can't pin, rather than let it run anywhere.
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-no-node-pods
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentSelector:
+          path: kind
+          value: ValidatingAdmissionPolicyBinding
+          matchMany: true
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels
           value: {l8s.lemonade-server.ai/gateway-ca: "true"}
