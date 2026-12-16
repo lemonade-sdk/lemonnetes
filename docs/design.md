@@ -113,7 +113,7 @@ A model whose chat template takes `enable_thinking` starts with thinking off, an
 
 ### Lemonade's image
 
-By default Lemonade's pods and Jobs run Lemonade's own image. With `slim`, they run Lemonnetes's image of the same release, built from [deploy/lemonade](../deploy/lemonade/Dockerfile): its `lemond`, CLI, and resources on Debian 13, with what Lemonade and the chart's scripts run and Mesa's Vulkan drivers, and no compiler or apt. Engine builds still come from the download Job. A pod with a vLLM engine runs `image` even so, since vLLM's Triton compiles at runtime. On v2026.50.10, it's 149 MB compressed against 268, with 223 vulnerability IDs, 28 of them HIGH or CRITICAL and none fixable, against 2,458 and 586. `slim` stays off until every end-to-end job passes with it.
+By default Lemonade's pods and Jobs run Lemonade's own image. With `slim`, they run Lemonnetes's image of the same release, built from [deploy/lemonade](../deploy/lemonade/Dockerfile): its `lemond`, CLI, and resources on Debian 13, with what Lemonade and the chart's scripts run and Mesa's Vulkan drivers, and no compiler or apt. Engine builds still come from the download Job. A pod with a vLLM engine runs `image` even so, since vLLM's Triton compiles at runtime. On v2026.50.10, it's 140 MB compressed against 268, with 192 vulnerability IDs, 23 of them HIGH or CRITICAL and none fixable, against 2,458 and 586. `slim` stays off until every end-to-end job passes with it.
 
 ### The recipes the chart accepts
 
