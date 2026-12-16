@@ -407,10 +407,9 @@ answer=$("$coder" ssh demo -- bash -s "$dns" <<< "$probe" | tr -d '\r')
 reply=$(grep -vx sent <<< "$answer" | tr -d '\n' || true)
 echo "From the workspace, github.com resolves to ${lookup:-nothing}, and cluster DNS answers ${reply:-nothing}."
 grep -qx sent <<< "$answer" && [ -z "$lookup" ] && [ -z "$(tr -d ' ' <<< "$reply")" ] || exit 1
-if [ -n "$hosts" ]; then
+if [ -n "$server" ]; then
   id=$("$coder" list -o json | jq -b -r '.[] | select(.name == "demo") | .id')
   placed=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$id" -o jsonpath='{.items[*].spec.nodeName}')
-  server=$(jq -b -r .node <<< "$values")
   echo "demo's workspace runs on $placed, and the K3s server is $server."
   [ "$placed" = "$server" ] || exit 1
 fi
