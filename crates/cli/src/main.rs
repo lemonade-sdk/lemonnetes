@@ -61,7 +61,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Invocation {
     #[command(flatten)]
-    Cluster(Command),
+    Cluster(Box<Command>),
     #[command(flatten)]
     Text(Text),
 }
@@ -474,7 +474,7 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<ExitCode, String> {
     let command = match cli.invocation {
         Invocation::Text(text) => return text.print().map(|()| ExitCode::SUCCESS),
-        Invocation::Cluster(command) => command,
+        Invocation::Cluster(command) => *command,
     };
     let Global {
         namespace,
