@@ -386,11 +386,11 @@ jobs:
           helm lint --strict deploy/chart/lemonnetes -f "$every" --kube-version "$k3s"
           helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --kube-version "$k3s" >/dev/null
           helm template lemonade deploy/chart/lemonnetes -f "$every" --kube-version "$k3s" >/dev/null
-          # Several hosts' templates too: each host's Lemonade and the admission policies that keep keys on the server.
+          # Several hosts' templates too: the admission policies that keep keys on the server. Offline, Helm reads no Node,
+          # so no host renders; helm unittest checks each host's Lemonade.
           hosts=deploy/chart/lemonnetes/tests/hosts-values.yaml
           helm lint --strict deploy/chart/lemonnetes -f "$hosts" --kube-version "$k3s"
-          helm template lemonade deploy/chart/lemonnetes --namespace lemonade -f "$hosts" --kube-version "$k3s" > "$RUNNER_TEMP/hosts.yaml"
-          grep -qx '  name: lemonade-host-a' "$RUNNER_TEMP/hosts.yaml"
+          helm template lemonade deploy/chart/lemonnetes --namespace lemonade -f "$hosts" --set renderWithoutCluster=true --kube-version "$k3s" > "$RUNNER_TEMP/hosts.yaml"
           grep -qx '  name: l8s-lemonade-lemonade-on-server-nodes' "$RUNNER_TEMP/hosts.yaml"
           # Helm 3 creates each resource, and fails on the volume a hook made first, so on one host with models its install
           # downloads after Helm makes the release's resources, with no volume Job; Helm 4's server-side apply takes the volume over.
