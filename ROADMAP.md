@@ -44,6 +44,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Front-door protocol additions:** HTTP/2, per-key connection caps, `traceparent`, and TCP keepalive; when a client needs one.
 - **Request rate limits per person,** across their keys, as the body budget already is; when one person's requests slow others'.
 - **`/mcp` failures in the audit:** a line for each tool call that fails, as refusals get; when a team audits tool use.
+- **JSON schemas' `pattern` and unresolved `$ref` out of logs:** llama.cpp prints an unconvertible `pattern` to stderr, and names an unresolved `$ref` in its error. The gateway can't refuse `pattern` without breaking tools that use it, so this waits for an upstream fix, or for a team that needs content-free logs to ask.
 - **A front door per label:** a host name per label; when someone is cleared for several labels.
 - **Keys encrypted to each person:** for example with `age` to their SSH key; when there's more than one operator.
 - **Sign-in for people through OIDC:** Users and their clearances from a team's identity provider, in place of `l8s user add`; when a team has one.
