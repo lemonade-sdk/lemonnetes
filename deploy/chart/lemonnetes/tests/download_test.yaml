@@ -504,7 +504,7 @@ tests:
           path: metadata.annotations["argocd.argoproj.io/hook"]
           value: Skip
         template: pvc.yaml
-        documentIndex: 3
+        documentIndex: 5
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-wave"]
           value: "3"
@@ -916,19 +916,19 @@ tests:
             - apiGroups: [""]
               resources: [persistentvolumeclaims]
               verbs: [create]
-        documentIndex: 1
+        documentIndex: 3
       - equal:
           path: metadata.annotations
           value:
             helm.sh/hook: pre-install
             helm.sh/hook-weight: "-20"
-            helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+            helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
             argocd.argoproj.io/hook: Skip
-        documentIndex: 1
+        documentIndex: 3
       - equal:
           path: subjects[0].name
           value: lemonade-scale
-        documentIndex: 2
+        documentIndex: 4
       - equal:
           path: metadata.annotations
           value:
@@ -936,19 +936,35 @@ tests:
             helm.sh/hook-weight: "-10"
             helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
             argocd.argoproj.io/hook: Skip
-        documentIndex: 3
+        documentIndex: 5
       - equal:
           path: spec.template.spec.serviceAccountName
           value: lemonade-scale
-        documentIndex: 3
+        documentIndex: 5
       - matchRegex:
           path: spec.template.spec.containers[0].env[0].value
           pattern: '"meta.helm.sh/release-name":"lemonade","meta.helm.sh/release-namespace":"lemonade"'
-        documentIndex: 3
+        documentIndex: 5
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '409\) echo "l8s: the volume lemonade-models is there already"'
-        documentIndex: 3
+        documentIndex: 5
+      - equal:
+          path: spec.validations[0].expression
+          value: "object.metadata.name == 'lemonade-models' && quantity(object.spec.resources.requests['storage']).compareTo(quantity('100Gi')) == 0"
+        documentIndex: 1
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: "request.userInfo.username == 'system:serviceaccount:lemonade:lemonade-scale'"
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-31"
+        documentIndex: 1
+      - equal:
+          path: spec.policyName
+          value: l8s-lemonade-lemonade-volume
+        documentIndex: 2
 
   - it: sets aside, before its Lemonade starts, the settings an older chart's Lemonade saved on the volume, which would override its own
     template: download.yaml

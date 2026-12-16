@@ -28,6 +28,58 @@ install's first hooks are done. Argo CD makes the volume in the download's wave 
 {{- $claim := include "l8s.volumeClaim" . | fromYaml }}
 {{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-name" .Release.Name }}
 {{- $_ := set $claim.metadata.annotations "meta.helm.sh/release-namespace" .Release.Namespace }}
+{{- if .Values.clusterResources }}
+{{- $name := include "l8s.clusterName" . }}
+{{- /* RBAC can't limit create by name, so this keeps the right to the one volume, at its size. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-31"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+    argocd.argoproj.io/hook: Skip
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [persistentvolumeclaims]
+  matchConditions:
+    - name: volume-job
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-scale'"
+  validations:
+    - expression: "object.metadata.name == '{{ .Release.Name }}-models' && quantity(object.spec.resources.requests['storage']).compareTo(quantity('{{ .Values.storage.size }}')) == 0"
+      message: the volume Job makes only {{ .Release.Name }}-models, at {{ .Values.storage.size }}
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-volume
+  labels:
+    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-30"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+    argocd.argoproj.io/hook: Skip
+spec:
+  policyName: {{ $name }}-volume
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+---
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -38,7 +90,7 @@ metadata:
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-20"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
     argocd.argoproj.io/hook: Skip
 rules:
   - apiGroups: [""]
@@ -55,7 +107,7 @@ metadata:
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-20"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
     argocd.argoproj.io/hook: Skip
 roleRef:
   apiGroup: rbac.authorization.k8s.io
