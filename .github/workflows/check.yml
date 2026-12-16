@@ -1375,9 +1375,14 @@ jobs:
         id: base
         run: |
           latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
-          if [ -z "$latest" ] || ! grep -qx "# Upgrade from v${latest%-alpha}" docs/playbooks/upgrade.md; then
-            echo "::notice::The upgrade playbook doesn't upgrade from ${latest:-a release}, the latest release, so upgrade-windows is skipped."
+          if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
+            echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
             exit 0
+          fi
+          # A playbook that names another release would turn the upgrade's test off silently, so it fails.
+          if ! grep -qx "# Upgrade from v${latest%-alpha}" docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%-alpha}, the latest release: upgrade from it, or remove the playbook"
+            exit 1
           fi
           echo "version=$latest" >> "$GITHUB_OUTPUT"
 
