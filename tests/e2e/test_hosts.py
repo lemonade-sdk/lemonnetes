@@ -365,6 +365,54 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
         )
         assert named.returncode != 0, named.stdout
         assert "names or is bound to no other Node" in named.stderr, named.stderr
+        # Nor may anyone bind one to another Node, as a scheduler does; to the server, they may.
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "unscheduled",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('unscheduled', {'schedulerName': 'l8s-none'})}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        for node, refused in [(UNTRUSTED, True), (SERVER, False)]:
+            bound = subprocess.run(
+                [
+                    "kubectl",
+                    "create",
+                    "--raw",
+                    f"/api/v1/namespaces/{namespace}/pods/unscheduled/binding",
+                    "-f",
+                    "-",
+                ],
+                input=json.dumps(
+                    {
+                        "apiVersion": "v1",
+                        "kind": "Binding",
+                        "metadata": {"name": "unscheduled"},
+                        "target": {"apiVersion": "v1", "kind": "Node", "name": node},
+                    }
+                ),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if refused:
+                assert bound.returncode != 0, bound.stdout
+                assert "names or is bound to no other Node" in bound.stderr, (
+                    bound.stderr
+                )
+            else:
+                assert bound.returncode == 0, bound.stderr
     finally:
         subprocess.run(
             [
