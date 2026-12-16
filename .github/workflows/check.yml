@@ -1597,6 +1597,7 @@ jobs:
           node: k3d-l8s-server-0
           engines:
             - {name: public, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+            - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
           service: {type: LoadBalancer}
           # For the registry hosts pull from, once there are several; on a K3s server l8s install made, l8s reads them there.
           registry:
@@ -1647,6 +1648,9 @@ jobs:
           l8s install --no-k3s --several-hosts --yes
           echo "switched $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
+          # The server stays trusted for finance, whose engine it served alone, and serves it still.
+          [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" = true ]
+          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.node}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }')" = k3d-l8s-server-0 ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
           sleep 30
 
@@ -1686,6 +1690,11 @@ jobs:
           [ "$(label "$host" l8s-tag-finance)" = true ]
           [ "$(label "$host" l8s-host-kind)" = cpu ]
           [ "$(label k3d-l8s-server-0 l8s-host-kind)" = cpu ]
+          # However it switched, the server stays trusted for finance, whose engine it served alone, beside agent-1.
+          [ "$(label k3d-l8s-server-0 l8s-tag-finance)" = true ]
+          finance=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.node}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }' | sort | paste -sd' ')
+          echo "The finance engine runs on: $finance"
+          [ "$finance" = "$host k3d-l8s-server-0" ]
           [ -z "$(label k3d-l8s-agent-0 l8s-tag-finance)" ] && [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
           nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u | paste -sd' ')
           echo "The public engine runs on: $nodes"

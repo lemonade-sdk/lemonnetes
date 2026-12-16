@@ -3,6 +3,7 @@
 //! several first, in two upgrades, the first running zot on the server, the second adding the
 //! hosts, the server one of them, so its Lemonade serves until its own host's takes over.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
 use crate::kinds::joined;
 use crate::live::gpu_memory_mib;
+use crate::node::TAG;
 use crate::plan::{Input, Kube, Plan, Step};
 use crate::registry::{CA_CERT, REGISTRIES, certificate};
 
@@ -39,6 +41,9 @@ pub struct Grow {
     /// Each Node to label a host, and its kind: joined hosts no kind labels yet, and when
     /// switching, the server.
     pub labels: Vec<(String, String)>,
+    /// When switching, the tags of the engines the server served alone, which it's trusted for, so
+    /// it serves them still.
+    pub trusted: Vec<String>,
     /// The host kinds l8s makes, of joined hosts' reports, and when switching with values that
     /// give none, the server's, which the last upgrade takes.
     pub hosts: Option<Value>,
@@ -107,6 +112,22 @@ fn all_values(settings: &Settings) -> Result<Value, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The tags of the engines `given` values give, else the release's, `current`.
+fn engine_tags(current: &Value, given: &Value) -> Vec<String> {
+    let tags: BTreeSet<String> = given
+        .get("engines")
+        .or_else(|| current.get("engines"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|engine| engine.get("tags").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    tags.into_iter().collect()
+}
+
 /// Whether the release runs as several hosts: its values give `hostKinds`.
 pub fn runs_on_hosts(settings: &Settings) -> Result<bool, String> {
     Ok(has_hosts(&all_values(settings)?))
@@ -155,15 +176,15 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
     }
     let mut added = joined.kinds;
     let mut labels = joined.labels;
-    let kind = if switch {
+    let (kind, trusted) = if switch {
         let kind = server_kind(options, &named, &current, &given, &added)?;
         if let Some((name, value)) = kind.1 {
             added.insert(name, value);
         }
         labels.insert(0, (server.clone(), kind.0.clone()));
-        kind.0
+        (kind.0, engine_tags(&current, &given))
     } else {
-        String::new()
+        (String::new(), Vec::new())
     };
     kinds.extend(added.clone());
     let backend = kinds
@@ -197,6 +218,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         kind,
         switch,
         labels,
+        trusted,
         hosts: (!added.is_empty()).then(|| json!({"hostKinds": added})),
         rocm: backend == "rocm",
         values: Value::Object(values),
@@ -505,6 +527,13 @@ pub fn plan(
             value: kind.clone(),
         })
     }));
+    steps.extend(grow.trusted.iter().map(|tag| {
+        Step::Kube(Kube::LabelNode {
+            node: grow.server.clone(),
+            label: format!("{TAG}{tag}"),
+            value: "true".to_owned(),
+        })
+    }));
     if grow.switch && grow.rocm {
         steps.push(Step::Kube(Kube::ScaleToZero {
             namespace: settings.namespace.clone(),
@@ -562,6 +591,7 @@ mod tests {
                 ("host-1".to_owned(), "w7900".to_owned()),
                 ("host-2".to_owned(), "gfx1151".to_owned()),
             ],
+            trusted: vec!["finance".to_owned()],
             rocm: true,
             values: json!({"node": "host-1"}),
             first: json!({}),
@@ -624,6 +654,7 @@ mod tests {
             kind: "cpu".to_owned(),
             switch: true,
             labels: vec![("host-1".to_owned(), "cpu".to_owned())],
+            trusted: Vec::new(),
             rocm: false,
             values: json!({}),
             first: json!({}),
@@ -642,6 +673,20 @@ mod tests {
                 .all(|step| !matches!(step, Step::Run(run) if run.argv.first().is_some_and(|program| program == "install"))),
             "{plan}"
         );
+    }
+
+    #[test]
+    fn the_server_stays_trusted_for_the_tags_of_the_engines_it_served_alone() {
+        let current = json!({"engines": [
+            {"name": "public", "tags": []},
+            {"name": "finance", "tags": ["finance"]},
+            {"name": "both", "tags": ["legal", "finance"]},
+            {"name": "untagged"},
+        ]});
+        assert_eq!(engine_tags(&current, &json!({})), ["finance", "legal"]);
+        let given = json!({"engines": [{"name": "legal", "tags": ["legal"]}]});
+        assert_eq!(engine_tags(&current, &given), ["legal"]);
+        assert_eq!(engine_tags(&json!({}), &json!({})), Vec::<String>::new());
     }
 
     #[test]
