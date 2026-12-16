@@ -12,6 +12,7 @@ use kube::{Api, Client};
 use serde_json::Value;
 
 use crate::config::Settings;
+use crate::install::helm_output;
 use crate::models;
 use crate::plan::{Run, bytes, memory_fix};
 use crate::progress;
@@ -341,8 +342,9 @@ fn shown(bytes: f64) -> String {
 }
 
 /// Helm's rendered objects, from its release, `json`, which `helm upgrade -o json` prints, hooks
-/// included, and the values it renders them with.
-pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
+/// included, the values it renders them with, and its chart, as Helm's history names it, such as
+/// `lemonnetes-0.1.0`.
+pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value, Option<String>), String> {
     let release: Value =
         serde_json::from_slice(json).map_err(|e| format!("reading Helm's release: {e}"))?;
     let texts = std::iter::once(release.get("manifest"))
@@ -365,10 +367,44 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
                 .filter(|m| !m.is_null()),
         );
     }
+    let chart = release.pointer("/chart/metadata").and_then(|meta| {
+        Some(format!(
+            "{}-{}",
+            meta.get("name")?.as_str()?,
+            meta.get("version")?.as_str()?
+        ))
+    });
     Ok((
         manifests,
         release.get("config").cloned().unwrap_or(Value::Null),
+        chart,
     ))
+}
+
+/// The bytes of the models `now`, a release's values, declare that the volume may not hold from
+/// `deployed`, the values of its last revision Helm deployed, where it has one of the same chart,
+/// else null:
+/// each model whose entry differs from the deployed one's, as a changed checkpoint or pin under
+/// the same name, and with no such revision, as after a failed download, every one. `catalog`
+/// sizes a catalog name.
+pub fn adding(now: &Value, deployed: &Value, catalog: &models::Catalog) -> u64 {
+    let entries = |values: &Value| {
+        values
+            .get("models")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let had = entries(deployed);
+    let new: Vec<Value> = entries(now)
+        .into_iter()
+        .filter(|entry| !had.contains(entry))
+        .collect();
+    declared(&serde_json::json!({ "models": new }), catalog)
+        .iter()
+        .filter_map(|m| m.mib)
+        .sum::<u64>()
+        << 20
 }
 
 impl Fits {
@@ -387,12 +423,20 @@ impl Fits {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        let (manifests, values) = rendered(&output.stdout)?;
+        let (manifests, values, chart) = rendered(&output.stdout)?;
         let catalog = models::catalog(settings)?;
         let declared = declared(&values, &catalog);
         eprintln!("l8s: {}", fetch_line(&declared));
-        self.check_disk(client.clone(), settings, &manifests, &declared, &catalog)
-            .await?;
+        let now = (&values, chart.as_deref());
+        self.check_disk(
+            client.clone(),
+            settings,
+            &manifests,
+            &declared,
+            now,
+            &catalog,
+        )
+        .await?;
         let nodes = Api::<Node>::all(client)
             .list(&ListParams::default())
             .await
@@ -417,6 +461,7 @@ impl Fits {
         settings: &Settings,
         manifests: &[Value],
         declared: &[Declared],
+        (values, chart): (&Value, Option<&str>),
         catalog: &models::Catalog,
     ) -> Result<(), String> {
         let total = declared.iter().filter_map(|m| m.mib).sum::<u64>() << 20;
@@ -460,28 +505,46 @@ impl Fits {
         let adding = if existing.is_none() {
             Some(total)
         } else {
-            match models::release_values(settings) {
-                Ok(had) => {
-                    let had: Vec<String> = self::declared(&had, catalog)
-                        .into_iter()
-                        .map(|m| m.name)
-                        .collect();
-                    Some(
-                        declared
-                            .iter()
-                            .filter(|m| !had.contains(&m.name))
-                            .filter_map(|m| m.mib)
-                            .sum::<u64>()
-                            << 20,
-                    )
-                }
-                Err(e) if e.contains("release: not found") => None,
-                Err(e) => return Err(e),
-            }
+            deployed_values(settings, chart)?.map(|deployed| adding(values, &deployed, catalog))
         };
         eprintln!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?);
         Ok(())
     }
+}
+
+/// The values of the release's last revision Helm deployed, where its chart is `chart`: `None` for
+/// a release Helm doesn't know, whose volume stays from before; null with no such revision.
+fn deployed_values(settings: &Settings, chart: Option<&str>) -> Result<Option<Value>, String> {
+    let history = match helm_output(settings, &["history", &settings.release, "-o", "json"]) {
+        Ok(history) => history,
+        Err(e) if e.contains("release: not found") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let history: Vec<Value> = serde_json::from_str(&history).map_err(|e| e.to_string())?;
+    let Some(revision) = history
+        .iter()
+        .filter(|r| r.get("status").and_then(Value::as_str) == Some("deployed"))
+        .filter(|r| chart.is_some() && r.get("chart").and_then(Value::as_str) == chart)
+        .filter_map(|r| r.get("revision").and_then(Value::as_u64))
+        .max()
+    else {
+        return Ok(Some(Value::Null));
+    };
+    let values = helm_output(
+        settings,
+        &[
+            "get",
+            "values",
+            &settings.release,
+            "--revision",
+            &revision.to_string(),
+            "-o",
+            "json",
+        ],
+    )?;
+    serde_json::from_str(&values)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 /// The provisioner of storage class `class`, or of the cluster's default class without one, where
@@ -702,6 +765,36 @@ mod tests {
         assert_eq!(local_disk(Some(disk), Some("rbd.csi.ceph.com")), None);
         assert_eq!(local_disk(Some(disk), None), None);
         assert_eq!(local_disk(None, Some("rancher.io/local-path")), None);
+    }
+
+    #[test]
+    fn an_upgrade_adds_each_model_whose_entry_changed_since_the_last_deployed_revision() {
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some(chart().display().to_string()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::new(),
+                cache: PathBuf::new(),
+            },
+        );
+        let catalog = models::catalog(&settings).unwrap();
+        let mine = |checkpoint: &str| {
+            serde_json::json!({"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": 365,
+                "checkpoints": {"main": {"checkpoint": checkpoint}}})
+        };
+        let deployed = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q4_0")]});
+        let same = deployed.clone();
+        assert_eq!(adding(&same, &deployed, &catalog), 0);
+        // A changed checkpoint under the same name downloads again.
+        let changed = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q8_0")]});
+        assert_eq!(adding(&changed, &deployed, &catalog), 365 << 20);
+        let more = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q4_0"), "Qwen3-1.7B-GGUF"]});
+        assert_eq!(adding(&more, &deployed, &catalog), 1008 << 20);
+        // With no deployed revision of this chart, as after a failed download, every model counts.
+        assert_eq!(adding(&same, &Value::Null, &catalog), (75 + 365) << 20);
     }
 
     #[test]
