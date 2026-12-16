@@ -23,8 +23,9 @@ use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    self, HELM_MINIMUM, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals,
-    check_helm, check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
+    self, HELM_MINIMUM, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE,
+    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here, check_rancher_desktop,
+    k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::status::condition;
@@ -404,6 +405,10 @@ pub enum Kube {
 }
 
 impl fmt::Display for Kube {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of step, each its own sentence"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Kube::WaitNode => write!(
