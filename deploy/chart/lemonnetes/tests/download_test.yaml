@@ -223,10 +223,18 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n(.*\n)* *lemonade import "\$model"'
+          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n(.*\n)* *\{ lemonade import "\$model"'
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'lemonade import "\$model"(.*\n)*.*lemonade backends install'
+
+  - it: logs each percent of a model's import as a line, at once, and fails on the import's failure
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *\{ lemonade import "\$model" 2>&1 \|\| echo \$\? > /tmp/l8s-import-failed; \} \| stdbuf -oL tr ''\\r'' ''\\n''\n *if \[ -e /tmp/l8s-import-failed \]; then\n *echo "l8s: \$id didn''t import, [^\n]*\n *exit 1\n'
 
   - it: also installs the build a model's recipeOptions name, once, else values' backend, and asks Lemonade only for its own picks
     template: download.yaml

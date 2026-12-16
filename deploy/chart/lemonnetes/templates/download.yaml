@@ -267,10 +267,12 @@ spec:
                     exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
                     lemonade delete "$id"
                 fi
-                lemonade import "$model" || {
+                {{- /* Lemonade redraws its progress after a carriage return, which reaches the pod's log only at the line's end, so each percent becomes a line, which l8s install shows at once. */}}
+                { lemonade import "$model" 2>&1 || echo $? > /tmp/l8s-import-failed; } | stdbuf -oL tr '\r' '\n'
+                if [ -e /tmp/l8s-import-failed ]; then
                   echo "l8s: $id didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
                   exit 1
-                }
+                fi
               done
               {{- include "l8s.checkPins" . | nindent 14 }}
               check_pins "" || exit $?
