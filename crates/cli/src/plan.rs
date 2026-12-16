@@ -15,7 +15,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::crd::ModelDeployment;
 use k8s_openapi::ByteString;
-use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
+use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
@@ -27,8 +27,8 @@ use crate::config::{File, Settings};
 use crate::fits::Fits;
 use crate::install::{
     self, HELM_MINIMUM, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
-    Removals, check_helm, check_k3s_here, check_kubernetes_version, check_rancher_desktop,
-    k3s_network, rancher_desktop_settings,
+    Removals, amd_device_plugin, check_helm, check_k3s_here, check_kubernetes_version,
+    check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
@@ -367,6 +367,9 @@ pub enum Kube {
     /// Stops unless the API server runs Kubernetes `KUBERNETES_MINIMUM` or later, before any step
     /// changes the cluster.
     KubernetesVersion,
+    /// Runs the command, Helm installing AMD's GPU device plugin, unless the cluster already runs
+    /// that plugin.
+    DevicePlugin(Run),
     /// Creates or updates the namespace, enforcing the restricted Pod Security Standard.
     Namespace(String),
     /// Waits for the Deployment to roll out, if the release has it, as one without its gateway
@@ -459,6 +462,10 @@ impl fmt::Display for Kube {
                     "stop unless the cluster runs Kubernetes {major}.{minor} or later, which the chart needs"
                 )
             }
+            Kube::DevicePlugin(install) => write!(
+                f,
+                "{install}, unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu"
+            ),
             Kube::ProxySecret {
                 namespace, name, ..
             } => write!(
@@ -627,7 +634,7 @@ impl Step {
         match self {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
-            Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
+            Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
             Step::Check { .. }
             | Step::RancherDesktop
             | Step::K3sHere { .. }
@@ -966,6 +973,26 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     }
 }
 
+/// Runs `install` unless the cluster already runs AMD's GPU device plugin.
+async fn device_plugin(client: Client, install: &Run) -> Result<(), String> {
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await;
+    let daemon_sets = Api::<DaemonSet>::all(client)
+        .list(&ListParams::default())
+        .await;
+    // One who may not list them installs no plugin cluster-wide either, and Helm says so.
+    if let (Ok(nodes), Ok(daemon_sets)) = (nodes, daemon_sets)
+        && let Some(found) = amd_device_plugin(&nodes.items, &daemon_sets.items)
+    {
+        eprintln!(
+            "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
+        );
+        return Ok(());
+    }
+    install.run(None)
+}
+
 /// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
 async fn apply_proxy_secret(
     client: Client,
@@ -1052,6 +1079,7 @@ impl Kube {
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
+            Kube::DevicePlugin(install) => device_plugin(client, install).await,
             Kube::Crds(path) => apply_crds(client, path).await,
             Kube::Lemonades {
                 namespace,

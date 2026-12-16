@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::apps::v1::{DaemonSet, Deployment};
 use k8s_openapi::api::core::v1::{Node, Secret};
 use k8s_openapi::api::networking::v1::ServiceCIDR;
 use kube::Api;
@@ -1073,6 +1073,44 @@ pub fn check_ptrace_scope() -> Result<(), String> {
     Ok(())
 }
 
+/// What already runs AMD's GPU device plugin on a cluster, as `DaemonSet namespace/name`: one
+/// running its image, as its own manifest, a Helm release of its chart, and the AMD GPU Operator
+/// make; else, as `Node name`, a `Node` that offers an `amd.com/gpu` resource.
+pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet]) -> Option<String> {
+    daemon_sets
+        .iter()
+        .find(|daemon_set| {
+            daemon_set
+                .spec
+                .template
+                .spec
+                .iter()
+                .flat_map(|pod| &pod.containers)
+                .filter_map(|container| container.image.as_deref())
+                .any(|image| image.contains("rocm/k8s-device-plugin"))
+        })
+        .map(|daemon_set| {
+            format!(
+                "DaemonSet {}/{}",
+                daemon_set.metadata.namespace.as_deref().unwrap_or_default(),
+                daemon_set.metadata.name.as_deref().unwrap_or_default()
+            )
+        })
+        .or_else(|| {
+            nodes
+                .iter()
+                .find(|node| {
+                    node.status
+                        .iter()
+                        .flat_map(|status| status.capacity.iter().flatten())
+                        .any(|(resource, quantity)| {
+                            resource.starts_with("amd.com/gpu") && quantity.0 != "0"
+                        })
+                })
+                .map(|node| format!("Node {}", node.metadata.name.as_deref().unwrap_or_default()))
+        })
+}
+
 /// The network `K3S_NETWORKS` gives `flag`, such as `--cluster-cidr`.
 pub fn k3s_network(flag: &str) -> &'static str {
     K3S_NETWORKS
@@ -1296,8 +1334,8 @@ fn before_k3s(
 }
 
 /// AMD's GPU device plugin, its chart and image at their pins, in kube-system on the cluster
-/// `installed` reaches.
-pub fn device_plugin_steps(installed: &Settings) -> Vec<Step> {
+/// `installed` reaches; with `no_k3s`, on a cluster l8s didn't make, only where none runs.
+pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
     let archive = installed
         .dirs
         .cache
@@ -1317,18 +1355,26 @@ pub fn device_plugin_steps(installed: &Settings) -> Vec<Step> {
             path: archive.clone(),
             sha256: DEVICE_PLUGIN_CHART_SHA256,
         },
-        Step::Helm(helm(
-            installed,
-            [
-                "upgrade".to_owned(),
-                "--install".to_owned(),
-                "amd-gpu".to_owned(),
-                archive.display().to_string(),
-                "--set".to_owned(),
-                format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
-            ],
-            "kube-system",
-        )),
+        {
+            let install = helm(
+                installed,
+                [
+                    "upgrade".to_owned(),
+                    "--install".to_owned(),
+                    "amd-gpu".to_owned(),
+                    archive.display().to_string(),
+                    "--set".to_owned(),
+                    format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
+                ],
+                "kube-system",
+            );
+            // A cluster l8s didn't make may run its own plugin, which a second would contend with.
+            if no_k3s {
+                Step::Kube(Kube::DevicePlugin(install))
+            } else {
+                Step::Helm(install)
+            }
+        },
     ]
 }
 
@@ -1382,7 +1428,7 @@ fn chart_steps(
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
     ];
     if device_groups.is_some() {
-        steps.extend(device_plugin_steps(installed));
+        steps.extend(device_plugin_steps(installed, options.no_k3s));
     }
     steps.extend(crd_steps(
         installed,
@@ -4229,6 +4275,147 @@ mod tests {
         }
         .unwrap_err();
         golden("install-no-helm", &format!("{refused}\n"));
+    }
+
+    #[test]
+    fn a_device_plugin_already_on_the_cluster_is_found_by_its_image_or_its_nodes_resource() {
+        let daemon_set = |namespace: &str, name: &str, image: &str| -> DaemonSet {
+            serde_json::from_value(json!({
+                "metadata": {"namespace": namespace, "name": name},
+                "spec": {
+                    "selector": {"matchLabels": {"app": name}},
+                    "template": {"spec": {"containers": [{"name": "c", "image": image}]}}
+                }
+            }))
+            .unwrap()
+        };
+        let node = |name: &str, capacity: Value| -> Node {
+            serde_json::from_value(
+                json!({"metadata": {"name": name}, "status": {"capacity": capacity}}),
+            )
+            .unwrap()
+        };
+        let rocm = daemon_set(
+            "kube-system",
+            "amdgpu-device-plugin-daemonset",
+            "docker.io/rocm/k8s-device-plugin:1.31.0.9",
+        );
+        let other = daemon_set(
+            "kube-system",
+            "kube-proxy",
+            "registry.k8s.io/kube-proxy:v1.36.4",
+        );
+        let cpu = node("cpu", json!({"cpu": "16"}));
+        assert_eq!(
+            amd_device_plugin(std::slice::from_ref(&cpu), std::slice::from_ref(&other)),
+            None
+        );
+        assert_eq!(
+            amd_device_plugin(std::slice::from_ref(&cpu), &[other.clone(), rocm]),
+            Some("DaemonSet kube-system/amdgpu-device-plugin-daemonset".to_owned())
+        );
+        assert_eq!(
+            amd_device_plugin(
+                &[
+                    cpu.clone(),
+                    node("gpu", json!({"amd.com/gpu-pro-w7900": "1"}))
+                ],
+                std::slice::from_ref(&other)
+            ),
+            Some("Node gpu".to_owned())
+        );
+        assert_eq!(
+            amd_device_plugin(&[node("gone", json!({"amd.com/gpu": "0"}))], &[other]),
+            None
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
+    async fn no_k3s_installs_amd_s_device_plugin_only_where_none_runs() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-device-plugin-{}", std::process::id()));
+        let flags = Flags {
+            kubeconfig: Some(PathBuf::from(kubeconfig)),
+            ..local_chart()
+        };
+        let settings = settings(
+            flags,
+            &dir.join("config").display().to_string(),
+            &dir.join("cache").display().to_string(),
+        );
+        let options = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
+        let (Plan(steps), installed) = plan(&linux(), &options, &settings, None).unwrap();
+        // The device plugin's steps alone: its chart's download, its check, and its install.
+        let device_plugin = Plan(
+            steps
+                .into_iter()
+                .skip_while(|step| !matches!(step, Step::Run(run) if run.argv[0] == "curl"))
+                .take(3)
+                .collect(),
+        );
+        let client = installed.client(false).await.unwrap();
+        let ours = || async {
+            Api::<DaemonSet>::namespaced(client.clone(), "kube-system")
+                .get_opt("amd-gpu-device-plugin-daemonset")
+                .await
+                .unwrap()
+        };
+        let kube_system = Settings {
+            namespace: "kube-system".to_owned(),
+            ..installed.clone()
+        };
+
+        device_plugin.run(&installed).await.unwrap();
+        assert!(ours().await.is_some(), "with no plugin, l8s installed none");
+        helm_output(&kube_system, &["uninstall", "amd-gpu", "--wait"]).unwrap();
+
+        let namespace = "l8s-install-test-device-plugin";
+        let namespaces = Api::<k8s_openapi::api::core::v1::Namespace>::all(client.clone());
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(json!({"metadata": {"name": namespace}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        let rocm: DaemonSet = serde_json::from_value(json!({
+            "metadata": {"name": "amdgpu-device-plugin-daemonset"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "amdgpu-dp"}},
+                "template": {
+                    "metadata": {"labels": {"app": "amdgpu-dp"}},
+                    "spec": {
+                        "nodeSelector": {"l8s-install-test": "no-such-node"},
+                        "containers": [{"name": "dp", "image": "docker.io/rocm/k8s-device-plugin:1.31.0.9"}]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        Api::<DaemonSet>::namespaced(client.clone(), namespace)
+            .create(&kube::api::PostParams::default(), &rocm)
+            .await
+            .unwrap();
+        let ran = device_plugin.run(&installed).await;
+        let second = ours().await;
+        if second.is_some() {
+            helm_output(&kube_system, &["uninstall", "amd-gpu", "--wait"]).unwrap();
+        }
+        namespaces
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        ran.unwrap();
+        assert!(
+            second.is_none(),
+            "beside ROCm's own DaemonSet, l8s installed a second plugin"
+        );
     }
 
     #[test]
