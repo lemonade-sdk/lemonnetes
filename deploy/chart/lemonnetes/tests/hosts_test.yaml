@@ -54,6 +54,10 @@ kubernetesProvider:
       metadata: {name: l8s-registry-tls, namespace: lemonade}
       data: {ca.crt: Q0E=, tls.crt: Q0VSVA==, tls.key: S0VZ}
     - apiVersion: v1
+      kind: Secret
+      metadata: {name: l8s-registry-push, namespace: lemonade}
+      data: {username: bDhzLXB1c2g=, password: cHVzaA==}
+    - apiVersion: v1
       kind: Node
       metadata: {name: server-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-tag-finance: "true"}}
     - apiVersion: v1

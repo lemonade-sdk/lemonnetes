@@ -1,4 +1,8 @@
 {{- if .Values.models }}
+{{- /* With hostKinds, an upgrade runs this Job, which pushes as l8s-push, before it applies that credential. */}}
+{{- if and .Release.IsUpgrade .Values.hostKinds (not (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push")) }}
+{{- fail "this release predates the download Job's own registry credential, as one that gave registry.existingSecret does, and an upgrade runs that Job before it creates the credential: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade says" }}
+{{- end }}
 {{- $engines := list }}
 {{- if not .Values.hostKinds }}
 {{- $engines = (first (include "l8s.lemonades" . | fromJsonArray)).engines }}
