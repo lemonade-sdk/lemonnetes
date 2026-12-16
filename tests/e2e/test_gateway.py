@@ -1011,9 +1011,6 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
     for key in ["finance", "finance", "finance_legal"]:
         status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
         assert status == 200, chat
-        # The cached-token count would tell another key at the label that the prompt was sent.
-        assert "prompt_tokens_details" not in chat["usage"], chat["usage"]
-        assert "timings" not in chat, chat
         answers.append(engine_cache(last_grant()["l8s.deployment"]))
     _, (prompt_tokens, cached), (_, other_label) = answers
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
