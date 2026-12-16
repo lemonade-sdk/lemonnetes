@@ -22,7 +22,7 @@ Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It 
 You need:
 
 - `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`.
-- Docker on Linux, or Rancher Desktop's `nerdctl` on Windows, where the script runs in Git Bash.
+- Docker on Linux, 23.0 or later, whose default builder, BuildKit, the workspace's Dockerfile needs for `COPY --chmod`, or Rancher Desktop's `nerdctl` on Windows, which builds with BuildKit, where the script runs in Git Bash.
 - The `l8s` CLI on your PATH, from the README's [Try it](../../README.md#try-it).
 - Nodes on Linux 6.3 or later, with containerd 2.0 or later, and volumes whose filesystem supports idmap mounts, for each workspace's own [user namespace](../design.md#the-hardened-workspace-pod).
 
