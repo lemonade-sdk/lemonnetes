@@ -1647,7 +1647,7 @@ tests:
           pattern: surge
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: '\[ -z "\$draining" \] \|\| adding=\n *for path in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\[ -z "\$draining" \] \|\| \{ adding=; work=yes; \}\n *for path in /etc/lemonade/model-\*\.json; do\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'elif \[ -n "\$adding" \] && \[ -n "\$fits" \] && '
@@ -1677,7 +1677,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *tag "\$model" "\$\{path##\*/\}" > "\$state/failed/\$model"'
+          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *work=yes\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *tag "\$model" "\$\{path##\*/\}" > "\$state/failed/\$model"'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'
@@ -1727,7 +1727,26 @@ tests:
           path: spec.template.metadata.annotations["checksum/defaults"]
           value: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
 
-  - it: with the gateway, is unready while the registrar finds a registered model's files changed since their check
+  - it: has the registrar run a whole pass at once after a change to its ConfigMap, the download, or the pod's memory, every 2 s while one left work, and otherwise every 10 s
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'while :; do\n *sleep 2 &\n *wait \$!\n *stamp=\$\(readlink /etc/lemonade/\.\.data; cat /var/lib/lemonade/l8s-download /etc/l8s-pod/memory-allocated 2>/dev/null\)\n *idle=\$\(\(idle \+ 1\)\)\n *\[ -n "\$pending" \] \|\| \[ "\$stamp" != "\$last" \] \|\| \[ "\$idle" -ge 5 \] \|\| continue\n *idle=0\n *last=\$stamp\n *pending=yes\n *work=\n *listed='
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'pending=\$work\n *\[ -e /etc/lemonade/engines\.txt \] \|\| continue\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if register "\$engine_file"; then\n *echo "\$engine" >> "\$state/mine"\n *echo "l8s: registered \$engine"\n *else\n *pending=yes\n *fi\n'
+
+  - it: with the gateway, is unready while the registrar finds a registered model's files changed since their check, by the registrar's own probe, and Lemonade's is HTTP
     template: deployment.yaml
     set:
       gateway.enabled: true
@@ -1735,11 +1754,26 @@ tests:
       node: node-a
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
-          value: '[ -z "$(ls -A /run/l8s-register/l8s-register/unverified 2>/dev/null)" ] && curl -q -sf -m 3 -o /dev/null http://127.0.0.1:13305/live'
+          path: spec.template.spec.containers[1].readinessProbe
+          value:
+            exec:
+              command: [sh, -c, '[ -z "$(ls -A /tmp/l8s-register/unverified 2>/dev/null)" ]']
+            periodSeconds: 2
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            httpGet: {path: /live, port: http}
+            periodSeconds: 1
+            timeoutSeconds: 3
       - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content: {name: register, mountPath: /tmp}
+      - notContains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: register, mountPath: /run/l8s-register, readOnly: true}
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'state=/tmp/l8s-register\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'find -L "\$hub/\$repo" -type f -exec stat -L -c .%n %i %s %\.9Y %\.9Z. \{\} \+'

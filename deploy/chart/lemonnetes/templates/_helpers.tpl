@@ -1009,11 +1009,13 @@ model's sizes: findings.md, section 1. Otherwise empty. */}}
 {{- end }}
 {{- end }}
 
-{{- /* Lemonade's registrar, beside it in its pod: every 2 s, it registers each engine the ConfigMap lists that
+{{- /* Lemonade's registrar, beside it in its pod: each pass, it registers each engine the ConfigMap lists that
 Lemonade lacks, once its model's files match their pins, and unloads each engine it registered that the ConfigMap no
 longer lists, once its open answers end. A new engine waits until those end, so the pod's memory, sized to the engines
-listed, holds no engine past them. It sets max_loaded_models to the engines held at once. It reads Lemonade's own state each time, so a restart of
-Lemonade's container is repaired by the next pass. */}}
+listed, holds no engine past them. It sets max_loaded_models to the engines held at once. It reads Lemonade's own state
+each pass, so a restart of Lemonade's container is repaired by the next. A pass runs at once after a change to the
+ConfigMap's files, the volume's download, or the pod's memory, every 2 s while the last left work, such as an engine
+draining, and otherwise every 10 s, which is how soon it finds a file changed under a model Lemonade serves. */}}
 {{- define "l8s.register" -}}
 set -u
 api=http://127.0.0.1:13305
@@ -1090,9 +1092,19 @@ precheck() {
     echo "$role $passed" >> "$state/roots/$1"
   done < /etc/lemonade/models.txt
 }
+last=
+idle=0
+pending=yes
 while :; do
   sleep 2 &
   wait $!
+  stamp=$(readlink /etc/lemonade/..data; cat /var/lib/lemonade/l8s-download /etc/l8s-pod/memory-allocated 2>/dev/null)
+  idle=$((idle + 1))
+  [ -n "$pending" ] || [ "$stamp" != "$last" ] || [ "$idle" -ge 5 ] || continue
+  idle=0
+  last=$stamp
+  pending=yes
+  work=
   listed=$(curl -q -sf -H "$key" "$api/v1/models") || continue
   health=$(curl -q -sf -H "$key" "$api/api/v1/health") || continue
   {{- /* Lemonade names a user model without its user. prefix, unless another model has the name. */}}
@@ -1104,10 +1116,13 @@ while :; do
   done)
   if [ -n "$desired" ]; then
     held=$(( $(printf '%s\n' "$desired" | grep -c .) + $(printf '%s' "$draining" | grep -c .) ))
-    if [ "$held" != "$(cat "$state/held" 2>/dev/null)" ] &&
-      curl -q -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" -H 'Content-Type: application/json' \
+    if [ "$held" != "$(cat "$state/held" 2>/dev/null)" ]; then
+      if curl -q -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" -H 'Content-Type: application/json' \
         -d "{\"max_loaded_models\": $held}" "$api/internal/set"; then
-      echo "$held" > "$state/held"
+        echo "$held" > "$state/held"
+      else
+        work=yes
+      fi
     fi
   fi
   printf '%s\n' "$draining" | while read -r name busy; do
@@ -1119,7 +1134,7 @@ while :; do
   mv "$state/mine.new" "$state/mine"
   {{- /* A new engine waits for those to unload; pin checks go on meanwhile. */}}
   adding=yes
-  [ -z "$draining" ] || adding=
+  [ -z "$draining" ] || { adding=; work=yes; }
   for path in /etc/lemonade/model-*.json; do
     [ -e "$path" ] || continue
     model=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$path")
@@ -1148,8 +1163,10 @@ while :; do
       echo "$checked" > "$state/checked/$model"
       rm -f "$state/unverified/$model"
     elif [ "$result" = 0 ]; then
+      work=yes
       echo "l8s: $model's files changed while they were checked, or it just registered, so the next pass checks them again"
     elif [ "$result" != 2 ] && [ "$result" != 3 ]; then
+      work=yes
       echo "l8s: $model's check didn't finish, so the next pass tries again"
     else
       tag "$model" "${path##*/}" > "$state/failed/$model"
@@ -1174,6 +1191,7 @@ while :; do
     [ -e "$marked" ] && ! awk -v model="${marked##*/}" '$1 == model { found = 1 } END { exit !found }' /etc/lemonade/models.txt &&
       rm -f "$marked"
   done
+  pending=$work
   [ -e /etc/lemonade/engines.txt ] || continue
   {{- /* Lemonade's container starts at its own memory, and control resizes it to its engines'; a new engine registers
   only once the kubelet has given it that, as the pod's annotation from control says, so one that doesn't fit the
@@ -1191,9 +1209,13 @@ while :; do
   while read -r engine engine_file model model_file; do
     if printf '%s\n' "$registered" | grep -qxF "$engine"; then
       grep -qxF "$engine" "$state/mine" || echo "$engine" >> "$state/mine"
-    elif [ -n "$adding" ] && [ -n "$fits" ] && [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ] && register "$engine_file"; then
-      echo "$engine" >> "$state/mine"
-      echo "l8s: registered $engine"
+    elif [ -n "$adding" ] && [ -n "$fits" ] && [ "$(cat "$state/checked/$model" 2>/dev/null)" = "$(tag "$model" "$model_file")" ]; then
+      if register "$engine_file"; then
+        echo "$engine" >> "$state/mine"
+        echo "l8s: registered $engine"
+      else
+        pending=yes
+      fi
     fi
   done < /etc/lemonade/engines.txt
 done
