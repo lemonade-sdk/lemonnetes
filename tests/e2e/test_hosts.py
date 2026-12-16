@@ -45,15 +45,15 @@ def keys() -> tuple[str, str]:
     return os.environ["KEY_PUBLIC"], os.environ["KEY_PUBLIC_OTHER"]
 
 
-def grants() -> list[dict]:
-    """The gateway's grants, oldest first, from control's audit."""
+def grants(label: str = "") -> list[dict]:
+    """The gateway's grants for `label`, by default the public one, oldest first, from control's audit."""
     found = []
     for line in kubectl("logs", "deploy/lemonade-gateway", "--tail=5000").splitlines():
         try:
             fields = json.loads(line).get("fields", {})
         except json.JSONDecodeError:
             continue
-        if fields.get("l8s.action") == "granted" and fields.get("l8s.label") == "":
+        if fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label:
             found.append(fields)
     return found
 
@@ -935,8 +935,46 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
             timeout=300,
         )
         assert status == 200, answer
-    finally:
+        # Removing the label stops requests to the host at once, before the upgrade that removes its engine.
         kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
+        deadline = time.monotonic() + 30
+        while True:
+            ready = [
+                condition
+                for item in json.loads(
+                    kubectl("get", "modeldeployments", "-o", "json")
+                )["items"]
+                if item["spec"]["node"] == UNTRUSTED
+                and item["metadata"]["name"].startswith("lemonade-legal-")
+                for condition in item.get("status", {}).get("conditions", [])
+                if condition["type"] == "Ready"
+            ]
+            if [(c["status"], c["reason"]) for c in ready] == [
+                ("False", "NodeNotTrusted")
+            ]:
+                break
+            assert time.monotonic() < deadline, ready
+            time.sleep(1)
+        before = len(grants("legal"))
+        for _ in range(4):
+            status, answer, _ = gateway.call(
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen3-0.6B",
+                    "messages": [{"role": "user", "content": "Say yes."}],
+                    "max_tokens": 4,
+                },
+                key=os.environ["KEY_LEGAL"],
+                timeout=300,
+            )
+            assert status == 200, answer
+        granted = grants("legal")[before:]
+        assert len(granted) == 4, granted
+        assert {g["k8s.node.name"] for g in granted} == {TRUSTED}, granted
+    finally:
+        subprocess.run(
+            ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}legal-"], check=False
+        )
     upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
     assert placed()["legal"] == {TRUSTED}
     upgrade("--set-json", f"engines={json.dumps(values['engines'])}")
