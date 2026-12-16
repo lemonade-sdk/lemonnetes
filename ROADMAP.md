@@ -43,7 +43,6 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Video:** Lemonade's asynchronous jobs, each job tied to the Session that made it, so another label's key can't read it back; when a team needs it.
 - **Front-door protocol additions:** HTTP/2, per-key connection caps, `traceparent`, and TCP keepalive; when a client needs one.
 - **Request rate limits per person,** across their keys, as the body budget already is; when one person's requests slow others'.
-- **Full service names for apps:** the gateway's certificate naming `<release>.<namespace>.svc.cluster.local`, so apps can use a name that no host's DNS search domain can take; when an app needs one.
 - **`/mcp` failures in the audit:** a line for each tool call that fails, as refusals get; when a team audits tool use.
 - **A front door per label:** a host name per label; when someone is cleared for several labels.
 - **Keys encrypted to each person:** for example with `age` to their SSH key; when there's more than one operator.
