@@ -186,22 +186,6 @@ tests:
       - failedTemplate:
           errorPattern: "hostKinds.gpu sets family, which only a rocm kind takes"
 
-  - it: refuses to turn a one-host install into several hosts by upgrade
-    release:
-      upgrade: true
-    kubernetesProvider:
-      scheme:
-        "apps/v1/Deployment":
-          gvr: {group: apps, version: v1, resource: deployments}
-          namespaced: true
-      objects:
-        - apiVersion: apps/v1
-          kind: Deployment
-          metadata: {name: lemonade, namespace: lemonade}
-    asserts:
-      - failedTemplate:
-          errorPattern: "this install runs on one host, and an upgrade can't add hosts"
-
   - it: refuses a server node the cluster doesn't have
     set:
       node: server-b

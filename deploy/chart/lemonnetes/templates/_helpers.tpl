@@ -185,9 +185,6 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- fail "with hostKinds, set zot.enabled=true: the download and ROCm build Jobs push each host's models and builds there" }}
 {{- end }}
 {{- include "l8s.zotOnServer" . }}
-{{- if and .Release.IsUpgrade (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name) }}
-{{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hostKinds" }}
-{{- end }}
 {{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.hostKind, the field control's trust check reads. */}}
 {{- with lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "modeldeployments.l8s.lemonade-server.ai" }}
 {{- $current := false }}

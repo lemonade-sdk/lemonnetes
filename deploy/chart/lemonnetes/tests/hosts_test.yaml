@@ -250,6 +250,45 @@ tests:
           value: host-b
           matchMany: true
 
+  - it: grows a one-host install by upgrade, packing its models into zot before Lemonade moves to its host's Deployment
+    release:
+      upgrade: true
+    kubernetesProvider:
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: lemonade, namespace: lemonade}
+    asserts:
+      - notFailedTemplate: {}
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: post-install,pre-upgrade,pre-rollback
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: push
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "data")].persistentVolumeClaim.claimName
+          value: lemonade-models
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - equal:
+          path: metadata.name
+          value: lemonade-host-a
+        template: deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
+
   - it: requests memory for the engines on each host only
     template: deployment.yaml
     asserts:
