@@ -309,6 +309,8 @@ def main():
     dropped, replaced = set(), set()
     if args.command == "blocks":
         args.out.mkdir(parents=True, exist_ok=True)
+    else:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
     for index, (name, number, lines) in enumerate(picked, 1):
         lines, drops, replacements = edit(lines, args.drop, args.replace)
         dropped |= drops
