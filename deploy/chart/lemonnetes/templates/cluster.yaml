@@ -360,8 +360,8 @@ spec:
         && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(object.metadata.annotations) && k in object.metadata.annotations))))
       message: control changes only the annotations l8s.lemonade-server.ai/defaults and l8s.lemonade-server.ai/memory-allocated on a Lemonade pod
       reason: Forbidden
-    - expression: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name && (c.name != 'lemonade' ? o == c : (has(c.resources.limits) == has(o.resources.limits) && (!has(c.resources.limits) || c.resources.limits == o.resources.limits) && c.resources.requests.all(k, k == 'memory' || (k in o.resources.requests && o.resources.requests[k] == c.resources.requests[k])) && o.resources.requests.all(k, k == 'memory' || k in c.resources.requests)))))"
-      message: control resizes only the lemonade container's memory request
+    - expression: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name && (c.name != 'lemonade' ? o == c : (has(c.resources.limits) == has(o.resources.limits) && (!has(c.resources.limits) || c.resources.limits == o.resources.limits) && c.resources.requests.all(k, k == 'memory' || (k in o.resources.requests && o.resources.requests[k] == c.resources.requests[k])) && o.resources.requests.all(k, k == 'memory' || k in c.resources.requests) && quantity(c.resources.requests['memory']).compareTo(quantity('{{ ((.Values.resources).requests).memory | default "512Mi" }}')) >= 0))))"
+      message: control resizes only the lemonade container's memory request, to no less than the chart's
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
