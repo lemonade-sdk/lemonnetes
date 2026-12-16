@@ -54,11 +54,14 @@ tests:
           path: data["envoy.yaml"]
           pattern: "max_stream_duration: \\{max_stream_duration: 60s\\}"
 
-  - it: runs Envoy pinned by digest, restarted when its configuration changes
+  - it: runs Envoy pinned by digest, with one worker, restarted when its configuration changes
     documentIndex: 1
     asserts:
       - isKind:
           of: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1"]
       - matchRegex:
           path: spec.template.spec.containers[0].image
           pattern: "^docker\\.io/envoyproxy/envoy:distroless-v[0-9.]+@sha256:[0-9a-f]{64}$"
