@@ -393,6 +393,15 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "alone: takes away what other tests use, or an upgrade would undo it, so CI runs it with no other test at once",
     )
+    config.addinivalue_line(
+        "markers",
+        "download_upgrade: a download test of a failed upgrade, its recovery, or a rollback; CI runs these in one job",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_change: a download test of a change Lemonade takes without a restart, or of its pin checks; CI runs "
+        "these in another",
+    )
 
 
 def declared_engines() -> set[str] | None:

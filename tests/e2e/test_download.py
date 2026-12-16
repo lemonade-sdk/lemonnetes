@@ -261,10 +261,12 @@ def settled() -> None:
     assert upgraded.returncode == 0, upgraded.stderr
 
 
+@pytest.mark.download_upgrade
 def test_lemonade_runs_the_engine_builds_the_download_job_installed_under_their_key():
     on_its_builds()
 
 
+@pytest.mark.download_upgrade
 def test_lemonade_reaches_nothing_outside_the_cluster():
     address = socket.gethostbyname("huggingface.co")
     targets = [
@@ -310,6 +312,7 @@ def lemonade_pod() -> dict:
         time.sleep(1)
 
 
+@pytest.mark.download_upgrade
 def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollback_restores_it(
     tmp_path, declared, gateway, finance_key, settled
 ):
@@ -387,6 +390,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
     assert lemonade_pod()["metadata"]["uid"] == before
 
 
+@pytest.mark.download_upgrade
 def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good_revision(
     tmp_path, declared
 ):
@@ -408,6 +412,7 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
     on_its_builds()
 
 
+@pytest.mark.download_upgrade
 def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
     tmp_path, declared
 ):
@@ -426,6 +431,7 @@ def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonad
     on_its_builds()
 
 
+@pytest.mark.download_upgrade
 def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tmp_path):
     values = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)
     engines = values.get("engines") or []
@@ -439,6 +445,7 @@ def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tm
     assert release()["version"] == revision
 
 
+@pytest.mark.download_upgrade
 def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path):
     # Helm records a revision in a Secret it creates before anything else, and its dry run creates
     # none, so refusing that Secret fails the upgrade before it makes a revision, past the dry run.
@@ -533,6 +540,7 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
     serving()
 
 
+@pytest.mark.download_upgrade
 def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_release():
     # A download Job no node can schedule holds the other upgrade in its pre-upgrade hooks, with
     # its revision pending, until its timeout.
@@ -581,6 +589,7 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
     serving()
 
 
+@pytest.mark.download_upgrade
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the pending and no-revision tests cover recover there",
@@ -639,6 +648,7 @@ exec {real} "$@"
     serving()
 
 
+@pytest.mark.download_upgrade
 def test_lemonade_can_change_nothing_on_its_volume():
     # Lemonade's one pod, so the files below are the ones it runs.
     lemonade_pod()
@@ -747,6 +757,7 @@ def until_ready(want: dict[str, tuple[str, str]], seconds: float = 300) -> None:
         time.sleep(2)
 
 
+@pytest.mark.download_change
 def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
@@ -806,6 +817,7 @@ def lemonade_ready() -> bool:
     )
 
 
+@pytest.mark.download_change
 def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_matches_again(
     declared,
 ):
@@ -878,6 +890,7 @@ def registered(name: str) -> bool:
     return asked == "200"
 
 
+@pytest.mark.download_change
 def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
     tmp_path, declared, settled
 ):
@@ -900,6 +913,7 @@ def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restartin
     assert downloaded(declared[0]["name"])
 
 
+@pytest.mark.download_change
 def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
     tmp_path, declared, settled
 ):
@@ -946,6 +960,7 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
     assert downloaded(declared[0]["name"])
 
 
+@pytest.mark.download_change
 def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_restart_and_back_at_the_rollback(
     tmp_path, declared, settled
 ):
@@ -1085,6 +1100,7 @@ def assert_whole(answered: list, model: str) -> None:
     )
 
 
+@pytest.mark.download_change
 def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
     tmp_path, gateway, finance_key, legal_key, settled
 ):
@@ -1200,6 +1216,7 @@ def loaded(model_name: str) -> bool:
     )
 
 
+@pytest.mark.download_change
 def test_removing_an_engine_waits_for_its_answers(
     tmp_path, gateway, finance_key, legal_key, settled
 ):
@@ -1260,6 +1277,7 @@ def test_removing_an_engine_waits_for_its_answers(
         roll_back(revision)
 
 
+@pytest.mark.download_change
 def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
@@ -1297,6 +1315,7 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
         roll_back(revision)
 
 
+@pytest.mark.download_change
 def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
@@ -1343,6 +1362,7 @@ def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, financ
         roll_back(revision)
 
 
+@pytest.mark.download_change
 def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
     tmp_path, gateway, finance_key, settled
 ):

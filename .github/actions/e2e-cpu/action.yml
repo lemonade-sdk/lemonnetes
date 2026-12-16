@@ -26,8 +26,9 @@ inputs:
   suites:
     description: >-
       What to run once Lemonnetes is installed: all; smoke, the tests marked smoke and the NetworkPolicy check; read, the suites
-      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download, the
-      download Job's tests; or none, for a job whose own steps come next.
+      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download-upgrade,
+      the download tests of failed upgrades, their recovery, and rollbacks; download-change, the download tests of changes
+      Lemonade takes without a restart, and of its pin checks; or none, for a job whose own steps come next.
     default: all
   engines:
     description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, only those whose recipe is llamacpp. A test marked with engines the install doesn't declare is deselected.
@@ -467,10 +468,11 @@ runs:
         (exit "$status")
 
     - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
-      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download"]'), inputs.suites)
+      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download-upgrade", "download-change"]'), inputs.suites)
       shell: bash
       env:
         LOAD_BALANCER: ${{ inputs.load-balancer }}
+        SUITES: ${{ inputs.suites }}
       run: |
         source .github/scripts/annotate-failures.sh 'download tests'
         export PATH="$RUNNER_TEMP/bin:$PATH" L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
@@ -490,7 +492,10 @@ runs:
         export GATEWAY_CA=$L8S_CA
         curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
           { echo "the gateway didn't become ready at $url"; exit 1; }
-        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url"
+        # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
+        markers=()
+        [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
+        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}"
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()
