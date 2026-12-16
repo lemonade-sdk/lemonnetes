@@ -331,12 +331,23 @@ spec:
 # Control's rights on pods reach only Lemonade's: annotations naming its ConfigMap's version and the
 # memory its container runs with, and that container's memory request, resized in place. Kubernetes
 # RBAC can't select pods by label.
+{{- /* Helm applies Roles and RoleBindings before kinds it doesn't sort, as these, so a copy of the policy runs as a hook
+before them, and the release's own stays in place while Helm makes the copy again at each upgrade: one always holds
+before and while the right below exists. */}}
+{{- range $first := list true false }}
+{{- with $ }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: {{ $name }}-lemonade-pods
+  name: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
   labels:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  {{- if $first }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-40"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -367,18 +378,25 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: {{ $name }}-lemonade-pods
+  name: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
   labels:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  {{- if $first }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-39"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
 spec:
-  policyName: {{ $name }}-lemonade-pods
+  policyName: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
   validationActions: [Deny]
   matchResources:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ .Release.Namespace }}
 ---
-{{- /* After the policy above, which kubectl apply -f applies first, so the right never exists without it. */}}
+{{- end }}
+{{- end }}
 # Control's writes to Lemonade's pods: it tells each of its ConfigMap's changes and of its memory, and
 # resizes it to its engines. The policy above keeps them to Lemonade's pods and those changes.
 apiVersion: rbac.authorization.k8s.io/v1

@@ -1637,21 +1637,56 @@ tests:
       - notExists:
           path: metadata.annotations
 
+  - it: makes a copy of the pod policy and its binding before the Role that grants control's pod writes, which Helm applies before the policy itself, and keeps the policy in place while it makes the copy again
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-lemonade-pods-first
+        documentSelector: {path: "metadata.annotations[\"helm.sh/hook-weight\"]", value: "-40"}
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+            helm.sh/hook-weight: "-40"
+            helm.sh/hook-delete-policy: before-hook-creation
+        documentSelector: {path: "metadata.annotations[\"helm.sh/hook-weight\"]", value: "-40"}
+      - equal:
+          path: spec
+          value:
+            policyName: l8s-lemonade-lemonade-lemonade-pods-first
+            validationActions: [Deny]
+            matchResources:
+              namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: lemonade
+        documentSelector: {path: "metadata.annotations[\"helm.sh/hook-weight\"]", value: "-39"}
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+            helm.sh/hook-weight: "-39"
+            helm.sh/hook-delete-policy: before-hook-creation
+        documentSelector: {path: "metadata.annotations[\"helm.sh/hook-weight\"]", value: "-39"}
+      - notExists:
+          path: metadata.annotations
+        documentSelector: {path: spec.policyName, value: l8s-lemonade-lemonade-lemonade-pods}
+
   - it: lets control write to no pod but Lemonade's of this release, and to those only its annotation and memory request
     template: cluster.yaml
     asserts:
       - equal:
           path: spec.matchConstraints.resourceRules
           value: [{apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [pods, pods/resize]}]
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.matchConditions[0].expression
           value: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':lemonade-gateway'"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - matchRegex:
           path: spec.validations[0].expression
           pattern: "labels\\['app.kubernetes.io/instance'\\] == 'lemonade' && .*labels\\['app.kubernetes.io/component'\\] == 'lemonade'"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: lemonade
@@ -1659,7 +1694,7 @@ tests:
       - equal:
           path: spec.failurePolicy
           value: Fail
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.validationActions
           value: [Deny]
@@ -1667,15 +1702,15 @@ tests:
       - equal:
           path: spec.validations[0].expression
           value: "has(oldObject.metadata.labels) && ['app.kubernetes.io/name', 'app.kubernetes.io/instance', 'app.kubernetes.io/component'].all(k, k in oldObject.metadata.labels) && oldObject.metadata.labels['app.kubernetes.io/name'] == 'l8s' && oldObject.metadata.labels['app.kubernetes.io/instance'] == 'lemonade' && oldObject.metadata.labels['app.kubernetes.io/component'] == 'lemonade'"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.validations[1].expression
           value: "(has(request.subResource) && request.subResource != '') || (object.spec == oldObject.spec && object.metadata.labels == oldObject.metadata.labels && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) && (!has(object.metadata.annotations) || object.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(oldObject.metadata.annotations) && k in oldObject.metadata.annotations && oldObject.metadata.annotations[k] == object.metadata.annotations[k]))) && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k in ['l8s.lemonade-server.ai/defaults', 'l8s.lemonade-server.ai/memory-allocated'] || (has(object.metadata.annotations) && k in object.metadata.annotations))))"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.validations[2].expression
           value: "!has(request.subResource) || request.subResource != 'resize' || object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name && (c.name != 'lemonade' ? o == c : (has(c.resources.limits) == has(o.resources.limits) && (!has(c.resources.limits) || c.resources.limits == o.resources.limits) && c.resources.requests.all(k, k == 'memory' || (k in o.resources.requests && o.resources.requests[k] == c.resources.requests[k])) && o.resources.requests.all(k, k == 'memory' || k in c.resources.requests) && quantity(c.resources.requests['memory']).compareTo(quantity('4Gi')) >= 0))))"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control}
+        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
 
   - it: labels each version of an engine with the engine's name, so control tells a retag from a removal
     template: engines.yaml
