@@ -4,13 +4,13 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use common::{
-    DEPLOYMENT, ENDPOINT, MODEL, NAMESPACE, NODE, OTHER_DEPLOYMENT, OTHER_NODE, World, code,
-    denial, deployment, endpoint_slice, key_hash, model, name, node, put, remove, session, user,
-    user_with_uid,
+    DEPLOYMENT, ENDPOINT, ENDPOINT_ADDRESS, MODEL, NAMESPACE, NODE, OTHER_DEPLOYMENT, OTHER_NODE,
+    World, code, denial, deployment, endpoint_slice, key_hash, model, name, node, put, remove,
+    session, user, user_with_uid,
 };
 use control::crd::{ModelDeployment, ServiceRef, User};
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
@@ -1035,6 +1035,52 @@ async fn nothing_is_decided_before_every_cache_has_listed() {
         ErrorCode::Unavailable
     );
     assert_eq!((control.users(), control.sessions()), (None, None));
+}
+
+#[tokio::test]
+async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_memory() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    let ready = |world: &World| -> (Vec<String>, Vec<String>) {
+        let opened = world
+            .control
+            .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+            .unwrap();
+        (
+            opened
+                .candidates
+                .iter()
+                .map(|c| c.deployment.clone())
+                .collect(),
+            opened.unready,
+        )
+    };
+    // A rollback adds back an engine whose registration Lemonade kept, while the pod is short.
+    world.control.loads(BTreeMap::from([(
+        ENDPOINT.to_owned(),
+        BTreeSet::from([OTHER_DEPLOYMENT.to_owned()]),
+    )]));
+    assert_eq!(
+        world.control.memory_short(ENDPOINT_ADDRESS, true),
+        BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])
+    );
+    assert_eq!(
+        ready(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned()],
+            vec![DEPLOYMENT.to_owned()]
+        ),
+        "only the engine already loaded takes work"
+    );
+    assert_eq!(
+        world.control.engines_at(ENDPOINT_ADDRESS),
+        BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()])
+    );
+    world.control.memory_short(ENDPOINT_ADDRESS, false);
+    let (mut candidates, unready) = ready(&world);
+    candidates.sort();
+    assert_eq!(candidates, [OTHER_DEPLOYMENT, DEPLOYMENT]);
+    assert_eq!(unready, Vec::<String>::new());
 }
 
 #[tokio::test]

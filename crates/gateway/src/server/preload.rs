@@ -68,11 +68,26 @@ impl Gateway {
         };
         let endpoints: BTreeSet<String> = found.into_iter().map(|(_, endpoint)| endpoint).collect();
         let mut answers = Vec::new();
+        let mut held = BTreeMap::new();
         for endpoint in endpoints {
             let registered = self.registered_at(&endpoint).await;
+            if let Some(names) = self.loaded_at(&endpoint).await {
+                // Lemonade lists a registered model without its `user.` prefix.
+                let names: BTreeSet<String> = names
+                    .into_iter()
+                    .map(|n| {
+                        n.strip_prefix("user.")
+                            .map_or_else(|| n.clone(), str::to_owned)
+                    })
+                    .collect();
+                held.insert(endpoint.clone(), names);
+            }
             answers.push((endpoint, registered));
         }
         self.control.registrations(answers);
+        // Control keeps an engine its Lemonade hasn't loaded from work while the pod is short of
+        // memory, and the pod's request from shrinking while one it no longer lists is loaded.
+        self.control.loads(held.clone());
         let Some(ready) = self.control.ready_engines() else {
             return;
         };
@@ -81,13 +96,12 @@ impl Gateway {
             by_endpoint.entry(endpoint).or_default().push(engine);
         }
         for (endpoint, engines) in by_endpoint {
-            let Some(names) = self.loaded_at(endpoint).await else {
+            let Some(names) = held.get(endpoint) else {
                 continue;
             };
             let mut loaded = self.loaded.lock();
             for engine in engines {
-                // Lemonade lists a registered model without its `user.` prefix.
-                if names.contains(engine) || names.contains(&format!("user.{engine}")) {
+                if names.contains(engine) {
                     loaded.engines.insert(engine.to_owned());
                     continue;
                 }

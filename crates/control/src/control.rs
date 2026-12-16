@@ -75,6 +75,11 @@ struct Inner {
     /// By endpoint, the engines its Lemonade has registered, as the gateway last read them; a
     /// change updates the deployments' statuses.
     registered: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
+    /// By endpoint, the engines its Lemonade has loaded, as the gateway last read them.
+    loaded: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
+    /// The addresses of the Lemonade pods the kubelet hasn't yet given the memory their engines
+    /// need, as `lemonades` reads them.
+    short: watch::Sender<BTreeSet<String>>,
 }
 
 /// What showed a kind failing: its watch, or a round-trip of control's own, each cleared only by
@@ -180,6 +185,7 @@ enum Unready {
     EndpointOnOtherNode { service: String },
     EndpointWithoutPort { service: String },
     NotRegistered { endpoint: String },
+    WaitingForMemory { endpoint: String },
 }
 
 impl Control {
@@ -203,8 +209,15 @@ impl Control {
                 listed: watch::Sender::new(BTreeSet::new()),
                 failing: Mutex::default(),
                 registered: watch::Sender::new(BTreeMap::new()),
+                loaded: watch::Sender::new(BTreeMap::new()),
+                short: watch::Sender::new(BTreeSet::new()),
             }),
         }
+    }
+
+    /// The namespace control decides for.
+    pub(crate) fn namespace(&self) -> &str {
+        &self.inner.namespace
     }
 
     /// Ticks on every change to the caches, so a caller waiting for an engine to turn ready
@@ -422,11 +435,31 @@ impl Control {
             .borrow()
             .get(&endpoint)
             .is_some_and(|names| names.contains(&engine.name));
-        if registered {
-            Ok(endpoint)
-        } else {
-            Err(Unready::NotRegistered { endpoint })
+        if !registered {
+            return Err(Unready::NotRegistered { endpoint });
         }
+        // Lemonade keeps a removed engine's registration, so one added back, as by a rollback, is
+        // registered at once; until its pod has the memory its engines need, only an engine already
+        // loaded takes work, and the gateway loads no other.
+        let host = endpoint
+            .rsplit_once(':')
+            .map_or(endpoint.as_str(), |(h, _)| h);
+        let short = self
+            .inner
+            .short
+            .borrow()
+            .contains(host.trim_matches(['[', ']']));
+        if short
+            && !self
+                .inner
+                .loaded
+                .borrow()
+                .get(&endpoint)
+                .is_some_and(|names| names.contains(&engine.name))
+        {
+            return Err(Unready::WaitingForMemory { endpoint });
+        }
+        Ok(endpoint)
     }
 
     /// The engine's address and port, from a ready endpoint of its Service on its node.
@@ -583,6 +616,13 @@ impl Control {
                 "EndpointWithoutPort",
                 format!(
                     "Service {service}'s ready endpoints have no address, or no port named http or only port"
+                ),
+            ),
+            Err(Unready::WaitingForMemory { endpoint }) => (
+                false,
+                "WaitingForMemory",
+                format!(
+                    "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to"
                 ),
             ),
             Err(Unready::NotRegistered { endpoint }) => (
@@ -965,6 +1005,66 @@ impl Control {
         if changed {
             self.inner.updates.send_modify(|count| *count += 1);
         }
+    }
+
+    /// Records the engines each endpoint's Lemonade has loaded, by name without Lemonade's
+    /// `user.`, as the gateway reads them; a change updates the deployments' statuses.
+    pub fn loads(&self, loaded: BTreeMap<String, BTreeSet<String>>) {
+        let changed = {
+            self.inner.loaded.send_if_modified(|held| {
+                let changed = *held != loaded;
+                *held = loaded;
+                changed
+            })
+        };
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Records whether the Lemonade pod at `address` has less memory than its engines need, and
+    /// returns the engines, by name, each endpoint of that address has loaded.
+    pub fn memory_short(&self, address: &str, short: bool) -> BTreeSet<String> {
+        let changed = {
+            self.inner.short.send_if_modified(|held| {
+                if short {
+                    held.insert(address.to_owned())
+                } else {
+                    held.remove(address)
+                }
+            })
+        };
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+        self.inner
+            .loaded
+            .borrow()
+            .iter()
+            .filter(|(endpoint, _)| {
+                endpoint
+                    .rsplit_once(':')
+                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
+            })
+            .flat_map(|(_, names)| names.iter().cloned())
+            .collect()
+    }
+
+    /// The engines, by name, that the Lemonade pod at `address` should hold, from their
+    /// deployments.
+    pub fn engines_at(&self, address: &str) -> BTreeSet<String> {
+        self.engine_endpoints()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, endpoint)| {
+                endpoint
+                    .rsplit_once(':')
+                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
+            })
+            .map(|(engine, _)| engine)
+            .collect()
     }
 
     /// Changes each time the engines Lemonade has registered change.

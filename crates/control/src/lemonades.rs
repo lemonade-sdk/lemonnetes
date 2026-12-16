@@ -15,6 +15,7 @@ use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, ResourceExt};
 use serde_json::json;
 
+use crate::Control;
 use crate::watch::api_failure;
 
 /// Lemonade's pods and `ConfigMaps`, by the labels the chart gives both.
@@ -42,7 +43,8 @@ pub(crate) fn quantity(mib: u64) -> String {
 
 /// Keeps every Lemonade pod in `namespace` in step with its `ConfigMap`, at each change to either
 /// and every `RETRY`. Never ends: a failed watch backs off and starts again.
-pub(crate) async fn tend(client: Client, namespace: String) {
+pub(crate) async fn tend(client: Client, control: Control) {
+    let namespace = control.namespace().to_owned();
     let pods: Api<Pod> = Api::namespaced(client.clone(), &namespace);
     let config_maps: Api<ConfigMap> = Api::namespaced(client, &namespace);
     let (pod_store, pod_writer) = reflector::store();
@@ -66,7 +68,7 @@ pub(crate) async fn tend(client: Client, namespace: String) {
     ));
     while changes.next().await.is_some() {
         for pod in pod_store.state() {
-            step(&pods, &pod, &config_map_store, &namespace).await;
+            step(&pods, &pod, &config_map_store, &namespace, &control).await;
         }
     }
 }
@@ -100,7 +102,13 @@ pub(crate) fn mib(quantity: &str) -> Option<u64> {
 
 /// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
 /// and resizes its memory request to the one its `ConfigMap` names.
-async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namespace: &str) {
+async fn step(
+    pods: &Api<Pod>,
+    pod: &Pod,
+    config_maps: &Store<ConfigMap>,
+    namespace: &str,
+    control: &Control,
+) {
     if pod.metadata.deletion_timestamp.is_some() {
         return;
     }
@@ -118,11 +126,11 @@ async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namesp
         return;
     };
     let name = pod.name_any();
-    let wanted = config_map
+    let wanted_mib: Option<u64> = config_map
         .annotations()
         .get(MEMORY)
-        .and_then(|mib| mib.parse().ok())
-        .map(quantity);
+        .and_then(|mib| mib.parse().ok());
+    let wanted = wanted_mib.map(quantity);
     let mut told = serde_json::Map::new();
     let version = config_map.resource_version();
     if let Some(version) = version
@@ -130,14 +138,23 @@ async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namesp
     {
         told.insert(DELIVERED.to_owned(), version.into());
     }
-    let allocated = pod
+    let allocated_mib = pod
         .status
         .as_ref()
         .and_then(|s| s.container_statuses.as_ref())
         .and_then(|statuses| statuses.iter().find(|c| c.name == "lemonade"))
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
-        .and_then(|q| mib(&q.0))
-        .map(|mib| mib.to_string());
+        .and_then(|q| mib(&q.0));
+    let allocated = allocated_mib.map(|mib| mib.to_string());
+    // Control's readiness keeps an engine this pod hasn't loaded from work while the pod has less
+    // memory than its engines need, and the pod's request shrinks only once the engines it no
+    // longer lists have unloaded.
+    let mut draining = false;
+    if let Some(address) = pod.status.as_ref().and_then(|s| s.pod_ip.as_ref()) {
+        let short = wanted_mib.is_some_and(|w| allocated_mib.unwrap_or(0) < w);
+        let loaded = control.memory_short(address, short);
+        draining = !loaded.is_subset(&control.engines_at(address));
+    }
     if wanted.is_some()
         && let Some(allocated) = allocated
         && pod.annotations().get(ALLOCATED) != Some(&allocated)
@@ -166,7 +183,7 @@ async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namesp
         .find(|c| c.name == "lemonade")
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .map(|q| q.0.as_str());
-    if requested == Some(wanted.as_str()) {
+    if requested == Some(wanted.as_str()) || (draining && requested.and_then(mib) > wanted_mib) {
         return;
     }
     let resized = json!({"spec": {"containers": [
