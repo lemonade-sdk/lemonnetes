@@ -132,7 +132,7 @@ but image for an engine of vLLM, whose Triton compiles at runtime, which slimIma
 {{- $root := index . 0 }}
 {{- $image := $root.Values.image }}
 {{- if $root.Values.slim }}
-{{- $image = required "set slimImage with slim: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade" $root.Values.slimImage }}
+{{- $image = required "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image" $root.Values.slimImage }}
 {{- $recipes := dict }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- $_ := set $recipes .name .recipe }}

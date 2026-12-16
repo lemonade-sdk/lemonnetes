@@ -7,6 +7,7 @@ release:
   name: lemonade
   namespace: lemonade
 set:
+  slimImage: l8s-lemonade:test
   devices: null
 tests:
   - it: runs no download Job, waits for none, and adds only Lemonade's settings to the ConfigMap without models
@@ -39,7 +40,7 @@ tests:
       upgrade: true
     set:
       gateway.enabled: false
-      image: example.com/lemonade-server:test
+      slimImage: example.com/l8s-lemonade:test
       models: &declared
         - name: Gemma-3-4b
           recipe: llamacpp
@@ -80,7 +81,7 @@ tests:
           value: import
       - equal:
           path: spec.template.spec.initContainers[0].image
-          value: example.com/lemonade-server:test
+          value: example.com/l8s-lemonade:test
       - equal:
           path: spec.template.spec.initContainers[0].env
           value:

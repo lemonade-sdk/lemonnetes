@@ -56,27 +56,29 @@ l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's mem
 
 ## Run it from a clone
 
-The README and the playbooks install the released chart and CLI. To run your changes, build the `l8s` CLI and the gateway's image from a clone. Install the clone's chart with them. On Linux, with Docker:
+The README and the playbooks install the released chart and CLI. To run your changes, build the `l8s` CLI, the gateway's image, and the slim Lemonade image from a clone. Install the clone's chart with them. On Linux, with Docker:
 
 ```bash
 git clone https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
 docker build --target cli --output . crates
 docker build -t l8s-gateway:dev crates
-docker save l8s-gateway:dev -o gateway.tar
+docker build -t l8s-lemonade:dev deploy/lemonade
+docker save l8s-gateway:dev l8s-lemonade:dev -o images.tar
 export PATH="$PWD:$PATH"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --image-archive gateway.tar
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev --image-archive images.tar
 ```
 
-On Windows, in PowerShell, `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
+On Windows, in PowerShell, `nerdctl` builds the images where Rancher Desktop's Kubernetes finds them:
 
 ```powershell
 git clone https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
 nerdctl build --target cli-windows --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
+nerdctl --namespace k8s.io build -t l8s-lemonade:dev deploy/lemonade
 $env:Path = "$PWD;$env:Path"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev
 ```
 
 Build the docs fetcher's image the same way, and name it in `tools.docsFetch.image`:
@@ -227,13 +229,13 @@ The chart: lint, with every catalog model checked against the schema, two render
 out=$(mktemp -d)
 every=deploy/chart/lemonnetes/tests/all-values.yaml
 k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
-helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
+helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
 helm lint --strict deploy/chart/lemonnetes -f "$every"
 helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
 catalog=$(docker run --rm -i "$(pin docker.io/mikefarah/yq:)" -o=json -I=0 .models < deploy/chart/lemonnetes/catalog.yaml)
-helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" --set-json "models=$catalog"
+helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" --set-json "models=$catalog"
 {
-  helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set metrics.podMonitor.enabled=true
+  helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set metrics.podMonitor.enabled=true
   echo ---
   helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$out/every.yaml"
   echo ---
@@ -261,7 +263,7 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" 
 
 In K3s, the end-to-end tests run after an upgrade from the latest release's chart, whose values this chart must still take. Before the first release, the job installs this commit's chart without an upgrade. The upgrade runs with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) CPU command and the [dashboards playbook's](../docs/playbooks/dashboards.md#install-prometheus-and-perses) monitor, alerts, and dashboard. Then the job rolls back, upgrades, uninstalls, and installs again, checking that the model stays on its volume, and the keys stay the same until the uninstall.
 
-To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`:
+To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`, and the slim Lemonade image built from deploy/lemonade as `l8s-lemonade:ci` and loaded into it, as below:
 
 ```bash
 base=$(mktemp -d)
@@ -269,7 +271,7 @@ git archive origin/main deploy/chart/lemonnetes | tar -x -C "$base"
 helm install lemonade "$base/deploy/chart/lemonnetes" --namespace lemonade --set devices=null --set backend=cpu --set settings.ctx_size=8192 --set gateway.enabled=false
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonnetes/crds/
-helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu --set gateway.enabled=false
+helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu --set gateway.enabled=false --set slimImage=l8s-lemonade:ci
 ```
 
 The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a test install. Each test has 10 minutes. Past that, pytest prints every thread's stack and ends the run. In GitHub Actions, the first 10 failures and timeouts, and the command that fails a step of the end-to-end action, also show as errors on the run's page, which anyone can read signed out, with anything like a key redacted.
@@ -285,12 +287,14 @@ With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) doe
 ```bash
 eval "$(bash .github/scripts/cluster.sh kind | tail -n 2)"
 docker build -t l8s-gateway:ci crates
+docker build -t l8s-lemonade:ci deploy/lemonade
 docker build --target cli --output type=local,dest=/tmp/l8s-bin crates
-kind load docker-image l8s-gateway:ci --name l8s
+kind load docker-image l8s-gateway:ci l8s-lemonade:ci --name l8s
 mkdir -p /tmp/l8s-e2e
 node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 cat > /tmp/l8s-e2e/gateway.yaml <<EOF
 gateway: {enabled: true, image: l8s-gateway:ci}
+slimImage: l8s-lemonade:ci
 node: $node
 service: {type: ClusterIP}
 tools: {enabled: false}

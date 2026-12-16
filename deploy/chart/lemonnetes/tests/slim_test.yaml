@@ -27,6 +27,8 @@ set:
             Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 tests:
   - it: runs Lemonade's own image without slim
+    set:
+      slim: false
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
@@ -42,9 +44,8 @@ tests:
         template: download.yaml
         documentIndex: 2
 
-  - it: runs slimImage in Lemonade's pod, its init container, and the download Job with slim
+  - it: runs slimImage in Lemonade's pod, its init container, and the download Job by default
     set:
-      slim: true
       slimImage: l8s-lemonade:test
     asserts:
       - equal:
@@ -63,7 +64,6 @@ tests:
 
   - it: runs Lemonade's own image for a vLLM engine, whose Triton compiles at runtime, and for the download Job that installs it
     set:
-      slim: true
       slimImage: l8s-lemonade:test
       models:
         - name: Qwen3-0.6B
@@ -85,10 +85,8 @@ tests:
         template: download.yaml
         documentIndex: 2
 
-  - it: refuses slim without slimImage, which a chart from the repository doesn't pin
+  - it: refuses the default, slim, without slimImage, which a chart from the repository doesn't pin
     template: download.yaml
-    set:
-      slim: true
     asserts:
       - failedTemplate:
-          errorPattern: set slimImage with slim
+          errorPattern: "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image"

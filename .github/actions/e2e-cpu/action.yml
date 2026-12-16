@@ -24,8 +24,8 @@ inputs:
     description: An HTTP proxy at an IP address, which the download Job reaches the internet through.
     default: ""
   slim:
-    description: Run the slim Lemonade image the build job built, with slim, in this commit's chart.
-    default: "false"
+    description: Run the slim Lemonade image the build job built in this commit's chart, its default; false runs Lemonade's own image.
+    default: "true"
   slow:
     description: Also run the tests marked slow, which download more than 1 GB.
     default: "false"
@@ -67,7 +67,6 @@ runs:
         INSTALL_AS: ${{ inputs.install-as }}
         ENGINES: ${{ inputs.engines }}
         HOSTS: ${{ inputs.hosts }}
-        SLIM: ${{ inputs.slim }}
       run: |
         source .github/scripts/annotate-failures.sh "images and values"
         # On Windows, the job has already loaded them.
@@ -78,17 +77,9 @@ runs:
           bash .github/scripts/load-image.sh "$FLAVOR" l8s-gateway:ci
           bash .github/scripts/load-image.sh "$FLAVOR" l8s-docs-fetch:ci
         fi
-        if [ "$SLIM" = true ]; then
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh "$FLAVOR" l8s-lemonade:ci
-        fi
         {
           echo "gateway: {enabled: true, image: l8s-gateway:ci}"
           echo "tools: {docsFetch: {image: l8s-docs-fetch:ci}}"
-          if [ "$SLIM" = true ]; then
-            echo "slim: true"
-            echo "slimImage: l8s-lemonade:ci"
-          fi
           if [ "$LOAD_BALANCER" = true ]; then
             echo "service: {type: LoadBalancer}"
           else
@@ -124,6 +115,24 @@ runs:
         print(json.dumps(values))
         EOF
 
+    - name: Load the slim Lemonade image, which the job downloaded, into the cluster, and write this commit's chart's values for it
+      shell: bash
+      env:
+        FLAVOR: ${{ inputs.flavor }}
+        SLIM: ${{ inputs.slim }}
+      run: |
+        source .github/scripts/annotate-failures.sh 'slim image'
+        if [ "$SLIM" = true ]; then
+          # On Windows, the job has already loaded it.
+          if [ "$RUNNER_OS" != Windows ]; then
+            docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+            bash .github/scripts/load-image.sh "$FLAVOR" l8s-lemonade:ci
+          fi
+          echo "slimImage: l8s-lemonade:ci" > "$RUNNER_TEMP/slim.yaml"
+        else
+          echo "slim: false" > "$RUNNER_TEMP/slim.yaml"
+        fi
+
     - name: Install agent-sandbox, which the gateway's tools need, with the playbook's steps as written
       if: inputs.gateway == 'true'
       shell: bash
@@ -150,6 +159,9 @@ runs:
         values=(-f tests/e2e/models.yaml)
         if [ -n "$UPGRADE_FROM" ]; then
           values=(-f "${UPGRADE_FROM%/deploy/chart/lemonnetes}/tests/e2e/models.yaml")
+        else
+          # The base chart's schema refuses values it doesn't know, so slim's go to this commit's chart only.
+          values+=(-f "$RUNNER_TEMP/slim.yaml")
         fi
         if [ -z "$UPGRADE_FROM" ] && [ "$GATEWAY" = true ]; then
           values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml")
@@ -198,7 +210,9 @@ runs:
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain
           kubectl -n plain create rolebinding ci-namespace-admin --clusterrole=admin --user=ci-namespace-admin
-          helm install plain "$CHART" --namespace plain --set devices=null --set backend=cpu --set gateway.enabled=false --skip-crds --kube-as-user ci-namespace-admin
+          plain=(--set devices=null --set backend=cpu --set gateway.enabled=false)
+          [ -n "$UPGRADE_FROM" ] || plain+=(-f "$RUNNER_TEMP/slim.yaml")
+          helm install plain "$CHART" --namespace plain "${plain[@]}" --skip-crds --kube-as-user ci-namespace-admin
           helm uninstall plain --namespace plain --kube-as-user ci-namespace-admin --wait
         fi
         for lemonade in $(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name); do
@@ -244,7 +258,7 @@ runs:
           --replace "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version" deploy/chart/lemonnetes
         bash -euo pipefail "$RUNNER_TEMP/crds/1.sh"
         helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu -f tests/e2e/models.yaml \
-          -f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml"
+          -f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml" -f "$RUNNER_TEMP/slim.yaml"
         kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
         [ -z "$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')" ]
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
