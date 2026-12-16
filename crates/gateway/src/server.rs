@@ -1137,14 +1137,16 @@ impl Gateway {
             } => (candidate, place, running),
         };
         // Built before the wait, so a body padded with whitespace holds only what goes on.
-        let sent = Bytes::from(checked.body_for(
+        let sent = checked.body_for(
             &format!("user.{}", candidate.deployment),
             candidate.thinking.as_ref(),
-        ));
+        );
+        // What it holds is its allocation, which may be more than its length.
+        let held = sent.capacity().max(1);
+        let sent = Bytes::from(sent);
         let sent_type = checked.content_type();
         drop(checked);
         drop(json);
-        let held = sent.len().max(1);
         for permit in [&mut budget.0, &mut budget.1] {
             drop(permit.split(permit.num_permits().saturating_sub(held)));
         }

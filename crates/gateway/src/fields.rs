@@ -762,9 +762,16 @@ pub async fn check_form(
 /// An object of `fields` as they came in, but with the value `set` gives each field it names, in
 /// place, or without the field where that's `None`, and the rest of `set` after them.
 fn object(fields: &[(String, &RawValue)], set: &[(&str, Option<String>)]) -> String {
+    // Sized for what's written, not what came in: a large value replaced or left out would
+    // otherwise stay allocated behind a short body.
     let size = fields
         .iter()
+        .filter(|(k, _)| !set.iter().any(|(name, _)| name == k))
         .map(|(k, v)| k.len() + v.get().len() + 4)
+        .chain(
+            set.iter()
+                .filter_map(|(k, raw)| Some(k.len() + raw.as_ref()?.len() + 4)),
+        )
         .sum::<usize>();
     let mut out = String::with_capacity(size + 128);
     out.push('{');
@@ -1304,6 +1311,25 @@ mod tests {
                 assert_eq!(refused(route, &body), code, "cache_prompt {value}");
             }
         }
+    }
+
+    #[test]
+    fn a_body_sent_on_is_allocated_for_what_it_holds_not_what_came_in() {
+        let body = format!(
+            r#"{{"model": "m", "input": "hi", "store": "{}"}}"#,
+            "x".repeat(15 << 20)
+        );
+        let checked = check(Route::Responses, body.as_bytes()).unwrap();
+        let sent = checked.body_for("user.engine", None);
+        assert_eq!(
+            sent,
+            br#"{"model":"user.engine","input":"hi","store":false}"#.to_vec()
+        );
+        assert!(
+            sent.capacity() < 4096,
+            "{} bytes allocated",
+            sent.capacity()
+        );
     }
 
     #[test]
