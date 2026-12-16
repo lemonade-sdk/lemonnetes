@@ -207,6 +207,7 @@ enum Unready {
     EndpointWithoutPort { service: String },
     NotRegistered { endpoint: String },
     WaitingForMemory { endpoint: String },
+    Unlisted { endpoint: String },
 }
 
 impl Control {
@@ -486,6 +487,14 @@ impl Control {
         // Read with the loads as they are now, so a hold ends as soon as the gateway reads that the
         // engines its list dropped have unloaded.
         let memory = self.inner.memory.borrow().get(host).cloned();
+        // An engine its Lemonade's list dropped, whose deployment an upgrade hasn't yet deleted, takes
+        // no work, and so the gateway loads it no more while the registrar unloads it.
+        if memory
+            .as_ref()
+            .is_some_and(|(_, listed)| !listed.contains(&engine.name))
+        {
+            return Err(Unready::Unlisted { endpoint });
+        }
         let held = memory.is_some_and(|(short, listed)| short || self.draining(host, &listed));
         if held
             && !self
@@ -669,6 +678,13 @@ impl Control {
                 "WaitingForMemory",
                 format!(
                     "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to, or still holds an engine its list dropped, whose answers end first"
+                ),
+            ),
+            Err(Unready::Unlisted { endpoint }) => (
+                false,
+                "Unlisted",
+                format!(
+                    "the Lemonade at {endpoint} no longer lists it, as an upgrade that changes or removes it goes on, so it takes no new work"
                 ),
             ),
             Err(Unready::NotRegistered { endpoint }) => (

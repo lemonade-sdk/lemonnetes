@@ -1311,6 +1311,36 @@ async fn an_engine_held_until_the_gateway_reads_its_lemonade_takes_work_as_soon_
 }
 
 #[tokio::test]
+async fn an_engine_its_lemonade_no_longer_lists_takes_no_work_while_its_deployment_stands() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
+    // An upgrade dropped OTHER_DEPLOYMENT from Lemonade's list, and hasn't yet deleted its
+    // deployment; Lemonade keeps its registration, so the gateway would load it again.
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned()]);
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![DEPLOYMENT.to_owned()],
+            vec![OTHER_DEPLOYMENT.to_owned()]
+        ),
+        "only the engine its Lemonade lists takes work"
+    );
+    assert!(
+        world
+            .control
+            .ready_engines()
+            .unwrap()
+            .iter()
+            .all(|(engine, _)| engine != OTHER_DEPLOYMENT),
+        "and the gateway loads no other ahead"
+    );
+}
+
+#[tokio::test]
 async fn an_engine_a_rollback_lists_again_waits_while_lemonade_holds_one_the_list_dropped() {
     let world = World::new();
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
