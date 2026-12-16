@@ -20,7 +20,14 @@ sed -i -e "s#image: ${argocd%@*}\$#image: $argocd#" -e "s#image: ${redis%@*}\$#i
 [ "$(grep -c '^ *image: .*@sha256:' "$work/argo-cd.yaml")" = "$(grep -c '^ *image: ' "$work/argo-cd.yaml")" ]
 kubectl create namespace argocd
 kubectl -n argocd apply --server-side -f "$work/argo-cd.yaml" >/dev/null
-kubectl wait --for=condition=Established crd/appprojects.argoproj.io crd/applications.argoproj.io --timeout=1m
+# Until the API server sets a CRD's conditions, kubectl wait --for=condition fails on it rather than waiting.
+for crd in appprojects.argoproj.io applications.argoproj.io; do
+  for _ in $(seq 60); do
+    [ "$(kubectl get crd "$crd" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" != True ] || break
+    sleep 1
+  done
+  [ "$(kubectl get crd "$crd" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" = True ]
+done
 # The core install has no API server, which would make the default project.
 kubectl apply -f - <<'EOF'
 apiVersion: argoproj.io/v1alpha1
