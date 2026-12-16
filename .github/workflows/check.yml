@@ -1520,8 +1520,17 @@ jobs:
           kubectl -n coder set env deploy/coder CODER_TELEMETRY_ENABLE=true
           kubectl -n coder rollout status deploy/coder --timeout=10m
           kubectl uncordon k3d-l8s-server-0
-          kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | grep -q '^coder-[^ ]* k3d-l8s-agent-'
-          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+          pod=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
+            awk '$1 ~ /^coder-/ && $2 ~ /^k3d-l8s-agent-/ { print $1 " on " $2 }')
+          [ -n "$pod" ] || { echo "::error::Coder's pod didn't start on a host"; exit 1; }
+          set -o pipefail
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade |
+            tee "$RUNNER_TEMP/demo-rerun.log"
+          # The demo's own record, from before Coder's upgrade could replace the pod, so no pod's timing decides it.
+          grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log" | grep -qF "$pod" ||
+            { echo "::error::the demo didn't record, before Coder's upgrade, that $pod ran off the K3s server"; exit 1; }
+          grep -qF "== Replacing alice's key, which a host off the K3s server could read" "$RUNNER_TEMP/demo-rerun.log" ||
+            { echo "::error::the demo didn't replace alice's key"; exit 1; }
           telemetry=$(kubectl -n coder get deploy coder -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CODER_TELEMETRY_ENABLE")].value}')
           [ "$telemetry" = false ] || { echo "::error::the demo's upgrade of Coder didn't replace its pod, so this step checks nothing"; exit 1; }
           new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)

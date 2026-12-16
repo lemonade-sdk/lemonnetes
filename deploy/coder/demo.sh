@@ -227,8 +227,12 @@ off_server() {
 }
 # Before Coder's upgrade can replace them: a host that ran a pod here could read alice's key, or Coder's token,
 # which starts pods that read it, so the key is replaced below, and the marker kept until it is.
-if [ -n "$server" ] && [ -n "$(off_server coder)$(off_server agents)" ]; then
-  : > .demo/key-exposed
+if [ -n "$server" ]; then
+  exposed=$( { off_server coder; off_server agents; } | paste -sd, -)
+  if [ -n "$exposed" ]; then
+    echo "== Off the K3s server, $server, before Coder's upgrade: $exposed; alice's key is replaced once they're moved"
+    : > .demo/key-exposed
+  fi
 fi
 curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.tgz
 echo "6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2  .demo/coder-chart.tgz" | sha256sum -c -
