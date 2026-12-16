@@ -418,6 +418,40 @@ spec:
     {{- toYaml $match | nindent 4 }}
 {{- end }}
 ---
+# A binding's admission sees the Binding, not its pod's labels, so the provisioner's pods are bound to the
+# server as they're made, before anyone could bind one elsewhere.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-provisioner-on-server
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.nodeName) ? [] : [JSONPatch{op: "add", path: "/spec/nodeName", value: {{ .Values.node | quote }}}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-provisioner-on-server-0
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-provisioner-on-server
+  matchResources:
+    {{- toYaml $provisioner | nindent 4 }}
+---
 # A pod with its own nodeName skips the scheduler, and so the pin above, and a Node's kubelet reads the Secrets
 # of every pod bound to it, so a pod here may name no Node but the server, nor be bound to another.
 apiVersion: admissionregistration.k8s.io/v1
