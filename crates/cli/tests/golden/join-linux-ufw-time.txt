@@ -12,6 +12,7 @@ Steps that need root (each runs through sudo):
   sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
   sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
   sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
+  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=200, kernel.keys.root_maxbytes=20000]
   sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf < [the kernel settings the kubelet checks: vm.panic_on_oom=0, vm.overcommit_memory=1, kernel.panic=10, kernel.panic_on_oops=1, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
   sudo timeout -k 10 600 env INSTALL_K3S_VERSION=v1.37.1+k3s1 K3S_URL=https://server.example.lan:6443 K3S_TOKEN_FILE=/etc/rancher/k3s/join-token 'INSTALL_K3S_EXEC=agent --node-name=host-3 --protect-kernel-defaults --kubelet-arg=pod-max-pids=4096 --kubelet-arg=seccomp-default=true --kubelet-arg=tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305' sh -s - < /home/alice/.cache/l8s/k3s-install.sh, stopped after 10 min
@@ -33,6 +34,7 @@ Plan:
   [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
   [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
   [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=200, kernel.keys.root_maxbytes=20000]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf < [the kernel settings the kubelet checks: vm.panic_on_oom=0, vm.overcommit_memory=1, kernel.panic=10, kernel.panic_on_oops=1, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   [sudo]  sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
   [check] sha256 /home/alice/.cache/l8s/k3s-install.sh == ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b, then the next step reads the bytes checked

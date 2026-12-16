@@ -43,6 +43,9 @@ const K3S_SERVER_ARGS: &str = include_str!("k3s/server.args");
 /// check them, all six, though K3s's hardening guide lists four.
 const KUBELET_SYSCTLS: &str = include_str!("k3s/90-kubelet.conf");
 pub const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
+/// The kernel's settings that file sets, as they were before l8s first wrote it, for l8s uninstall to
+/// restore; not a .conf, so no boot applies it.
+pub const KERNEL_BEFORE: &str = "/etc/sysctl.d/90-kubelet.conf.before";
 pub const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
 pub const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
 /// The K3s server's own directory, which K3s keeps for root alone and `k3s-uninstall.sh` removes with the
@@ -371,6 +374,8 @@ pub struct Host {
     pub render_gid: Option<u32>,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
+    pub kernel_before: Option<String>,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
     pub gpu_memory_mib: Option<u64>,
     /// The address other hosts reach this one at, where l8s installs K3s: its route's source.
@@ -870,6 +875,9 @@ impl Host {
             login,
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
+            kernel_before: (os == Os::Linux)
+                .then(|| kernel_before(Path::new("/proc/sys")))
+                .flatten(),
             gpu_memory_mib: local_gpu
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
@@ -1015,6 +1023,38 @@ pub fn systemd() -> bool {
 /// Whether the unit from an earlier `--no-panic-reboot` is on this host.
 pub fn panic_unit_here() -> bool {
     Path::new(NO_PANIC_REBOOT_UNIT).exists()
+}
+
+/// The settings `KUBELET_SYSCTLS` names, as `proc_sys` gives them now, one `name=value` a line,
+/// unless `KERNEL_BEFORE` holds them already from an earlier install or join.
+pub fn kernel_before(proc_sys: &Path) -> Option<String> {
+    if Path::new(KERNEL_BEFORE).exists() {
+        return None;
+    }
+    Some(
+        KUBELET_SYSCTLS
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .filter_map(|(name, _)| {
+                let value = fs::read_to_string(proc_sys.join(name.replace('.', "/"))).ok()?;
+                Some(format!("{name}={}\n", value.trim()))
+            })
+            .collect(),
+    )
+}
+
+/// Root keeps `before`, the kernel's settings before the kubelet's, for l8s uninstall.
+pub fn kernel_record(before: Option<&str>) -> Option<Step> {
+    let before = before?;
+    Some(root_file(
+        KERNEL_BEFORE,
+        "0644",
+        before,
+        format!(
+            "the kernel's settings before K3s, which l8s uninstall restores: {}",
+            before.trim_end().replace('\n', ", ")
+        ),
+    ))
 }
 
 /// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
@@ -2073,6 +2113,7 @@ fn k3s_server_steps(
         K3S_VERSION,
         before
             .into_iter()
+            .chain(kernel_record(host.kernel_before.as_deref()))
             .chain(panic.steps("k3s", host.panic_unit))
             .chain(server_files),
         // A K3s of the same version restarts only when forced, and its containerd reads
@@ -2127,6 +2168,9 @@ pub fn is_local(chart: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The kernel's own defaults for the settings the kubelet changes.
+    const KERNEL_DEFAULTS: &str = "vm.panic_on_oom=0\nvm.overcommit_memory=0\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n";
+
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2240,6 +2284,31 @@ mod tests {
         )
     }
 
+    #[test]
+    fn the_kernel_s_settings_before_the_kubelet_s_are_read_from_proc_sys_each_by_its_path() {
+        let dir = std::env::temp_dir().join(format!("l8s-kernel-before-{}", std::process::id()));
+        for (path, value) in [
+            ("vm/panic_on_oom", "0\n"),
+            ("vm/overcommit_memory", "2\n"),
+            ("kernel/panic", "0\n"),
+            ("kernel/panic_on_oops", "0\n"),
+            ("kernel/keys/root_maxkeys", "200\n"),
+            ("kernel/keys/root_maxbytes", "20000\n"),
+        ] {
+            let file = dir.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, value).unwrap();
+        }
+        let read = kernel_before(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            read.as_deref(),
+            Some(
+                "vm.panic_on_oom=0\nvm.overcommit_memory=2\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n"
+            )
+        );
+    }
+
     fn linux() -> Host {
         Host {
             os: Os::Linux,
@@ -2247,6 +2316,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: Some(64_042),
             address: Some("192.0.2.10".to_owned()),
@@ -2328,6 +2398,7 @@ mod tests {
     fn a_reinstall_without_no_panic_reboot_removes_its_unit_and_reboots_on_a_panic() {
         let host = Host {
             panic_unit: true,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             ..linux()
         };
         let options = Options {
@@ -3475,6 +3546,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
             address: None,
@@ -3730,6 +3802,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
             address: None,
