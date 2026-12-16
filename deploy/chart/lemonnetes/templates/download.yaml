@@ -232,6 +232,8 @@ spec:
                 root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
                 [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') |
                   while read -r file; do
+                    {{- /* A missing shard fails its check too, with nothing to move. */}}
+                    [ -e "$root/$file" ] || [ -L "$root/$file" ] || continue
                     kept=$aside/$(wc -l < "$aside.txt")
                     mv "$root/$file" "$kept" && echo "$root/$file|$kept" >> "$aside.txt"
                   done

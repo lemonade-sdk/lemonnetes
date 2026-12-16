@@ -149,7 +149,7 @@ tests:
           pattern: '\nrestore\(\) \{\n *\[ -s "\$aside\.txt" \] \|\| return 0\n *while IFS=''\|'' read -r file kept; do mv -f "\$kept" "\$file"; done < "\$aside\.txt"\n(.*\n){2}\}\nrestore\ntrap restore EXIT\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -z "\$root" \] \|\| \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \|\n *while read -r file; do\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$root/\$file" "\$kept" && echo "\$root/\$file\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -z "\$root" \] \|\| \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \|\n *while read -r file; do\n *\[ -e "\$root/\$file" \] \|\| \[ -L "\$root/\$file" \] \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$root/\$file" "\$kept" && echo "\$root/\$file\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
 
   - it: records, before its imports, what it may still delete and what it declares, so a failed run can't lose track
     template: download.yaml
