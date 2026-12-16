@@ -1038,13 +1038,19 @@ repositories() {
     for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role $prefix$repo\n" }'
 }
 {{- /* A model's files are checked again whenever its definition, its pins, the volume's download, or any file of its
-repositories changes, by inode, size, and times. */}}
+repositories changes, by inode, size, and times; for another source, any file Lemonade resolves it to, once registered. */}}
 tag() {
   { cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { print "/etc/lemonade/" $4 }' /etc/lemonade/models.txt) \
       /var/lib/lemonade/l8s-download 2>/dev/null
-    repositories "/etc/lemonade/$2" | while read -r role repo; do
-      find -L "$hub/$repo" -type f -exec stat -L -c '%n %i %s %.9Y %.9Z' {} + 2>/dev/null
-    done
+    repositories "/etc/lemonade/$2" > "$state/tagged"
+    if [ -s "$state/tagged" ]; then
+      while read -r role repo; do
+        find -L "$hub/$repo" -type f -exec stat -L -c '%n %i %s %.9Y %.9Z' {} + 2>/dev/null
+      done < "$state/tagged"
+    else
+      curl -q -sf -H "$key" "$api/v1/models/$1/files?include_paths=true" | grep -o '"path":"[^"]*"' | cut -d'"' -f4 |
+        while read -r path; do find -L "$path" -type f -exec stat -L -c '%n %i %s %.9Y %.9Z' {} + 2>/dev/null; done
+    fi
   } | sha256sum | cut -c1-16
 }
 {{- /* Before Lemonade registers a model, each role's files must match their pins in a snapshot of its repository, which
@@ -1113,11 +1119,12 @@ while :; do
         exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
         lemonade delete "$model" < /dev/null
     fi
+    {{- /* Tagged again after the check, which registers a model of another source, so its files then count. */}}
     if precheck "$model" "$path" && register "${path##*/}" && check_pins "$model" "$state/roots/$model"; then
-      echo "$checked" > "$state/checked/$model"
+      tag "$model" "${path##*/}" > "$state/checked/$model"
       rm -f "$state/unverified/$model"
     else
-      echo "$checked" > "$state/failed/$model"
+      tag "$model" "${path##*/}" > "$state/failed/$model"
       {{- /* Lemonade can't unregister an engine, so one whose model's files changed after their check takes Lemonade out of
       rotation, by its readiness, until they match again. */}}
       serving=$(awk -v model="$model" '$3 == model { print $1 }' /etc/lemonade/engines.txt 2>/dev/null | grep -xFf "$state/mine")
