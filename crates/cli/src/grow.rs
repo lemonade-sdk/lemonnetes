@@ -180,7 +180,15 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let (values, registries) = server_values(&server)?;
+    let clients = given
+        .pointer("/registry/clients")
+        .or_else(|| current.pointer("/registry/clients"))
+        .filter(|clients| {
+            clients
+                .as_array()
+                .is_some_and(|clients| !clients.is_empty())
+        });
+    let (values, registries) = server_values(&server, clients)?;
     let first: Map<String, Value> = ["node", "zot", "registry"]
         .into_iter()
         .filter_map(|key| Some((key.to_owned(), given.get(key)?.clone())))
@@ -204,8 +212,12 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
 }
 
 /// The values l8s sets ahead of yours for `server`: `node`, zot pinned to it by name, and the
-/// registry's address and clients where this host's registries.yaml names it, which it returns too.
-fn server_values(server: &str) -> Result<(Map<String, Value>, Option<String>), String> {
+/// registry's address and clients where this host's registries.yaml names it, which it returns too;
+/// `clients`, as values already give them, else the network of the registry's address here.
+fn server_values(
+    server: &str,
+    clients: Option<&Value>,
+) -> Result<(Map<String, Value>, Option<String>), String> {
     let pin = json!({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": [server]}]}]}}});
     let mut values = Map::new();
     values.insert("node".to_owned(), json!(server));
@@ -216,12 +228,19 @@ fn server_values(server: &str) -> Result<(Map<String, Value>, Option<String>), S
         Err(e) => return Err(format!("{REGISTRIES}: {e}")),
     };
     if let Some(registry) = &registries {
-        values.insert(
-            "registry".to_owned(),
-            json!({"address": registry, "clients": [own_network(host_of(registry))?]}),
-        );
+        values.insert("registry".to_owned(), registry_values(registry, clients)?);
     }
     Ok((values, registries))
+}
+
+/// Values for the registry at `registry`: its address, and `clients`, or where values give none,
+/// the network of the registry's address on this host, which needs it to be an IPv4 address here.
+fn registry_values(registry: &str, clients: Option<&Value>) -> Result<Value, String> {
+    let clients = match clients {
+        Some(clients) => clients.clone(),
+        None => json!([own_network(host_of(registry))?]),
+    };
+    Ok(json!({"address": registry, "clients": clients}))
 }
 
 /// The kind the server takes as it switches to several hosts: `--server-kind`, or the one kind
@@ -572,6 +591,17 @@ mod tests {
                 .unwrap_err()
                 .contains("no GPU")
         );
+    }
+
+    #[test]
+    fn the_registry_s_clients_come_from_values_before_its_address_s_network() {
+        let given = json!(["192.0.2.0/24"]);
+        assert_eq!(
+            registry_values("server.example.lan:30500", Some(&given)).unwrap(),
+            json!({"address": "server.example.lan:30500", "clients": ["192.0.2.0/24"]})
+        );
+        let refused = registry_values("server.example.lan:30500", None).unwrap_err();
+        assert!(refused.contains("set registry.clients"), "{refused}");
     }
 
     #[test]
