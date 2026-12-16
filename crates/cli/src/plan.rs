@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
@@ -326,6 +326,11 @@ pub enum Kube {
         label: String,
         value: String,
     },
+    /// Waits for a `StatefulSet`'s pods to be ready.
+    StatefulSetReady {
+        namespace: String,
+        name: String,
+    },
     /// Scales a Deployment to none, and waits for its pods to go.
     ScaleToZero {
         namespace: String,
@@ -362,6 +367,11 @@ impl fmt::Display for Kube {
             Kube::LabelNode { node, label, value } => {
                 write!(f, "label Node {node} {label}={value}")
             }
+            Kube::StatefulSetReady { namespace, name } => write!(
+                f,
+                "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
+                spoken(NODE_TIMEOUT)
+            ),
             Kube::ScaleToZero {
                 namespace,
                 deployment,
@@ -608,6 +618,9 @@ impl Kube {
                 namespace,
                 deployment,
             } => scale_to_zero(client, namespace, deployment).await,
+            Kube::StatefulSetReady { namespace, name } => {
+                stateful_set_ready(client, namespace, name).await
+            }
         }
     }
 }
@@ -665,6 +678,35 @@ async fn create(client: Client, input: &Input) -> Result<(), String> {
         Err(kube::Error::Api(status)) if status.code == 409 => Ok(()),
         Err(e) => Err(format!("creating {} {namespace}/{name}: {e}", types.kind)),
     }
+}
+
+/// Waits up to `NODE_TIMEOUT` for `StatefulSet` `name` in `namespace` to have every pod ready.
+async fn stateful_set_ready(client: Client, namespace: &str, name: &str) -> Result<(), String> {
+    let sets: Api<StatefulSet> = Api::namespaced(client, namespace);
+    let ready = async {
+        loop {
+            if let Ok(set) = sets.get(name).await {
+                let wanted = set.spec.replicas.unwrap_or(1);
+                let ready = set
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.ready_replicas)
+                    .unwrap_or(0);
+                if ready >= wanted {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    tokio::time::timeout(NODE_TIMEOUT, ready)
+        .await
+        .map_err(|_| {
+            format!(
+                "StatefulSet {name} wasn't ready after {}",
+                spoken(NODE_TIMEOUT)
+            )
+        })
 }
 
 /// Scales Deployment `deployment` in `namespace` to none, and waits up to `NODE_TIMEOUT` for its

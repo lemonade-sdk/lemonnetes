@@ -233,8 +233,8 @@ async fn server_node(client: kube::Client) -> Result<String, String> {
 }
 
 /// The steps that grow the release: the values l8s sets, Secret `REGISTRY_TLS` if it's needed, an
-/// upgrade that runs zot on one host, the server labeled a host of its kind, and the upgrade with
-/// your values.
+/// upgrade that runs zot on one host, once zot is ready the server labeled a host of its kind, and
+/// the upgrade with your values.
 pub fn plan(
     grow: &Grow,
     options: &Options,
@@ -276,6 +276,10 @@ pub fn plan(
         )?
         .0,
     );
+    steps.push(Step::Kube(Kube::StatefulSetReady {
+        namespace: settings.namespace.clone(),
+        name: "l8s-registry".to_owned(),
+    }));
     steps.push(Step::Kube(Kube::LabelNode {
         node: grow.server.clone(),
         label: HOST_KIND.to_owned(),

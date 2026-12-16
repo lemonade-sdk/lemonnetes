@@ -11,6 +11,7 @@ Plan:
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-first-values.json --namespace lemonade
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has
+  [kube]  wait for StatefulSet lemonade/l8s-registry's pods to be ready, for at most 5 min
   [kube]  label Node host-1 node-restriction.kubernetes.io/l8s-host-kind=w7900
   [kube]  scale Deployment lemonade/lemonade to 0, and wait for its pods to go, for at most 5 min
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
