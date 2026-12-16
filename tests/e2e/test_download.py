@@ -632,7 +632,8 @@ def test_lemonade_can_change_nothing_on_its_volume():
         "--",
         "sh",
         "-c",
-        'find "$HOME/.cache/lemonade/bin" -name llama-server;'
+        # The builds the download Job installed under this revision's key, which Lemonade runs.
+        'find "$LEMONADE_CACHE_DIR/bin" -name llama-server;'
         ' find "$HOME/.cache/huggingface/hub" -path "*/snapshots/*" -name "*.gguf"',
     ).split()
     servers = [path for path in found if path.endswith("/llama-server")]
@@ -685,6 +686,7 @@ def test_lemonade_can_change_nothing_on_its_volume():
         "Read-only file system" in line or "Text file busy" in line
         for line in servers_refused
     ), evidence
+    assert any(f"running: {server}" in looked.stdout for server in servers), evidence
     assert any(".gguf:" in line for line in refusals), evidence
     assert any("/l8s/models:" in line for line in refusals), evidence
     assert any("/.cache" in line and "mv" in line for line in refusals), evidence
