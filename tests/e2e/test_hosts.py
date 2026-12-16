@@ -2,6 +2,7 @@
 hosts takes the idler one and keeps each session on its own, and each host gets its models and
 builds from the registry or another host, checked against their pins."""
 
+import base64
 import json
 import os
 import pathlib
@@ -653,7 +654,9 @@ def test_a_host_whose_model_differs_from_its_pins_stops_and_a_copy_comes_from_th
     )
 
 
-def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
+def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builder_push_only_rocm_builds(
+    gateway,
+):
     status, body = registry(f"/v2/{MODEL_IMAGE}/tags/list")
     assert status == 200, body
     for credentials in [[], ["-u", "l8s-push:wrong"]]:
@@ -661,6 +664,23 @@ def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
             f"/v2/{MODEL_IMAGE}/blobs/uploads/", "-X", "POST", *credentials
         )
         assert status == 401, body
+    # A ROCm build Job's own credential, which a builder host's root can read, writes ROCm builds alone.
+    data = json.loads(kubectl("get", "secret", "l8s-registry-rocm-push", "-o", "json"))[
+        "data"
+    ]
+    rocm = [
+        "-u",
+        ":".join(base64.b64decode(data[k]).decode() for k in ["username", "password"]),
+    ]
+    for repository, expected in [
+        (MODEL_IMAGE, 403),
+        ("l8s/builds/llamacpp/cpu", 403),
+        ("l8s/builds/llamacpp/rocm-gfx1100/x", 403),
+        ("l8s/builds/llamacpp/rocm-gfx1100", 202),
+        ("l8s/builds/therock/rocm-gfx1151", 202),
+    ]:
+        status, body = registry(f"/v2/{repository}/blobs/uploads/", "-X", "POST", *rocm)
+        assert status == expected, (repository, status, body)
     # A pod in another namespace doesn't reach zot at all.
     reach = subprocess.run(
         [
