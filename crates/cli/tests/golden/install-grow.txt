@@ -9,9 +9,10 @@ Plan:
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0"}
-  [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-first-values.json --namespace lemonade
+  [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-first-values.json --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has
+  [kube]  wait for each of the release's engines' ModelDeployments in lemonade to be Ready, if the release has the gateway, for at most 15 min
   [kube]  wait for StatefulSet lemonade/l8s-registry's pods to be ready, for at most 5 min
   [kube]  label Node host-1 node-restriction.kubernetes.io/l8s-host-kind=w7900
   [kube]  label Node host-2 node-restriction.kubernetes.io/l8s-host-kind=gfx1151, while its UID is uid-of-host-2
@@ -20,6 +21,7 @@ Plan:
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0"}
-  [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-hosts.json -f /home/alice/hosts.yaml --namespace lemonade
+  [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-hosts.json -f /home/alice/hosts.yaml --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed
   [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node has
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node has
+  [kube]  wait for each of the release's engines' ModelDeployments in lemonade to be Ready, if the release has the gateway, for at most 15 min
