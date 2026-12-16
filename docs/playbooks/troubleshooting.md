@@ -67,7 +67,7 @@ helm -n lemonade rollback lemonade 3
 
 `helm rollback` without a revision fails after a failed upgrade on Helm 3 and on Helm 4 before 4.2.0; name the revision.
 
-With Helm, `--rollback-on-failure` rolls a failed upgrade back by itself, as `l8s install` does, though the rollback's download Job replaces the failed one and its log. It worked with Helm 4.3.2; with 4.1.4, its rollback failed too.
+With Helm 4, `--rollback-on-failure`, Helm 3's `--atomic`, rolls a failed upgrade back by itself, as `l8s install` does, though the rollback's download Job replaces the failed one and its log. It worked with Helm 4.3.2; with 4.1.4, its rollback failed too.
 
 A failed `lemonade-stop` Job's log says why.
 
