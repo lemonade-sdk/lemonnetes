@@ -20,7 +20,7 @@ The PDFs, their text, the transcripts, and the audio stay on the app's volume. C
   - **Two fixed voices,** Onyx and Echo, Kokoro's American male voices, in place of Qwen3-TTS's Ryan and Aiden. The hosts take the voices' names, so the script calls them Onyx and Echo.
   - **The page's voice list is still Qwen3-TTS's:** Vivian, Ryan, Aiden, and the rest. Kokoro answers each of those names with an error, 500 `backend returned HTTP 500`, and the podcast fails as it starts to speak. Keep the defaults, or type one of Kokoro's voices into the field: OpenAI's names, such as `nova` or `fable`, or Kokoro's own, such as `af_heart` or `bm_george`.
   - **No style:** Kokoro's voices take a speed and nothing else.
-- **Engines:** kokoro-v1 gets no engine unless the install declares one at the key's tags, as [models.yaml](../../../deploy/blueprints/models.yaml) does.
+- **Engines:** kokoro-v1 gets an engine only from the install's `engines`, at the key's tags: the chart's default engines serve chat models alone, as [Declare models](../models.md#declare-models) says. Without one, the gateway answers speech with 403 `no_deployment_for_label`.
 
 ## Install it
 
