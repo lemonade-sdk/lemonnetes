@@ -371,6 +371,21 @@ tests:
             trustedFor: [finance, legal]
             engineService: {name: lemonade-lemonade}
 
+  - it: labels each ModelDeployment with its release, which l8s's wait for engines selects by
+    template: engines.yaml
+    documentIndex: 2
+    release:
+      name: beta
+    asserts:
+      - isKind:
+          of: ModelDeployment
+      - isSubset:
+          path: metadata.labels
+          content:
+            app.kubernetes.io/name: l8s
+            app.kubernetes.io/instance: beta
+            app.kubernetes.io/component: lemonade
+
   - it: makes a new Model and new ModelDeployments when a pin changes, since neither can change in place
     template: engines.yaml
     set:

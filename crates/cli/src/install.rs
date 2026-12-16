@@ -571,6 +571,7 @@ fn rollout_steps(installed: &Settings) -> [Step; 3] {
         }),
         Step::Kube(Kube::Engines {
             namespace: installed.namespace.clone(),
+            selector: installed.selector("lemonade"),
         }),
     ]
 }
@@ -1074,6 +1075,38 @@ mod tests {
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::plan::golden;
     use crate::test_support::FORK;
+
+    #[test]
+    fn the_wait_for_engines_selects_only_this_release_s_in_a_namespace_two_share() {
+        let engines = |release: &str| {
+            let installed = linux_settings(Flags {
+                namespace: Some("shared".to_owned()),
+                release: Some(release.to_owned()),
+                ..local_chart()
+            });
+            rollout_steps(&installed)
+                .into_iter()
+                .find_map(|step| match step {
+                    Step::Kube(Kube::Engines {
+                        namespace,
+                        selector,
+                    }) => Some((namespace, selector)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (alpha, beta) = (engines("alpha"), engines("beta"));
+        assert_eq!(alpha.0, "shared");
+        assert_eq!(beta.0, "shared");
+        assert_eq!(
+            alpha.1,
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=alpha,app.kubernetes.io/component=lemonade"
+        );
+        assert_eq!(
+            beta.1,
+            "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=beta,app.kubernetes.io/component=lemonade"
+        );
+    }
 
     #[test]
     fn a_failed_upgrade_rolls_back_only_the_failed_revision_it_made_to_the_last_deployed() {

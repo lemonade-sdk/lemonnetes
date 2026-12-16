@@ -319,10 +319,11 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
-    /// Every engine's `ModelDeployment` in the namespace, Ready once its Lemonade has registered it,
+    /// Every engine's `ModelDeployment` the release has, Ready once its Lemonade has registered it,
     /// as the gateway sees it; none without the gateway.
     Engines {
         namespace: String,
+        selector: String,
     },
 }
 
@@ -356,9 +357,9 @@ impl fmt::Display for Kube {
                 "apply the custom resource definitions in {} server-side, as field manager helm, taking their fields",
                 path.display()
             ),
-            Kube::Engines { namespace } => write!(
+            Kube::Engines { namespace, .. } => write!(
                 f,
-                "wait for each engine's ModelDeployment in {namespace} to be Ready, if the release has the gateway, for at most {}",
+                "wait for each of the release's engines' ModelDeployments in {namespace} to be Ready, if the release has the gateway, for at most {}",
                 spoken(ROLLOUT_TIMEOUT)
             ),
         }
@@ -594,30 +595,7 @@ impl Kube {
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
-            Kube::Crds(path) => {
-                let text =
-                    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let definitions: Vec<CustomResourceDefinition> = serde_saphyr::from_multiple(&text)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                let api: Api<CustomResourceDefinition> = Api::all(client);
-                let apply = PatchParams::apply("helm").force();
-                for definition in definitions {
-                    let name = definition.metadata.name.clone().unwrap_or_default();
-                    match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
-                        Ok(_) => {}
-                        Err(kube::Error::Api(status)) if status.is_forbidden() => {
-                            eprintln!(
-                                "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
-                            );
-                            return Ok(());
-                        }
-                        Err(e) => {
-                            return Err(format!("applying CustomResourceDefinition {name}: {e}"));
-                        }
-                    }
-                }
-                Ok(())
-            }
+            Kube::Crds(path) => apply_crds(client, path).await,
             Kube::Lemonades {
                 namespace,
                 selector,
@@ -636,9 +614,38 @@ impl Kube {
                 }
                 rollout(client, namespace, &names).await
             }
-            Kube::Engines { namespace } => engines_ready(client, namespace).await,
+            Kube::Engines {
+                namespace,
+                selector,
+            } => engines_ready(client, namespace, selector).await,
         }
     }
+}
+
+/// Applies the custom resource definitions in `path` server-side, as field manager helm, taking
+/// their fields; a user who may not apply them keeps the cluster's.
+async fn apply_crds(client: Client, path: &Path) -> Result<(), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let definitions: Vec<CustomResourceDefinition> =
+        serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let api: Api<CustomResourceDefinition> = Api::all(client);
+    let apply = PatchParams::apply("helm").force();
+    for definition in definitions {
+        let name = definition.metadata.name.clone().unwrap_or_default();
+        match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.is_forbidden() => {
+                eprintln!(
+                    "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
+                );
+                return Ok(());
+            }
+            Err(e) => {
+                return Err(format!("applying CustomResourceDefinition {name}: {e}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
@@ -710,14 +717,14 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
     })
 }
 
-/// Waits for every `ModelDeployment` in `namespace` to be Ready, for at most `ROLLOUT_TIMEOUT`,
-/// saying which it waits for and why, each time that changes.
-async fn engines_ready(client: Client, namespace: &str) -> Result<(), String> {
+/// Waits for every `ModelDeployment` in `namespace` that `selector` picks to be Ready, for at most
+/// `ROLLOUT_TIMEOUT`, saying which it waits for and why, each time that changes.
+async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Result<(), String> {
     let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
     let mut said = Vec::new();
     let started = Instant::now();
     loop {
-        let engines = match api.list(&ListParams::default()).await {
+        let engines = match api.list(&ListParams::default().labels(selector)).await {
             Ok(listed) => listed.items,
             // Without the gateway, the release has no ModelDeployments, nor their definition.
             Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
