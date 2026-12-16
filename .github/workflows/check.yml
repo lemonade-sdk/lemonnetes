@@ -2271,8 +2271,15 @@ jobs:
       - name: Four hosts, Ubuntu with systemd and sudo in containers, the K3s server named server.example.lan
         run: |
           source .github/scripts/annotate-failures.sh "Four hosts in containers"
-          docker build -t l8s-join-host - <<EOF
+          # Packages come from a fixed Ubuntu snapshot, so the build doesn't fail on a mirror whose index names a file it
+          # lacks; the snapshot redirects to HTTPS, which the image can't check without the runner's CA certificates.
+          context=$(mktemp -d)
+          cp /etc/ssl/certs/ca-certificates.crt "$context/"
+          docker build -t l8s-join-host -f - "$context" <<EOF
           FROM $(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
+          COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+          RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+            && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
           RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates openssl iproute2 iptables conntrack ufw kmod && rm -rf /var/lib/apt/lists/*
           RUN useradd -m -s /bin/bash alice && echo 'alice ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/alice
           STOPSIGNAL SIGRTMIN+3
