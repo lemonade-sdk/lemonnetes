@@ -125,11 +125,9 @@ fn world(client: Client, placed_by_labels: bool) -> World {
             {"main": {"checkpoint": "a/b:Q4_0", "files": {"b.gguf": "ab".repeat(32)}}}},
     }))
     .unwrap();
-    let mut spec = serde_json::json!({"node": "node", "model": "model", "trustedFor": [],
-                                      "engineService": {"name": "engine"}});
-    if placed_by_labels {
-        spec["hostKind"] = "cpu".into();
-    }
+    let spec = serde_json::json!({"node": "node", "model": "model", "trustedFor": [],
+                                  "engineService": {"name": "engine"},
+                                  "hostKind": placed_by_labels.then_some("cpu")});
     let mut deployment: ModelDeployment =
         serde_json::from_value(serde_json::json!({"metadata": meta("engine"), "spec": spec}))
             .unwrap();
