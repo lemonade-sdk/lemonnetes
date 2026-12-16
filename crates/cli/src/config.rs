@@ -1,6 +1,7 @@
 //! Where l8s finds the cluster and the install: flags, then `L8S_*` variables, then its
 //! `config.json`, then the defaults.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::IpAddr;
@@ -284,6 +285,44 @@ impl Settings {
         .current_context
     }
 
+    /// These settings with the cluster they reach pinned, so later commands reach it whichever
+    /// context is current then: `kubeconfig`, else the one file `kubeconfig_env`, `KUBECONFIG`,
+    /// names, else `~/.kube/config` under `home`, and `context`, else that kubeconfig's current one.
+    /// Where `KUBECONFIG` names several files, the context alone pins the cluster, and where the
+    /// kubeconfig names no current context, nothing does.
+    pub fn pinned(
+        &self,
+        kubeconfig_env: Option<&OsStr>,
+        home: Option<&Path>,
+    ) -> Result<Self, String> {
+        let kubeconfig = self
+            .kubeconfig
+            .clone()
+            .or_else(|| {
+                let listed: Vec<PathBuf> = kubeconfig_env.map_or_else(Vec::new, |paths| {
+                    std::env::split_paths(paths)
+                        .filter(|path| !path.as_os_str().is_empty())
+                        .collect()
+                });
+                match listed.as_slice() {
+                    [] => home.map(|home| home.join(".kube").join("config")),
+                    [path] => Some(path.clone()),
+                    _ => None,
+                }
+            })
+            .map(std::path::absolute)
+            .transpose()
+            .map_err(|e| format!("the kubeconfig's path: {e}"))?;
+        let found = Self {
+            kubeconfig,
+            ..self.clone()
+        };
+        Ok(Self {
+            context: found.context_name(),
+            ..found
+        })
+    }
+
     /// The gateway's name in the cluster, as its certificate names it. Two dots resolve at the
     /// pod's third search domain, cluster.local, and never reach the host's; the full name, with
     /// four, reaches them first at ndots:5, and with a trailing dot fails httpx's TLS check.
@@ -321,6 +360,43 @@ mod tests {
             config: PathBuf::from("/home/alice/.config/l8s"),
             cache: PathBuf::from("/home/alice/.cache/l8s"),
         }
+    }
+
+    #[test]
+    fn an_install_pins_its_kubeconfig_and_context() {
+        let dir = std::env::temp_dir().join(format!("l8s-pinned-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("config");
+        let write = |current: &str| {
+            fs::write(
+                &kubeconfig,
+                format!("apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: [{{name: a, context: {{cluster: c, user: u}}}}, {{name: b, context: {{cluster: c, user: u}}}}]\n{current}"),
+            )
+            .unwrap();
+        };
+        write("current-context: a\n");
+        let settings = Settings::resolve(Flags::default(), File::default(), dirs());
+        let from_env = settings.pinned(Some(kubeconfig.as_os_str()), None).unwrap();
+        assert_eq!(from_env.kubeconfig.as_deref(), Some(kubeconfig.as_path()));
+        assert_eq!(from_env.context.as_deref(), Some("a"));
+        fs::create_dir_all(dir.join("home/.kube")).unwrap();
+        fs::copy(&kubeconfig, dir.join("home/.kube/config")).unwrap();
+        let from_home = settings.pinned(None, Some(&dir.join("home"))).unwrap();
+        assert_eq!(
+            from_home.kubeconfig,
+            Some(dir.join("home").join(".kube").join("config"))
+        );
+        let named = Settings {
+            context: Some("b".to_owned()),
+            ..settings.clone()
+        }
+        .pinned(Some(kubeconfig.as_os_str()), None)
+        .unwrap();
+        assert_eq!(named.context.as_deref(), Some("b"));
+        write("");
+        let none = settings.pinned(Some(kubeconfig.as_os_str()), None).unwrap();
+        assert_eq!(none.context, None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

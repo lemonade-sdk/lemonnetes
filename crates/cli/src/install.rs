@@ -576,6 +576,16 @@ impl Options {
         let upgrading = upgrades(self, settings)?;
         let (plan, installed) = if upgrading {
             (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+        } else if self.no_k3s {
+            plan(
+                &Host::this(self, Path::new("/sys"))?,
+                self,
+                &settings.pinned(
+                    std::env::var_os("KUBECONFIG").as_deref(),
+                    std::env::home_dir().as_deref(),
+                )?,
+                RELEASE_VERSION,
+            )?
         } else {
             plan(
                 &Host::this(self, Path::new("/sys"))?,
@@ -584,9 +594,29 @@ impl Options {
                 RELEASE_VERSION,
             )?
         };
+        if self.no_k3s && !upgrading && !dry_run && installed.context.is_none() {
+            return Err("the kubeconfig names no current context, so l8s can't tell which cluster to install on: name it with --context".to_owned());
+        }
+        let context = installed
+            .context
+            .clone()
+            .or_else(|| installed.context_name())
+            .unwrap_or_else(|| {
+                if self.no_k3s {
+                    "none, since the kubeconfig names no current context".to_owned()
+                } else {
+                    "this host's K3s, once the plan installs it".to_owned()
+                }
+            });
+        let cluster = match &installed.kubeconfig {
+            Some(path) => format!("cluster: {context}, in {}", path.display()),
+            None => format!("cluster: {context}"),
+        };
         if dry_run {
+            println!("{cluster}");
             print!("{plan}");
         } else {
+            eprintln!("l8s: {cluster}");
             plan.run(&installed).await?;
             if upgrading {
                 eprintln!("l8s: upgraded {} with the values given.", installed.release);
