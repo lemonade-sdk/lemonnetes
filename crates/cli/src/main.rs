@@ -26,6 +26,7 @@ mod models;
 mod node;
 mod people;
 mod plan;
+mod progress;
 mod registry;
 mod status;
 #[cfg(test)]
@@ -80,6 +81,9 @@ struct Global {
     /// Print what would change, and change nothing.
     #[arg(long, global = true, display_order = 100)]
     dry_run: bool,
+    /// Show nothing while l8s waits; steps, results, and errors still print.
+    #[arg(long, short = 'q', global = true, display_order = 100)]
+    quiet: bool,
 }
 
 #[derive(Args)]
@@ -436,7 +440,9 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         kubeconfig,
         context,
         dry_run,
+        quiet,
     } = cli.global;
+    progress::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
     let base = Flags {
         kubeconfig,
         context,

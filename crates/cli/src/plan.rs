@@ -1,12 +1,14 @@
 //! A plan: the steps a command takes, printed in full by `--dry-run`, with the ones that need
 //! root first.
 
+use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::fs;
-use std::io::ErrorKind;
 use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -27,13 +29,12 @@ use crate::install::{
     check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
+use crate::progress::{self, Waiting};
 use crate::status::condition;
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
-/// How often a rollout's wait asks whether the scheduler has found no Node with room for a pod.
-const SCHEDULING_POLL: Duration = Duration::from_secs(10);
 const ENGINES_POLL: Duration = Duration::from_secs(2);
 
 /// What a command reads on standard input.
@@ -108,7 +109,9 @@ impl Run {
         }
     }
 
-    fn run(&self) -> Result<(), String> {
+    /// Runs the command; while `waiting` spins, the command's output passes on through it, and
+    /// its log's last line, if it has a log, says why it still waits.
+    fn run(&self, waiting: Option<&Waiting>) -> Result<(), String> {
         let command_line = self.command();
         let (program, args) = match (self.root, command_line.split_first()) {
             (true, _) => ("sudo", command_line.as_slice()),
@@ -148,6 +151,14 @@ impl Run {
             }
             None => None,
         };
+        let spinning = waiting.filter(|w| w.spins() && self.log.is_none());
+        if spinning.is_some() {
+            if self.stdout.is_none() {
+                command.stdout(Stdio::piped());
+            }
+            command.stderr(Stdio::piped());
+        }
+        let mut passing = Vec::new();
         let ran = command
             .spawn()
             .map_err(|e| match e.kind() {
@@ -155,42 +166,20 @@ impl Run {
                 _ => format!("{program}: {e}"),
             })
             .and_then(|mut child| {
+                if let Some(waiting) = spinning {
+                    passing.extend(child.stdout.take().map(|out| pass_on(out, waiting, true)));
+                    passing.extend(child.stderr.take().map(|err| pass_on(err, waiting, false)));
+                }
                 if let (Some(bytes), Some(mut stdin)) = (&checked, child.stdin.take()) {
                     stdin
                         .write_all(bytes)
                         .map_err(|e| format!("{program}: {e}"))?;
                 }
-                let Some((limit, stuck)) = self.deadline else {
-                    return child.wait().map_err(|e| format!("{program}: {e}"));
-                };
-                if self.root {
-                    let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
-                    // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
-                    return match status.code() {
-                        Some(124 | 137) => Err(format!(
-                            "{program} didn't return within {}; {stuck}",
-                            spoken(limit)
-                        )),
-                        _ => Ok(status),
-                    };
-                }
-                let started = Instant::now();
-                loop {
-                    if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
-                        return Ok(status);
-                    }
-                    if started.elapsed() >= limit {
-                        if child.kill().is_ok() {
-                            let _ = child.wait();
-                        }
-                        return Err(format!(
-                            "{program} didn't return within {}; {stuck}",
-                            spoken(limit)
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
+                self.wait(&mut child, program, waiting)
             });
+        for thread in passing {
+            let _ = thread.join();
+        }
         match (ran, &self.stdout, partial) {
             (Ok(status), Some(path), Some(partial)) if status.success() => {
                 fs::rename(&partial, path).map_err(|e| format!("{}: {e}", path.display()))
@@ -211,6 +200,71 @@ impl Run {
             }
         }
     }
+
+    /// Waits for `child`, which runs `program`, and stops it past the deadline; meanwhile, the
+    /// last line of the command's log, if it has one, says through `waiting` why it still waits.
+    fn wait(
+        &self,
+        child: &mut Child,
+        program: &str,
+        waiting: Option<&Waiting>,
+    ) -> Result<ExitStatus, String> {
+        let Some((limit, stuck)) = self.deadline else {
+            return child.wait().map_err(|e| format!("{program}: {e}"));
+        };
+        if self.root {
+            let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
+            // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
+            return match status.code() {
+                Some(124 | 137) => Err(format!(
+                    "{program} didn't return within {}; {stuck}",
+                    spoken(limit)
+                )),
+                _ => Ok(status),
+            };
+        }
+        let started = Instant::now();
+        let mut read = started;
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
+                return Ok(status);
+            }
+            if let (Some(waiting), Some(path)) = (waiting, &self.log)
+                && read.elapsed() >= Duration::from_secs(1)
+            {
+                read = Instant::now();
+                let log = fs::read(path).unwrap_or_default();
+                let log = String::from_utf8_lossy(&log);
+                if let Some(line) = log.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+                    waiting.update(line);
+                }
+            }
+            if started.elapsed() >= limit {
+                if child.kill().is_ok() {
+                    let _ = child.wait();
+                }
+                return Err(format!(
+                    "{program} didn't return within {}; {stuck}",
+                    spoken(limit)
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+/// A thread passing on each line `from` gives through `waiting`; `stdout` when `from` is the
+/// command's standard output.
+fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) -> JoinHandle<()> {
+    let waiting = waiting.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
+            waiting.pass_on(
+                String::from_utf8_lossy(&line).trim_end_matches('\r'),
+                stdout,
+            );
+        }
+    })
 }
 
 /// The bytes of `path`, if their SHA-256 is `sha256`.
@@ -676,7 +730,6 @@ impl Plan {
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
-                Step::Run(run) | Step::Helm(run) => run.run()?,
                 Step::HelmUpgrade(run) => {
                     let mut bytes = [0u8; 8];
                     SystemRandom::new()
@@ -688,10 +741,23 @@ impl Plan {
                         "--labels".to_owned(),
                         format!("{}={attempt}", install::ATTEMPT),
                     ]);
-                    if let Err(failed) = labeled.run() {
+                    if let Err(failed) = helm_upgrade(&labeled, settings, client.clone()).await {
                         return Err(install::recover(settings, failed, &attempt).await);
                     }
                 }
+                // K3s's install script, which root reads checked, and which can run for minutes.
+                Step::Run(run) if run.root && run.stdin_sha256.is_some() => {
+                    let waiting = Waiting::after_output("waiting for K3s's install script");
+                    run.run(Some(&waiting))?;
+                    waiting.done("K3s's install script finished");
+                }
+                Step::Run(run) if !run.root && run.deadline.is_some() => {
+                    let command = run.argv.iter().take(2).cloned().collect::<Vec<_>>();
+                    let waiting = Waiting::start(format!("waiting for {}", command.join(" ")));
+                    run.run(Some(&waiting))?;
+                    waiting.done(&format!("{} returned", command.join(" ")));
+                }
+                Step::Run(run) | Step::Helm(run) => run.run(None)?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
@@ -765,6 +831,64 @@ fn save(path: &Path, input: &Input) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Runs `run`, Helm's upgrade of the release `settings` name, which waits on the chart's hooks,
+/// such as the model download, while `client`, if l8s has one yet, reads what the release's pods
+/// do.
+async fn helm_upgrade(
+    run: &Run,
+    settings: &Settings,
+    client: Option<Client>,
+) -> Result<(), String> {
+    let waiting = Waiting::start(format!(
+        "waiting for Helm to upgrade release {}",
+        settings.release
+    ));
+    let ended = match &client {
+        Some(client) => progress::ended_pods(client, &settings.namespace, &settings.release).await,
+        None => BTreeSet::new(),
+    };
+    let narrating = client.map(|client| {
+        let (namespace, release) = (settings.namespace.clone(), settings.release.clone());
+        let (waiting, narrator, ended) = (waiting.clone(), client.clone(), ended.clone());
+        let task = tokio::spawn(async move {
+            loop {
+                if let Some(state) =
+                    progress::release_state(&narrator, &namespace, &release, &ended).await
+                {
+                    waiting.update(&state);
+                }
+                tokio::time::sleep(progress::POLL).await;
+            }
+        });
+        (task, client)
+    });
+    let helm = {
+        let (run, waiting) = (run.clone(), waiting.clone());
+        tokio::task::spawn_blocking(move || run.run(Some(&waiting)))
+    };
+    let ran = helm.await.map_err(|e| e.to_string()).and_then(|ran| ran);
+    if let Some((narrating, client)) = narrating {
+        narrating.abort();
+        // A hook that failed as Helm returned says why in its log's last lines.
+        if ran.is_err()
+            && let Some(state) =
+                progress::release_state(&client, &settings.namespace, &settings.release, &ended)
+                    .await
+        {
+            waiting.update(&state);
+        }
+    }
+    ran.map(|()| waiting.done(&format!("Helm upgraded release {}", settings.release)))
+        .map_err(|e| format!("{e}{}", last_seen(&waiting)))
+}
+
+/// Where a wait that failed stood, as the cluster last said.
+fn last_seen(waiting: &Waiting) -> String {
+    waiting.seen().map_or_else(String::new, |seen| {
+        format!("; when l8s last looked, {seen}")
+    })
 }
 
 /// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
@@ -842,22 +966,7 @@ impl Kube {
 
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
-            Kube::WaitNode => {
-                let nodes: Api<Node> = Api::all(client);
-                let ready = async {
-                    loop {
-                        if let Ok(listed) = nodes.list(&ListParams::default()).await
-                            && listed.items.iter().any(is_ready)
-                        {
-                            return;
-                        }
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                    }
-                };
-                tokio::time::timeout(NODE_TIMEOUT, ready)
-                    .await
-                    .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
-            }
+            Kube::WaitNode => wait_node(client).await,
             Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::ProxySecret {
                 namespace,
@@ -871,7 +980,20 @@ impl Kube {
                 let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 match api.get_opt(deployment).await.map(|d| d.is_some()) {
                     Ok(false) => Ok(()),
-                    Ok(true) => rollout(client, namespace, std::slice::from_ref(deployment)).await,
+                    Ok(true) => {
+                        let waiting = Waiting::start(format!(
+                            "waiting for Deployment {namespace}/{deployment} to roll out"
+                        ));
+                        rollout(
+                            client,
+                            namespace,
+                            std::slice::from_ref(deployment),
+                            &waiting,
+                        )
+                        .await?;
+                        waiting.done(&format!("Deployment {namespace}/{deployment} rolled out"));
+                        Ok(())
+                    }
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
@@ -892,7 +1014,11 @@ impl Kube {
                 if names.is_empty() {
                     return Err(format!("{namespace} has no Deployment of Lemonade"));
                 }
-                rollout(client, namespace, &names).await
+                let waiting =
+                    Waiting::start(format!("waiting for Lemonade in {namespace} to roll out"));
+                rollout(client, namespace, &names, &waiting).await?;
+                waiting.done(&format!("Lemonade in {namespace} rolled out"));
+                Ok(())
             }
             Kube::EnableLb => enable_lb(client).await,
             Kube::RegistryTls {
@@ -1124,9 +1250,62 @@ async fn apply_crds(client: Client, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Waits for a Node to be Ready, for at most `NODE_TIMEOUT`, saying why the first isn't.
+async fn wait_node(client: Client) -> Result<(), String> {
+    let nodes: Api<Node> = Api::all(client);
+    let waiting = Waiting::start("waiting for a Node to be Ready");
+    let ready = async {
+        loop {
+            let state = match nodes.list(&ListParams::default()).await {
+                Ok(listed) if listed.items.iter().any(is_ready) => return,
+                Ok(listed) => listed.items.first().map_or_else(
+                    || "no Node has registered yet".to_owned(),
+                    |node| {
+                        let name = node.metadata.name.as_deref().unwrap_or("a Node");
+                        let ready = node
+                            .status
+                            .as_ref()
+                            .and_then(|s| s.conditions.as_ref())
+                            .and_then(|c| c.iter().find(|c| c.type_ == "Ready"));
+                        match ready {
+                            Some(c) => format!(
+                                "{name} isn't Ready: {}",
+                                c.message.as_deref().unwrap_or("no reason given")
+                            ),
+                            None => format!("{name} has no Ready condition yet"),
+                        }
+                    },
+                ),
+                Err(e) => format!("the API server didn't answer: {e}"),
+            };
+            waiting.update(&state);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    tokio::time::timeout(NODE_TIMEOUT, ready).await.map_or_else(
+        |_| {
+            Err(format!(
+                "no Node was Ready after {}{}",
+                spoken(NODE_TIMEOUT),
+                last_seen(&waiting)
+            ))
+        },
+        |()| {
+            waiting.done("a Node is Ready");
+            Ok(())
+        },
+    )
+}
+
 /// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
-/// all, and stops sooner once the scheduler finds no Node with the memory one of their pods requests.
-async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Result<(), String> {
+/// all, saying through `waiting` why a pod isn't ready, and stops sooner once the scheduler finds
+/// no Node with the memory one of their pods requests.
+async fn rollout(
+    client: Client,
+    namespace: &str,
+    deployments: &[String],
+    waiting: &Waiting,
+) -> Result<(), String> {
     let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
     let all = async {
         for deployment in deployments {
@@ -1143,7 +1322,7 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
         let nodes: Api<Node> = Api::all(client.clone());
         let mut shown = None;
         loop {
-            tokio::time::sleep(SCHEDULING_POLL).await;
+            tokio::time::sleep(progress::POLL).await;
             for deployment in deployments {
                 let Some(labels) = api
                     .get_opt(deployment)
@@ -1162,6 +1341,12 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
                 let Ok(listed) = pods.list(&ListParams::default().labels(&selector)).await else {
                     continue;
                 };
+                for pod in &listed.items {
+                    if let Some(state) = progress::pod_state(&client, pod).await {
+                        waiting.update(&state);
+                        break;
+                    }
+                }
                 let hosts = nodes
                     .list(&ListParams::default())
                     .await
@@ -1169,7 +1354,7 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
                 match short_of_memory(&listed.items, &hosts) {
                     Some(ShortOfMemory::Never(reason)) => return Err(reason),
                     Some(ShortOfMemory::ForNow(reason)) if shown.as_ref() != Some(&reason) => {
-                        eprintln!("l8s: {reason}");
+                        waiting.note(&reason);
                         shown = Some(reason);
                     }
                     _ => {}
@@ -1186,9 +1371,10 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
     .await
     .unwrap_or_else(|_| {
         Err(format!(
-            "{} didn't roll out in {}; l8s status says why",
+            "{} didn't roll out in {}{}; l8s status says why",
             deployments.join(", "),
-            spoken(ROLLOUT_TIMEOUT)
+            spoken(ROLLOUT_TIMEOUT),
+            last_seen(waiting)
         ))
     })
 }
@@ -1387,7 +1573,7 @@ mod tests {
     #[ignore = "run by a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own"]
     fn a_step_that_prints() {
         Run::new(["sh", "-c", "echo l8s-step-printed"])
-            .run()
+            .run(None)
             .unwrap();
     }
 
@@ -1546,6 +1732,104 @@ mod tests {
         );
     }
 
+    /// What a wait writes, as a log would hold it.
+    #[derive(Clone, Default)]
+    struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_rollout_off_a_terminal_says_why_its_pod_waits_then_that_it_rolled_out() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let namespace = "l8s-plan-test-narrate";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        // pause -v prints its version and returns, so the pod turns Ready once the probe's delay ends.
+        let deployment: Deployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "slow"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "slow"}},
+                "template": {
+                    "metadata": {"labels": {"app": "slow"}},
+                    "spec": {
+                        "securityContext": {"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [{
+                            "name": "pause",
+                            "image": "registry.k8s.io/pause:3.10",
+                            "readinessProbe": {"exec": {"command": ["/pause", "-v"]}, "initialDelaySeconds": 20, "periodSeconds": 2},
+                            "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        Api::<Deployment>::namespaced(client.clone(), namespace)
+            .patch(
+                "slow",
+                &PatchParams::apply("l8s-plan-test").force(),
+                &Patch::Apply(&deployment),
+            )
+            .await
+            .unwrap();
+        let written = Written::default();
+        let waiting = Waiting::lines(
+            format!("waiting for Deployment {namespace}/slow to roll out"),
+            Box::new(written.clone()),
+        );
+        let started = Instant::now();
+        let rolled = rollout(client.clone(), namespace, &["slow".to_owned()], &waiting).await;
+        waiting.done(&format!("Deployment {namespace}/slow rolled out"));
+        let elapsed = started.elapsed();
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        rolled.unwrap();
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        assert!(elapsed >= Duration::from_secs(20), "{elapsed:?}");
+        assert!(
+            text.chars().all(|c| c == '\n' || !c.is_control()),
+            "{text:?}"
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines.iter().any(|line| line.contains(
+                " waiting for Deployment l8s-plan-test-narrate/slow to roll out: pod slow-"
+            ) && line.ends_with(": pause is starting")),
+            "{text}"
+        );
+        assert!(lines.len() <= 4, "{text}");
+        let last = lines.last().unwrap();
+        assert!(
+            last.starts_with("l8s: 20")
+                && last.contains("Z Deployment l8s-plan-test-narrate/slow rolled out, after "),
+            "{text}"
+        );
+    }
+
     #[test]
     fn a_rollout_stops_only_for_a_pod_no_node_could_ever_hold_and_says_how_to_give_wsl_more() {
         let pod = |name: &str, memory: &str, scheduled: serde_json::Value| -> Pod {
@@ -1687,10 +1971,10 @@ mod tests {
         cat.stdin = Some(Input::File(script.clone()));
         cat.stdout = Some(out.clone());
         cat.stdin_sha256 = Some("0000000000000000000000000000000000000000000000000000000000000000");
-        assert!(cat.run().unwrap_err().contains("not the pinned"));
+        assert!(cat.run(None).unwrap_err().contains("not the pinned"));
         assert_eq!(fs::read_to_string(&out).unwrap(), "old");
         cat.stdin_sha256 = Some("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97");
-        cat.run().unwrap();
+        cat.run(None).unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), "echo k3s\n");
         assert_eq!(
             fs::metadata(&out).unwrap().permissions().mode() & 0o777,
@@ -1768,13 +2052,13 @@ mod tests {
         hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
         let started = Instant::now();
         assert_eq!(
-            hangs.run().unwrap_err(),
+            hangs.run(None).unwrap_err(),
             "sleep didn't return within 1 s; quit it, and try again"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
         let mut quick = Run::new(["true"]);
         quick.deadline = Some((Duration::from_secs(10), "quit it, and try again"));
-        quick.run().unwrap();
+        quick.run(None).unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -1793,7 +2077,7 @@ mod tests {
         hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
         let started = Instant::now();
         assert_eq!(
-            hangs.run().unwrap_err(),
+            hangs.run(None).unwrap_err(),
             "sudo didn't return within 1 s; quit it, and try again"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -1828,7 +2112,7 @@ mod tests {
             )
         );
         assert_eq!(
-            fails.run().unwrap_err(),
+            fails.run(None).unwrap_err(),
             format!(
                 "{fails} failed: exit status: 3; its output is in {}",
                 log.display()
@@ -1837,7 +2121,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&log).unwrap(), "out\nerr\n");
         let mut again = Run::new(["echo", "again"]);
         again.log = Some(log.clone());
-        again.run().unwrap();
+        again.run(None).unwrap();
         assert_eq!(fs::read_to_string(&log).unwrap(), "again\n");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -1850,7 +2134,7 @@ mod tests {
         fs::write(&out, "before").unwrap();
         let mut fails = Run::new(["false"]);
         fails.stdout = Some(out.clone());
-        assert!(fails.run().is_err());
+        assert!(fails.run(None).is_err());
         assert_eq!(fs::read_to_string(&out).unwrap(), "before");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
