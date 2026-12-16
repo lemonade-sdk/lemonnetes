@@ -12,7 +12,7 @@ use kube::Api;
 use crate::config::{RELEASE_VERSION, Settings};
 use crate::grow::HOST_KIND;
 use crate::hardware::HARDWARE;
-use crate::install::{Options, upgrade_with};
+use crate::install::{Options, installed, upgrade_with};
 use crate::join::{JOIN_ID, check_node_name, issue};
 use crate::plan::{Kube, Plan, Step};
 
@@ -108,6 +108,44 @@ pub fn came_through(node: &Node, join_id: &str, since: Timestamp) -> Result<Opti
     }
 }
 
+/// Waits, saying so every half minute, for `ttl` and `JOIN_AFTER` more, for Node `name` to join
+/// through the token with `join_id`, made at `since`.
+async fn wait_to_join(
+    nodes: &Api<Node>,
+    name: &str,
+    join_id: &str,
+    since: Timestamp,
+    ttl: SignedDuration,
+) -> Result<(), String> {
+    let started = Instant::now();
+    let deadline = Duration::try_from(ttl).unwrap_or_default() + JOIN_AFTER;
+    let mut said = Instant::now();
+    loop {
+        if let Some(node) = nodes
+            .get_opt(name)
+            .await
+            .map_err(|e| format!("reading Node {name}: {e}"))?
+            && came_through(&node, join_id, since)?.is_some()
+        {
+            return Ok(());
+        }
+        if started.elapsed() > deadline {
+            return Err(format!(
+                "{name} hasn't joined through its token in {}: once it has, l8s node admit {name} admits it, and l8s node trust {name} <tag> trusts it",
+                crate::live::wait(deadline)
+            ));
+        }
+        if said.elapsed() > Duration::from_secs(30) {
+            eprintln!(
+                "l8s: waiting for {name} to join, for at most {} more",
+                crate::live::wait(deadline.saturating_sub(started.elapsed()))
+            );
+            said = Instant::now();
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 /// On the K3s server: a token for Node `name`, the `l8s join` command that uses it, then once the
 /// host has joined through it, the host trusted for `trust`, labeled its kind, and served on.
 pub async fn add(
@@ -150,33 +188,7 @@ pub async fn add(
         "l8s: on {name}, run this, within {ttl:#}; it holds a token that joins the cluster, so keep it from others:"
     );
     println!("printf '%s\\n' '{line}' | l8s join --name {name}");
-    let started = Instant::now();
-    let deadline = Duration::try_from(ttl).unwrap_or_default() + JOIN_AFTER;
-    let mut said = Instant::now();
-    loop {
-        if let Some(node) = nodes
-            .get_opt(name)
-            .await
-            .map_err(|e| format!("reading Node {name}: {e}"))?
-            && came_through(&node, &token.join_id, since)?.is_some()
-        {
-            break;
-        }
-        if started.elapsed() > deadline {
-            return Err(format!(
-                "{name} hasn't joined through its token in {}: once it has, l8s install labels its kind and serves on it, and l8s node trust {name} <tag> trusts it",
-                crate::live::wait(deadline)
-            ));
-        }
-        if said.elapsed() > Duration::from_secs(30) {
-            eprintln!(
-                "l8s: waiting for {name} to join, for at most {} more",
-                crate::live::wait(deadline.saturating_sub(started.elapsed()))
-            );
-            said = Instant::now();
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
+    wait_to_join(&nodes, name, &token.join_id, since, ttl).await?;
     eprintln!("l8s: {name} joined.");
     Plan(vec![admit(name, Some(&token.join_id))])
         .run(settings)
@@ -191,6 +203,18 @@ pub async fn add(
             })
         })
         .collect();
+    if !installed(settings)? {
+        Plan(steps).run(settings).await?;
+        eprintln!(
+            "l8s: {name} is admitted{}, and l8s install, once it installs Lemonnetes, serves on it.",
+            if trust.is_empty() {
+                String::new()
+            } else {
+                format!(" and trusted for {}", trust.join(", "))
+            }
+        );
+        return Ok(());
+    }
     let options = Options::default();
     match crate::grow::grow(&options, settings).await? {
         Some(grow) => {

@@ -1752,7 +1752,7 @@ jobs:
           EOF
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/l8s"
           bash .github/scripts/docker-network.sh l8s-join
-          for host in server host-2 host-3 host-4; do
+          for host in server host-2 host-3 host-4 host-5 host-6; do
             alias=()
             if [ "$host" = server ]; then alias=(--network-alias server.example.lan); fi
             docker run -d --name "l8s-join-$host" --hostname "$host" --network l8s-join "${alias[@]}" --privileged --cgroupns=private \
@@ -1760,7 +1760,7 @@ jobs:
             docker cp "$RUNNER_TEMP/l8s" "l8s-join-$host:/usr/local/bin/l8s"
           done
           docker cp "$(command -v helm)" l8s-join-server:/usr/local/bin/helm
-          for host in server host-2 host-3 host-4; do
+          for host in server host-2 host-3 host-4 host-5 host-6; do
             timeout 60 bash -c "until docker exec l8s-join-$host systemctl is-system-running --wait 2>/dev/null | grep -qE '^(running|degraded)$'; do sleep 1; done"
           done
 
@@ -1874,6 +1874,41 @@ jobs:
           fi
           grep -F 'is not allowed to modify labels' <<< "$refused"
 
+      - name: host-5 is added with l8s node add and the l8s join it prints, trusted only once it registers, and a token for host-6 joins no other name
+        timeout-minutes: 15
+        run: |
+          k() { docker exec l8s-join-server k3s kubectl "$@"; }
+          add() { docker exec -u alice -w /home/alice -e KUBECONFIG=/home/alice/.config/l8s/kubeconfig l8s-join-server l8s node add "$@"; }
+          add host-5 --trust finance > "$RUNNER_TEMP/add-5.out" 2> "$RUNNER_TEMP/add-5.err" &
+          added=$!
+          timeout 120 bash -c "until grep -q 'l8s join --name host-5' '$RUNNER_TEMP/add-5.out'; do sleep 1; done"
+          # Nothing is trusted while nothing has registered.
+          [ -z "$(k get node host-5 --ignore-not-found -o name)" ]
+          docker cp "$RUNNER_TEMP/add-5.out" l8s-join-host-5:/home/alice/join.sh
+          docker exec l8s-join-host-5 chown alice: /home/alice/join.sh
+          docker exec -u alice -w /home/alice l8s-join-host-5 bash -euo pipefail join.sh
+          wait "$added" || { cat "$RUNNER_TEMP/add-5.err"; exit 1; }
+          cat "$RUNNER_TEMP/add-5.err"
+          id=$(sed -n "s/^printf '%s\\\\n' '\(.*\)' | l8s join --name host-5\$/\1/p" "$RUNNER_TEMP/add-5.out" | jq -r .joinId)
+          [ "$(k get node host-5 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" = true ]
+          [ "$(k get node host-5 -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/join-id}')" = "$id" ]
+          [ "$(k -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.host-5}')" = "$id" ]
+          # host-6's token, used as another name, joins nothing, and node add, still waiting for host-6, trusts nothing.
+          add host-6 --trust finance > "$RUNNER_TEMP/add-6.out" 2> "$RUNNER_TEMP/add-6.err" &
+          waiting=$!
+          timeout 120 bash -c "until grep -q 'l8s join --name host-6' '$RUNNER_TEMP/add-6.out'; do sleep 1; done"
+          sed 's/l8s join --name host-6$/l8s join --name host-7/' "$RUNNER_TEMP/add-6.out" > "$RUNNER_TEMP/join-7.sh"
+          docker cp "$RUNNER_TEMP/join-7.sh" l8s-join-host-6:/home/alice/join.sh
+          docker exec l8s-join-host-6 chown alice: /home/alice/join.sh
+          if refused=$(docker exec -u alice -w /home/alice l8s-join-host-6 bash -euo pipefail join.sh 2>&1); then
+            echo "::error::host-6's token joined as host-7"
+            exit 1
+          fi
+          grep -F 'this join token is for Node host-6, as l8s node add made it, not host-7' <<< "$refused"
+          kill "$waiting"
+          [ -z "$(k get node host-7 --ignore-not-found -o name)" ]
+          [ -z "$(k -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.host-6}')" ]
+
       - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
         timeout-minutes: 10
         run: |
@@ -1891,7 +1926,7 @@ jobs:
         run: |
           docker exec l8s-join-server k3s kubectl get nodes,pods -A -o wide
           docker exec l8s-join-server journalctl -u k3s --no-pager | tail -n 100
-          for host in host-2 host-3 host-4; do
+          for host in host-2 host-3 host-4 host-5; do
             docker exec "l8s-join-$host" journalctl -u k3s-agent --no-pager | tail -n 100
           done
 
