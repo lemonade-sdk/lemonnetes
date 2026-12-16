@@ -1572,6 +1572,7 @@ def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
                     "json",
                 )
             )["items"]
+        assert len(old) == 1, "the old gateway's pod was still there after 700 s"
         ended = time.monotonic()
         time.sleep(10)
     answered = load.between(started, ended)

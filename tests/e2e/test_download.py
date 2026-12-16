@@ -191,7 +191,8 @@ def on_the_volume(*command: str) -> None:
     flip = {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": "lemonade-on-the-volume"},
+        # A name of its own, so one left by a run cut short never stops the next.
+        "metadata": {"generateName": "lemonade-on-the-volume-"},
         "spec": {
             "restartPolicy": "Never",
             "securityContext": {
@@ -221,20 +222,22 @@ def on_the_volume(*command: str) -> None:
             ],
         },
     }
-    subprocess.run(
-        ["kubectl", "-n", "lemonade", "create", "-f", "-"],
+    pod = subprocess.run(
+        ["kubectl", "-n", "lemonade", "create", "-f", "-", "-o", "name"],
         input=json.dumps(flip),
         check=True,
         capture_output=True,
         text=True,
-    )
-    kubectl(
-        "wait",
-        "pod/lemonade-on-the-volume",
-        "--for=jsonpath={.status.phase}=Succeeded",
-        "--timeout=3m",
-    )
-    kubectl("delete", "pod/lemonade-on-the-volume")
+    ).stdout.strip()
+    try:
+        kubectl(
+            "wait",
+            pod,
+            "--for=jsonpath={.status.phase}=Succeeded",
+            "--timeout=3m",
+        )
+    finally:
+        kubectl("delete", pod, "--ignore-not-found")
 
 
 @pytest.fixture
@@ -243,7 +246,7 @@ def declared() -> list[dict]:
     return json.loads(values.stdout)["models"]
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="module", autouse=True)
 def settled() -> None:
     """Upgrades the install once with its own values, so a rollback returns to a revision Helm rendered after a
     download: the install's own revision stops Lemonade again at a rollback, since its hooks were rendered before any
@@ -302,6 +305,20 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(
     pinned = declared[0]["checkpoints"]["main"]["files"]
     wrong = copy.deepcopy(declared)
     wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
+    # The served files' own inodes, which the download Job's moves aside and back keep, and a deletion or a
+    # replacement doesn't.
+    served = [
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'find "$HOME/.cache/huggingface/hub" -path "*/snapshots/*" -name "*.gguf" -exec stat -c "%i %n" {} +',
+    ]
+    inodes = kubectl(*served)
+    assert inodes, "no served file"
     try:
         with Load(
             gateway, finance_key, declared[0]["name"], threads=2, name="wrong-pin"
@@ -328,6 +345,9 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_keeps_serving(
             "the failed download restarted Lemonade"
         )
         assert downloaded(declared[0]["name"])
+        assert kubectl(*served) == inodes, (
+            "the failed download didn't put back the served files"
+        )
         assert_whole(load.between(started, ended), declared[0]["name"])
     finally:
         roll_back(revision)
@@ -553,7 +573,8 @@ case " $* " in
       {real} -n lemonade upgrade lemonade {CHART} --reset-then-reuse-values --set resources.requests.memory=1000Gi \\
         --timeout=40s > {tmp_path}/other.log 2>&1 &
       other=$!
-      until {real} -n lemonade status lemonade -o json | grep -q '"status":"pending-upgrade"'; do sleep 1; done
+      timeout 120 sh -c 'until "$0" -n lemonade status lemonade -o json | grep -q "\\"status\\":\\"pending-upgrade\\""; do sleep 1; done' {real} ||
+        {{ echo "the other upgrade never held the release" >&2; exit 1; }}
       {real} "$@"
       code=$?
       wait "$other"
@@ -1247,6 +1268,7 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
         else e
         for e in installed["engines"]
     ]
+    assert changed != installed["engines"], installed["engines"]
     try:
         with (
             Load(
