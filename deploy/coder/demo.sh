@@ -248,7 +248,14 @@ kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
     (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = $namespace | .podSelector.matchLabels["app.kubernetes.io/instance"] = $release) |
     if .metadata.name == "agents-hosts-gateway" then .spec.paramRef |= (.name = $release | .namespace = $namespace) else . end' |
   kubectl apply -f -
-helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml
+# Coder's DERP client looks up its access URL's IPv6 address alone, which cluster DNS's empty answer sends on to the
+# host's search domains, so its pod finds the name in /etc/hosts, from a Service made before the pod.
+if ! kubectl -n coder get service coder >/dev/null 2>&1; then
+  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0
+fi
+coder_ip=$(kubectl -n coder get service coder -o jsonpath='{.spec.clusterIP}')
+helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml \
+  --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
