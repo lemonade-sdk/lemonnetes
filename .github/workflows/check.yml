@@ -2076,6 +2076,9 @@ jobs:
           docker exec "$server" mkdir -p "$PWD/deploy/chart" /root/.config
           docker cp deploy/chart/lemonnetes "$server:$PWD/deploy/chart/"
           docker cp "$HOME/.config/l8s" "$server:/root/.config/l8s"
+          # Less the runner's kubeconfig and context, which l8s install --no-k3s keeps there: on the server, l8s reads K3s's.
+          jq 'del(.kubeconfig, .context)' "$HOME/.config/l8s/config.json" > "$RUNNER_TEMP/server-config.json"
+          docker cp "$RUNNER_TEMP/server-config.json" "$server:/root/.config/l8s/config.json"
           docker cp "$RUNNER_TEMP/add/1.sh" "$server:/root/add.sh"
           echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
