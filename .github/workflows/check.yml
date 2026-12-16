@@ -1516,10 +1516,13 @@ jobs:
           secret=$(kubectl -n agents get secret -o name | grep -m1 '/l8s-key-')
           old=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           # As before its namespace's label: with the server cordoned, Coder's pod starts on a host, with a setting
-          # the demo's Helm upgrade of Coder sets back, so that upgrade itself replaces the pod.
+          # the demo's Helm upgrade of Coder sets back, so that upgrade itself replaces the pod. Helm sets it, so
+          # Helm's own server-side apply owns it and sets it back with no conflict.
           kubectl label namespace coder l8s.lemonade-server.ai/on-server-
           kubectl cordon k3d-l8s-server-0
-          kubectl -n coder set env deploy/coder CODER_TELEMETRY_ENABLE=true
+          sed '/name: CODER_TELEMETRY_ENABLE$/{n;s/value: "false"$/value: "true"/}' deploy/coder/values.yaml > "$RUNNER_TEMP/coder-telemetry.yaml"
+          grep -qx '      value: "true"' "$RUNNER_TEMP/coder-telemetry.yaml"
+          helm upgrade coder .demo/coder-chart.tgz --namespace coder -f "$RUNNER_TEMP/coder-telemetry.yaml"
           kubectl -n coder rollout status deploy/coder --timeout=10m
           kubectl uncordon k3d-l8s-server-0
           pod=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
