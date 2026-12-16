@@ -389,8 +389,8 @@ through the URL with its password that proxy.existingSecret holds, as Lemonade's
 but not to their own Lemonade, the registry, or any Service. */}}
 {{- define "l8s.proxyEnv" -}}
 {{- with .Values.proxy.https }}
-{{- if contains ":" ((urlParse .).userinfo | default "") }}
-{{- fail "proxy.https: keep the proxy's password out of the chart's values, in the Secret proxy.existingSecret names, under url" }}
+{{- if (urlParse .).userinfo }}
+{{- fail "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url" }}
 {{- end }}
 {{- $no := concat (list "localhost" "127.0.0.1" "::1" ".svc" ".cluster.local") ($.Values.proxy.noProxy | default list) | uniq | join "," }}
 {{- range list "HTTPS_PROXY" "https_proxy" }}
