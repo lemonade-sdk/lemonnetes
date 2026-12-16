@@ -367,29 +367,6 @@ tests:
             lemonade-qwen3-0.6b-884e502f l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a
             lemonade-gemma-3-4b-eebda62e l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597
 
-  - it: makes no push Secret, and mounts yours, with registry.existingSecret
-    set:
-      registry.existingSecret: my-push
-    asserts:
-      - hasDocuments:
-          count: 2
-        template: registry.yaml
-      - notExists:
-          path: data
-        template: registry.yaml
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: registry-push
-            secret:
-              secretName: my-push
-              items:
-                - {key: password, path: password}
-        template: download.yaml
-        documentSelector:
-          path: kind
-          value: Job
-
   - it: gives zot a ServiceAccount of its own with no token
     template: registry.yaml
     documentSelector: {path: kind, value: ServiceAccount}

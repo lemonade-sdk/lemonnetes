@@ -128,7 +128,7 @@ spec:
                 path: ca.crt
         - name: registry-push
           secret:
-            secretName: {{ .Values.registry.existingSecret | default "l8s-registry-push" }}
+            secretName: l8s-registry-push
             items:
               - key: password
                 path: password

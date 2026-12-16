@@ -245,9 +245,6 @@
               "type": "string"
             }
           }
-        },
-        "existingSecret": {
-          "type": "string"
         }
       }
     },

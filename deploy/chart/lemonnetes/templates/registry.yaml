@@ -5,7 +5,6 @@
 {{- if not .Values.registry.clients }}
 {{- fail "with zot, set registry.clients to the addresses nodes pull from, such as the hosts' subnet" }}
 {{- end }}
-{{- if not .Values.registry.existingSecret }}
 {{- /* Kept across upgrades, so a push never needs a new password. */}}
 {{- $password := dig "data" "password" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push" | default dict) | b64dec }}
 {{- $htpasswd := dig "data" "htpasswd" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-htpasswd" | default dict) | b64dec }}
@@ -40,7 +39,6 @@ metadata:
 data:
   htpasswd: {{ printf "%s\n" $htpasswd | b64enc }}
 ---
-{{- end }}
 # zot's own chart can't turn off its ServiceAccount's token, so this one, which zot uses, does.
 apiVersion: v1
 kind: ServiceAccount
