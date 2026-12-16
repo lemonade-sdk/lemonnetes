@@ -1,25 +1,10 @@
 name: Blueprint images
 
+# Check calls it, nightly too, since a fix that lands upstream makes a vulnerability count.
 on:
-  # A fix that lands upstream makes a vulnerability count, so the images are built and scanned again each night.
-  schedule:
-    - cron: "17 5 * * *"
-  push:
-    branches: [main]
-    paths: &images
-      - deploy/blueprints/*/image/**
-      - docs/playbooks/blueprints/*.md
-      - .github/trivyignore.yaml
-      - .github/workflows/blueprint-images.yml
-  pull_request:
-    paths: *images
-  workflow_dispatch:
+  workflow_call:
 
 permissions: {}
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
