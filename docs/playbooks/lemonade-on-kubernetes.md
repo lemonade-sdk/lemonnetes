@@ -31,7 +31,7 @@ export HTTPS_PROXY=http://proxy.example.lan:3128 NO_PROXY=.example.lan
 - **Downloads:** `l8s install` sets the chart's `proxy` values from the same variables, with the addresses the proxy's name resolves to. The download and ROCm build Jobs then fetch models and builds through the proxy, and their NetworkPolicy lets them reach the internet only through it. Installing the chart with Helm, set `proxy.https`, `proxy.noProxy`, and, for a proxy named by its host name, `proxy.cidrs`, its addresses. Lemonade and its engines never reach the internet, so they get none of this. The docs fetcher doesn't use the proxy.
 - **Windows:** `l8s install` doesn't pass the proxy to Rancher Desktop. Set it there, in **Preferences**, **WSL**, **Proxy**, an [experimental setting](https://docs.rancherdesktop.io/ui/preferences/wsl/proxy/) that forwards its VM's traffic to the proxy, before running `l8s install`.
 
-A password in the proxy's URL stays in the files above and in the release's values, which anyone who may read Helm's release Secrets in the release namespace reads too.
+A password in the proxy's URL stays out of the chart's values, which refuse one in `proxy.https`. `l8s install` puts the URL in the Secret `l8s-proxy` in the release's namespace, under the key `url`, and sets `proxy.existingSecret` to it and `proxy.https` to the URL without the password. With Helm, make such a Secret and set the two yourself. The password is then in that Secret, which anyone who may read Secrets in the namespace reads, and on each host in K3s's root-only proxy file.
 
 ## Verify a release
 
