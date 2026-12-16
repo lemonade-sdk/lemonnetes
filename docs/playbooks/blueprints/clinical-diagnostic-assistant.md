@@ -53,7 +53,7 @@ AMD's default is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publish
 
 - **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. Its 27.4 billion 16-bit weights take about 55 GB, more than a 32 GB Radeon AI PRO R9700 holds. A Strix Halo's 64 GB might hold them with room for its context; only a run will tell. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice, pinned the same way. The files' pins aren't in this playbook, since reading them needs a token.
 - **When Google moves `main`,** the pinned model fails its next download, naming both commits, until you repeat step 3 with the new revision, as [Pins](../models.md#declare-models) says.
-- **On the CPU,** as CI runs it, Gemma-3-4b-it-GGUF from the catalog stands in. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
+- **On the CPU,** Gemma-3-4b-it-GGUF from the catalog stands in. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
 
 ## Install it
 
