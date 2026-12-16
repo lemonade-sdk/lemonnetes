@@ -1137,14 +1137,16 @@ impl Gateway {
             } => (candidate, place, running),
         };
         // Built before the wait, so a body padded with whitespace holds only what goes on.
-        let sent = Bytes::from(checked.body_for(
+        let sent = checked.body_for(
             &format!("user.{}", candidate.deployment),
             candidate.thinking.as_ref(),
-        ));
+        );
+        // What it holds is its allocation, which may be more than its length.
+        let held = sent.capacity().max(1);
+        let sent = Bytes::from(sent);
         let sent_type = checked.content_type();
         drop(checked);
         drop(json);
-        let held = sent.len().max(1);
         for permit in [&mut budget.0, &mut budget.1] {
             drop(permit.split(permit.num_permits().saturating_sub(held)));
         }
@@ -4822,6 +4824,49 @@ mod tests {
                 "not_ready",
             );
         });
+    }
+
+    #[test]
+    fn a_request_whose_session_closes_while_it_waits_for_a_slot_is_refused_in_the_audit() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut at = 0;
+        runtime.block_on(async {
+            let (control, mut sessions, _engine) = control();
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            let running = Arc::new(Semaphore::new(0));
+            gateway.engines.lock().insert(
+                "engine-finance".to_owned(),
+                (
+                    Arc::new(Semaphore::new(PARALLEL + ENGINE_WAITING)),
+                    Arc::clone(&running),
+                ),
+            );
+            let call = tokio::spawn(gateway.clone().handle(chat(
+                KEY,
+                "/v1/chat/completions",
+                CHAT,
+            )));
+            while waiting(&gateway, "engine-finance") == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            sessions.apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+            running.add_permits(1);
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(refusal_code(response).await, "invalid_api_key");
+        });
+        forbade_once(&logged, &mut at, "session_closed");
     }
 
     #[test]

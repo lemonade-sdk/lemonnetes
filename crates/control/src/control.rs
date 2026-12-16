@@ -690,7 +690,29 @@ impl Control {
         deployment: &Name,
     ) -> Result<Candidate, ErrorReply> {
         let mut requests = self.inner.requests.lock();
-        let holder = self.holder(key)?;
+        let holder = match self.holder(key) {
+            Ok(holder) => holder,
+            Err(reply) => {
+                // Its session may have closed while it waited for a slot: refused by the identity
+                // it opened under. What `holder` checks beyond `still_allowed` is a current cache.
+                if let Some(open) = requests
+                    .open
+                    .get(&request)
+                    .filter(|r| r.session == String::from(*key))
+                {
+                    let denial = self
+                        .still_allowed(open)
+                        .err()
+                        .unwrap_or(Denial::WatchFailing);
+                    Audit {
+                        deployment: Some(deployment.as_str()),
+                        ..Audit::ended("granted", request, open)
+                    }
+                    .write(Err(&denial));
+                }
+                return Err(reply);
+            }
+        };
         let Some(open) = requests.of(request, &holder) else {
             return Err(Denial::UnknownRequest.into());
         };

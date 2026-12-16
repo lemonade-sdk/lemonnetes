@@ -616,18 +616,23 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         }
         within_bounds(route, checked)?;
     }
-    // Other template arguments change the prompt the engine renders, which is the operator's.
-    if raw("chat_template_kwargs").is_some_and(|kwargs| {
-        !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
-            kwargs
-                .iter()
-                .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+    // Other template arguments change the prompt the engine renders, which is the operator's. In
+    // extra_params, whose chat_template_kwargs llama-server puts in place of the request's, even
+    // enable_thinking would undo the mode `Checked::body_for` picks the sampling for.
+    let in_extra = extra.iter().any(|(k, _)| k == "chat_template_kwargs");
+    if in_extra
+        || raw("chat_template_kwargs").is_some_and(|kwargs| {
+            !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
+                kwargs
+                    .iter()
+                    .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+            })
         })
-    }) {
+    {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "template_argument",
-            "chat_template_kwargs takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
+            "chat_template_kwargs goes only at the top level, and takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
         ));
     }
     if let Some(served) = route.served()
@@ -757,9 +762,16 @@ pub async fn check_form(
 /// An object of `fields` as they came in, but with the value `set` gives each field it names, in
 /// place, or without the field where that's `None`, and the rest of `set` after them.
 fn object(fields: &[(String, &RawValue)], set: &[(&str, Option<String>)]) -> String {
+    // Sized for what's written, not what came in: a large value replaced or left out would
+    // otherwise stay allocated behind a short body.
     let size = fields
         .iter()
+        .filter(|(k, _)| !set.iter().any(|(name, _)| name == k))
         .map(|(k, v)| k.len() + v.get().len() + 4)
+        .chain(
+            set.iter()
+                .filter_map(|(k, raw)| Some(k.len() + raw.as_ref()?.len() + 4)),
+        )
         .sum::<usize>();
     let mut out = String::with_capacity(size + 128);
     out.push('{');
@@ -1302,6 +1314,25 @@ mod tests {
     }
 
     #[test]
+    fn a_body_sent_on_is_allocated_for_what_it_holds_not_what_came_in() {
+        let body = format!(
+            r#"{{"model": "m", "input": "hi", "store": "{}"}}"#,
+            "x".repeat(15 << 20)
+        );
+        let checked = check(Route::Responses, body.as_bytes()).unwrap();
+        let sent = checked.body_for("user.engine", None);
+        assert_eq!(
+            sent,
+            br#"{"model":"user.engine","input":"hi","store":false}"#.to_vec()
+        );
+        assert!(
+            sent.capacity() < 4096,
+            "{} bytes allocated",
+            sent.capacity()
+        );
+    }
+
+    #[test]
     fn extra_params_meet_the_top_levels_rules_and_other_nested_copies_pass_inert() {
         for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
             for (extra, code) in [
@@ -1315,6 +1346,14 @@ mod tests {
                 (r#"{"id_slot": 0, "id_slot": 1}"#, "duplicate_field"),
                 (r#"{"seed": 7, "min_p": 0.1, "cache_prompt": true}"#, ""),
                 ("[1]", ""),
+                (
+                    r#"{"chat_template_kwargs": {"tools": []}}"#,
+                    "template_argument",
+                ),
+                (
+                    r#"{"chat_template_kwargs": {"enable_thinking": true}}"#,
+                    "template_argument",
+                ),
             ] {
                 let body = format!(r#"{{"model": "m", "input": "hi", "extra_params": {extra}}}"#);
                 assert_eq!(refused(route, &body), code, "{extra}");
