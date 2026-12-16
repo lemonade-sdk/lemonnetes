@@ -6,8 +6,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Debug;
-use std::fs;
-use std::io::ErrorKind;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::process::Command;
@@ -38,7 +36,8 @@ use crate::install::{
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
 use crate::registry::{
-    Owned, REGISTRIES, REGISTRIES_BACKUP, REGISTRIES_OWNED, Unmerged, unmerged, unmerged_steps,
+    Owned, REGISTRIES, REGISTRIES_BACKUP, REGISTRIES_OWNED, Unmerged, read_root, unmerged,
+    unmerged_steps,
 };
 
 const K3S_UNINSTALL: &str = "/usr/local/bin/k3s-uninstall.sh";
@@ -152,15 +151,18 @@ impl ThisHost {
             K3s::Elsewhere
         };
         let [text, owned, backup] = [REGISTRIES, REGISTRIES_OWNED, REGISTRIES_BACKUP].map(|path| {
-            match fs::read_to_string(root.join(path.trim_start_matches('/'))) {
-                Ok(text) => Ok(Some(text)),
-                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(format!(
-                    "{path}: {e}: l8s takes its own entries out of registries.yaml, so it reads it first; let your user read it, such as with sudo chmod 644 {path}"
-                )),
+            if os == Os::Linux {
+                read_root(
+                    &root
+                        .join(path.trim_start_matches('/'))
+                        .display()
+                        .to_string(),
+                )
+            } else {
+                Ok(None)
             }
         });
-        let registries = match owned?.filter(|_| os == Os::Linux) {
+        let registries = match owned? {
             Some(owned) => {
                 let owned: Owned =
                     serde_json::from_str(&owned).map_err(|e| format!("{REGISTRIES_OWNED}: {e}"))?;
@@ -1156,6 +1158,11 @@ mod tests {
             assert_eq!(here.k3s, SERVER, "{name}");
             run_as_root(&root, &plan(&here, keep, &ours()).0);
             let after = fs::read_to_string(&registries).ok();
+            // Others' entries may hold a registry's password.
+            let mode = fs::metadata(&registries)
+                .ok()
+                .map(|file| std::os::unix::fs::PermissionsExt::mode(&file.permissions()) & 0o777);
+            assert_eq!(mode, before.map(|_| 0o600), "{name}");
             let left: Vec<bool> = [REGISTRIES_BACKUP, REGISTRIES_OWNED, REGISTRY_CA]
                 .iter()
                 .map(|path| root.join(path.trim_start_matches('/')).exists())

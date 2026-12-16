@@ -373,8 +373,9 @@ pub fn unmerged(
     Ok(Unmerged::Text(format!("{text}\n")))
 }
 
-/// The steps that write registries.yaml as `unmerged` says, then remove `REGISTRIES_OWNED`, the
-/// copy, and the registry's CA, which only l8s's entries name.
+/// The steps that write registries.yaml as `unmerged` says, for root alone to read, as others'
+/// entries may hold a registry's password, then remove `REGISTRIES_OWNED`, the copy, and the
+/// registry's CA, which only l8s's entries name.
 pub fn unmerged_steps(unmerged: &Unmerged) -> Vec<Step> {
     let mut steps = match unmerged {
         Unmerged::Backup => vec![Step::Run(Run::root([
@@ -384,7 +385,7 @@ pub fn unmerged_steps(unmerged: &Unmerged) -> Vec<Step> {
             REGISTRIES,
         ]))],
         Unmerged::Text(text) => {
-            let mut run = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRIES]);
+            let mut run = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", REGISTRIES]);
             run.stdin = Some(Input::Bytes {
                 bytes: text.clone().into_bytes(),
                 shown: "registries.yaml: its entries as they are, without l8s's".to_owned(),
