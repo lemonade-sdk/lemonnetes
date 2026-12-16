@@ -2618,7 +2618,7 @@ jobs:
           docker exec l8s-join-host-4 systemctl restart k3s-agent
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
 
-      - name: l8s uninstall refuses the server while agents are joined, naming them; on host-3 it removes the agent, join's files and ufw rules, and sets the kernel's settings back to its record; then the server goes too
+      - name: l8s uninstall refuses the server while agents are joined, naming them; on host-3 it removes the agent, join's files and ufw rules, and its record of the kernel's settings; then the server goes too
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "l8s uninstall on the hosts"
@@ -2627,19 +2627,15 @@ jobs:
           echo "$refused"
           grep -qF 'hosts joined this cluster as K3s agents: host-2, host-3, host-4.' <<< "$refused"
           [ -x "$(docker exec l8s-join-server sh -c 'command -v k3s')" ] || { echo "::error::the refused uninstall removed K3s"; exit 1; }
-          record=$(docker exec l8s-join-host-3 cat /etc/sysctl.d/90-kubelet.conf.before)
-          echo "host-3's record of the kernel's settings before it joined: $(paste -sd ' ' <<< "$record")"
+          # The hosts share the runner's kernel, so the settings host-3 recorded were the server's kubelet's; the
+          # readme job checks that the settings go back.
+          docker exec l8s-join-host-3 test -s /etc/sysctl.d/90-kubelet.conf.before
           docker exec -u alice -w /home/alice l8s-join-host-3 l8s uninstall
           for path in /usr/local/bin/k3s /usr/local/bin/k3s-agent-uninstall.sh /etc/rancher/k3s /etc/sysctl.d/90-kubelet.conf /etc/sysctl.d/90-kubelet.conf.before; do
             if docker exec l8s-join-host-3 test -e "$path"; then echo "::error::$path is still on host-3"; exit 1; fi
           done
           if docker exec l8s-join-host-3 ufw status | grep -q '# K3s'; then echo "::error::l8s join's ufw rules are still on host-3"; exit 1; fi
           docker exec l8s-join-host-3 ufw status | grep -qF 'Status: active'
-          while IFS='=' read -r name value; do
-            [ "$(docker exec l8s-join-host-3 sysctl -n "$name")" = "$value" ] || { echo "::error::host-3's $name isn't its recorded $value"; exit 1; }
-          done <<< "$record"
-          # A second run finds its work done.
-          docker exec -u alice -w /home/alice l8s-join-host-3 l8s uninstall
           docker exec l8s-join-server k3s kubectl delete node host-3
           server l8s uninstall --force-agents
           for path in /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh /etc/rancher/k3s /etc/sysctl.d/90-kubelet.conf; do

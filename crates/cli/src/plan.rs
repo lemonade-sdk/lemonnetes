@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    self, HELM_MINIMUM, KERNEL_BEFORE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals,
+    self, HELM_MINIMUM, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals,
     check_helm, check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
@@ -399,7 +399,7 @@ pub enum Kube {
         release: String,
     },
     DeleteNamespace(String),
-    /// The label that keeps K3s's load balancer on the server's Node, off every Node.
+    /// The label that keeps K3s's load balancer on the server's Node, off that Node.
     ServiceLb,
 }
 
@@ -509,9 +509,9 @@ impl fmt::Display for Kube {
                 models,
             } => write!(
                 f,
-                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume, the Secrets l8s-registry-tls and l8s-proxy, and the NetworkPolicy {release}-metrics{}",
+                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume{}, and the NetworkPolicy {release}-metrics; and once no Helm release is left in {namespace}, the Secrets l8s-registry-tls and l8s-proxy",
                 if *models {
-                    format!(", and the models' volume, {release}-models")
+                    format!(", the models' volume, {release}-models")
                 } else {
                     String::new()
                 }
@@ -520,10 +520,13 @@ impl fmt::Display for Kube {
                 f,
                 "delete the gateway's certificate, Secret {namespace}/{release}-gateway-tls or, with cert-manager, its CA, {release}-gateway-ca, and the custom resource definitions of l8s.lemonade-server.ai, with every User and key on the cluster"
             ),
-            Kube::DeleteNamespace(name) => write!(f, "delete Namespace {name}, if it's there"),
+            Kube::DeleteNamespace(name) => write!(
+                f,
+                "delete Namespace {name}, if it's there and holds no more than Kubernetes puts in each, its root CA's ConfigMap and its default ServiceAccount"
+            ),
             Kube::ServiceLb => write!(
                 f,
-                "remove the label svccontroller.k3s.cattle.io/enablelb from each Node that has it, as l8s install gave the server's"
+                "remove the label svccontroller.k3s.cattle.io/enablelb=true from the server's Node, as the several-hosts playbook gives it"
             ),
         }
     }
@@ -580,7 +583,7 @@ pub enum Step {
     /// lets it.
     Removes(Removals),
     /// Root sets the kernel's settings back to what they were before l8s install or join changed
-    /// them, unless a kubelet that checks them still runs.
+    /// them, unless a kubelet still runs.
     Kernel,
     /// Root deletes the ufw rules l8s join added.
     JoinFirewall,
@@ -651,7 +654,7 @@ impl fmt::Display for Step {
             ),
             Step::Kernel => write!(
                 f,
-                "sudo sysctl -p {KERNEL_BEFORE}, then sudo rm -f it, or with no such record, sudo sysctl --system; unless a kubelet that checks the kernel's settings, with --protect-kernel-defaults, still runs here"
+                "if l8s's record {KERNEL_BEFORE} is here, and no kubelet, K3s, or RKE2 runs here: sudo rm -f {KUBELET_SYSCTLS_FILE}, sudo sysctl -p the record, sudo sysctl --system, then sudo rm -f the record"
             ),
             Step::JoinFirewall => write!(
                 f,

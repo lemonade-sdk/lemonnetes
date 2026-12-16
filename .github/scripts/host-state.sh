@@ -4,7 +4,7 @@
 # under /etc/rancher, /var/lib/rancher, and /var/lib/kubelet, and K3s's network links.
 set -euo pipefail
 
-sysctl kernel.panic kernel.panic_on_oops vm.overcommit_memory vm.panic_on_oom
+sysctl kernel.panic kernel.panic_on_oops vm.overcommit_memory vm.panic_on_oom kernel.keys.root_maxkeys kernel.keys.root_maxbytes
 ls -1 /etc/sysctl.d
 ls -1 /etc/systemd/system
 find /usr/local/bin -maxdepth 1 \( -name 'k3s*' -o -name kubectl -o -name crictl -o -name ctr \) | sort

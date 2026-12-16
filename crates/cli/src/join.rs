@@ -556,7 +556,7 @@ impl NewHost {
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
             kernel_before: (os == Os::Linux)
-                .then(|| kernel_before(Path::new("/proc/sys")))
+                .then(|| kernel_before(Path::new("/")))
                 .flatten(),
             proxy: Proxy::from_env(),
             report: Report::this(Path::new("/sys"), render_gid().ok()),
@@ -812,11 +812,9 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// The kernel's own defaults for the settings the kubelet changes.
-    const KERNEL_DEFAULTS: &str = "vm.panic_on_oom=0\nvm.overcommit_memory=0\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n";
-
     use super::*;
     use crate::config::{Dirs, File, Flags};
+    use crate::install::KERNEL_DEFAULTS;
     use crate::plan::{Input, golden};
 
     fn halo() -> Report {
