@@ -1722,7 +1722,15 @@ jobs:
 
       - name: Every request outside the switch to several hosts succeeded, with alice's one key, and the switch's pauses are measured
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/grow-requests.py "$RUNNER_TEMP/requests.log" "$RUNNER_TEMP/marks" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          status=0
+          python3 .github/scripts/grow-requests.py "$RUNNER_TEMP/requests.log" "$RUNNER_TEMP/marks" > "$RUNNER_TEMP/grow-summary.md" || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/grow-summary.md"
+          # Also as a notice, which the run's page shows to everyone, signed in or not.
+          echo "::notice title=grow pauses ($CASE)::$(grep '^ *- ' "$RUNNER_TEMP/grow-summary.md" | sed 's/^ *- //' | paste -sd' ' -)"
+          exit "$status"
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -1795,6 +1803,8 @@ jobs:
         timeout-minutes: 10
         run: |
           k() { docker exec l8s-join-server k3s kubectl "$@"; }
+          # kubectl wait finds no pod to wait for until CoreDNS's exists, and then fails at once.
+          timeout 300 bash -c 'until docker exec l8s-join-server k3s kubectl -n kube-system get pods -l k8s-app=kube-dns -o name | grep -q .; do sleep 2; done'
           k -n kube-system wait --for=condition=Ready pod -l k8s-app=kube-dns --timeout=3m
           ip=$(k -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
           # CoreDNS's readiness endpoint, from the server, every fifth of a second.
