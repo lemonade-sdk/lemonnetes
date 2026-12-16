@@ -558,8 +558,9 @@ fn chart_steps(
     steps
 }
 
-/// Waits for each Lemonade, then the gateway, if the release has one.
-fn rollout_steps(installed: &Settings) -> [Step; 2] {
+/// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
+/// register once Lemonade's pod has their memory.
+fn rollout_steps(installed: &Settings) -> [Step; 3] {
     [
         Step::Kube(Kube::Lemonades {
             namespace: installed.namespace.clone(),
@@ -568,6 +569,9 @@ fn rollout_steps(installed: &Settings) -> [Step; 2] {
         Step::Kube(Kube::Rollout {
             namespace: installed.namespace.clone(),
             deployment: format!("{}-gateway", installed.release),
+        }),
+        Step::Kube(Kube::Engines {
+            namespace: installed.namespace.clone(),
         }),
     ]
 }

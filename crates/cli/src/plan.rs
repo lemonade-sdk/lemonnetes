@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use control::crd::ModelDeployment;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
@@ -24,12 +25,14 @@ use crate::install::{
     self, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_k3s_networks,
     check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
+use crate::status::condition;
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
 /// How often a rollout's wait asks whether the scheduler has found no Node with room for a pod.
 const SCHEDULING_POLL: Duration = Duration::from_secs(10);
+const ENGINES_POLL: Duration = Duration::from_secs(2);
 
 /// What a command reads on standard input.
 #[derive(Clone, PartialEq, Eq)]
@@ -317,6 +320,11 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// Every engine's `ModelDeployment` in the namespace, Ready once its Lemonade has registered it,
+    /// as the gateway sees it; none without the gateway.
+    Engines {
+        namespace: String,
+    },
 }
 
 impl fmt::Display for Kube {
@@ -348,6 +356,11 @@ impl fmt::Display for Kube {
                 f,
                 "apply the custom resource definitions in {} server-side, as field manager helm, taking their fields",
                 path.display()
+            ),
+            Kube::Engines { namespace } => write!(
+                f,
+                "wait for each engine's ModelDeployment in {namespace} to be Ready, if the release has the gateway, for at most {}",
+                spoken(ROLLOUT_TIMEOUT)
             ),
         }
     }
@@ -627,6 +640,7 @@ impl Kube {
                 }
                 rollout(client, namespace, &names).await
             }
+            Kube::Engines { namespace } => engines_ready(client, namespace).await,
         }
     }
 }
@@ -698,6 +712,64 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
             spoken(ROLLOUT_TIMEOUT)
         ))
     })
+}
+
+/// Waits for every `ModelDeployment` in `namespace` to be Ready, for at most `ROLLOUT_TIMEOUT`,
+/// saying which it waits for and why, each time that changes.
+async fn engines_ready(client: Client, namespace: &str) -> Result<(), String> {
+    let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
+    let mut said = Vec::new();
+    let started = Instant::now();
+    loop {
+        let engines = match api.list(&ListParams::default()).await {
+            Ok(listed) => listed.items,
+            // Without the gateway, the release has no ModelDeployments, nor their definition.
+            Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
+            Err(e) => return Err(format!("listing ModelDeployments: {e}")),
+        };
+        let waiting = unready(&engines);
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        if waiting != said {
+            for (engine, why) in &waiting {
+                eprintln!("l8s: waiting for engine {engine}, {why}");
+            }
+            said = waiting;
+        }
+        if started.elapsed() >= ROLLOUT_TIMEOUT {
+            return Err(format!(
+                "{} weren't Ready in {}; l8s status says why",
+                said.iter()
+                    .map(|(e, _)| e.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                spoken(ROLLOUT_TIMEOUT)
+            ));
+        }
+        tokio::time::sleep(ENGINES_POLL).await;
+    }
+}
+
+/// Each of `engines` that isn't Ready, with its `Ready` condition's reason; `l8s status` gives the
+/// whole of why.
+pub fn unready(engines: &[ModelDeployment]) -> Vec<(String, String)> {
+    engines
+        .iter()
+        .filter(|engine| condition(engine.status.as_ref(), "Ready").is_err())
+        .map(|engine| {
+            let reason = engine
+                .status
+                .iter()
+                .flat_map(|s| &s.conditions)
+                .find(|c| c.type_ == "Ready")
+                .map_or("not yet seen by the gateway", |c| c.reason.as_str());
+            (
+                engine.metadata.name.clone().unwrap_or_default(),
+                reason.to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// A pod the scheduler found no Node with free memory for.
@@ -1206,6 +1278,36 @@ mod tests {
         assert_eq!(fs::read_to_string(&out).unwrap(), "before");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_install_waits_for_each_engine_not_yet_ready_and_says_its_reason() {
+        let engine = |name: &str, ready: Option<(&str, &str)>| -> ModelDeployment {
+            serde_json::from_value(serde_json::json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "ModelDeployment",
+                "metadata": {"name": name},
+                "spec": {"node": "node-a", "model": "m", "trustedFor": []},
+                "status": {"conditions": ready.map_or_else(Vec::new, |(status, reason)| vec![serde_json::json!({
+                    "type": "Ready", "status": status, "reason": reason, "message": "why",
+                    "lastTransitionTime": "2026-12-16T00:00:00Z"
+                })])}
+            }))
+            .unwrap()
+        };
+        let engines = [
+            engine("ready", Some(("True", "EngineReady"))),
+            engine("registering", Some(("False", "NotRegistered"))),
+            engine("new", None),
+        ];
+        assert_eq!(
+            unready(&engines),
+            [
+                ("registering".to_owned(), "NotRegistered".to_owned()),
+                ("new".to_owned(), "not yet seen by the gateway".to_owned()),
+            ]
+        );
+        assert_eq!(unready(&engines[..1]), []);
     }
 
     #[test]
