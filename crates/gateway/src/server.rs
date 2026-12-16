@@ -992,10 +992,9 @@ impl Gateway {
         let share_size = (self.body_budget_size / USER_SHARE).max(1);
         let (share, reads) = {
             let mut shares = self.user_shares.lock();
-            // A person's entry goes once nothing holds or awaits its permits.
-            shares.retain(|_, (share, reads)| {
-                Arc::strong_count(share) > 1 || Arc::strong_count(reads) > 1
-            });
+            // A person's entry goes once nothing holds or awaits its permits: a request holds its
+            // share from before it waits for a read until its body is sent.
+            shares.retain(|_, (share, _)| Arc::strong_count(share) > 1);
             shares
                 .entry(user.to_owned())
                 .or_insert_with(|| {
@@ -5969,6 +5968,55 @@ data: {"type":"message_start","message":{"content":[]}}
             let timed_out = read.await.unwrap().unwrap();
             assert_eq!(refusal_code(timed_out).await, "body_timeout");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_persons_share_stays_while_their_bodies_are_read_and_goes_once_none_is() {
+        let (control, _engines) = world(
+            &["finance"],
+            &[
+                ("alice", "finance", &["l8s-a"]),
+                ("bob", "finance", &["l8s-b"]),
+            ],
+            false,
+        );
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let stalled = |key: &str| {
+            Request::post("/v1/chat/completions")
+                .header(AUTHORIZATION, format!("Bearer {key}"))
+                .header(CONTENT_LENGTH, 10)
+                .body(StreamBody::new(stream::pending::<
+                    Result<Frame<Bytes>, Infallible>,
+                >()))
+                .unwrap()
+        };
+        let alice = tokio::spawn(gateway.clone().handle(stalled("l8s-a")));
+        tokio::task::yield_now().await;
+        let bob = tokio::spawn(gateway.clone().handle(stalled("l8s-b")));
+        tokio::task::yield_now().await;
+        assert_eq!(
+            gateway.user_shares.lock().len(),
+            2,
+            "alice's read holds hers"
+        );
+        for read in [alice, bob] {
+            let timed_out = read.await.unwrap().unwrap();
+            assert_eq!(refusal_code(timed_out).await, "body_timeout");
+        }
+        let again = tokio::spawn(gateway.clone().handle(stalled("l8s-b")));
+        tokio::task::yield_now().await;
+        assert_eq!(
+            gateway.user_shares.lock().len(),
+            1,
+            "alice's share went once nothing held it"
+        );
+        again.abort();
     }
 
     #[tokio::test(start_paused = true)]
