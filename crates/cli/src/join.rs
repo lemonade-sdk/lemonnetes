@@ -195,7 +195,7 @@ struct RegistryTls {
 }
 
 /// The one registry `registries`, a K3s server's registries.yaml, trusts with `REGISTRY_CA`.
-fn registry_of(registries: &str) -> Result<String, String> {
+pub fn registry_of(registries: &str) -> Result<String, String> {
     let parsed: Registries =
         serde_saphyr::from_str(registries).map_err(|e| format!("{REGISTRIES}: {e}"))?;
     let mut ours = parsed.configs.into_iter().filter_map(|(registry, config)| {
@@ -260,6 +260,33 @@ struct Link {
 struct LinkAddress {
     local: String,
     prefixlen: u32,
+}
+
+/// The IPv4 network, such as `192.168.1.0/24`, of this host's own address `address`, as iproute2's
+/// `ip` reads it: on the K3s server, the hosts' LAN, from which they pull from its registry.
+pub fn own_network(address: &str) -> Result<String, String> {
+    let ip: Ipv4Addr = address.parse().map_err(|_| {
+        format!("{address} isn't an IPv4 address of this host's, so l8s can't tell the hosts' network: set registry.clients in your values")
+    })?;
+    let output = Command::new("ip")
+        .args(["-j", "-4", "addr", "show"])
+        .output()
+        .map_err(|e| format!("ip, from iproute2, which l8s reads this host's network with: {e}"))?;
+    let links: Vec<Link> =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("ip -j -4 addr show: {e}"))?;
+    let length = links
+        .iter()
+        .flat_map(|link| &link.addr_info)
+        .find(|info| info.local == address)
+        .map(|info| info.prefixlen)
+        .filter(|length| *length <= 32)
+        .ok_or_else(|| {
+            format!(
+                "no network of this host's holds {address}: set registry.clients in your values"
+            )
+        })?;
+    let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
+    Ok(format!("{}/{length}", Ipv4Addr::from(u32::from(ip) & mask)))
 }
 
 /// The IPv4 network, such as `192.168.1.0/24`, this host shares with the K3s server at `server`,

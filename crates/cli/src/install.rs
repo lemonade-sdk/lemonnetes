@@ -92,6 +92,8 @@ pub struct Options {
     pub values: Vec<PathBuf>,
     /// The registry's host, as other hosts reach the K3s server, in place of its address.
     pub registry_host: Option<String>,
+    /// The host kind the K3s server takes when values first give a one-host install `hostKinds`.
+    pub server_kind: Option<String>,
 }
 
 impl Options {
@@ -99,7 +101,26 @@ impl Options {
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let upgrading = upgrades(self, settings)?;
         let (plan, installed) = if upgrading {
-            (upgrade(self, settings, RELEASE_VERSION)?, settings.clone())
+            let plan = upgrade(self, settings, RELEASE_VERSION)?;
+            match crate::grow::grow(self, settings).await? {
+                Some(grow) => {
+                    eprintln!(
+                        "l8s: this install runs on one host, {server}, and your values add hosts, so l8s upgrades twice: first running the registry on {server}, then with your values, {server} a host of kind {kind}. Its Lemonade serves until its host's own takes over, with a pause for that{rocm}.",
+                        server = grow.server,
+                        kind = grow.kind,
+                        rocm = if grow.rocm {
+                            ", and from before its ROCm build, which needs its GPU"
+                        } else {
+                            ""
+                        }
+                    );
+                    (
+                        crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?,
+                        settings.clone(),
+                    )
+                }
+                None => (plan, settings.clone()),
+            }
         } else {
             plan(
                 &Host::this(self, Path::new("/sys"))?,

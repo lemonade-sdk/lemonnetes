@@ -318,6 +318,19 @@ pub enum Kube {
     /// Labels the K3s server's Node so `ServiceLB` publishes the gateway's address there alone, as
     /// it does on one host, once other hosts join.
     EnableLb,
+    /// Creates the object in the bytes, a manifest, unless one of its name is there.
+    Apply(Box<Input>),
+    /// Sets a label on a Node, as a cluster admin.
+    LabelNode {
+        node: String,
+        label: String,
+        value: String,
+    },
+    /// Scales a Deployment to none, and waits for its pods to go.
+    ScaleToZero {
+        namespace: String,
+        deployment: String,
+    },
 }
 
 impl fmt::Display for Kube {
@@ -339,6 +352,23 @@ impl fmt::Display for Kube {
                 f,
                 "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
                 spoken(ROLLOUT_TIMEOUT)
+            ),
+            Kube::Apply(input) => match input.as_ref() {
+                Input::Bytes { shown, .. } => write!(f, "create {shown}, unless it's there"),
+                Input::File(path) => {
+                    write!(f, "create what {} holds, unless it's there", path.display())
+                }
+            },
+            Kube::LabelNode { node, label, value } => {
+                write!(f, "label Node {node} {label}={value}")
+            }
+            Kube::ScaleToZero {
+                namespace,
+                deployment,
+            } => write!(
+                f,
+                "scale Deployment {namespace}/{deployment} to 0, and wait for its pods to go, for at most {}",
+                spoken(NODE_TIMEOUT)
             ),
             Kube::EnableLb => write!(
                 f,
@@ -517,31 +547,7 @@ impl Kube {
                     .await
                     .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
             }
-            Kube::Namespace(name) => {
-                let namespace = Namespace {
-                    metadata: ObjectMeta {
-                        name: Some(name.clone()),
-                        labels: Some(
-                            [(
-                                "pod-security.kubernetes.io/enforce".to_owned(),
-                                "restricted".to_owned(),
-                            )]
-                            .into(),
-                        ),
-                        ..ObjectMeta::default()
-                    },
-                    ..Namespace::default()
-                };
-                Api::<Namespace>::all(client)
-                    .patch(
-                        name,
-                        &PatchParams::apply(FIELD_MANAGER),
-                        &Patch::Apply(&namespace),
-                    )
-                    .await
-                    .map(drop)
-                    .map_err(|e| format!("applying Namespace {name}: {e}"))
-            }
+            Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::Rollout {
                 namespace,
                 deployment,
@@ -596,8 +602,109 @@ impl Kube {
                 rollout(client, namespace, &names).await
             }
             Kube::EnableLb => enable_lb(client).await,
+            Kube::Apply(input) => create(client, input).await,
+            Kube::LabelNode { node, label, value } => label_node(client, node, label, value).await,
+            Kube::ScaleToZero {
+                namespace,
+                deployment,
+            } => scale_to_zero(client, namespace, deployment).await,
         }
     }
+}
+
+/// Creates or updates Namespace `name`, enforcing the restricted Pod Security Standard.
+async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
+    let namespace = Namespace {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            labels: Some(
+                [(
+                    "pod-security.kubernetes.io/enforce".to_owned(),
+                    "restricted".to_owned(),
+                )]
+                .into(),
+            ),
+            ..ObjectMeta::default()
+        },
+        ..Namespace::default()
+    };
+    Api::<Namespace>::all(client)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER),
+            &Patch::Apply(&namespace),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Namespace {name}: {e}"))
+}
+
+/// Creates the object `input` holds, a manifest, unless one of its name is there.
+async fn create(client: Client, input: &Input) -> Result<(), String> {
+    let bytes = match input {
+        Input::Bytes { bytes, .. } => bytes.clone(),
+        Input::File(path) => fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
+    };
+    let object: kube::api::DynamicObject =
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let types = object.types.clone().ok_or("the manifest has no kind")?;
+    let (group, version) = types
+        .api_version
+        .split_once('/')
+        .unwrap_or(("", types.api_version.as_str()));
+    let resource = kube::api::ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(
+        group,
+        version,
+        &types.kind,
+    ));
+    let name = object.metadata.name.clone().unwrap_or_default();
+    let namespace = object.metadata.namespace.clone().unwrap_or_default();
+    let api: Api<kube::api::DynamicObject> = Api::namespaced_with(client, &namespace, &resource);
+    match api.create(&kube::api::PostParams::default(), &object).await {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status)) if status.code == 409 => Ok(()),
+        Err(e) => Err(format!("creating {} {namespace}/{name}: {e}", types.kind)),
+    }
+}
+
+/// Scales Deployment `deployment` in `namespace` to none, and waits up to `NODE_TIMEOUT` for its
+/// pods to go, so another pod can take the devices they held.
+async fn scale_to_zero(client: Client, namespace: &str, deployment: &str) -> Result<(), String> {
+    let deployments: Api<Deployment> = Api::namespaced(client.clone(), namespace);
+    let scaled = deployments
+        .patch(
+            deployment,
+            &PatchParams::default(),
+            &Patch::Merge(&serde_json::json!({"spec": {"replicas": 0}})),
+        )
+        .await
+        .map_err(|e| format!("scaling Deployment {deployment} to 0: {e}"))?;
+    let selector = scaled
+        .spec
+        .selector
+        .match_labels
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let pods: Api<Pod> = Api::namespaced(client, namespace);
+    let gone = async {
+        loop {
+            if let Ok(listed) = pods.list(&ListParams::default().labels(&selector)).await
+                && listed.items.is_empty()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    tokio::time::timeout(NODE_TIMEOUT, gone).await.map_err(|_| {
+        format!(
+            "Deployment {deployment}'s pods were still there after {}",
+            spoken(NODE_TIMEOUT)
+        )
+    })
 }
 
 /// Labels each K3s server Node `ENABLE_LB`, waiting for one for at most `NODE_TIMEOUT`.
@@ -617,14 +724,20 @@ async fn enable_lb(client: Client) -> Result<(), String> {
     let servers = tokio::time::timeout(NODE_TIMEOUT, found)
         .await
         .map_err(|_| format!("no K3s server Node after {}", spoken(NODE_TIMEOUT)))?;
-    let label = serde_json::json!({"metadata": {"labels": {ENABLE_LB: "true"}}});
     for name in servers.into_iter().filter_map(|node| node.metadata.name) {
-        nodes
-            .patch(&name, &PatchParams::default(), &Patch::Merge(&label))
-            .await
-            .map_err(|e| format!("labeling Node {name} {ENABLE_LB}=true: {e}"))?;
+        label_node(nodes.clone().into_client(), &name, ENABLE_LB, "true").await?;
     }
     Ok(())
+}
+
+/// Sets `label` to `value` on Node `node`.
+async fn label_node(client: Client, node: &str, label: &str, value: &str) -> Result<(), String> {
+    let patch = serde_json::json!({"metadata": {"labels": {label: value}}});
+    Api::<Node>::all(client)
+        .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .map(drop)
+        .map_err(|e| format!("labeling Node {node} {label}={value}: {e}"))
 }
 
 /// The label that has K3s's `ServiceLB` publish a `LoadBalancer`'s address on those Nodes alone.

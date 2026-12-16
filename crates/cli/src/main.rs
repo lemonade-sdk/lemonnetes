@@ -16,6 +16,7 @@
 
 mod config;
 mod connect;
+mod grow;
 mod install;
 mod join;
 mod live;
@@ -128,6 +129,10 @@ enum Command {
         /// this host's address on its default route].
         #[arg(long, value_name = "HOST")]
         registry_host: Option<String>,
+        /// The host kind this K3s server takes when values first add hosts to a one-host install
+        /// [default: hostKinds' one kind].
+        #[arg(long, value_name = "KIND")]
+        server_kind: Option<String>,
     },
     /// On the K3s server, make join tokens for new hosts.
     #[command(subcommand)]
@@ -398,6 +403,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             device_groups,
             values,
             registry_host,
+            server_kind,
             ..
         } => {
             Options {
@@ -409,6 +415,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 device_groups,
                 values,
                 registry_host,
+                server_kind,
             }
             .run(&settings, dry_run)
             .await?;

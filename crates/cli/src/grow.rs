@@ -1,0 +1,372 @@
+//! The first `l8s install --values` that gives a one-host install `hostKinds`: two upgrades, the
+//! first running zot on the server, the second adding the hosts, with the server one of them, so its
+//! Lemonade serves until its own host's takes over.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use k8s_openapi::api::core::v1::{Node, Secret};
+use kube::Api;
+use kube::api::ListParams;
+use serde_json::{Map, Value, json};
+
+use crate::config::Settings;
+use crate::install::{Options, helm_output, upgrade_with};
+use crate::join::{own_network, registry_of};
+use crate::plan::{Input, Kube, Plan, Run, Step};
+use crate::registry::{CA_CERT, REGISTRIES, certificate};
+
+/// Secret zot serves with, as several-hosts.md step 6 makes it.
+pub const REGISTRY_TLS: &str = "l8s-registry-tls";
+/// The label that makes a Node a host of a kind.
+pub const HOST_KIND: &str = "node-restriction.kubernetes.io/l8s-host-kind";
+
+/// What growing a one-host install needs that its values don't say.
+#[derive(Debug)]
+pub struct Grow {
+    /// The K3s server's Node, where the gateway, zot, and the download Job run.
+    pub server: String,
+    /// The host kind the server takes, so its own Lemonade still serves.
+    pub kind: String,
+    /// The server's kind runs on `ROCm`, whose build Job needs the GPU the one-host Lemonade holds.
+    pub rocm: bool,
+    /// The values l8s sets ahead of yours: `node`, zot on it, and the registry's address and
+    /// clients where this host's registries.yaml names it.
+    pub values: Value,
+    /// Of your values, those the first upgrade takes: `node`, `zot`, and `registry`.
+    pub first: Value,
+    /// Secret `REGISTRY_TLS`, where the cluster lacks it, made from the CA l8s install keeps here.
+    pub tls: Option<Input>,
+}
+
+/// Merges `over` into `base` as Helm merges values files: maps key by key, anything else replaced.
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, over) => *base = over,
+    }
+}
+
+/// The values `files` set, merged in order.
+pub fn values_of(files: &[PathBuf]) -> Result<Value, String> {
+    let mut values = Value::Object(Map::new());
+    for file in files {
+        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let given: Value =
+            serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        if !given.is_null() {
+            merge(&mut values, given);
+        }
+    }
+    Ok(values)
+}
+
+fn has_hosts(values: &Value) -> bool {
+    values
+        .get("hostKinds")
+        .and_then(Value::as_object)
+        .is_some_and(|kinds| !kinds.is_empty())
+}
+
+/// The registry's host, of `registry`, a `host:port`.
+fn host_of(registry: &str) -> &str {
+    registry.rsplit_once(':').map_or(registry, |(host, _)| host)
+}
+
+/// Whether `options.values` give hosts to a release that has none, and if so, what growing it needs.
+pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>, String> {
+    let given = values_of(&options.values)?;
+    if !has_hosts(&given) {
+        return Ok(None);
+    }
+    let current: Value = serde_json::from_str(&helm_output(
+        settings,
+        &["get", "values", &settings.release, "--output", "json"],
+    )?)
+    .map_err(|e| e.to_string())?;
+    if has_hosts(&current) {
+        return Ok(None);
+    }
+    let client = settings.client(false).await?;
+    let server = match given
+        .get("node")
+        .or_else(|| current.get("node"))
+        .and_then(Value::as_str)
+    {
+        Some(node) if !node.is_empty() => node.to_owned(),
+        _ => server_node(client.clone()).await?,
+    };
+    let kinds = given
+        .get("hostKinds")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let kind = match (&options.server_kind, kinds.len()) {
+        (Some(kind), _) if kinds.contains_key(kind) => kind.clone(),
+        (Some(kind), _) => {
+            return Err(format!(
+                "--server-kind is {kind}, which hostKinds doesn't define: {}",
+                kinds.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        (None, 1) => kinds.keys().next().cloned().unwrap_or_default(),
+        (None, _) => {
+            return Err(format!(
+                "this install runs on one host, {server}, which serves on as a host of the kinds in hostKinds: name its kind with --server-kind, one of {}",
+                kinds.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    };
+    let backend = kinds
+        .get(&kind)
+        .and_then(|kind| kind.get("backend"))
+        .or_else(|| given.get("backend"))
+        .or_else(|| current.get("backend"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let pin = json!({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": [server]}]}]}}});
+    let mut values = Map::new();
+    values.insert("node".to_owned(), json!(server));
+    values.insert("zot".to_owned(), json!({"enabled": true, "affinity": pin}));
+    let registries = match fs::read_to_string(REGISTRIES) {
+        Ok(text) => Some(registry_of(&text)?),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{REGISTRIES}: {e}")),
+    };
+    if let Some(registry) = &registries {
+        values.insert(
+            "registry".to_owned(),
+            json!({"address": registry, "clients": [own_network(host_of(registry))?]}),
+        );
+    }
+    let first: Map<String, Value> = ["node", "zot", "registry"]
+        .into_iter()
+        .filter_map(|key| Some((key.to_owned(), given.get(key)?.clone())))
+        .collect();
+    let secrets: Api<Secret> = Api::namespaced(client, &settings.namespace);
+    let tls = if secrets
+        .get_opt(REGISTRY_TLS)
+        .await
+        .map_err(|e| format!("reading Secret {REGISTRY_TLS}: {e}"))?
+        .is_some()
+    {
+        None
+    } else {
+        let registry = given
+            .pointer("/registry/address")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or(registries)
+            .ok_or_else(|| format!("Secret {REGISTRY_TLS} isn't in {} and this host has no {REGISTRIES}: on the K3s server, run l8s install first, which sets up the registry, or create the Secret as several-hosts.md step 6 says", settings.namespace))?;
+        Some(tls_secret(
+            &settings.dirs.config,
+            host_of(&registry),
+            &settings.namespace,
+        )?)
+    };
+    Ok(Some(Grow {
+        server,
+        kind,
+        rocm: backend == "rocm",
+        values: Value::Object(values),
+        first: Value::Object(first),
+        tls,
+    }))
+}
+
+/// Secret `REGISTRY_TLS`'s manifest, with a certificate for `host` and the registry's Service in
+/// `namespace`, signed by the CA in `dir`.
+fn tls_secret(dir: &Path, host: &str, namespace: &str) -> Result<Input, String> {
+    let (cert, key) = certificate(dir, host, namespace)?;
+    let ca = fs::read_to_string(dir.join(CA_CERT))
+        .map_err(|e| format!("{}: {e}", dir.join(CA_CERT).display()))?;
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": REGISTRY_TLS, "namespace": namespace},
+        "stringData": {"tls.crt": cert, "tls.key": key, "ca.crt": ca},
+    });
+    Ok(Input::Bytes {
+        bytes: secret.to_string().into_bytes(),
+        shown: format!(
+            "Secret {namespace}/{REGISTRY_TLS}: zot's certificate for {host} and its Service, signed by the CA in {}, and that CA",
+            dir.display()
+        ),
+    })
+}
+
+/// The K3s server's Node: the cluster's one control-plane Node, else its only Node.
+async fn server_node(client: kube::Client) -> Result<String, String> {
+    let nodes: Api<Node> = Api::all(client);
+    let named = |list: Vec<Node>| -> Vec<String> {
+        list.into_iter()
+            .filter_map(|node| node.metadata.name)
+            .collect()
+    };
+    let servers = named(
+        nodes
+            .list(&ListParams::default().labels("node-role.kubernetes.io/control-plane"))
+            .await
+            .map_err(|e| format!("listing Nodes: {e}"))?
+            .items,
+    );
+    let all = named(
+        nodes
+            .list(&ListParams::default())
+            .await
+            .map_err(|e| format!("listing Nodes: {e}"))?
+            .items,
+    );
+    match (servers.as_slice(), all.as_slice()) {
+        ([server], _) | ([], [server]) => Ok(server.clone()),
+        _ => Err(
+            "this cluster has no one server Node: set node, in your values, to the K3s server's"
+                .to_owned(),
+        ),
+    }
+}
+
+/// The steps that grow the release: the values l8s sets, Secret `REGISTRY_TLS` if it's needed, an
+/// upgrade that runs zot on one host, the server labeled a host of its kind, and the upgrade with
+/// your values.
+pub fn plan(
+    grow: &Grow,
+    options: &Options,
+    settings: &Settings,
+    version: Option<&str>,
+) -> Result<Plan, String> {
+    let file = |name: &str, value: &Value, shown: String| {
+        let path = settings.dirs.cache.join(name);
+        let mut write = Run::new(["install", "-D", "-m", "0644", "/dev/stdin"]);
+        write.argv.push(path.display().to_string());
+        write.stdin = Some(Input::Bytes {
+            bytes: value.to_string().into_bytes(),
+            shown,
+        });
+        (Step::Run(write), path.display().to_string())
+    };
+    let (set, ours) = file(
+        "grow-values.json",
+        &grow.values,
+        format!(
+            "node {}, zot pinned to it, and the registry its registries.yaml names",
+            grow.server
+        ),
+    );
+    let (yours, first) = file(
+        "grow-first-values.json",
+        &grow.first,
+        "node, zot, and registry, as your values set them".to_owned(),
+    );
+    let mut steps = vec![set, yours];
+    if let Some(tls) = &grow.tls {
+        steps.push(Step::Kube(Kube::Apply(Box::new(tls.clone()))));
+    }
+    steps.extend(
+        upgrade_with(
+            settings,
+            version,
+            ["-f".to_owned(), ours.clone(), "-f".to_owned(), first],
+        )?
+        .0,
+    );
+    steps.push(Step::Kube(Kube::LabelNode {
+        node: grow.server.clone(),
+        label: HOST_KIND.to_owned(),
+        value: grow.kind.clone(),
+    }));
+    if grow.rocm {
+        steps.push(Step::Kube(Kube::ScaleToZero {
+            namespace: settings.namespace.clone(),
+            deployment: settings.release.clone(),
+        }));
+    }
+    steps.extend(
+        upgrade_with(
+            settings,
+            version,
+            ["-f".to_owned(), ours].into_iter().chain(
+                options
+                    .values
+                    .iter()
+                    .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+            ),
+        )?
+        .0,
+    );
+    Ok(Plan(steps))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Dirs, File, Flags};
+    use crate::plan::golden;
+
+    #[cfg(unix)]
+    #[test]
+    fn growing_upgrades_with_the_registry_on_one_host_then_labels_the_server_then_adds_the_hosts() {
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+                chart_version: Some("0.1.0".to_owned()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::from("/home/alice/.config/l8s"),
+                cache: PathBuf::from("/home/alice/.cache/l8s"),
+            },
+        );
+        let options = Options {
+            values: vec![PathBuf::from("/home/alice/hosts.yaml")],
+            ..Options::default()
+        };
+        let grow = Grow {
+            server: "host-1".to_owned(),
+            kind: "w7900".to_owned(),
+            rocm: true,
+            values: json!({"node": "host-1"}),
+            first: json!({}),
+            tls: Some(Input::Bytes {
+                bytes: b"{}".to_vec(),
+                shown: "Secret lemonade/l8s-registry-tls: zot's certificate".to_owned(),
+            }),
+        };
+        golden(
+            "install-grow",
+            &plan(&grow, &options, &settings, None).unwrap(),
+        );
+    }
+
+    #[test]
+    fn values_files_merge_as_helm_merges_them() {
+        let dir = std::env::temp_dir().join(format!("l8s-grow-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.yaml"), dir.join("b.yaml"));
+        fs::write(
+            &a,
+            "node: server\nzot: {enabled: true, pvc: {storage: 10Gi}}\nengines: [a]\n",
+        )
+        .unwrap();
+        fs::write(
+            &b,
+            "zot: {pvc: {storage: 20Gi}}\nengines: [b]\nhostKinds: {gpu: {}}\n",
+        )
+        .unwrap();
+        let values = values_of(&[a, b]).unwrap();
+        assert_eq!(
+            values,
+            json!({"node": "server", "zot": {"enabled": true, "pvc": {"storage": "20Gi"}}, "engines": ["b"], "hostKinds": {"gpu": {}}})
+        );
+        assert!(has_hosts(&values));
+        assert!(!has_hosts(&json!({"hostKinds": {}})));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
