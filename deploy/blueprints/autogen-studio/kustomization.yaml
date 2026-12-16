@@ -1,3 +1,0 @@
-namespace: bp-studio
-resources: [chart]
-components: [../key-sidecar, ../amd64]
