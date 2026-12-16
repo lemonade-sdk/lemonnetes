@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # From a blueprint's app container, through its key sidecar: /m/MODEL/v1/models lists MODEL alone, and a path whose
 # MODEL isn't a Lemonnetes model name (., .., or an encoded slash) isn't answered by the sidecar, but reaches the gateway
-# as it is, which serves no such path.
+# as it is, which serves no such path. And the app container holds no key: no /etc/l8s-key, and no key in its environment.
 set -euo pipefail
 
 namespace=${1:?usage: key-sidecar-check.sh NAMESPACE DEPLOYMENT CONTAINER MODEL}
@@ -29,3 +29,11 @@ for path in ("/m/../v1/models", "/m/./v1/models", "/m/..%2Fv1/models", "/m/a%2Fb
     assert status == 404 and "owned_by" not in body, (path, status, body)
 print(f"the key sidecar lists {model} alone at /m/{model}/v1/models, and passes 5 malformed paths to the gateway, which answers 404")
 ' "$model"
+kubectl -n "$namespace" exec "deploy/$deployment" -c "$container" -- test ! -e /etc/l8s-key ||
+  { echo "the app container $container mounts /etc/l8s-key"; exit 1; }
+key=$(kubectl -n "$namespace" get secret l8s-key -o go-template='{{.data.key | base64decode}}')
+if kubectl -n "$namespace" exec "deploy/$deployment" -c "$container" -- cat /proc/1/environ | tr '\0' '\n' | grep -qF -- "$key"; then
+  echo "the app container $container has the key in its environment"
+  exit 1
+fi
+echo "the app container $container has no /etc/l8s-key, and no key in its environment"
