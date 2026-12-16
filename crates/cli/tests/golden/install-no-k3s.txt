@@ -12,6 +12,7 @@ Plan:
   [helm]  helm upgrade --install amd-gpu /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5 --namespace kube-system --kubeconfig /home/alice/kind.yaml, unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu
   [helm]  (umask 077; helm show crds deploy/chart/lemonnetes --namespace ai --kubeconfig /home/alice/kind.yaml > /home/alice/.cache/l8s/crds.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields
+  [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [check] helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --namespace ai --kubeconfig /home/alice/kind.yaml --dry-run=server -o json, then say what the download fetches, and stop unless the models' files fit the models' volume, and Lemonade's memory request fits a Node's allocatable memory
   [helm]  helm upgrade --install lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --namespace ai --kubeconfig /home/alice/kind.yaml
   [kube]  wait for each host's Lemonade Deployment in ai to roll out, for at most 15 min, unless a pod requests more memory than any Node has

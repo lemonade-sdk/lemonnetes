@@ -1436,6 +1436,7 @@ fn chart_steps(
         installed.chart_version.as_ref(),
     ));
     steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
+    steps.push(Step::Release);
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
@@ -1668,6 +1669,7 @@ pub fn upgrade_with(
     );
     args.extend(values);
     let upgrade = helm(settings, args, &settings.namespace);
+    steps.push(Step::Release);
     steps.push(Step::Fits(Box::new(Fits::before(
         &upgrade,
         local_disk(settings),
@@ -2034,6 +2036,35 @@ fn found(status: Result<String, String>, bootstrap: bool) -> Result<bool, String
         }
         Err(e) => Err(e),
     }
+}
+
+/// Refuses a release Helm holds as `pending-install`, `pending-upgrade`, or `pending-rollback`,
+/// from a run that stopped partway, saying how to free it; Helm itself only says "another
+/// operation (install/upgrade/rollback) is in progress".
+pub fn check_release(settings: &Settings) -> Result<(), String> {
+    let status = match helm_output(settings, &["status", &settings.release, "-o", "json"]) {
+        Ok(status) => status,
+        Err(e) if e.contains("release: not found") => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let status: Value = serde_json::from_str(&status).map_err(|e| format!("helm status: {e}"))?;
+    let state = status
+        .pointer("/info/status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let (release, namespace) = (&settings.release, &settings.namespace);
+    let free = match state {
+        "pending-install" => format!(
+            "remove it with helm -n {namespace} uninstall {release}, which keeps the models' volume"
+        ),
+        "pending-upgrade" | "pending-rollback" => format!(
+            "return it to its last deployed revision with helm -n {namespace} rollback {release}, which starts Lemonade again if the upgrade stopped it"
+        ),
+        _ => return Ok(()),
+    };
+    Err(format!(
+        "Helm holds release {release} in {namespace} as {state}: an install, upgrade, or rollback stopped partway, as when it was killed, and Helm changes no release it holds so. Unless another l8s install or helm command is running on it now, {free}, then run l8s install again"
+    ))
 }
 
 /// Runs helm and returns what it printed.
@@ -4415,6 +4446,81 @@ mod tests {
         assert!(
             second.is_none(),
             "beside ROCm's own DaemonSet, l8s installed a second plugin"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
+    async fn a_release_a_killed_helm_left_pending_install_is_named_with_how_to_free_it() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-pending-{}", std::process::id()));
+        let chart = dir.join("stuck");
+        fs::create_dir_all(chart.join("templates")).unwrap();
+        fs::write(
+            chart.join("Chart.yaml"),
+            "apiVersion: v2\nname: stuck\nversion: 0.1.0\n",
+        )
+        .unwrap();
+        // A pre-install hook whose image never pulls, so Helm waits on it until it's killed.
+        fs::write(
+            chart.join("templates/hook.yaml"),
+            "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: stuck\n  annotations:\n    helm.sh/hook: pre-install\nspec:\n  template:\n    spec:\n      restartPolicy: Never\n      containers:\n        - name: stuck\n          image: registry.invalid/l8s-test/never:0\n",
+        )
+        .unwrap();
+        let namespace = "l8s-install-test-pending";
+        let settings = Settings {
+            namespace: namespace.to_owned(),
+            release: "stuck".to_owned(),
+            ..settings(
+                Flags {
+                    kubeconfig: Some(PathBuf::from(&kubeconfig)),
+                    chart: Some(chart.display().to_string()),
+                    ..Flags::default()
+                },
+                &dir.join("config").display().to_string(),
+                &dir.join("cache").display().to_string(),
+            )
+        };
+        let mut install = Command::new("helm")
+            .args([
+                "install",
+                "stuck",
+                &chart.display().to_string(),
+                "--create-namespace",
+            ])
+            .args(settings.helm_flags())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let client = settings.client(false).await.unwrap();
+        let jobs = Api::<k8s_openapi::api::batch::v1::Job>::namespaced(client.clone(), namespace);
+        while jobs.get_opt("stuck").await.ok().flatten().is_none() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        install.kill().unwrap();
+        install.wait().unwrap();
+
+        let refused = upgrade_with(&settings, None, Vec::<String>::new())
+            .unwrap()
+            .run(&settings)
+            .await;
+        let _ = helm_output(&settings, &["uninstall", "stuck", "--no-hooks"]);
+        let _ = Api::<k8s_openapi::api::core::v1::Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await;
+        let _ = fs::remove_dir_all(&dir);
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "Helm holds release stuck in {namespace} as pending-install"
+            )),
+            "{refused}"
+        );
+        assert!(
+            refused.contains(&format!("helm -n {namespace} uninstall stuck")),
+            "{refused}"
         );
     }
 

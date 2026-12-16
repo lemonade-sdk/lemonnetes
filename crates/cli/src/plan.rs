@@ -28,7 +28,7 @@ use crate::fits::Fits;
 use crate::install::{
     self, HELM_MINIMUM, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
     Removals, amd_device_plugin, check_helm, check_k3s_here, check_kubernetes_version,
-    check_rancher_desktop, k3s_network, rancher_desktop_settings,
+    check_rancher_desktop, check_release, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
@@ -627,6 +627,9 @@ pub enum Step {
     Removes(Removals),
     /// Says what the next Helm upgrade downloads, and stops unless it fits.
     Fits(Box<Fits>),
+    /// Stops if Helm holds the release pending, from an install, upgrade, or rollback that
+    /// stopped partway, which Helm then refuses to change.
+    Release,
 }
 
 impl Step {
@@ -639,7 +642,8 @@ impl Step {
             | Step::RancherDesktop
             | Step::K3sHere { .. }
             | Step::Removes(_)
-            | Step::Fits(_) => "check",
+            | Step::Fits(_)
+            | Step::Release => "check",
             Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } | Step::Private { .. } => {
                 "write"
             }
@@ -677,6 +681,10 @@ impl fmt::Display for Step {
             Step::RancherDesktop => write!(
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
+            ),
+            Step::Release => write!(
+                f,
+                "stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway"
             ),
             Step::K3sHere { kubeconfig, .. } => write!(
                 f,
@@ -815,6 +823,7 @@ impl Plan {
                     fits.check(client.clone().ok_or("no client")?, settings)
                         .await?;
                 }
+                Step::Release => check_release(settings)?,
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
