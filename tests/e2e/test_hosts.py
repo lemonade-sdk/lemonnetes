@@ -332,7 +332,16 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
         )
 
 
-def test_agent_sandboxs_controller_runs_on_the_server_pinned_by_its_node_name(gateway):
+@pytest.mark.parametrize(
+    ("namespace", "app"),
+    [
+        ("agent-sandbox-system", "agent-sandbox-controller"),
+        ("kube-system", "local-path-provisioner"),
+    ],
+)
+def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinned_by_its_node_name(
+    gateway, namespace, app
+):
     """Its token creates pods in every namespace, so pods that mount any Secret, and a host's root
     could read it there."""
     pods = json.loads(
@@ -340,11 +349,11 @@ def test_agent_sandboxs_controller_runs_on_the_server_pinned_by_its_node_name(ga
             [
                 "kubectl",
                 "-n",
-                "agent-sandbox-system",
+                namespace,
                 "get",
                 "pods",
                 "-l",
-                "app=agent-sandbox-controller",
+                f"app={app}",
                 "-o",
                 "json",
             ],

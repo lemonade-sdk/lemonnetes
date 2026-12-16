@@ -639,7 +639,7 @@ tests:
           path: kind
           value: Job
 
-  - it: puts pods that hold people's keys on the server by its Node's name, in a namespace l8s connect labels or one labeled on-server
+  - it: puts pods that hold people's keys on the server by its Node's name, in a namespace l8s connect labels or one labeled on-server, and K3s's local-path provisioner, whose token creates pods anywhere
     template: cluster.yaml
     asserts:
       - matchRegex:
@@ -666,6 +666,14 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-1
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            objectSelector: {matchLabels: {app: local-path-provisioner}}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-2
 
   - it: refuses a pod there that names a Node but the server, or is bound to one, since the kubelet of a pod's Node reads its Secrets
     template: cluster.yaml
@@ -697,6 +705,14 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-nodes-1
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            objectSelector: {matchLabels: {app: local-path-provisioner}}
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes-2
 
   - it: refuses every pod a node creates, a static pod's mirror, in the release's namespace, its sandboxes', and those labeled on-server
     template: cluster.yaml
