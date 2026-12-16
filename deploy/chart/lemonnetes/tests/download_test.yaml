@@ -796,6 +796,19 @@ tests:
         template: scale.yaml
         documentIndex: 1
 
+  - it: on one host, fails a run rendered with Lemonade on its builds, as a rollback reuses, once those builds are gone, rather than leave Lemonade without them
+    template: download.yaml
+    documentIndex: 2
+    set:
+      image: example.com/lemonade-server:test
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+    kubernetesProvider: *running
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\nif \[ ! -e "\$LEMONADE_CACHE_DIR/l8s-installed" \]; then\n *echo "l8s: this revision''s engine builds, key 078febcd74933751, are no longer on the models'' volume, [^"]*Upgrade with this revision''s values instead, which installs them again\."\n *exit 1\nfi\n'
+
   - it: on one host, stops Lemonade and holds its devices for builds Lemonade picks by them, when its pod runs another key, or none Helm can read, as under Argo CD
     set:
       image: example.com/lemonade-server:test

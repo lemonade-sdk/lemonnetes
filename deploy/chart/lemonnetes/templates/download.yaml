@@ -164,12 +164,12 @@ spec:
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
-              {{- if or .Values.hosts (not $builds.devices) $builds.changed }}
               {{- /* Before the imports: importing an flm model runs FastFlowLM's own download, from its build. On one host,
               each key's builds go in a directory of their own, so a serving engine keeps its own until Lemonade restarts. */}}
               {{- if not .Values.hosts }}
               if [ ! -e "$LEMONADE_CACHE_DIR/l8s-installed" ]; then
               {{- end }}
+              {{- if or .Values.hosts (not $builds.devices) $builds.changed }}
               for build in {{ $builds.list | join " " }}; do
                 recipe=${build%%:*}
                 backend=${build#*:}
@@ -182,6 +182,14 @@ spec:
               done
               {{- if not .Values.hosts }}
               touch "$LEMONADE_CACHE_DIR/l8s-installed"
+              {{- end }}
+              {{- else }}
+              {{- /* Rendered when Lemonade already ran these builds, so this Job holds none of its devices to install them
+              with. A rollback reuses that rendering, after later upgrades may have deleted them. */}}
+                echo "l8s: this revision's engine builds, key {{ $builds.key }}, are no longer on the models' volume, and installing them needs Lemonade's devices, which this run doesn't hold, so Lemonade keeps running its own. Upgrade with this revision's values instead, which installs them again."
+                exit 1
+              {{- end }}
+              {{- if not .Values.hosts }}
               fi
               {{- /* This key's builds, the key Lemonade's pod runs, as Helm reads it, and the newest other key whose
               download finished, which a Lemonade still stopping may run; with none finished, the newest other. */}}
@@ -189,7 +197,6 @@ spec:
                 grep -vxF {{ $builds.key }} | head -n 1)
               ls /var/lib/lemonade/builds 2>/dev/null | grep -vxF -e {{ $builds.key }} {{- with $builds.running }} -e {{ . }}{{ end }} -e "$finished" |
                 while read -r old; do rm -rf "/var/lib/lemonade/builds/$old"; done
-              {{- end }}
               {{- end }}
               {{- /* Only this Job can delete from the volume. It deletes what its last success found undeclared, if still
               undeclared, a revision late, since Lemonade unloads an undeclared engine only once its answers end. */}}
