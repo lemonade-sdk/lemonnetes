@@ -15,6 +15,7 @@
 )]
 
 pub mod fields;
+pub mod jobs;
 pub mod label;
 pub mod metrics;
 pub mod refusal;

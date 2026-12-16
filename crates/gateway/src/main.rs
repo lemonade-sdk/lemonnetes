@@ -69,6 +69,10 @@ const DRAIN_SECONDS: u64 = 600;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = args.split_first() {
+        return gateway::jobs::run(command, rest);
+    }
     // Lossless: a stalled log pipe makes writers wait once the buffer is full, but drops no audit
     // line; until then, workers never block on it while control holds its lock.
     let (writer, flush) = NonBlockingBuilder::default()
