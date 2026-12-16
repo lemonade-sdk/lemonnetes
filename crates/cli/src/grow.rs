@@ -3,7 +3,7 @@
 //! several first, in two upgrades, the first running zot on the server, the second adding the
 //! hosts, the server one of them, so its Lemonade serves until its own host's takes over.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,8 @@ pub struct Grow {
     /// When switching, the tags of the engines the server served alone, which it's labeled for, so
     /// it serves them still.
     pub server_tags: Vec<String>,
+    /// Each Node's UID as l8s found it, by name, so a Node made again since takes no label.
+    pub uids: BTreeMap<String, String>,
     /// The host kinds l8s makes, of joined hosts' reports, and when switching with values that
     /// give none, the server's, which the last upgrade takes.
     pub hosts: Option<Value>,
@@ -235,6 +237,10 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         switch,
         labels,
         server_tags,
+        uids: nodes
+            .iter()
+            .filter_map(|node| Some((node.metadata.name.clone()?, node.metadata.uid.clone()?)))
+            .collect(),
         hosts: (!added.is_empty()).then(|| json!({"hostKinds": added})),
         rocm: backend == "rocm",
         values: Value::Object(values),
@@ -526,20 +532,24 @@ pub fn plan(
             name: "l8s-registry".to_owned(),
         }));
     }
-    steps.extend(grow.labels.iter().map(|(node, kind)| {
+    let label = |node: &String, label: String, value: String| {
         Step::Kube(Kube::LabelNode {
+            uid: grow.uids.get(node).cloned(),
             node: node.clone(),
-            label: HOST_KIND.to_owned(),
-            value: kind.clone(),
+            label,
+            value,
         })
-    }));
-    steps.extend(grow.server_tags.iter().map(|tag| {
-        Step::Kube(Kube::LabelNode {
-            node: grow.server.clone(),
-            label: format!("{TAG}{tag}"),
-            value: "true".to_owned(),
-        })
-    }));
+    };
+    steps.extend(
+        grow.labels
+            .iter()
+            .map(|(node, kind)| label(node, HOST_KIND.to_owned(), kind.clone())),
+    );
+    steps.extend(
+        grow.server_tags
+            .iter()
+            .map(|tag| label(&grow.server, format!("{TAG}{tag}"), "true".to_owned())),
+    );
     if grow.switch && grow.rocm {
         steps.push(Step::Kube(Kube::ScaleToZero {
             namespace: settings.namespace.clone(),
@@ -598,6 +608,7 @@ mod tests {
                 ("host-2".to_owned(), "gfx1151".to_owned()),
             ],
             server_tags: vec!["finance".to_owned()],
+            uids: BTreeMap::from([("host-2".to_owned(), "uid-of-host-2".to_owned())]),
             rocm: true,
             values: json!({"node": "host-1"}),
             first: json!({}),
@@ -662,6 +673,7 @@ mod tests {
             switch: true,
             labels: vec![("host-1".to_owned(), "cpu".to_owned())],
             server_tags: Vec::new(),
+            uids: BTreeMap::new(),
             rocm: false,
             values: json!({}),
             first: json!({}),

@@ -332,6 +332,9 @@ pub enum Kube {
         node: String,
         label: String,
         value: String,
+        /// The UID the Node had when l8s chose it, if it did: a Node made again since, under its
+        /// name, takes no label, and the step fails.
+        uid: Option<String>,
     },
     /// Removes a label from a Node, as a cluster admin.
     UnlabelNode {
@@ -392,8 +395,17 @@ impl fmt::Display for Kube {
                 crate::grow::REGISTRY_TLS,
                 config.display()
             ),
-            Kube::LabelNode { node, label, value } => {
-                write!(f, "label Node {node} {label}={value}")
+            Kube::LabelNode {
+                node,
+                label,
+                value,
+                uid,
+            } => {
+                write!(f, "label Node {node} {label}={value}")?;
+                match uid {
+                    Some(uid) => write!(f, ", while its UID is {uid}"),
+                    None => Ok(()),
+                }
             }
             Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
             Kube::Admit {
@@ -650,6 +662,22 @@ fn save(path: &Path, input: &Input) -> Result<(), String> {
 }
 
 impl Kube {
+    /// Runs a `LabelNode` or `UnlabelNode` step.
+    async fn label(&self, client: Client) -> Result<(), String> {
+        match self {
+            Kube::LabelNode {
+                node,
+                label,
+                value,
+                uid,
+            } => label_node(client, node, label, json!(value), uid.as_deref()).await,
+            Kube::UnlabelNode { node, label } => {
+                label_node(client, node, label, Value::Null, None).await
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
             Kube::WaitNode => {
@@ -728,10 +756,7 @@ impl Kube {
                 host,
                 namespace,
             } => create(client, &crate::grow::tls_secret(config, host, namespace)?).await,
-            Kube::LabelNode { node, label, value } => {
-                label_node(client, node, label, json!(value)).await
-            }
-            Kube::UnlabelNode { node, label } => label_node(client, node, label, Value::Null).await,
+            Kube::LabelNode { .. } | Kube::UnlabelNode { .. } => self.label(client).await,
             Kube::Admit {
                 namespace,
                 config_map,
@@ -890,7 +915,14 @@ async fn enable_lb(client: Client) -> Result<(), String> {
         .await
         .map_err(|_| format!("no K3s server Node after {}", spoken(NODE_TIMEOUT)))?;
     for name in servers.into_iter().filter_map(|node| node.metadata.name) {
-        label_node(nodes.clone().into_client(), &name, ENABLE_LB, json!("true")).await?;
+        label_node(
+            nodes.clone().into_client(),
+            &name,
+            ENABLE_LB,
+            json!("true"),
+            None,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -906,13 +938,40 @@ async fn unannotate_node(client: Client, node: &str, annotation: &str) -> Result
 }
 
 /// Sets `label` to `value` on Node `node`, or with null, removes it.
-async fn label_node(client: Client, node: &str, label: &str, value: Value) -> Result<(), String> {
-    let patch = serde_json::json!({"metadata": {"labels": {label: value}}});
-    Api::<Node>::all(client)
-        .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
+/// Sets, or with a null `value` removes, Node `node`'s `label`; with `uid`, only while the Node has
+/// that UID, which the patch carries, so the API server refuses it for a Node made again.
+async fn label_node(
+    client: Client,
+    node: &str,
+    label: &str,
+    value: Value,
+    uid: Option<&str>,
+) -> Result<(), String> {
+    let mut metadata = serde_json::Map::new();
+    metadata.insert("labels".to_owned(), json!({label: value}));
+    if let Some(uid) = uid {
+        metadata.insert("uid".to_owned(), json!(uid));
+    }
+    match Api::<Node>::all(client)
+        .patch(
+            node,
+            &PatchParams::default(),
+            &Patch::Merge(&json!({"metadata": metadata})),
+        )
         .await
-        .map(drop)
-        .map_err(|e| format!("setting Node {node}'s label {label}: {e}"))
+    {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status))
+            if uid.is_some() && (status.code == 409 || status.code == 422) =>
+        {
+            Err(format!(
+                "Node {node} isn't the one l8s chose, whose UID was {}: it was made again under that name, so l8s labels nothing; add it again with l8s node add or l8s node admit ({})",
+                uid.unwrap_or_default(),
+                status.message
+            ))
+        }
+        Err(e) => Err(format!("setting Node {node}'s label {label}: {e}")),
+    }
 }
 
 /// The label that has K3s's `ServiceLB` publish a `LoadBalancer`'s address on those Nodes alone.
@@ -1117,6 +1176,62 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_node_made_again_under_its_name_takes_no_label_meant_for_the_one_before() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let nodes: Api<Node> = Api::all(client.clone());
+        let name = format!("l8s-plan-test-uid-{}", std::process::id());
+        let node: Node = serde_json::from_value(json!({"metadata": {"name": name}})).unwrap();
+        let make = || async {
+            nodes
+                .create(&kube::api::PostParams::default(), &node)
+                .await
+                .unwrap()
+                .metadata
+                .uid
+                .unwrap()
+        };
+        let before = make().await;
+        nodes
+            .delete(&name, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let after = make().await;
+        let label = |uid: &str| Kube::LabelNode {
+            node: name.clone(),
+            label: "l8s.lemonade-server.ai/plan-test".to_owned(),
+            value: "true".to_owned(),
+            uid: Some(uid.to_owned()),
+        };
+        let refused = label(&before).run(client.clone()).await;
+        let labels = |node: Node| node.metadata.labels.unwrap_or_default();
+        let unlabeled = labels(nodes.get(&name).await.unwrap());
+        label(&after).run(client.clone()).await.unwrap();
+        let labeled = labels(nodes.get(&name).await.unwrap());
+        nodes
+            .delete(&name, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("made again"), "{refused}");
+        assert!(!unlabeled.contains_key("l8s.lemonade-server.ai/plan-test"));
+        assert_eq!(
+            labeled
+                .get("l8s.lemonade-server.ai/plan-test")
+                .map(String::as_str),
+            Some("true")
+        );
+    }
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]

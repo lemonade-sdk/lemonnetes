@@ -294,6 +294,7 @@ pub async fn add(
     println!("printf '%s\\n' '{line}' | l8s join --name {name}");
     let admission = wait_to_join(&nodes, name, &token.join_id, since, ttl).await?;
     eprintln!("l8s: {name} joined.");
+    let uid = admission.uid.clone();
     Plan(vec![admit(name, Some(admission))])
         .run(settings)
         .await?;
@@ -304,6 +305,7 @@ pub async fn add(
                 node: name.to_owned(),
                 label: format!("{TAG}{tag}"),
                 value: "true".to_owned(),
+                uid: Some(uid.clone()),
             })
         })
         .collect();
@@ -365,6 +367,7 @@ pub async fn trust(
             node: name.to_owned(),
             label,
             value: "true".to_owned(),
+            uid: None,
         }
     })];
     steps.extend(upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?.0);
