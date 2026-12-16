@@ -840,8 +840,8 @@
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "only descriptions and inputSchemas change: create a new Tool",
-                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && self.tools == oldSelf.tools"
+                    "message": "only descriptions and inputSchemas change, and tools only on a Tool without them: create a new Tool",
+                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools == oldSelf.tools)"
                   },
                   {
                     "message": "descriptions needs one for each tool in tools",

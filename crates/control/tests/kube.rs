@@ -632,6 +632,114 @@ async fn the_api_server_enforces_the_crd_rules() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
+    let cluster = Cluster::connect().await;
+    // The Tool definition under a group of this test's own, so changing it reaches no other test.
+    let group = format!("{}.l8s-test.lemonade-server.ai", cluster.namespace);
+    let mut current = serde_json::to_value(
+        crd::definitions()
+            .into_iter()
+            .find(|d| d.spec.names.kind == "Tool")
+            .unwrap(),
+    )
+    .unwrap();
+    current["metadata"] = json!({"name": format!("tools.{group}")});
+    current["spec"]["group"] = json!(group);
+    // A Tool as v0.1.0 made it: no tools, nor the rules that read them.
+    let mut before = current.clone();
+    let spec =
+        &mut before["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"];
+    spec["required"] = json!(["server", "capabilities", "approvedFor", "isolation"]);
+    let rules = spec["x-kubernetes-validations"].as_array().unwrap().clone();
+    spec["x-kubernetes-validations"] = rules
+        .into_iter()
+        .filter(|rule| !rule["rule"].as_str().unwrap().contains("tools"))
+        .chain([json!({"rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation"})])
+        .collect();
+    let crds = Api::<CustomResourceDefinition>::all(cluster.client.clone());
+    let name = format!("tools.{group}");
+    let resource = ApiResource::from_gvk_with_plural(
+        &GroupVersionKind::gvk(&group, "v1alpha1", "Tool"),
+        "tools",
+    );
+    let tools = Api::<DynamicObject>::namespaced_with(
+        cluster.client.clone(),
+        &cluster.namespace,
+        &resource,
+    );
+    for (i, definition) in [before, current].into_iter().enumerate() {
+        let definition: CustomResourceDefinition = serde_json::from_value(definition).unwrap();
+        crds.patch(
+            &name,
+            &PatchParams::apply("l8s-control-test").force(),
+            &Patch::Apply(definition),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            SYNC_TIMEOUT,
+            await_condition(crds.clone(), &name, conditions::is_crd_established()),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{name} not established"))
+        .unwrap();
+        if i == 0 {
+            let old = json!({
+                "apiVersion": format!("{group}/v1alpha1"),
+                "kind": "Tool",
+                "metadata": {"name": "docs"},
+                "spec": {
+                    "server": {"service": {"name": "docs"}, "port": 8080},
+                    "capabilities": {"internet": true},
+                    "approvedFor": [],
+                    "isolation": "perCall",
+                },
+            });
+            let created = tools
+                .create(
+                    &PostParams::default(),
+                    &serde_json::from_value(old).unwrap(),
+                )
+                .await
+                .unwrap();
+            // Until then, control reads it as approving no tool, rather than failing every Tool's watch.
+            let spec: crd::ToolSpec = serde_json::from_value(created.data["spec"].clone()).unwrap();
+            assert!(
+                spec.tools.is_empty() && spec.input_schemas.is_empty(),
+                "{spec:?}"
+            );
+        }
+    }
+    // Helm's upgrade gives the Tool its tools; their names never change after.
+    let named = |tool: &str| {
+        json!({"spec": {
+            "tools": [tool],
+            "descriptions": {tool: "Fetches a page."},
+            "inputSchemas": {tool: {"type": "object"}},
+        }})
+    };
+    tools
+        .patch(
+            "docs",
+            &PatchParams::default(),
+            &Patch::Merge(named("fetch")),
+        )
+        .await
+        .unwrap();
+    let (code, message) = refusal(
+        tools
+            .patch("docs", &PatchParams::default(), &Patch::Merge(named("run")))
+            .await,
+    );
+    assert_eq!(code, 422);
+    assert!(message.contains("create a new Tool"), "{message}");
+
+    crds.delete(&name, &DeleteParams::default()).await.unwrap();
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn the_api_server_enforces_the_model_rules() {
     let cluster = Cluster::connect().await;
     let models = cluster.api::<Model>();
