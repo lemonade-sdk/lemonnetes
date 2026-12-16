@@ -1583,6 +1583,19 @@ tests:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'
 
+  - it: counts a model checked only when its files' tag is the same after the check as before it
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if \[ "\$result" = 0 \] && \[ "\$\(tag "\$model" "\$\{path##\*/\}"\)" = "\$checked" \]; then\n *echo "\$checked" > "\$state/checked/\$model"\n *rm -f "\$state/unverified/\$model"\n *elif \[ "\$result" = 0 \]; then\n'
+
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml
     set:

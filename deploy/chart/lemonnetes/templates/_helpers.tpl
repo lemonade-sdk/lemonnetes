@@ -1131,10 +1131,13 @@ while :; do
     precheck "$model" "$path" || result=$?
     [ "$result" != 0 ] || register "${path##*/}" || result=1
     [ "$result" != 0 ] || check_pins "$model" "$state/roots/$model" || result=$?
-    {{- /* Tagged again after the check, which registers a model of another source, so its files then count. */}}
-    if [ "$result" = 0 ]; then
-      tag "$model" "${path##*/}" > "$state/checked/$model"
+    {{- /* A check holds only for files that stayed as they were through it, so the tag must be the same after it; a model
+    of another source tags its files only once registered, so its first check comes around once more. */}}
+    if [ "$result" = 0 ] && [ "$(tag "$model" "${path##*/}")" = "$checked" ]; then
+      echo "$checked" > "$state/checked/$model"
       rm -f "$state/unverified/$model"
+    elif [ "$result" = 0 ]; then
+      echo "l8s: $model's files changed while they were checked, or it just registered, so the next pass checks them again"
     elif [ "$result" != 2 ]; then
       echo "l8s: $model's check didn't finish, so the next pass tries again"
     else
