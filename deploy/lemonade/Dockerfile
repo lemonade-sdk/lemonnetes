@@ -1,8 +1,9 @@
 # Lemonade's server, from the release values.yaml pins, without the compiler and the rest of Ubuntu its image holds:
 # docker build -t l8s-lemonade deploy/lemonade
 # Lemonade's lemond, its CLI, and its resources, on Debian with what Lemonade runs (sh, tar, unzip, xz, and lscpu), what
-# the chart's scripts run (curl, Perl's JSON::PP, and coreutils), and the Vulkan loader and Mesa's drivers, which
-# llama.cpp's Vulkan builds load. Engines arrive as the builds the download Job installs, so none is here.
+# the chart's scripts run (curl, Perl's JSON::PP, and coreutils), GCC's libatomic, which whisper.cpp's ROCm build
+# loads, and the Vulkan loader and Mesa's drivers, which llama.cpp's Vulkan builds load. Engines arrive as the builds
+# the download Job installs, so none is here.
 FROM ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -17,7 +18,7 @@ RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.deb
     echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot; \
     apt-get update; \
     apt-get upgrade -y; \
-    apt-get install -y --no-install-recommends ca-certificates curl libdrm-amdgpu1 libgomp1 libvulkan1 mesa-vulkan-drivers \
+    apt-get install -y --no-install-recommends ca-certificates curl libatomic1 libdrm-amdgpu1 libgomp1 libvulkan1 mesa-vulkan-drivers \
       perl unzip xz-utils; \
     rm -rf /var/lib/apt/lists/*; \
     dpkg --purge apt libapt-pkg7.0 sqv debian-archive-keyring libseccomp2; \
