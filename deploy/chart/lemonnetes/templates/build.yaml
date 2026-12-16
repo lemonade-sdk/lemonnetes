@@ -3,6 +3,10 @@ where it sees such a GPU, so this Job installs a family's on a host of that fami
 while that host's Lemonade is stopped, then packs and pushes them like the download Job. */}}
 {{- if .Values.hostKinds }}
 {{- $images := include "l8s.images" . | fromJson }}
+{{- /* An upgrade runs these Jobs before it applies their credential, and zot's htpasswd and access for it. */}}
+{{- if and .Release.IsUpgrade (include "l8s.rocmBuilds" . | fromJsonArray) (not (lookup "v1" "Secret" .Release.Namespace "l8s-registry-rocm-push")) }}
+{{- fail "this release predates the ROCm build Jobs' own registry credential, and an upgrade runs those Jobs before it creates the credential and gives zot its user: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade, or move from one host, says" }}
+{{- end }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}
 {{- $lemonade := .builder }}
 {{- $family := trimPrefix "rocm-" .build }}

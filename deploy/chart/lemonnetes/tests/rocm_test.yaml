@@ -40,6 +40,10 @@ kubernetesProvider:
       metadata: {name: l8s-registry-tls, namespace: lemonade}
       data: {ca.crt: Q0E=, tls.crt: Q0VSVA==, tls.key: S0VZ}
     - apiVersion: v1
+      kind: Secret
+      metadata: {name: l8s-registry-rocm-push, namespace: lemonade}
+      data: {username: bDhzLXJvY20tcHVzaA==, password: cHVzaA==}
+    - apiVersion: v1
       kind: Node
       metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
     - apiVersion: v1
@@ -198,6 +202,21 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-stop
+
+  - it: refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' credential, which the upgrade would apply only after them
+    template: build.yaml
+    release:
+      namespace: earlier
+      upgrade: true
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata: {name: l8s-registry-tls, namespace: earlier}
+          data: {ca.crt: Q0E=, tls.crt: Q0VSVA==, tls.key: S0VZ}
+    asserts:
+      - failedTemplate:
+          errorPattern: "this release predates the ROCm build Jobs' own registry credential, and an upgrade runs those Jobs before it creates the credential and gives zot its user: uninstall it"
 
   - it: lets the stop Job read only the Deployments it stops, and counts only a Deployment's own status
     template: scale.yaml

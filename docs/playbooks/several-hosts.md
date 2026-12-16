@@ -210,13 +210,13 @@ Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.co
 
 ## Upgrade, or move from one host
 
-Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster, as `helm template` does, so the chart would render no host's Lemonade for them.
+Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster, as `helm template` does, so the chart would render no host's Lemonade for them.
 
 Apply each new version's custom resource definitions before its upgrade, as [Add a host, or stop trusting one](#add-a-host-or-stop-trusting-one) does. An older ModelDeployment definition would drop the field control reads to check each engine's host labels, so the chart refuses to upgrade until it's applied.
 
-The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. To move from one host:
+The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. It also refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' own registry password, since those Jobs run before the upgrade creates it. In either case:
 
-1. Uninstall with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and the models' volume, `lemonade-models`.
+1. Uninstall with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions, the models' volume, `lemonade-models`, and zot's.
 2. Apply this chart's definitions, which a Model's `Available` condition needs; Helm installs them only on a first install:
 
    ```bash
