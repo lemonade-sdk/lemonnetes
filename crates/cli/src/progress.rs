@@ -201,14 +201,11 @@ fn clear(shown: &mut Shown) {
     }
 }
 
-/// The terminal's width: `COLUMNS`, which few shells export, else, on Unix, what `stty size` says
-/// of the terminal, else 80.
+/// The terminal's width, read once per wait: on Unix, what `stty size` says of the terminal, which
+/// follows a resize, else `COLUMNS`, else 80, as on Windows, where std can't ask the console.
 fn width() -> usize {
-    let columns = std::env::var("COLUMNS")
-        .ok()
-        .and_then(|columns| columns.parse::<usize>().ok());
     #[cfg(unix)]
-    let columns = columns.or_else(|| {
+    let columns = (|| {
         let tty = std::fs::File::open("/dev/tty").ok()?;
         let output = std::process::Command::new("stty")
             .arg("size")
@@ -220,8 +217,13 @@ fn width() -> usize {
             .nth(1)?
             .parse::<usize>()
             .ok()
-    });
-    columns.filter(|&c| c > 0).unwrap_or(80)
+    })();
+    #[cfg(not(unix))]
+    let columns = None;
+    columns
+        .or_else(|| std::env::var("COLUMNS").ok()?.parse::<usize>().ok())
+        .filter(|&c| c > 0)
+        .unwrap_or(80)
 }
 
 /// Redraws the line of the wait `inner` holds every `TICK`, cut to the terminal's width, until the
