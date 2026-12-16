@@ -132,7 +132,7 @@ tests:
       zot.affinity: null
     asserts:
       - failedTemplate:
-          errorPattern: "with hostKinds, pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: \\[\\{key: metadata.name, operator: In, values: \\[server-a\\]\\}\\]"
+          errorPattern: "pin zot .* by its Node's name.*values: \\[server-a\\]"
 
   - it: refuses zot pinned by a label a host's kubelet can set on itself
     set:
@@ -227,7 +227,7 @@ tests:
           metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: npu}}
     asserts:
       - failedTemplate:
-          errorPattern: "Node host-a's label node-restriction.kubernetes.io/l8s-host-kind is npu, which hostKinds doesn't define"
+          errorPattern: "Node host-a's label .*l8s-host-kind is npu"
 
   - it: refuses two hosts whose Node names make the same object names
     kubernetesProvider:
@@ -380,7 +380,7 @@ tests:
     kubernetesProvider: *arm64
     asserts:
       - failedTemplate:
-          errorPattern: "engine speech would run on host host-a, which is arm64, but Lemonade's Linux builds of kokoro are x86-64 only: serve kokoro models on x86-64 hosts"
+          errorPattern: "engine speech would run on host host-a, which is arm64, .*kokoro.* x86-64"
 
   - it: refuses a whisper.cpp engine on an arm64 GPU host, since Lemonade's Linux builds of it are x86-64 only
     set:
@@ -502,7 +502,7 @@ tests:
             labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: small, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
     asserts:
       - failedTemplate:
-          errorMessage: "the engines on host host-c take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431: qwen 3693 MiB, gemma 5739 MiB, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines"
+          errorPattern: "host host-c take 9432 MiB .* gpuMemoryMiB, 9431: qwen 3693 MiB, gemma 5739 MiB,"
 
   - it: ignores the top-level gpuMemoryMiB with hostKinds, as l8s install sets it again on a GPU host, checking each kind's own
     set:

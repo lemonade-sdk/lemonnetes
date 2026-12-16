@@ -58,31 +58,45 @@ tests:
       - equal:
           path: metadata.name
           value: lemonade-host-a
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - equal:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value:
             - {key: metadata.name, operator: In, values: [host-a]}
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - equal:
           path: spec.template.spec.containers[0].resources.limits
           value:
             amd.com/gpu: 1
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - equal:
           path: spec.template.spec.securityContext.supplementalGroups
           value: [992]
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - equal:
           path: metadata.name
           value: lemonade-host-b
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
       - notExists:
           path: spec.template.spec.containers[0].resources.limits
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
 
   - it: places each engine on every host trusted for all its tags, by labels under node-restriction.kubernetes.io set to true, naming its kind for control to check
     template: engines.yaml
@@ -123,8 +137,14 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-qwen-3eaf765a
-      - hasDocuments:
-          count: 5
+      # host-b's unprefixed tag label trusts it for nothing, so the finance engine isn't there.
+      - equal:
+          path: spec.model
+          value: lemonade-qwen3-0.6b-884e502f
+        documentSelector:
+          path: spec.node
+          value: host-b
+          matchMany: true
 
   - it: places an engine on no host whose tag label is set to anything but true
     template: engines.yaml
@@ -186,7 +206,9 @@ tests:
           path: metadata.name
           value: lemonade-host-c
         template: deployment.yaml
-        documentIndex: 2
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-c
       - equal:
           path: spec.node
           value: host-c
@@ -195,9 +217,21 @@ tests:
           path: spec.engineService.name
           value: lemonade-lemonade-host-c
           matchMany: true
-      - hasDocuments:
-          count: 7
+      # Both engines on host-c, which the cluster admin trusts for finance, and the finance one still not on host-b.
+      - exists:
+          path: data["engine-1.json"]
+        template: configmap.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-c-defaults
+      - equal:
+          path: spec.model
+          value: lemonade-qwen3-0.6b-884e502f
         template: engines.yaml
+        documentSelector:
+          path: spec.node
+          value: host-b
+          matchMany: true
 
   - it: requests memory for the engines on each host only
     template: deployment.yaml
@@ -205,11 +239,15 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 2560Mi
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 3094Mi
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
 
   - it: gives each host's import Lemonade's CPU and memory, and a ROCm host's its devices too
     template: deployment.yaml
@@ -230,7 +268,9 @@ tests:
               cpu: "2"
             limits:
               memory: 8Gi
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - equal:
           path: spec.template.spec.initContainers[0].resources
           value:
@@ -239,7 +279,9 @@ tests:
             limits:
               memory: 8Gi
               amd.com/gpu: 1
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
 
   - it: selects each host's pod alone, in its Deployment and its Service
     asserts:
@@ -251,17 +293,23 @@ tests:
             app.kubernetes.io/component: lemonade
             l8s.lemonade-server.ai/host: host-b
         template: deployment.yaml
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
       - equal:
           path: spec.template.metadata.labels["l8s.lemonade-server.ai/host"]
           value: host-b
         template: deployment.yaml
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
       - equal:
           path: metadata.name
           value: lemonade-lemonade-host-b
         template: service.yaml
-        documentIndex: 2
+        documentSelector:
+          path: metadata.name
+          value: lemonade-lemonade-host-b
       - equal:
           path: spec.selector
           value:
@@ -270,7 +318,9 @@ tests:
             app.kubernetes.io/component: lemonade
             l8s.lemonade-server.ai/host: host-b
         template: service.yaml
-        documentIndex: 2
+        documentSelector:
+          path: metadata.name
+          value: lemonade-lemonade-host-b
 
   - it: gives each host's Lemonade only its engines, their models, and its kind's backend for every recipe
     template: configmap.yaml
@@ -278,7 +328,9 @@ tests:
       - equal:
           path: metadata.name
           value: lemonade-host-b-defaults
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
       - equal:
           path: data["defaults.json"]
           value: |
@@ -295,24 +347,36 @@ tests:
                 "backend": "cpu"
               }
             }
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
       - exists:
           path: data["engine-0.json"]
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
       - notExists:
           path: data["engine-1.json"]
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
       - exists:
           path: data["model-0.json"]
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
       - notExists:
           path: data["model-1.json"]
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
       - equal:
           path: data["models.txt"]
           value: |
             user.Qwen3-0.6B main listed model-0-main.sha256
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
 
   - it: gives an engine that sets no context its host kind's, 16384 on a device and 4096 on the CPU, for each of its slots
     template: configmap.yaml
@@ -323,11 +387,15 @@ tests:
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 65536'
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a-defaults
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384'
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
 
   - it: gives an engine that sets no context its model's ctxSize on a host kind with a device, and 4096 on the CPU
     template: configmap.yaml
@@ -339,11 +407,15 @@ tests:
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 262144'
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a-defaults
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384'
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
 
   - it: gives the default engines each host kind's context
     template: configmap.yaml
@@ -353,11 +425,15 @@ tests:
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 65536'
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a-defaults
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384'
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b-defaults
 
   - it: gives an engine on a host kind with a device 16384, under a top-level CPU backend
     template: configmap.yaml
@@ -371,11 +447,15 @@ tests:
       - matchRegex:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 65536'
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a-defaults
 
   - it: mounts each of a host's repositories, and its llama.cpp build, read-only from the registry
     template: deployment.yaml
-    documentIndex: 0
+    documentSelector:
+      path: metadata.name
+      value: lemonade-host-a
     asserts:
       - contains:
           path: spec.template.spec.volumes
@@ -416,7 +496,9 @@ tests:
     set:
       engines:
         - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: gpu}
-    documentIndex: 1
+    documentSelector:
+      path: metadata.name
+      value: lemonade-host-b
     asserts:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
@@ -424,7 +506,9 @@ tests:
 
   - it: checks every pin before Lemonade starts, after registering the host's models offline, and puts a failure's last lines in the container's terminated message
     template: deployment.yaml
-    documentIndex: 1
+    documentSelector:
+      path: metadata.name
+      value: lemonade-host-b
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].name
@@ -548,7 +632,9 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - contains:
           path: spec.template.spec.volumes
           content:
@@ -556,7 +642,9 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - contains:
           path: spec.template.spec.volumes
           content:
@@ -564,7 +652,9 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/sd-cpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - contains:
           path: spec.template.spec.volumes
           content:
@@ -572,7 +662,9 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
@@ -580,7 +672,9 @@ tests:
             mountPath: /var/lib/lemonade/.cache/lemonade/bin/sd-cpp
             subPath: sd-cpp
             readOnly: true
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
       - contains:
           path: spec.template.spec.volumes
           content:
@@ -588,7 +682,9 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
       - contains:
           path: spec.template.spec.volumes
           content:
@@ -596,13 +692,17 @@ tests:
             image:
               reference: registry.example:30500/l8s/builds/llamacpp/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
       - notContains:
           path: spec.template.spec.volumes
           content:
             name: build-whispercpp
           any: true
-        documentIndex: 1
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
 
   - it: downloads every recipe's build the hosts mount on the server, and lists each for packing at Lemonade's layout
     template: download.yaml
@@ -628,7 +728,9 @@ tests:
 
   - it: tags a recipe's build by the release its settings name
     template: deployment.yaml
-    documentIndex: 0
+    documentSelector:
+      path: metadata.name
+      value: lemonade-host-a
     set:
       <<: *recipes
       settings: {sdcpp: {vulkan_bin: master-1106-b115a63}}
@@ -733,12 +835,16 @@ tests:
   - it: refuses a pod there that names a Node but the server, or is bound to one, since the kubelet of a pod's Node reads its Secrets
     template: cluster.yaml
     asserts:
-      - equal:
+      # A binding's target, and a pod's own nodeName where it sets one, must be the server.
+      - matchRegex:
           path: spec.validations[0].expression
-          value: >-
-            has(request.subResource) && request.subResource == "binding"
-            ? object.target.name == "server-a"
-            : !has(object.spec.nodeName) || object.spec.nodeName == "server-a"
+          pattern: 'request\.subResource == "binding"\s+\? object\.target\.name == "server-a"\s+:'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server-nodes
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: ':\s+!has\(object\.spec\.nodeName\) \|\| object\.spec\.nodeName == "server-a"$'
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-nodes
@@ -772,9 +878,9 @@ tests:
   - it: refuses every pod a node creates, a static pod's mirror, in the release's namespace, its sandboxes', and those labeled on-server
     template: cluster.yaml
     asserts:
-      - equal:
+      - matchRegex:
           path: spec.validations[0].expression
-          value: "!('system:nodes' in request.userInfo.groups)"
+          pattern: "^!\\('system:nodes' in request\\.userInfo\\.groups\\)$"
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-no-node-pods
@@ -872,4 +978,6 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 5062Mi
-        documentIndex: 0
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
