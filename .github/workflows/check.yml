@@ -1448,8 +1448,8 @@ jobs:
         name: The registry's certificate and each host's registries.yaml, with the playbook's own commands
         run: |
           mkdir "$RUNNER_TEMP/registry"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/certificate" --language bash --containing 'openssl req -x509' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$RUNNER_TEMP/certificate" --language bash --containing 'openssl req -x509' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$RUNNER_TEMP/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
           mv "$RUNNER_TEMP/certificate/1.sh" "$RUNNER_TEMP/certificate.sh"
           mv "$RUNNER_TEMP/registries/1.sh" "$RUNNER_TEMP/registries.sh"
           # The server is k3d's, by the name every node resolves, and the hosts' files go where cluster.sh mounts them.
@@ -1557,9 +1557,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # grow: one host, switched to several by the first values with hostKinds, with its pauses;
-        # prep: one host, switched by l8s install --several-hosts, with its pauses, then a host joins
-        # with none; fresh: l8s install --several-hosts from the start, then a host joins with none.
+        # grow: one host, switched to several as l8s node add adds the first host, with its pauses;
+        # prep: one host, switched by l8s install --several-hosts, with its pauses, then a host is added
+        # with none; fresh: l8s install --several-hosts from the start, then a host is added with none.
         case: [grow, prep, fresh]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1598,21 +1598,17 @@ jobs:
           engines:
             - {name: public, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
           service: {type: LoadBalancer}
-          EOF
-          # On a cluster l8s didn't install, values name the registry, as on k3d, where cluster.sh wrote registries.yaml.
-          cat > "$RUNNER_TEMP/registry.yaml" <<'EOF'
+          # For the registry hosts pull from, once there are several; on a K3s server l8s install made, l8s reads them there.
           registry:
             address: k3d-l8s-server-0:30500
             clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
           zot:
             pvc: {storage: 5Gi}
           EOF
-          { cat "$RUNNER_TEMP/registry.yaml"; printf 'hostKinds:\n  cpu: {}\n'; } > "$RUNNER_TEMP/hosts.yaml"
           several=()
           values=(--values "$RUNNER_TEMP/one.yaml")
           if [ "$CASE" = fresh ]; then
             several=(--several-hosts --yes)
-            values+=(--values "$RUNNER_TEMP/registry.yaml")
           fi
           l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci "${several[@]}" "${values[@]}"
           if [ "$CASE" = fresh ]; then
@@ -1648,44 +1644,64 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'switch'
           echo "switch $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          l8s install --no-k3s --several-hosts --yes --values "$RUNNER_TEMP/registry.yaml"
+          l8s install --no-k3s --several-hosts --yes
           echo "switched $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
           sleep 30
 
-      - name: A host joins, agent-0, labeled by a cluster admin, with the several-hosts playbook's l8s install
+      - name: A host joins, agent-1, with the several-hosts playbook's l8s node add, and k3d's agent standing in for l8s join
         timeout-minutes: 30
         env:
           CASE: ${{ matrix.case }}
         run: |
           source .github/scripts/annotate-failures.sh 'join'
-          kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind=cpu
-          # The playbook's command, on the cluster the kubeconfig reaches.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or grow from one host" "$RUNNER_TEMP/grow" --language bash --containing 'l8s install --values' --count 1 \
-            --replace 'l8s install --values' 'l8s install --no-k3s --values'
-          grep -qx 'l8s install --no-k3s --values hosts.yaml' "$RUNNER_TEMP/grow/1.sh"
-          # Only the first values with hostKinds switch the one host, with its pauses; a host joining after that pauses nothing.
+          host=k3d-l8s-agent-1
+          # agent-1 joins again as a new Node, as a host l8s join joins would, once l8s node add has made its token.
+          docker stop "$host"
+          kubectl delete node "$host"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/add" --language bash --containing 'l8s node add' --count 1 \
+            --replace host-2 "$host"
+          grep -qx "l8s node add $host --trust finance" "$RUNNER_TEMP/add/1.sh"
+          # Only the first host added switches one host to several, with its pauses; a host joining after that pauses nothing.
           if [ "$CASE" = grow ]; then from=switch to=switched; else from=join to=joined; fi
           echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          (cd "$RUNNER_TEMP" && bash -euo pipefail grow/1.sh)
+          bash -euo pipefail "$RUNNER_TEMP/add/1.sh" > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
+          add=$!
+          timeout 120 bash -c "until grep -q 'l8s join --name $host' '$RUNNER_TEMP/add.out'; do sleep 1; done"
+          token=$(sed -n "s/^printf '%s\\\\n' '\(.*\)' | l8s join --name $host\$/\1/p" "$RUNNER_TEMP/add.out")
+          id=$(jq -r .joinId <<< "$token")
+          [ "$(jq -r .name <<< "$token")" = "$host" ]
+          # The token's ID on another Node, agent-0, which registered before it, trusts that Node for nothing.
+          kubectl annotate node k3d-l8s-agent-0 "l8s.lemonade-server.ai/join-id=$id"
+          docker start "$host"
+          kubectl wait --for=create "node/$host" --timeout=3m
+          # As l8s join reports, with the kubelet's own credential, which may annotate only its own Node.
+          docker exec "$host" kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig annotate node "$host" \
+            "l8s.lemonade-server.ai/join-id=$id" 'l8s.lemonade-server.ai/hardware={"backend":"cpu"}'
+          wait "$add" || { cat "$RUNNER_TEMP/add.err"; exit 1; }
           echo "$to $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
+          cat "$RUNNER_TEMP/add.err"
+          label() { kubectl get node "$1" -o jsonpath="{.metadata.labels.node-restriction\.kubernetes\.io/$2}"; }
+          [ "$(label "$host" l8s-tag-finance)" = true ]
+          [ "$(label "$host" l8s-host-kind)" = cpu ]
+          [ "$(label k3d-l8s-server-0 l8s-host-kind)" = cpu ]
+          [ -z "$(label k3d-l8s-agent-0 l8s-tag-finance)" ] && [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
           nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u | paste -sd' ')
           echo "The public engine runs on: $nodes"
-          [ "$nodes" = "k3d-l8s-agent-0 k3d-l8s-server-0" ]
-          [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
+          [ "$nodes" = "$host k3d-l8s-server-0" ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
           sleep 30
 
-      - name: Shrink, with agent-0's label removed and the same l8s install
+      - name: Shrink, with l8s node remove
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh 'shrink'
-          kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind-
           echo "shrink $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          (cd "$RUNNER_TEMP" && bash -euo pipefail grow/1.sh)
+          l8s node remove k3d-l8s-agent-1
           echo "shrunk $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
+          [ -z "$(kubectl get node k3d-l8s-agent-1 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" ]
           sleep 30
           touch "$RUNNER_TEMP/stop"
           sleep 5
@@ -1744,12 +1760,12 @@ jobs:
         timeout-minutes: 10
         run: |
           dir=$RUNNER_TEMP/setup
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/certificate" --language bash --containing 'openssl req -x509' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/config" --language bash --containing 'node=host-1' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/install" --language bash --containing 'sh k3s-install.sh' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/token" --language bash --containing 'l8s node token' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$dir/join" --language bash --containing 'l8s join --name' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$dir/certificate" --language bash --containing 'openssl req -x509' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$dir/registries" --language bash --containing '/etc/rancher/k3s/registries.yaml' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$dir/config" --language bash --containing 'node=host-1' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$dir/install" --language bash --containing 'sh k3s-install.sh' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$dir/token" --language bash --containing 'l8s node token' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$dir/join" --language bash --containing 'l8s join --name' --count 1
           script=$RUNNER_TEMP/server.sh
           { echo 'cd ~'; cat "$dir"/{certificate,registries,config,install,token}/1.sh; } > "$script"
           grep -qx 'server=server.example.lan' "$script"
@@ -1812,8 +1828,12 @@ jobs:
           k() { docker exec l8s-join-server k3s kubectl "$@"; }
           k wait --for=condition=Ready node/host-2 node/host-3 --timeout=3m
           server=$(k get node host-1 -o jsonpath='{.status.nodeInfo.kubeletVersion}')
+          id=$(jq -r .joinId "$RUNNER_TEMP/join-token")
           for host in host-2 host-3; do
             [ "$(k get node "$host" -o jsonpath='{.status.nodeInfo.kubeletVersion}')" = "$server" ]
+            # Each reported its hardware, a CPU host's, and its token's ID, on its own Node.
+            [ "$(k get node "$host" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/hardware}')" = '{"backend":"cpu"}' ]
+            [ "$(k get node "$host" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/join-id}')" = "$id" ]
           done
           busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
           k run web --image="$busybox" --overrides='{"spec":{"nodeName":"host-3"}}' -- sh -c 'echo serving; echo from-host-3 > /tmp/index.html; exec httpd -f -p 8080 -h /tmp'
@@ -1832,7 +1852,7 @@ jobs:
       - name: Step 5's labels as written, which the server's admin sets and a host's own credential can't
         timeout-minutes: 5
         run: |
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Set up the hosts" "$RUNNER_TEMP/labels" --language bash --containing 'l8s-host-kind=' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Override with values" "$RUNNER_TEMP/labels" --language bash --containing 'l8s-host-kind=' --count 1
           { echo 'export KUBECONFIG=~/.config/l8s/kubeconfig'; cat "$RUNNER_TEMP/labels/1.sh"; } > "$RUNNER_TEMP/labels.sh"
           docker cp "$RUNNER_TEMP/labels.sh" l8s-join-server:/home/alice/labels.sh
           docker exec -u alice -w /home/alice l8s-join-server bash -euo pipefail labels.sh

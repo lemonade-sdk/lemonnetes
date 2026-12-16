@@ -33,7 +33,7 @@ A host trusted for tags carries a taint only its trust group's engines tolerate,
 
 ### Joining
 
-`l8s node token` and `l8s join` join a host ([design.md](../design.md#one-cli-over-k3ss-installer-helm-and-the-kubernetes-api)). Still to come, `l8s join`:
+`l8s node add` and `l8s join` join a host ([design.md](../design.md#one-cli-over-k3ss-installer-helm-and-the-kubernetes-api)). Still to come, `l8s join`:
 
 1. lists the privileged components, which make cluster admins root on the host, and warns that an engine or agent escape could reach the owner's home directory, SSH keys, and VPN credentials; the owner accepts, or the join stops;
 2. writes the conformance facts (below) and sysctl drop-ins (`kernel.yama.ptrace_scope` of 1 or more, and KSM off), and refuses a clock offset over 1 s;

@@ -1,6 +1,6 @@
 # Run it on several hosts
 
-Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and engine builds as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). A cluster admin makes a Node a host with labels: its kind of host, and each tag it may serve.
+Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and engine builds as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). `l8s node add` on the K3s server adds a host: it prints the `l8s join` to run there, then labels the host's kind, from the hardware it reports, and each tag a cluster admin trusts it for.
 
 - **Requirements:** K3s v1.37.2, which CI tests, on IPv4. Every host needs `curl`, the CLI, as in the README's [Try it](../../README.md#try-it), and WireGuard in its kernel, as in Linux 5.6 and later, and the K3s server also Helm. Between the hosts, open TCP ports 6443 (the API server, and on every host the embedded registry), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17, as [K3s's requirements](https://docs.k3s.io/installation/requirements) say. `l8s join` lets in those networks, and the ports but 30500 from the LAN it shares with the K3s server, on each host it joins.
 - **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`, which `l8s join --time-server` points the others' timesyncd at. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
@@ -12,6 +12,70 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 - **Windows:** `l8s join` joins only Linux hosts; Windows nodes are [issue 82](https://github.com/lemonade-sdk/lemonnetes/issues/82).
 
 ## Set up the hosts
+
+1. On the K3s server, install as the README's [Try it](../../README.md#try-it) does, with `l8s install`. It serves on that host alone, and sets it up for hosts that join later: before K3s starts, it makes the registry's CA, whose key it keeps in `~/.config/l8s`, off the cluster, and writes K3s's `registries.yaml`, naming the registry at the host's address on its default route, or at `--registry-host`, a name or address every host reaches.
+
+2. Add each host on the K3s server, naming it, and each tag whose data its owner may see:
+
+   ```bash
+   l8s node add host-2 --trust finance
+   ```
+
+   It prints a command for `host-2`: run it there, as a user who may sudo. It joins `host-2` as `l8s join` does, with a token that works for 30 minutes and for that name alone: K3s's agent at the server's version, the registry's files, K3s's networks and ports through ufw if it's on, and a report of the host's hardware on its own Node. `l8s node add` waits for `host-2` to register, through that token, then trusts it for `finance`, labels its kind, made from its report, and serves on it. Hosts of the same hardware share a kind, named for its GPU's product or family.
+
+   A host's report, which its root can write, decides only its kind, and so which untagged engines it serves, and how big. Only `l8s node add` and `l8s node trust` trust a host for a tag, by labels under `node-restriction.kubernetes.io/`, which K3s's NodeRestriction keeps a host from setting on its own Node. A token used to join as another name trusts that host for nothing.
+
+   The first host added switches the server to several hosts, in two upgrades: the first runs the registry, zot, on the server; the second labels the server a host too, and its download Job packs the server's models into zot while its Lemonade serves, before Helm replaces that Lemonade with its host's own, which mounts them from zot. Models, keys, and Users stay. Requests pause twice: while the first upgrade restarts the server's Lemonade, as every one-host upgrade does, and while its host's Lemonade loads its models; on a ROCm server, the first pause lasts through its build. Hosts added later, and removed, pause nothing.
+
+   To have no pause at all, install with `l8s install --several-hosts`, which serves as the first of several hosts from the start. It costs a second copy of the models, in the registry; the registry's memory; its port, 30500, open to the LAN; and a certificate that lasts 825 days, after which you sign a new one with the CA in `~/.config/l8s`. On a server that already serves alone, `l8s install --several-hosts` switches it now, with the two pauses: it says so and asks first, or with `--yes`, doesn't.
+
+3. To issue keys, a cluster admin acts as a member of `l8s:operators` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4):
+
+   ```bash
+   export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
+   ```
+
+   `l8s status` shows each host's engines, and `l8s logs lemonade --host <node>` prints that host's Lemonade log. Keys and apps work as in the README's [Try it](../../README.md#try-it), at the K3s server's address.
+
+   After each install and upgrade, check zot holds each served model's images:
+
+   ```bash
+   kubectl -n lemonade get l8smodel
+   ```
+
+   `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
+
+## Add a host, or stop trusting one
+
+- **Add a host:** `l8s node add`, as step 2 says.
+- **Trust a host for another tag:** `l8s node trust host-2 legal`, which upgrades to place that tag's engines there.
+- **Stop trusting a host for a tag:** `l8s node untrust host-2 finance`. The gateway stops sending that tag's requests to the host at once, and withholds the answers it hasn't yet streamed from there, since control checks the labels at each decision; the upgrade then removes those engines.
+- **Remove a host:** `l8s node remove host-2`, which stops sending it requests at once, then upgrades, removing its Lemonade. Then take it out of the cluster with `sudo /usr/local/bin/k3s-agent-uninstall.sh` on it, and `kubectl delete node host-2` on the server. Removing the last host leaves the server serving as several hosts, with one.
+- **A host that joined with `l8s node token`:** a plain `l8s install` on the server labels it, and every host that reports its hardware and has no kind yet, then serves on it; trust it with `l8s node trust`.
+
+## Override with values
+
+`l8s install --values` takes Helm values over what l8s makes: `hostKinds`, such as a `rocm` kind, which names its GPU family, or hardware a host's report doesn't fit; `registry.address` and `registry.clients`; `zot`; and `node`. l8s gives a host a kind of yours when its hardware matches one, and names its own kinds apart from yours. Each engine runs on every host trusted for all its tags, and with `hostKind`, only on that kind's hosts:
+
+```yaml
+hostKinds:
+  w7900:
+    backend: rocm
+    family: gfx1100
+    devices: {amd.com/gpu: 1}
+    deviceGroups: [993]  # its hosts' render group: getent group render | cut -d: -f3
+    gpuMemoryMiB: 49136  # as l8s join reports it: models.md, Size engines
+models: [Qwen3-4B-Instruct-2507-GGUF]
+engines:
+  - {name: qwen, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 8192}
+  - {name: qwen-finance, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192, hostKind: w7900}
+```
+
+Label a host of a kind of your own with `kubectl label node host-3 node-restriction.kubernetes.io/l8s-host-kind=w7900` before it serves; l8s makes no kind for a host already labeled one.
+
+### Without l8s install
+
+To set up K3s and the chart yourself, as with Helm alone:
 
 1. On a computer of your own, make the registry's CA, and a certificate for the K3s server's address or a name every host resolves. Keep `ca.key` there, off the cluster, to sign the next certificate before this one expires in 825 days.
 
@@ -88,7 +152,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    l8s join --name host-2 --token-file join-token
    ```
 
-   It writes step 2's files and K3s's token, lets K3s's networks and ports through ufw if it's on, installs K3s at the server's version, and waits up to 10 minutes for its Node to register. With a GPU, it then prints the host's `deviceGroups` and `gpuMemoryMiB` for step 5. On the K3s server, `kubectl get nodes` then lists the host. Once the hosts have joined, delete `join-token` from each.
+   It writes step 2's files and K3s's token, lets K3s's networks and ports through ufw if it's on, installs K3s at the server's version, waits up to 10 minutes for its Node to register, and reports the host's hardware on it, which a plain `l8s install` makes kinds of; for step 5, `kubectl get node host-2 -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/hardware}'` shows its render group and GPU memory. Once the hosts have joined, delete `join-token` from each.
 
 5. Write the kinds of host into values, such as `hosts.yaml`. A kind names a backend, a `rocm` kind its GPU family, and the devices and groups of its hosts' Lemonade, so its hosts share a render group. Each engine runs on every host trusted for all its tags, and with `hostKind`, only on that kind's hosts:
 
@@ -109,7 +173,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
        backend: vulkan  # by default, the top-level backend
        devices: {amd.com/gpu: 1}
        deviceGroups: [992]  # its hosts' render group: getent group render | cut -d: -f3
-       gpuMemoryMiB: 64042  # as l8s join printed it: models.md, Size engines
+       gpuMemoryMiB: 64042  # as l8s join reports it: models.md, Size engines
      w7900:
        backend: rocm
        family: gfx1100
@@ -142,35 +206,6 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
    ```
 
    Anyone in `registry.clients` can pull from zot.
-
-   To issue keys, a cluster admin acts as a member of `l8s:operators` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4):
-
-   ```bash
-   export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
-   ```
-
-   `l8s status` shows each host's engines, and `l8s logs lemonade --host <node>` prints that host's Lemonade log. Keys and apps work as in the README's [Try it](../../README.md#try-it), at the K3s server's address.
-
-   After each install and upgrade, check zot holds each served model's images:
-
-   ```bash
-   kubectl -n lemonade get l8smodel
-   ```
-
-   `Available` is `True` with reason `InRegistry`, or `False` with reason `NotInRegistry` and a message naming the missing images.
-
-## Add a host, or stop trusting one
-
-Helm reads the hosts' labels at each install and upgrade, so after a change to them, apply the chart's custom resource definitions, which Helm installs only on a first install, and upgrade with the values you installed with:
-
-```bash
-helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
-helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade -f hosts.yaml --timeout 30m
-```
-
-- **Add a host:** join it with step 4, and label it as in step 5. The upgrade starts its Lemonade, which pulls its models and builds.
-- **Stop trusting a host for a tag:** remove its label, such as with `kubectl label node host-3 node-restriction.kubernetes.io/l8s-tag-finance-`. The gateway stops sending that tag's requests to the host at once, and withholds the answers it hasn't yet streamed from there, since control checks the labels at each decision; the upgrade then removes those engines.
-- **Remove a host:** remove its `l8s-host-kind` label, upgrade, then drain and delete its Node.
 
 ## Keep Docker's networks off clients' addresses
 
@@ -208,7 +243,7 @@ kubectl -n kube-system patch daemonset amd-gpu-device-plugin-daemonset --type=js
 
 Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.com/gpu` again, and a Lemonade whose `devices` name a product can't schedule until patched again.
 
-## Upgrade, or grow from one host
+## Upgrade
 
 Install and upgrade several hosts with the Helm CLI, which lets the chart read the hosts' labels, the registry's push passwords, made once, and which ROCm families are built, from the cluster. GitOps tools such as Argo CD render without the cluster, as `helm template` does, so the chart refuses to render for them, since it would find no host; `renderWithoutCluster=true` renders without hosts, for checks only.
 
@@ -217,23 +252,6 @@ Apply each new version's custom resource definitions before its upgrade. An olde
 ```bash
 helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
 ```
-
-### Grow from one host, and back
-
-A host `l8s install` set up serves alone and is ready for others to join: before K3s started, it made the registry's CA, whose key it keeps in `~/.config/l8s`, off the cluster, and wrote K3s's `registries.yaml` naming the registry at the host's own address, or at `--registry-host`. A K3s server it installed before it did so restarts once when you run `l8s install` again: Kubernetes's API pauses while it restarts, and running pods keep serving. To add a host:
-
-1. Join it, with `l8s node token` on the server and `l8s join` on the host, as step 4 says, and label it, as step 5 does.
-2. On the server, write the kinds of host into values, as step 5's `hosts.yaml` does. Leave out `node`, `registry`, and `zot`, which l8s sets, unless you set them yourself. Then upgrade, naming the server's own kind with `--server-kind` if there's more than one:
-
-   ```bash
-   l8s install --values hosts.yaml
-   ```
-
-l8s then upgrades twice: first running zot on the server, with Secret `l8s-registry-tls` signed by its CA, then with your values, the server labeled a host of its kind. The second upgrade's download Job packs the models already on the server into zot while its Lemonade serves; Helm then replaces that Lemonade with the server's own host's, which mounts them from zot. Models, keys, and Users stay. Requests pause twice: while the first upgrade restarts the server's Lemonade, as every one-host upgrade does, and while its host's Lemonade loads its models. On a ROCm server, the first pause lasts through its build, which takes the GPU.
-
-To go back to one host, remove the host's `l8s-host-kind` label and run the same `l8s install --values hosts.yaml`. The server serves throughout.
-
-To grow later with no pause at all, install with `l8s install --several-hosts`: the host serves as the first of several from the start, so hosts that join later, and leave, pause nothing. It costs a second copy of the models, in the registry; the registry's memory; its port, 30500, open to the LAN; and a certificate that lasts 825 days, after which you sign a new one with the CA in `~/.config/l8s`, as step 1 does. On a host that already serves alone, `l8s install --several-hosts` switches it now, at a time you choose, with the two pauses above: it says so and asks first, or with `--yes`, doesn't.
 
 The chart refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' own registry password, since those Jobs run before the upgrade creates it. Uninstall that release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions, the models' volume, `lemonade-models`, and zot's, then install as above.
 

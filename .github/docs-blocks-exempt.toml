@@ -47,11 +47,10 @@
 "git fetch demo:lemonnetes" = "Fetches the branch Claude Code wrote in the workspace"
 
 ["docs/playbooks/several-hosts.md"."## Set up the hosts"]
-"-f hosts.yaml --timeout 30m" = "Needs the physical hosts above. The e2e-hosts job installs this commit's chart on k3d's, with tests/e2e/hosts.yaml"
 "export L8S_AS=$USER" = "Sets L8S_AS in the reader's shell only, as each job sets it in its environment"
 
-["docs/playbooks/several-hosts.md"."## Add a host, or stop trusting one"]
-"-f hosts.yaml --timeout 30m" = "Needs the physical hosts above. test_hosts.py upgrades this commit's chart on k3d's hosts after adding and removing a tag label"
+["docs/playbooks/several-hosts.md"."## Override with values"]
+"-f hosts.yaml --timeout 30m" = "Needs the physical hosts above. The e2e-hosts job installs this commit's chart on k3d's, with tests/e2e/hosts.yaml"
 
 ["docs/playbooks/several-hosts.md"."## Name GPUs by product"]
 "product-names.yaml" = "Needs AMD GPUs"
