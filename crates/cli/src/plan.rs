@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
@@ -411,7 +412,8 @@ impl fmt::Display for Step {
             },
             Step::HelmUpgrade(run) => write!(
                 f,
-                "{run}, and if it fails, the download Job's reasons, then helm rollback to the last revision it deployed"
+                "{run} --labels {}=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed",
+                install::ATTEMPT
             ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Write { path, file } => write!(
@@ -495,9 +497,18 @@ impl Plan {
                     // Whole seconds, as the download Job's creationTimestamp has them.
                     let since = Timestamp::from_second(Timestamp::now().as_second())
                         .map_err(|e| e.to_string())?;
-                    let before = install::latest_revision(settings);
-                    if let Err(failed) = run.run() {
-                        return Err(install::recover(settings, failed, since, before).await);
+                    let mut bytes = [0u8; 8];
+                    SystemRandom::new()
+                        .fill(&mut bytes)
+                        .map_err(|_| "the system's random source failed".to_owned())?;
+                    let attempt = hex::encode(bytes);
+                    let mut labeled = run.clone();
+                    labeled.argv.extend([
+                        "--labels".to_owned(),
+                        format!("{}={attempt}", install::ATTEMPT),
+                    ]);
+                    if let Err(failed) = labeled.run() {
+                        return Err(install::recover(settings, failed, since, &attempt).await);
                     }
                 }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),

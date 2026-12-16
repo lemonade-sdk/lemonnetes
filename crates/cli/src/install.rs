@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::core::v1::{Node, Secret};
 use k8s_openapi::api::networking::v1::ServiceCIDR;
 use k8s_openapi::jiff::Timestamp;
 use kube::Api;
@@ -815,14 +815,8 @@ impl Removals {
     }
 }
 
-/// The release's newest revision number, or 0 if Helm lists none.
-pub fn latest_revision(settings: &Settings) -> i64 {
-    revisions(settings)
-        .iter()
-        .filter_map(|r| r["revision"].as_i64())
-        .max()
-        .unwrap_or(0)
-}
+/// The label l8s puts on its `helm upgrade` of a release, with a value of its own for each upgrade.
+pub const ATTEMPT: &str = "l8s-attempt";
 
 /// The release's revisions, oldest first, as `helm history` lists them, or none if it can't.
 fn revisions(settings: &Settings) -> Vec<Value> {
@@ -833,37 +827,66 @@ fn revisions(settings: &Settings) -> Vec<Value> {
 }
 
 /// After the release's upgrade failed with `failed`: why its download Job failed, if it did after
-/// `since`, then, if the upgrade made a revision after `before` that failed, a rollback to the last
-/// revision Helm deployed, which downloads that revision's models and starts Lemonade on them.
+/// `since`, then, if the upgrade labeled `attempt` made a revision that failed, a rollback to the
+/// last revision Helm deployed, which downloads that revision's models and starts Lemonade on them.
 /// Without --wait, since a revision an older chart installed leaves Lemonade's count to a Job that
 /// runs only after Helm's wait.
-pub async fn recover(settings: &Settings, failed: String, since: Timestamp, before: i64) -> String {
+pub async fn recover(
+    settings: &Settings,
+    failed: String,
+    since: Timestamp,
+    attempt: &str,
+) -> String {
     let mut message = failed;
-    if let Ok(client) = settings.client(false).await
-        && let Some(lines) = status::download_failure(client, settings, since).await
+    let client = settings.client(false).await.ok();
+    if let Some(client) = &client
+        && let Some(lines) = status::download_failure(client.clone(), settings, since).await
     {
         message.push_str("\nThe download Job failed:\n");
         message.push_str(&lines);
     }
     let release = &settings.release;
-    let history = revisions(settings);
-    // Helm makes no revision for an upgrade it refuses, as on a value's schema or while another
-    // operation holds the release, whose own pending revision a rollback would cut short.
-    let Some(made) = history
-        .iter()
-        .rev()
-        .find(|r| r["revision"].as_i64().is_some_and(|n| n > before))
-    else {
+    // Helm labels the Secret that records a revision with its upgrade's labels, and keeps them on
+    // a later revision made from that one, so the lowest with this attempt's label is the one it
+    // made. Helm makes none for an upgrade it refuses, as on a value's schema or while another
+    // operation holds the release, whose revisions a rollback would cut short.
+    let mut made = None;
+    if let Some(client) = client
+        && let Ok(secrets) = Api::<Secret>::namespaced(client, &settings.namespace)
+            .list(
+                &ListParams::default()
+                    .labels(&format!("owner=helm,name={release},{ATTEMPT}={attempt}")),
+            )
+            .await
+    {
+        made = secrets
+            .items
+            .iter()
+            .filter_map(|s| {
+                s.metadata
+                    .labels
+                    .as_ref()?
+                    .get("version")?
+                    .parse::<i64>()
+                    .ok()
+            })
+            .min();
+    }
+    let Some(made) = made else {
         message.push_str(
-            "\nHelm made no new revision, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
+            "\nHelm made no new revision for this upgrade, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
         );
         return message;
     };
-    if made["status"] != "failed" {
+    let history = revisions(settings);
+    let status = history
+        .iter()
+        .find(|r| r["revision"].as_i64() == Some(made))
+        .and_then(|r| r["status"].as_str())
+        .unwrap_or("unknown");
+    if status != "failed" {
         return format!(
-            "{message}\nHelm's revision {} is {}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
-            made["revision"],
-            made["status"].as_str().unwrap_or("unknown"),
+            "{message}\nHelm's revision {made} is {status}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
             settings.namespace
         );
     }

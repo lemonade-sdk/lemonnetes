@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import subprocess
 import time
@@ -522,6 +523,59 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
         assert held["info"]["status"] == "pending-upgrade", held["info"]
     finally:
         holder.wait(timeout=300)
+    roll_back(revision)
+    serving()
+
+
+def test_l8s_rolls_nothing_back_when_another_upgrade_starts_after_it_and_fails_first(
+    tmp_path,
+):
+    # helm, as l8s finds it on PATH, starts another upgrade just before l8s's own, which Helm then
+    # refuses, and returns only once the other has failed on a download Job no node can schedule,
+    # so that one's failed revision is the newest when l8s looks.
+    real = shutil.which("helm")
+    assert real, "helm isn't on PATH"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "helm"
+    shim.write_text(
+        f"""#!/usr/bin/env bash
+case " $* " in
+  *" upgrade "*" --dry-run"*) ;;
+  *" upgrade "*)
+    if [ ! -e {tmp_path}/raced ]; then
+      touch {tmp_path}/raced
+      {real} -n lemonade upgrade lemonade {CHART} --reset-then-reuse-values --set resources.requests.memory=1000Gi \\
+        --timeout=40s > {tmp_path}/other.log 2>&1 &
+      other=$!
+      until {real} -n lemonade status lemonade -o json | grep -q '"status":"pending-upgrade"'; do sleep 1; done
+      {real} "$@"
+      code=$?
+      wait "$other"
+      exit "$code"
+    fi
+    ;;
+esac
+exec {real} "$@"
+"""
+    )
+    shim.chmod(0o755)
+    revision = release()["version"]
+    added = subprocess.run(
+        ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-1.7B-GGUF"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+    assert (tmp_path / "raced").exists(), added.stderr
+    assert added.returncode != 0, added.stderr
+    assert "another operation" in added.stderr, added.stderr
+    assert "Helm made no new revision" in added.stderr, added.stderr
+    assert "rolling lemonade back" not in added.stderr, added.stderr
+    other = release()
+    assert other["version"] == revision + 1, (revision, other["version"])
+    assert other["info"]["status"] == "failed", other["info"]
     roll_back(revision)
     serving()
 
