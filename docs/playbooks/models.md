@@ -172,7 +172,17 @@ A bot writes the catalog, so the chart takes from a catalog model only those fie
 
 ## Size engines
 
-Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens. The gateway sends it that many at a time, and each slot's prompt cache holds one conversation. A lower `engineParallel` fits more engines, with more requests waiting at the gateway.
+Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens: 4 by default, and 2 where `l8s install` runs engines on the CPU, unless your `--values` file sets it. The gateway sends it that many at a time, and each slot's prompt cache holds one conversation. A lower `engineParallel` fits more engines, with more requests waiting at the gateway.
+
+On the CPU, 2 slots serve one person as fast as 4, in 1,154 MiB less for the default model. For Qwen3-4B-Instruct-2507 at a `ctxSize` of 4,096, with 16 threads on 8 cores of a Ryzen AI Max+ 395, each request a prompt of about 450 tokens and 256 tokens out, the medians [range] of 4 runs, taken while other work on the host left the cores used under 17% busy:
+
+| Slots | One chat | Two chats at once | Four chats at once | A chat beside a title and tags request: chat, title | llama-server's KV and buffers (RssAnon) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 12.3 s [12.1-12.6] | 24.6 s [24.3-25.8] | 50.2 s [48.6-53.7] | 15.8 s, 7.9 s [0.9-16.9] | 2,378 MiB |
+| 2 | 12.2 s [12.1-13.9] | 15.8 s [15.3-16.5] | 29.8 s [28.3-44.3] | 15.0 s, 1.4 s [1.3-1.4] | 2,954 MiB |
+| 4 | 12.2 s [12.2-12.6] | 15.5 s [15.3-16.2] | 19.3 s [17.6-24.0] | 13.8 s, 1.6 s [1.5-1.6] | 4,107 MiB |
+
+Each time is the last request's end. With 1 slot, Open WebUI's title and tags requests wait behind the chat. Each slot's KV cache is held from the engine's start, so memory doesn't vary with the load.
 
 `ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context, and is refused on other recipes. An engine without one gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is 9,600 to 9,800 tokens ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
 
@@ -206,9 +216,9 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory, plus what foll
 - `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, the fixed cache of sliding-window layers, such as Gemma's, a hybrid model's recurrent state, such as Qwen3.6's, and llama.cpp's output buffer, up to 1 MiB;
 - for llama.cpp, a compute buffer of its batch times `computeKiBPerToken` and 2 bytes per token of `ctxSize`, 27 MiB, and for a model with an `mmproj`, its vision projector's compute buffer, `computeMiB`; for other recipes, `computeMiB`. The batch is 512, 2,048 for `moe: true`, an embedding or reranking engine's `ctxSize`, or the model's own `-ub`, at most its `-b`, or 2,048 without one, as llama.cpp caps it.
 
-For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, an engine takes 2,382 MiB of weights, 2,304 MiB of KV cache, and an 87 MiB compute buffer. A recipe that takes no `ctxSize` needs no KV fields. An encoder, such as the catalog's reranker, keeps no KV cache in llama.cpp, so its `kvCacheKiBPerToken` is 0.
+For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize` and `l8s install`'s 2 slots, an engine takes 2,382 MiB of weights, 1,152 MiB of KV cache, and an 87 MiB compute buffer. A recipe that takes no `ctxSize` needs no KV fields. An encoder, such as the catalog's reranker, keeps no KV cache in llama.cpp, so its `kvCacheKiBPerToken` is 0.
 
-The catalog's larger models run on the CPU too. With one engine each at the defaults, Lemonade's pod requests 24,649 MiB for gpt-oss-20b-mxfp4-GGUF, 35,599 MiB for Qwen3-30B-A3B-Instruct-2507-GGUF, 37,845 MiB for Qwen3-Coder-30B-A3B-Instruct-GGUF, 46,052 MiB for Qwen3.6-35B-A3B-GGUF, and 122,753 MiB for gpt-oss-120b-mxfp-GGUF: about twice each model's files, since the page cache and the engine each hold a copy.
+The catalog's larger models run on the CPU too. With one engine each at `l8s install`'s defaults, Lemonade's pod requests 24,347 MiB for gpt-oss-20b-mxfp4-GGUF, 34,829 MiB for Qwen3-30B-A3B-Instruct-2507-GGUF, 37,075 MiB for Qwen3-Coder-30B-A3B-Instruct-GGUF, 45,764 MiB for Qwen3.6-35B-A3B-GGUF, and 122,301 MiB for gpt-oss-120b-mxfp-GGUF: about twice each model's files, since the page cache and the engine each hold a copy.
 
 ### A model the catalog hasn't measured, on the CPU
 

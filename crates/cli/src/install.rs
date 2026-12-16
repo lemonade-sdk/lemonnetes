@@ -74,6 +74,10 @@ pub const RANCHER_DESKTOP_START: Duration = Duration::from_mins(6);
 /// The oldest Helm with every flag l8s passes: `helm upgrade --reset-then-reuse-values` came in
 /// 3.14.0. CI's Helm 3 job runs this one.
 pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
+/// Each engine's slots on the CPU, where every slot holds its full `ctxSize` of KV cache: 2 serve a
+/// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
+/// chart's 4 for the default model.
+const CPU_ENGINE_PARALLEL: u32 = 2;
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
 /// The device plugin's chart archive at `DEVICE_PLUGIN_VERSION`, as its Helm repository's index
 /// lists it.
@@ -1359,6 +1363,7 @@ fn chart_steps(
     if let Some(image) = &options.gateway_image {
         set("gateway.image", json!(image));
     }
+    let cpu = device_groups.is_none();
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
@@ -1370,10 +1375,21 @@ fn chart_steps(
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
+    // A file, not --set-json, so the values files given after it can still set engineParallel.
+    let cpu = cpu.then(|| {
+        let path = installed.dirs.cache.join("cpu-values.json");
+        let text = json!({"engineParallel": CPU_ENGINE_PARALLEL}).to_string();
+        steps.push(Step::Private {
+            path: path.clone(),
+            shown: text.clone(),
+            text,
+        });
+        path
+    });
     chart_args.extend(
-        proxy
-            .map(|(values, _)| values)
-            .into_iter()
+        cpu.iter()
+            .map(PathBuf::as_path)
+            .chain(proxy.map(|(values, _)| values))
             .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
@@ -3071,6 +3087,47 @@ mod tests {
             &plan(&linux(), &options, &linux_settings(released()), None)
                 .unwrap()
                 .0,
+        );
+    }
+
+    #[test]
+    fn a_cpu_install_gives_engines_two_slots_which_values_files_can_change() {
+        let options = Options {
+            cpu: true,
+            values: vec![PathBuf::from("/home/alice/tools.yaml")],
+            ..Options::default()
+        };
+        let settings = linux_settings(released());
+        let steps = plan(&linux(), &options, &settings, None).unwrap().0.0;
+        let cpu = settings.dirs.cache.join("cpu-values.json");
+        assert!(steps.iter().any(|step| matches!(
+            step,
+            Step::Private { path, text, .. } if *path == cpu && text == r#"{"engineParallel":2}"#
+        )));
+        let install = steps
+            .iter()
+            .find_map(|step| match step {
+                Step::Helm(run)
+                    if run.argv.contains(&"--install".to_owned())
+                        && run.argv.contains(&"lemonade".to_owned()) =>
+                {
+                    Some(run.argv.join(" "))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let ours = install.find(&format!("-f {}", cpu.display())).unwrap();
+        assert!(
+            ours < install.find("-f /home/alice/tools.yaml").unwrap(),
+            "{install}"
+        );
+        let gpu = plan(&linux(), &Options::default(), &settings, None)
+            .unwrap()
+            .0
+            .0;
+        assert!(
+            !gpu.iter()
+                .any(|step| matches!(step, Step::Private { path, .. } if *path == cpu))
         );
     }
 
