@@ -791,7 +791,8 @@ lookup reads it; a renderer that doesn't read the cluster, such as Argo CD, find
 {{- end }}
 {{- else }}
 {{- $cpu := eq .Values.backend "cpu" }}
-{{- $defaults := dict "llamacpp" .Values.backend "whispercpp" (ternary "cpu" (dig "whispercpp" "backend" "" $settings) $cpu) "sd-cpp" (ternary "cpu" (dig "sdcpp" "backend" "" $settings) $cpu) }}
+{{- /* A recipe's backend in settings wins, as in Lemonade, over the CPU's own default. */}}
+{{- $defaults := dict "llamacpp" .Values.backend "whispercpp" ((dig "whispercpp" "backend" "" $settings) | default (ternary "cpu" "" $cpu)) "sd-cpp" ((dig "sdcpp" "backend" "" $settings) | default (ternary "cpu" "" $cpu)) }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | default (get $defaults .recipe) | default "" | toString }}
 {{- $builds = append $builds (printf "%s:%s" .recipe (ternary "" $backend (eq $backend "auto"))) }}

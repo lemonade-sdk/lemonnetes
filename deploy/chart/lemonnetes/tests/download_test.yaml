@@ -92,6 +92,33 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n\}\ncheck_pins "" \|\| exit \$\?\nfor engine in '
 
+  - it: on the CPU, installs whisper.cpp's and stable-diffusion.cpp's CPU builds, unless settings name another backend, which Lemonade then serves them on
+    template: download.yaml
+    documentIndex: 2
+    set:
+      gateway.enabled: false
+      backend: cpu
+      models: [SD-Turbo, Whisper-Tiny]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *for build in sd-cpp:cpu whispercpp:cpu; do\n'
+
+  - it: on the CPU, installs the whisper.cpp and stable-diffusion.cpp builds that settings name
+    template: download.yaml
+    documentIndex: 2
+    set:
+      gateway.enabled: false
+      backend: cpu
+      models: [SD-Turbo, Whisper-Tiny]
+      settings:
+        sdcpp: {backend: vulkan}
+        whispercpp: {backend: vulkan}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *for build in sd-cpp:vulkan whispercpp:vulkan; do\n'
+
   - it: installs the engine build each declared recipe needs, once
     template: download.yaml
     documentIndex: 2
