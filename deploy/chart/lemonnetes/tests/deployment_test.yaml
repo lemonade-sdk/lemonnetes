@@ -20,6 +20,102 @@ tests:
           path: spec.template.spec.securityContext.supplementalGroups
           value: [992]
 
+  - it: with the gateway, at chart version 0.1.0-alpha, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
+    template: deployment.yaml
+    chart:
+      version: 0.1.0-alpha
+      appVersion: 0.1.0-alpha
+    set:
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: spec.template.metadata
+          value:
+            labels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: lemonade
+              app.kubernetes.io/component: lemonade
+            annotations:
+              checksum/defaults: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+              checksum/builds: 5c68ba62c5bea583
+
+  - it: with the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
+    template: deployment.yaml
+    chart:
+      version: 9.9.9
+      appVersion: 9.9.9
+    set:
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: spec.template.metadata
+          value:
+            labels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: lemonade
+              app.kubernetes.io/component: lemonade
+            annotations:
+              checksum/defaults: 30f25a58361a6a20c63ee207d9b2d27953f289b640082d429efceab5db2a0d45
+              checksum/builds: 5c68ba62c5bea583
+
+  - it: without the gateway, at chart version 0.1.0-alpha, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
+    template: deployment.yaml
+    chart:
+      version: 0.1.0-alpha
+      appVersion: 0.1.0-alpha
+    set:
+      gateway.enabled: false
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: spec.template.metadata
+          value:
+            labels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: lemonade
+              app.kubernetes.io/component: lemonade
+            annotations:
+              checksum/defaults: 6cdacb233a996b7a9e22bf2b274b06c8bdf29ba8937ab627d063d88b07945c60
+              checksum/builds: 5c68ba62c5bea583
+
+  - it: without the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
+    template: deployment.yaml
+    chart:
+      version: 9.9.9
+      appVersion: 9.9.9
+    set:
+      gateway.enabled: false
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: spec.template.metadata
+          value:
+            labels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: lemonade
+              app.kubernetes.io/component: lemonade
+            annotations:
+              checksum/defaults: 6cdacb233a996b7a9e22bf2b274b06c8bdf29ba8937ab627d063d88b07945c60
+              checksum/builds: 5c68ba62c5bea583
+
   - it: requests every device it is given, such as a GPU and an NPU
     template: deployment.yaml
     set:
