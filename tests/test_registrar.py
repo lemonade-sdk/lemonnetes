@@ -14,6 +14,7 @@ MODEL = "user.Qwen3-0.6B"
 REPO = "models--unsloth--Qwen3-0.6B-GGUF"
 FILE = "Qwen3-0.6B-Q4_0.gguf"
 PINNED = b"the weights as pinned"
+MMPROJ = "mmproj-F16.gguf"
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -98,7 +99,10 @@ def rendered() -> tuple[str, dict[str, str]]:
 
 
 def precheck(
-    tmp_path: pathlib.Path, rendered: tuple[str, dict[str, str]], served: str
+    tmp_path: pathlib.Path,
+    rendered: tuple[str, dict[str, str]],
+    served: str,
+    mmproj: bool = False,
 ) -> tuple[int, str]:
     """Runs the rendered precheck on the model's snapshots under `tmp_path`, as the registrar does.
 
@@ -106,6 +110,7 @@ def precheck(
         tmp_path: Holds the snapshots, and the ConfigMap's files in place of /etc/lemonade.
         rendered: From the `rendered` fixture.
         served: The snapshot the model's files last passed in.
+        mmproj: Whether the model also has a vision projector, `MMPROJ`, pinned to `PINNED`, as a second role.
 
     Returns:
         precheck's status, and what it printed.
@@ -118,10 +123,21 @@ def precheck(
     (etc / "model-0-main.sha256").write_text(
         f"{hashlib.sha256(PINNED).hexdigest()}  {FILE}\n"
     )
+    roles = ["main"]
+    if mmproj:
+        roles.append("mmproj")
+        model = json.loads((etc / "model-0.json").read_text())
+        model["checkpoints"]["mmproj"] = f"unsloth/Qwen3-0.6B-GGUF:{MMPROJ}"
+        (etc / "model-0.json").write_text(json.dumps(model))
+        (etc / "model-0-mmproj.sha256").write_text(
+            f"{hashlib.sha256(PINNED).hexdigest()}  {MMPROJ}\n"
+        )
+        with (etc / "models.txt").open("a") as listed:
+            listed.write(f"{MODEL} mmproj listed model-0-mmproj.sha256\n")
     state = tmp_path / "state"
     (state / "roots").mkdir(parents=True, exist_ok=True)
     (state / "roots" / MODEL).write_text(
-        f"main {tmp_path}/hub/{REPO}/snapshots/{served}\n"
+        "".join(f"{role} {tmp_path}/hub/{REPO}/snapshots/{served}\n" for role in roles)
     )
     functions = "".join(
         m.group(0)
@@ -181,3 +197,22 @@ def test_a_served_file_that_matches_its_pin_passes(tmp_path, rendered):
     snapshot(tmp_path, "b-older", None)
     status, said = precheck(tmp_path, rendered, "a-served")
     assert status == 0, said
+
+
+def test_a_changed_projector_is_changed_though_the_main_file_beside_it_is_missing(
+    tmp_path, rendered
+):
+    snapshot(tmp_path, "a-served", None)
+    (tmp_path / "hub" / REPO / "snapshots" / "a-served" / MMPROJ).write_bytes(
+        b"the projector, changed"
+    )
+    status, said = precheck(tmp_path, rendered, "a-served", mmproj=True)
+    assert status == 2, said
+    assert f"l8s: {MODEL} differs from its pins" in said
+
+
+def test_a_model_whose_roles_are_all_only_missing_is_missing(tmp_path, rendered):
+    snapshot(tmp_path, "a-served", None)
+    status, said = precheck(tmp_path, rendered, "a-served", mmproj=True)
+    assert status == 3, said
+    assert f"l8s: {MODEL}'s mmproj files are missing" in said

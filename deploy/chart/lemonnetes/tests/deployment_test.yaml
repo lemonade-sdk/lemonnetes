@@ -1699,7 +1699,7 @@ tests:
           pattern: 'grep -v '': OK\$'' "\$state/sums" >> "\$state/differ"\n *\[ "\$snapshot" != "\$served" \] \|\| grep -q '': FAILED\$'' "\$state/sums" \|\| missing=\$snapshot\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *return 3\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n'
+          pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *absent=yes\n *continue\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$absent" \] \|\| return 3\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'

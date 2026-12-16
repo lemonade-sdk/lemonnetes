@@ -1071,6 +1071,7 @@ precheck() {
     mv "$state/roots.new" "$state/roots/$1"
     return 0
   }
+  absent=
   while read -r id role scope pins; do
     [ "$id" = "$1" ] || continue
     repo=$(awk -v role="$role" '$1 == role { print $2 }' "$state/repositories")
@@ -1087,10 +1088,12 @@ precheck() {
     done
     [ -n "$passed" ] || {
       cat "$state/differ"
-      {{- /* As while the download Job moves them aside to download them again; the served snapshot stays on record. */}}
+      {{- /* As while the download Job moves them aside to download them again; the served snapshot stays on record.
+      The other roles are still checked, since a file that differs in any role counts first. */}}
       [ -z "$missing" ] || {
         echo "l8s: $1's $role files are missing from $missing, and none there differs from its pin"
-        return 3
+        absent=yes
+        continue
       }
       rm -f "$state/roots/$1"
       echo "l8s: $1 differs from its pins: its $role files match them in no snapshot of $hub/$repo. Check them; each upgrade downloads a file that differs from its pin again."
@@ -1098,6 +1101,7 @@ precheck() {
     }
     echo "$role $passed" >> "$state/roots.new"
   done < /etc/lemonade/models.txt
+  [ -z "$absent" ] || return 3
   mv "$state/roots.new" "$state/roots/$1"
 }
 last=
