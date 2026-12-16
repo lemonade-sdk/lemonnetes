@@ -10,6 +10,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -527,6 +528,10 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
     serving()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the pending and no-revision tests cover recover there",
+)
 def test_l8s_rolls_nothing_back_when_another_upgrade_starts_after_it_and_fails_first(
     tmp_path,
 ):
@@ -566,7 +571,7 @@ exec {real} "$@"
         check=False,
         capture_output=True,
         text=True,
-        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
     )
     assert (tmp_path / "raced").exists(), added.stderr
     assert added.returncode != 0, added.stderr
