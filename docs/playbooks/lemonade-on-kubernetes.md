@@ -255,11 +255,11 @@ What to keep, by what losing it costs. On K3s's local-path storage, each volume 
 | zot's images, with several hosts | Its volume | The images it holds |
 | The models | Their volume | Only time: the next install downloads them again, checked against their pins |
 
-**K3s's datastore** is SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply. On the K3s server, stop K3s, keep its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive off the host and encrypted, since its token decrypts every Secret in it:
+**K3s's datastore** is SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply. On the K3s server, stop K3s, keep its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive off the host and encrypted, since its token decrypts every Secret in it; `install` writes it readable only by you, even over an earlier one:
 
 ```bash
 sudo systemctl stop k3s
-sudo tar -C /var/lib/rancher/k3s/server -czf "k3s-server-$(date +%F).tgz" db token audit.yaml psa.yaml
+sudo tar -C /var/lib/rancher/k3s/server -czf - db token audit.yaml psa.yaml | install -m 600 /dev/stdin "k3s-server-$(date +%F).tgz"
 sudo systemctl start k3s
 ```
 
