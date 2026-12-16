@@ -87,6 +87,7 @@ fn join(dir: &Path, flags: &[&str], proxy: Option<&str>) -> String {
             "token": format!("K10{}::abcdef.0123456789abcdef", "0a".repeat(32)),
             "registryCa": include_str!("fixtures/gateway.pem"),
             "onK3sNetworks": true,
+            "joinId": "01234567890123456789012345678901",
         })
         .to_string(),
     )
