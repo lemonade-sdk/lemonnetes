@@ -407,7 +407,8 @@ def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemo
     gateway,
 ):
     """A host's root can run a static pod, but its mirror Pod is refused, so no NetworkPolicy
-    takes it for the gateway."""
+    takes it for the gateway. The probe meets restricted Pod Security, which the namespace enforces,
+    so only the chart's policy refuses it."""
     lemonade = json.loads(
         kubectl(
             "get",
@@ -429,11 +430,19 @@ metadata:
     app.kubernetes.io/instance: lemonade
     app.kubernetes.io/component: gateway
 spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    seccompProfile: {{type: RuntimeDefault}}
   containers:
     - name: probe
       image: {pinned("docker.io/library/busybox")}
       command: [sh, -c, "while true; do wget -q -T 5 -O /dev/null http://{lemonade}:13305/live && echo REACHED || echo BLOCKED; sleep 2; done"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {{drop: [ALL]}}
 """
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     subprocess.run(
         ["docker", "exec", "-i", UNTRUSTED, "sh", "-c", f"cat > {manifest}"],
         input=probe,
@@ -461,6 +470,26 @@ spec:
             ).stdout.split()
         assert set(lines) == {"BLOCKED"}, lines
         assert not kubectl("get", "pods", "-o", "name").count("l8s-probe")
+        # The kubelet, in K3s's agent, logs why the API server refused the mirror Pod.
+        refusal = "a node's static pods may not run in Lemonnetes's namespaces"
+        while True:
+            log = subprocess.run(
+                ["docker", "logs", "--since", since, UNTRUSTED],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            if refusal in log.stdout + log.stderr:
+                break
+            assert time.monotonic() < deadline, (
+                "the kubelet logged no refusal by no-node-pods"
+            )
+            time.sleep(2)
+        assert not [
+            line
+            for line in (log.stdout + log.stderr).splitlines()
+            if "l8s-probe" in line and "violates PodSecurity" in line
+        ]
     finally:
         subprocess.run(["docker", "exec", UNTRUSTED, "rm", "-f", manifest], check=True)
 
