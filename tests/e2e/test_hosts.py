@@ -369,6 +369,27 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             ],
             check=True,
         )
+        # A pin the spoofed label satisfies would let them land on the untrusted host, which they prefer.
+        prefer_untrusted = {
+            "affinity": {
+                "nodeAffinity": {
+                    "preferredDuringSchedulingIgnoredDuringExecution": [
+                        {
+                            "weight": 100,
+                            "preference": {
+                                "matchFields": [
+                                    {
+                                        "key": "metadata.name",
+                                        "operator": "In",
+                                        "values": [UNTRUSTED],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
         for n in range(6):
             subprocess.run(
                 [
@@ -380,7 +401,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                     "--restart=Never",
                     f"--image={pinned('docker.io/library/busybox')}",
                     "--override-type=strategic",
-                    f"--overrides={restricted(f'holder-{n}', {})}",
+                    f"--overrides={restricted(f'holder-{n}', prefer_untrusted)}",
                     "--",
                     "sleep",
                     "600",
