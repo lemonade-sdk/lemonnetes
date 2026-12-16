@@ -77,7 +77,7 @@ kind load image-archive l8s-bp-<name>.tar --name <cluster>
 
 ## The blueprints
 
-Preventative healthcare, AI report generator, MRI analysis, financial stock intelligence, and agentic RAG run every night in CI, on kind on the CPU. Preventative healthcare, AI report generator, MRI analysis, and financial stock intelligence also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The others' status comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
+Preventative healthcare, AI report generator, MRI analysis, financial stock intelligence, agentic RAG, agentic testing, agentic translation, and AutoGen Studio run every night in CI, on kind on the CPU. The first four also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The status of blueprints without a playbook comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
 
 | Blueprint | Status | Why | Playbook |
 | --- | --- | --- | --- |
