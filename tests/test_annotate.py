@@ -76,12 +76,15 @@ def annotations(script, cwd=None, env=None, given=None):
     Args:
         script: The step's lines.
         cwd: Its folder, the repository's root by default.
-        env: Its environment, this one's by default.
+        env: Its environment, by default this one's outside a composite action's step, which
+            CI's e2e action runs these tests in.
         given: Its standard input.
 
     Returns:
         Each annotation line, each a dict of its `level`, `title`, and `message`, unescaped.
     """
+    if env is None:
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTION_PATH"}
     shown = subprocess.run(
         [BASH, "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
         check=False,
