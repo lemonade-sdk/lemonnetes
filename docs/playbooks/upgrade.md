@@ -65,10 +65,10 @@ On Linux, a later `l8s install` without `--values` stops at the networks check. 
 
 Run these on the host, as the user who ran `l8s install`, with v0.1.0's `l8s` at `~/l8s`, kubectl and Helm pointed at the cluster, and K3s's default storage. Restoring the Sessions keeps every key working, and also brings back any key closed after they were saved, so steps 1 and 5 close keys before the save and after the restore.
 
-A key Secret of your own, as `apiKey.existingSecret` names, and cert-manager don't survive the move: `k3s-uninstall.sh` deletes them, and the reinstall makes neither, so Lemonade's pods can't start, or the chart refuses `tls.source: cert-manager`. If either command prints anything, upgrade in place instead:
+A key or certificate Secret of your own, as `apiKey.existingSecret` or `tls.existingSecret` names, and cert-manager don't survive the move: `k3s-uninstall.sh` deletes them, and the reinstall makes none of them, so Lemonade's pods or the gateway can't start, or the chart refuses `tls.source: cert-manager`. If either command prints anything, upgrade in place instead:
 
 ```bash
-helm -n lemonade get values lemonade -o json | jq -r '.apiKey.existingSecret // empty'
+helm -n lemonade get values lemonade -o json | jq -r '.apiKey.existingSecret // empty, .tls.existingSecret // empty'
 kubectl get crd certificates.cert-manager.io --ignore-not-found
 ```
 
