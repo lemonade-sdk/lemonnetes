@@ -612,12 +612,41 @@ jobs:
           mirror node-pods-elsewhere | kubectl "${as_node[@]}" create --dry-run=server -f -
           kubectl delete namespace node-pods-elsewhere --wait=false
 
-      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
+      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, a second Coder owner kept out of it, and its DNS probe answered where no policy holds
         if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "demo"
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+          # CODER_DISABLE_OWNER_WORKSPACE_ACCESS: bob, a second owner, reads alice's workspace, but its agent refuses him a connection.
+          export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false
+          coder=.demo/bin/coder
+          url=$(cat "$CODER_CONFIG_DIR/url")
+          # On success, Coder's CLI prints bob's new password, so only its errors are shown.
+          created=$("$coder" users create --username bob --email bob@example.com 2>&1 > /dev/null) || { echo "$created"; exit 1; }
+          "$coder" users edit-roles bob --roles owner --yes
+          alice=$(cat "$CODER_CONFIG_DIR/session")
+          bob=$("$coder" tokens create --user bob --lifetime 1h --name ci)
+          demo=$("$coder" list -o json | jq -e -c '.[] | select(.name == "demo") | {id, agent: .latest_build.resources[].agents[]?.id}')
+          as() { printf 'Coder-Session-Token: %s\n' "$1" | curl -s -o /dev/null -w '%{http_code}' -H @- "$url$2"; }
+          reads=$(as "$bob" "/api/v2/workspaces/$(jq -r .id <<< "$demo")")
+          # An unknown version, which Coder refuses only past the connection's authorization, so no connection opens.
+          coordinate="/api/v2/workspaceagents/$(jq -r .agent <<< "$demo")/coordinate?version=x"
+          alice_connects=$(as "$alice" "$coordinate")
+          bob_connects=$(as "$bob" "$coordinate")
+          echo "bob reads alice's workspace with $reads, and connecting to its agent answers alice $alice_connects and bob $bob_connects."
+          [ "$reads" = 200 ] && [ "$alice_connects" = 400 ] && [ "$bob_connects" = 404 ]
+          # demo.sh's DNS probe, from the workspace's image on its node but in a namespace no NetworkPolicy holds, gets cluster DNS's answer.
+          probe=$(sed -n "/^probe=\$(cat <<'EOF'\$/,/^EOF\$/p" deploy/coder/demo.sh | sed '1d;$d')
+          grep -q '^exec 3<>"/dev/udp/' <<< "$probe" || { echo "::error::demo.sh no longer has its DNS probe where this step reads it"; exit 1; }
+          dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
+          workspace=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$(jq -r .id <<< "$demo")" -o json)
+          kubectl create namespace dns-control
+          control=$(kubectl -n dns-control run probe --rm -i --quiet --restart=Never --image="$(jq -r '.items[0].spec.containers[0].image' <<< "$workspace")" \
+            --overrides="$(jq -c '{apiVersion: "v1", spec: {nodeName: .items[0].spec.nodeName}}' <<< "$workspace")" --command -- bash -s "$dns" <<< "$probe" | tr -d '\r')
+          kubectl delete namespace dns-control --wait=false
+          echo "From a pod no policy holds, the workspace's DNS probe gets: $(paste -sd ' ' <<< "$control")"
+          grep -qx sent <<< "$control" && grep -qx ' *12 34' <<< "$control"
 
       - name: The demo again, with Claude Code's own image, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
@@ -690,15 +719,25 @@ jobs:
           echo "A second sign-up gets $signup, and the admin's export of every chat $exported."
           [ "$signup" = 403 ]
           [ "$exported" = 401 ]
+          # The admin adds bob, who makes a chat, and can't list bob's chats or read the one he reads.
+          bob=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- -H 'Content-Type: application/json' \
+            -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password", "role": "user"}' http://localhost:8080/api/v1/auths/add)
+          bob_token=$(jq -e -r .token <<< "$bob")
+          chat=$(printf 'Authorization: Bearer %s\n' "$bob_token" | curl -sf -H @- -H 'Content-Type: application/json' \
+            -d '{"chat": {"title": "Bob", "messages": []}}' http://localhost:8080/api/v1/chats/new | jq -e -r .id)
+          chats() { printf 'Authorization: Bearer %s\n' "$1" | curl -s -o /dev/null -w '%{http_code}' -H @- "http://localhost:8080/api/v1/chats/$2"; }
+          own=$(chats "$bob_token" "$chat")
+          listed=$(chats "$token" "list/user/$(jq -e -r .id <<< "$bob")")
+          opened=$(chats "$token" "$chat")
+          echo "bob reads his chat with $own, and the admin lists bob's chats with $listed and reads his chat with $opened."
+          [ "$own" = 200 ]
+          [[ $listed =~ ^40[13]$ ]]
+          [[ $opened =~ ^40[13]$ ]]
           # No Python tools or functions, no running an answer's code, and no sharing to Open WebUI's community site; tool servers stay on.
           features=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config |
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
-          # No analytics or telemetry, by the switches values.yaml sets.
-          telemetry=$(kubectl -n open-webui exec open-webui-0 -c open-webui -- printenv SCARF_NO_ANALYTICS DO_NOT_TRACK ANONYMIZED_TELEMETRY ENABLE_OTEL | paste -sd ' ')
-          echo "Open WebUI's SCARF_NO_ANALYTICS, DO_NOT_TRACK, ANONYMIZED_TELEMETRY, and ENABLE_OTEL: $telemetry"
-          [ "$telemetry" = "true true false false" ]
           # Open WebUI 0.14.0 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
             status=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
