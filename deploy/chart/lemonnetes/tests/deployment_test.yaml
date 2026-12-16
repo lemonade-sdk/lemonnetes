@@ -390,6 +390,22 @@ tests:
                 name: team-keys
                 key: admin-api-key
 
+  - it: runs Lemonade only on amd64 nodes, the one architecture its image has, unless nodeSelector names another
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
+  - it: takes nodeSelector's own architecture, as for an image of your own
+    template: deployment.yaml
+    set:
+      nodeSelector: {kubernetes.io/arch: arm64}
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: arm64}
+
   - it: places the pod with a node selector, tolerations, and affinity
     template: deployment.yaml
     set:
@@ -410,6 +426,7 @@ tests:
       - equal:
           path: spec.template.spec.nodeSelector
           value:
+            kubernetes.io/arch: amd64
             kubernetes.io/hostname: node-a
       - equal:
           path: spec.template.spec.tolerations
