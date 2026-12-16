@@ -850,7 +850,7 @@ fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Re
 
 /// The content block types Anthropic documents for a Messages request's messages. Lemonade logs
 /// the type of a block it doesn't convert, so only these, none a request's own text, reach it.
-const MESSAGES_BLOCK_TYPES: [&str; 18] = [
+const MESSAGES_BLOCK_TYPES: [&str; 19] = [
     "text",
     "image",
     "document",
@@ -866,6 +866,7 @@ const MESSAGES_BLOCK_TYPES: [&str; 18] = [
     "bash_code_execution_tool_result",
     "text_editor_code_execution_tool_result",
     "tool_search_tool_result",
+    "tool_reference",
     "mcp_tool_use",
     "mcp_tool_result",
     "container_upload",
@@ -2946,6 +2947,10 @@ mod tests {
                 {"type": "text", "text": "hi"},
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}},
                 {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "42"}},
+                {"type": "tool_reference", "tool_name": "multiply"},
+                {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="}},
+                {"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}},
+                {"type": "document", "source": {"type": "content", "content": [{"type": "text", "text": "42"}]}},
                 {"type": "tool_result", "tool_use_id": "1", "content": [{"type": "text", "text": "42"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AA=="}}]},
             ])),
             json!({"model": "m", "max_tokens": 8, "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}], "messages": [
@@ -2953,6 +2958,7 @@ mod tests {
                 {"role": "assistant", "content": [{"type": "thinking", "thinking": "t", "signature": "s"}, {"type": "redacted_thinking", "data": "d"}, {"type": "tool_use", "id": "1", "name": "f", "input": {}}]},
             ]}),
             json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "container": "container_1"}),
             json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "adaptive"}}),
             json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "disabled"}, "output_config": {"format": {"type": "json_schema", "schema": {"type": "object"}}}}),
         ];
