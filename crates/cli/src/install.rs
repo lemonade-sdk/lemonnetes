@@ -2133,6 +2133,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_k3s_server_already_here_is_read_before_anything_changes() {
         let plan_on = |k3s| {
             plan(
