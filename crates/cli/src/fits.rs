@@ -46,7 +46,11 @@ impl fmt::Display for Fits {
             self.dry_run
         )?;
         if let Some(disk) = &self.disk {
-            write!(f, " and the free disk under {}, as df says", disk.display())?;
+            write!(
+                f,
+                " and, on local-path storage, the free disk under {}, as df says",
+                disk.display()
+            )?;
         }
         write!(
             f,
@@ -255,6 +259,13 @@ pub fn volume_verdict(
     }
 }
 
+/// `disk`, where K3s's local-path storage keeps volumes on the K3s l8s installed here, if the
+/// models' volume is local-path's, by its storage class's `provisioner`; another, such as Longhorn
+/// or Ceph's, keeps it elsewhere.
+pub fn local_disk<'a>(disk: Option<&'a Path>, provisioner: Option<&str>) -> Option<&'a Path> {
+    disk.filter(|_| provisioner == Some("rancher.io/local-path"))
+}
+
 /// What the disk under `disk`, with `free` bytes, says of the models: `adding` bytes the upgrade
 /// adds, where l8s knows what the volume holds; a refusal where they don't fit.
 pub fn disk_verdict(disk: &Path, free: u64, adding: Option<u64>) -> Result<String, String> {
@@ -425,22 +436,22 @@ impl Fits {
             .and_then(|c| c.status.as_ref()?.capacity.as_ref()?.get("storage"))
             .and_then(|q| bytes(&q.0))
             .or_else(|| volume_request(manifests, &settings.release));
-        if let Some(volume) = volume {
-            let class = existing
-                .as_ref()
-                .and_then(|c| c.spec.as_ref()?.storage_class_name.clone())
-                .or_else(|| {
-                    rendered?
-                        .pointer("/spec/storageClassName")?
-                        .as_str()
-                        .map(str::to_owned)
-                });
-            let provisioner = provisioner(client, class.as_deref()).await;
-            if let Some(note) = volume_verdict(total, volume, provisioner.as_deref())? {
-                eprintln!("l8s: {note}");
-            }
+        let class = existing
+            .as_ref()
+            .and_then(|c| c.spec.as_ref()?.storage_class_name.clone())
+            .or_else(|| {
+                rendered?
+                    .pointer("/spec/storageClassName")?
+                    .as_str()
+                    .map(str::to_owned)
+            });
+        let provisioner = provisioner(client, class.as_deref()).await;
+        if let Some(volume) = volume
+            && let Some(note) = volume_verdict(total, volume, provisioner.as_deref())?
+        {
+            eprintln!("l8s: {note}");
         }
-        let Some(disk) = &self.disk else {
+        let Some(disk) = local_disk(self.disk.as_deref(), provisioner.as_deref()) else {
             eprintln!(
                 "l8s: the cluster doesn't report the free disk under the models' volume, so l8s can't check it"
             );
@@ -677,6 +688,20 @@ mod tests {
                 .unwrap()
                 .ends_with("l8s can't read whether its storage class holds it to that")
         );
+    }
+
+    #[test]
+    fn the_disk_under_k3s_s_storage_counts_only_for_a_local_path_volume() {
+        let disk = Path::new(K3S_STORAGE);
+        assert_eq!(
+            local_disk(Some(disk), Some("rancher.io/local-path")),
+            Some(disk)
+        );
+        // storage.className can put the volume elsewhere, on the same K3s.
+        assert_eq!(local_disk(Some(disk), Some("driver.longhorn.io")), None);
+        assert_eq!(local_disk(Some(disk), Some("rbd.csi.ceph.com")), None);
+        assert_eq!(local_disk(Some(disk), None), None);
+        assert_eq!(local_disk(None, Some("rancher.io/local-path")), None);
     }
 
     #[test]
