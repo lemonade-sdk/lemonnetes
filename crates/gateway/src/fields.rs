@@ -1277,6 +1277,30 @@ pub fn within_depth(body: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Refuses `fields`, a body's or its `extra_params`', with one the operator sets, a grammar, or
+/// one past its route's bounds.
+fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result<(), Refusal> {
+    if let Some((field, _)) = checked.iter().find(|(k, v)| {
+        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
+            && !(k == "cache_prompt" && v.get() == "true")
+    }) {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "operator_field",
+            format!("{field} is set by the operator, not in a request"),
+        ));
+    }
+    // llama-server prints a grammar it can't parse, whole, to its log, with no level to quiet it.
+    if checked.iter().any(|(k, _)| k == "grammar") {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_input",
+            "grammar isn't served: llama-server would print one it can't parse to its log; send a JSON schema in response_format for structured output",
+        ));
+    }
+    within_bounds(route, checked)
+}
+
 /// Checks `body` for `route`, and keeps its fields for `Checked::body_for`.
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     within_depth(body)?;
@@ -1299,17 +1323,7 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         _ => Vec::new(),
     };
     for checked in [&fields, &extra] {
-        if let Some((field, _)) = checked.iter().find(|(k, v)| {
-            (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
-                && !(k == "cache_prompt" && v.get() == "true")
-        }) {
-            return Err(Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "operator_field",
-                format!("{field} is set by the operator, not in a request"),
-            ));
-        }
-        within_bounds(route, checked)?;
+        within_request_rules(route, checked)?;
     }
     // Other template arguments change the prompt the engine renders, which is the operator's. In
     // extra_params, whose chat_template_kwargs llama-server puts in place of the request's, even
@@ -2587,6 +2601,30 @@ mod tests {
         assert_eq!(sent.as_object().unwrap().len(), MAX_FIELDS + 5);
         assert_eq!(sent["store"], json!(false));
         assert_eq!(sent["temperature"], json!(1.0));
+    }
+
+    #[test]
+    fn a_grammar_which_llama_server_prints_whole_if_it_cant_parse_it_is_refused() {
+        for (route, body) in [
+            (
+                Route::ChatCompletions,
+                json!({"model": "m", "messages": [], "grammar": "root ::= \"secret"}),
+            ),
+            (
+                Route::Responses,
+                json!({"model": "m", "input": "hi", "grammar": "root ::= \"secret"}),
+            ),
+            (
+                Route::Responses,
+                json!({"model": "m", "input": "hi", "extra_params": {"grammar": "root ::= \"secret"}}),
+            ),
+        ] {
+            assert_eq!(
+                refused(route, &body.to_string()),
+                "unsupported_input",
+                "{body}"
+            );
+        }
     }
 
     #[test]

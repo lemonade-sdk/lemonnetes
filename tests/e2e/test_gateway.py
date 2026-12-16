@@ -909,6 +909,13 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         key=keys["finance"],
     )
     assert (status, refused["error"]["code"]) == (400, "unsupported_input"), refused
+    # llama-server prints a grammar it can't parse, whole.
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions",
+        {**chat, "grammar": f'root ::= "{nonce}'},
+        key=keys["finance"],
+    )
+    assert (status, refused["error"]["code"]) == (400, "unsupported_input"), refused
     status, refused, _ = gateway.call(
         "/v1/chat/completions", {**chat, "ctx_size": 4096}, key=keys["finance"]
     )
