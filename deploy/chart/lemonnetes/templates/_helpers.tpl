@@ -1170,6 +1170,26 @@ Fetches a web page over HTTPS from these sites only: {{ $named }}. It returns th
 
 {{- /* Cluster DNS's Service address, which a sandbox must not reach before it's ready: from values,
 or else read at install from kube-system's Service labeled k8s-app: kube-dns. */}}
+{{/*
+A sandbox's check that it reaches neither cluster DNS's Service nor the internet: each try waits 2 s, so a slow path
+doesn't read as cut off.
+*/}}
+{{- define "l8s.sandboxCutOff" -}}
+exec:
+  command:
+    - python3
+    - -c
+    - |
+      import socket, sys
+      for target in [({{ include "l8s.clusterDNSAddress" . | quote }}, 53), ("1.1.1.1", 443)]:
+          try:
+              socket.create_connection(target, timeout=2).close()
+          except OSError:
+              continue
+          sys.exit(1)
+timeoutSeconds: 6
+{{- end }}
+
 {{- define "l8s.clusterDNSAddress" -}}
 {{- $address := .Values.clusterDNS.serviceIP }}
 {{- if not $address }}
