@@ -14,6 +14,7 @@
     )
 )]
 
+mod checks;
 mod config;
 mod connect;
 mod grow;
@@ -171,7 +172,8 @@ enum Command {
     Join(Join),
     /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
     /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
-    /// exits 1 unless all are ready.
+    /// then each problem found, with its fix. Exits 1 unless all are ready, or with an expired
+    /// certificate.
     Status,
     /// Browse the chart's catalog, and add, list, load, and unload models.
     #[command(subcommand)]
