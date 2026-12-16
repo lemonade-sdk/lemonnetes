@@ -106,18 +106,28 @@ def search_list(image):
             ],
         }
     }
-    resolv = kubectl(
+    # Read from the finished pod's log: kubectl run --rm -i can lose a short pod's output.
+    kubectl(
         "-n",
         "default",
         "run",
         PROBE,
-        "--rm",
-        "-i",
-        "--quiet",
         "--restart=Never",
         f"--image={image}",
         f"--overrides={json.dumps(overrides)}",
     )
+    try:
+        kubectl(
+            "-n",
+            "default",
+            "wait",
+            f"pod/{PROBE}",
+            "--for=jsonpath={.status.phase}=Succeeded",
+            "--timeout=2m",
+        )
+        resolv = kubectl("-n", "default", "logs", f"pod/{PROBE}")
+    finally:
+        kubectl("-n", "default", "delete", f"pod/{PROBE}")
     for line in resolv.splitlines():
         if line.startswith("search "):
             return line.split()[1:]
