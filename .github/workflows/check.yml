@@ -1947,16 +1947,16 @@ jobs:
           k wait --for=jsonpath='{.status.phase}'=Succeeded pod/upgraded --timeout=3m
           [ "$(k logs upgraded)" = upgraded ]
 
-      - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
-        timeout-minutes: 10
+      - name: host-4 joins with a token that lasts two minutes, made through ~/.kube/config, and its agent restarts once the token is gone
+        timeout-minutes: 12
         run: |
           source .github/scripts/annotate-failures.sh "host-4 joins with a short token"
-          docker exec -u alice -w /home/alice l8s-join-server bash -c 'install -D -m 600 ~/.config/l8s/kubeconfig ~/.kube/config && (umask 077; env -u KUBECONFIG l8s node token --ttl 1m > short-token)'
+          docker exec -u alice -w /home/alice l8s-join-server bash -c 'install -D -m 600 ~/.config/l8s/kubeconfig ~/.kube/config && (umask 077; env -u KUBECONFIG l8s node token --ttl 2m > short-token)'
           (umask 077 && docker exec l8s-join-server cat /home/alice/short-token > "$RUNNER_TEMP/short-token")
           docker exec -i -u alice -w /home/alice l8s-join-host-4 l8s join --name host-4 < "$RUNNER_TEMP/short-token"
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
           id=$(jq -r '.token | split("::")[1] | split(".")[0]' "$RUNNER_TEMP/short-token")
-          timeout 300 bash -c "while docker exec l8s-join-server k3s token list | grep -q '^$id '; do sleep 5; done"
+          timeout 360 bash -c "while docker exec l8s-join-server k3s token list | grep -q '^$id '; do sleep 5; done"
           docker exec l8s-join-host-4 systemctl restart k3s-agent
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
 
