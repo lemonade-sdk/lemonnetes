@@ -548,8 +548,8 @@ jobs:
       - name: The guard refuses a diff with paths from the repository's root, which would select no mutant and pass
         if: env.BASE && matrix.shard == 0
         run: |
-          if git diff --quiet "$BASE...HEAD" -- 'crates/*.rs'; then
-            echo "This pull request changes no Rust, so there's nothing to guard."
+          if ! grep -q '^+++ b/' < <(git diff "$BASE...HEAD" -- 'crates/*.rs'); then
+            echo "This pull request patches no Rust, so there's nothing to guard."
             exit 0
           fi
           git diff "$BASE...HEAD" -- crates/ > "$RUNNER_TEMP/root.diff"

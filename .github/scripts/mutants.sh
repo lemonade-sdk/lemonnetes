@@ -16,8 +16,9 @@ if [ -n "$base" ]; then
   diff=${4:-$out/pr.diff}
   [ -n "${4:-}" ] || git -C "$root" diff --relative=crates "$base...HEAD" -- crates/ > "$diff"
   # cargo-mutants takes a diff's paths as relative to crates/, and one from the repository's root selects no mutant and
-  # passes having tested nothing, so the diff must name each Rust file the change keeps, as git names it under crates/.
-  changed=$(git -C "$root" diff --name-only --diff-filter=d "$base...HEAD" -- 'crates/*.rs' | sed 's|^crates/||' | sort)
+  # passes having tested nothing, so the diff must name each Rust file git patches, as git names it under crates/. A pure
+  # rename, a mode change, or a deletion has no patch to name.
+  changed=$(git -C "$root" diff "$base...HEAD" -- 'crates/*.rs' | sed -n 's|^+++ b/crates/||p' | sort)
   named=$(sed -n 's|^+++ b/||p' "$diff" | { grep '\.rs$' || true; } | sort)
   if [ "$changed" != "$named" ]; then
     echo "::error title=Mutants::the diff names Rust files other than those changed under crates/, relative to it: $(paste -sd ' ' <<< "${named:-none}"), not $(paste -sd ' ' <<< "${changed:-none}")"
