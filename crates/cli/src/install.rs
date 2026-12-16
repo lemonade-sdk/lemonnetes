@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::networking::v1::ServiceCIDR;
 use kube::Api;
@@ -23,6 +24,8 @@ pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
+pub const K3S_DATA: &str = "/var/lib/rancher/k3s";
+pub const K3S_BINARY: &str = "/usr/local/bin/k3s";
 /// The kubelet's flags on every host, one a line, after K3s's CIS hardening guide: the kernel
 /// settings it needs checked rather than set; a PID cap per pod, so a fork bomb in an agent or a
 /// sandbox can't take the host's PIDs; the container runtime's seccomp profile for every pod; and
@@ -354,6 +357,203 @@ pub struct Host {
     pub gpu_memory_mib: Option<u64>,
     /// The proxy this host reaches the internet through, if any.
     pub proxy: Option<Proxy>,
+    /// The K3s already here.
+    pub k3s: K3sHere,
+}
+
+/// The K3s a host already has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum K3sHere {
+    #[default]
+    None,
+    /// A K3s server, whose kubeconfig root may read.
+    Server,
+    /// K3s's binary or data, with no server's kubeconfig: an agent, or what's left of one.
+    NoServer,
+}
+
+impl K3sHere {
+    pub fn this() -> Self {
+        if Path::new(K3S_KUBECONFIG).exists() {
+            Self::Server
+        } else if Path::new(K3S_DATA).exists() || Path::new(K3S_BINARY).exists() {
+            Self::NoServer
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// The K3s server on this host, as `l8s install` finds it before it changes anything.
+pub struct K3sServer {
+    pub nodes: Vec<Node>,
+    pub services: ServiceCIDR,
+    /// Its version, such as v1.37.2+k3s1.
+    pub version: String,
+    pub traefik: bool,
+    /// Its service's arguments after `server`.
+    pub args: Vec<String>,
+}
+
+impl K3sServer {
+    /// Reads the cluster at `kubeconfig`, K3s's own, and its service's command line.
+    pub async fn read(settings: &Settings, kubeconfig: &Path) -> Result<Self, String> {
+        let unreachable = |e: kube::Error| {
+            format!(
+                "K3s is on this host, but its API server didn't answer ({e}), so l8s can't tell whether it may set K3s up again: start it with sudo systemctl start k3s and run l8s install again, or install on a cluster of your own with l8s install --no-k3s"
+            )
+        };
+        let client = Settings {
+            kubeconfig: Some(kubeconfig.to_owned()),
+            context: None,
+            ..settings.clone()
+        }
+        .client(false)
+        .await?;
+        let version = client
+            .apiserver_version()
+            .await
+            .map_err(unreachable)?
+            .git_version;
+        let nodes = Api::<Node>::all(client.clone())
+            .list(&ListParams::default())
+            .await
+            .map_err(unreachable)?
+            .items;
+        let services = Api::<ServiceCIDR>::all(client.clone())
+            .get("kubernetes")
+            .await
+            .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
+        let traefik = Api::<Deployment>::namespaced(client, "kube-system")
+            .get_opt("traefik")
+            .await
+            .map_err(|e| format!("reading Deployment kube-system/traefik: {e}"))?
+            .is_some();
+        let shown = Command::new("systemctl")
+            .args(["show", "k3s", "--property=ExecStart", "--value"])
+            .output()
+            .map_err(|e| format!("systemctl show k3s: {e}"))?;
+        Ok(Self {
+            nodes,
+            services,
+            version,
+            traefik,
+            args: service_args(&String::from_utf8_lossy(&shown.stdout)),
+        })
+    }
+
+    /// Refuses a K3s that `flags`, K3s's installer's for this install, would change past what it
+    /// can take: its networks, which a running cluster can't move, a version back or more than
+    /// one minor on, Traefik, or flags of its own.
+    pub fn check(&self, flags: &[String]) -> Result<(), String> {
+        let ours = on_k3s_networks(&self.nodes, &self.services);
+        let mut changes = Vec::new();
+        if !ours {
+            let pods: Vec<&str> = self
+                .nodes
+                .iter()
+                .flat_map(|node| {
+                    node.spec
+                        .iter()
+                        .flat_map(|spec| spec.pod_cidrs.iter().flatten())
+                })
+                .map(String::as_str)
+                .collect();
+            let services: Vec<&str> = self
+                .services
+                .spec
+                .iter()
+                .flat_map(|spec| spec.cidrs.iter().flatten())
+                .map(String::as_str)
+                .collect();
+            changes.push(format!(
+                "move its pods from {} and its Services from {} to {} and {}, which K3s can't do to a running cluster",
+                pods.join(", "),
+                services.join(", "),
+                k3s_network("--cluster-cidr"),
+                k3s_network("--service-cidr")
+            ));
+        }
+        let (here, pinned) = (k3s_release(&self.version), k3s_release(K3S_VERSION));
+        if here > pinned {
+            changes.push(format!(
+                "take it back from {} to {K3S_VERSION}, which Kubernetes doesn't support",
+                self.version
+            ));
+        } else if here.0 + 1 < pinned.0 {
+            changes.push(format!(
+                "take it from {} to {K3S_VERSION}, more than one minor version at once, which Kubernetes doesn't support; upgrade it one minor version at a time first",
+                self.version
+            ));
+        } else if !ours && here != pinned {
+            changes.push(format!("take it from {} to {K3S_VERSION}", self.version));
+        }
+        if !ours {
+            if self.traefik {
+                changes.push("remove Traefik".to_owned());
+            }
+            let dropped: Vec<&str> = self
+                .args
+                .iter()
+                .filter(|arg| !flags.contains(arg))
+                .map(String::as_str)
+                .collect();
+            if !dropped.is_empty() {
+                changes.push(format!("drop its flags {}", dropped.join(" ")));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "K3s {} already runs here, and l8s install would {}. To install Lemonnetes on it as it is, run l8s install --no-k3s; to let l8s install set K3s up, remove it and all it runs with sudo k3s-uninstall.sh, and run l8s install again",
+            self.version,
+            changes.join("; ")
+        ))
+    }
+}
+
+/// A K3s version's minor, patch, and K3s build, such as (37, 2, 1) for v1.37.2+k3s1.
+fn k3s_release(version: &str) -> (u32, u32, u32) {
+    let (kubernetes, build) = version
+        .trim_start_matches('v')
+        .split_once("+k3s")
+        .unwrap_or((version, "0"));
+    let mut numbers = kubernetes
+        .split('.')
+        .skip(1)
+        .map(|number| number.parse().unwrap_or(0));
+    (
+        numbers.next().unwrap_or(0),
+        numbers.next().unwrap_or(0),
+        build.parse().unwrap_or(0),
+    )
+}
+
+/// The arguments after `server` in `systemctl show k3s --property=ExecStart --value`'s output.
+fn service_args(shown: &str) -> Vec<String> {
+    shown
+        .split(" ; ")
+        .find_map(|field| field.trim().strip_prefix("argv[]="))
+        .map_or_default(|argv| {
+            argv.split_whitespace()
+                .skip_while(|arg| *arg != "server")
+                .skip(1)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+/// Reads the K3s server here, at `kubeconfig`, a copy of its own that only this check reads, then
+/// refuses what [`K3sServer::check`] refuses.
+pub async fn check_k3s_here(
+    settings: &Settings,
+    kubeconfig: &Path,
+    flags: &[String],
+) -> Result<(), String> {
+    let read = K3sServer::read(settings, kubeconfig).await;
+    let _ = fs::remove_file(kubeconfig);
+    read?.check(flags)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -431,6 +631,11 @@ impl Host {
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
             proxy: Proxy::from_env(),
+            k3s: if os == Os::Linux {
+                K3sHere::this()
+            } else {
+                K3sHere::None
+            },
         })
     }
 }
@@ -621,37 +826,6 @@ pub fn on_k3s_networks(nodes: &[Node], services: &ServiceCIDR) -> bool {
             .all(|range| within(range, k3s_network("--cluster-cidr")))
 }
 
-/// Refuses to install K3s where a cluster already answers at `installed`'s kubeconfig with pods or
-/// Services outside `K3S_NETWORKS`'s networks, since K3s's installer would restart it on networks
-/// it can't move to.
-pub async fn check_k3s_networks(installed: &Settings) -> Result<(), String> {
-    let Some(path) = installed.kubeconfig.as_ref().filter(|path| path.exists()) else {
-        return Ok(());
-    };
-    let client = installed.client(false).await?;
-    let nodes = match Api::<Node>::all(client.clone())
-        .list(&ListParams::default())
-        .await
-    {
-        Ok(nodes) => nodes.items,
-        Err(e @ kube::Error::Api(_)) => return Err(format!("listing Nodes: {e}")),
-        Err(_) => return Ok(()),
-    };
-    let services = Api::<ServiceCIDR>::all(client)
-        .get("kubernetes")
-        .await
-        .map_err(|e| format!("reading ServiceCIDR kubernetes: {e}"))?;
-    if on_k3s_networks(&nodes, &services) {
-        return Ok(());
-    }
-    Err(format!(
-        "the cluster at {} puts pods or Services outside {} and {}, the networks l8s install gives K3s, which can't move a cluster's: to install on it as it is, run l8s install --no-k3s; to move it, remove K3s and all it runs with sudo k3s-uninstall.sh, and run l8s install again",
-        path.display(),
-        k3s_network("--cluster-cidr"),
-        k3s_network("--service-cidr")
-    ))
-}
-
 pub fn render_gid() -> Result<u32, String> {
     let output = Command::new("getent")
         .args(["group", "render"])
@@ -723,7 +897,9 @@ pub fn plan(
             import.stdin = Some(Input::File(archive.clone()));
             Step::Run(import)
         });
-        steps.push(Step::K3sNetworks);
+        if host.k3s == K3sHere::Server {
+            steps.extend(k3s_here_steps(settings, options.panic));
+        }
         steps.extend(k3s_server_steps(settings, import, options.panic, host));
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -793,6 +969,11 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String
     }
     if options.image_archive.is_some() && !k3s {
         return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
+    }
+    if k3s && host.k3s == K3sHere::NoServer {
+        return Err(format!(
+            "K3s is on this host ({K3S_DATA} or {K3S_BINARY} exists), but not a K3s server l8s can read ({K3S_KUBECONFIG} doesn't), as on a host l8s join added: install on the cluster your kubeconfig reaches with l8s install --no-k3s, or remove K3s with sudo k3s-agent-uninstall.sh, which deletes its pods and data, and run l8s install again"
+        ));
     }
     Ok(())
 }
@@ -1128,6 +1309,31 @@ pub fn k3s_steps(
     steps
 }
 
+/// Reads the K3s server already here, through a copy of its own kubeconfig, and stops if K3s's
+/// installer, with the flags for `panic`, would change it past what it can take.
+fn k3s_here_steps(settings: &Settings, panic: Panic) -> [Step; 2] {
+    let here = settings.dirs.cache.join("k3s-here.yaml");
+    let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
+    copy.stdout = Some(here.clone());
+    [
+        Step::Run(copy),
+        Step::K3sHere {
+            kubeconfig: here,
+            flags: k3s_server_flags(panic),
+        },
+    ]
+}
+
+/// The flags K3s's installer gives the K3s server: its own, the kubelet's for `panic`, and the networks.
+fn k3s_server_flags(panic: Panic) -> Vec<String> {
+    K3S_SERVER_ARGS
+        .lines()
+        .chain(panic.kubelet_flags().split(' '))
+        .chain(K3S_NETWORKS.split(' '))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// K3s's install script, as root, for the K3s server, with `before` it, such as an image for K3s
 /// to import, and the files its kubelet and API server read.
 fn k3s_server_steps(
@@ -1136,7 +1342,6 @@ fn k3s_server_steps(
     panic: Panic,
     host: &Host,
 ) -> Vec<Step> {
-    let kubelet = panic.kubelet_flags();
     let server_files = [
         Step::Run(Run::root([
             "install",
@@ -1167,8 +1372,8 @@ fn k3s_server_steps(
             .chain(panic.steps("k3s", host.panic_unit))
             .chain(server_files),
         &[format!(
-            "INSTALL_K3S_EXEC={} {kubelet} {K3S_NETWORKS}",
-            K3S_SERVER_ARGS.lines().collect::<Vec<_>>().join(" ")
+            "INSTALL_K3S_EXEC={}",
+            k3s_server_flags(panic).join(" ")
         )],
         None,
         host.proxy.as_ref().map(|proxy| (proxy, &[][..])),
@@ -1241,6 +1446,7 @@ mod tests {
             panic_unit: false,
             proxy: None,
             gpu_memory_mib: Some(64_042),
+            k3s: K3sHere::None,
         }
     }
 
@@ -1856,23 +2062,99 @@ mod tests {
         ));
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn k3s_installs_where_no_cluster_answers_at_the_kubeconfig() {
-        let dir = std::env::temp_dir().join(format!("l8s-k3s-networks-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let kubeconfig = dir.join("kubeconfig");
-        let installed = Settings {
-            kubeconfig: Some(kubeconfig.clone()),
-            ..linux_settings(local_chart())
+    #[test]
+    fn a_k3s_server_already_here_is_read_before_anything_changes() {
+        let plan_on = |k3s| {
+            plan(
+                &Host { k3s, ..linux() },
+                &Options::default(),
+                &linux_settings(local_chart()),
+                None,
+            )
         };
-        check_k3s_networks(&installed).await.unwrap();
-        fs::write(
-            &kubeconfig,
-            "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n",
+        let (here_plan, _) = plan_on(K3sHere::Server).unwrap();
+        golden("install-linux-k3s-here", &here_plan);
+        let Plan(steps) = here_plan;
+        let here = PathBuf::from("/home/alice/.cache/l8s/k3s-here.yaml");
+        let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
+        copy.stdout = Some(here.clone());
+        assert_eq!(steps[0], Step::Run(copy));
+        assert_eq!(
+            steps[1],
+            Step::K3sHere {
+                kubeconfig: here,
+                flags: k3s_server_flags(Panic::Reboot),
+            }
+        );
+        let (Plan(fresh), _) = plan_on(K3sHere::None).unwrap();
+        assert!(
+            !fresh
+                .iter()
+                .any(|step| matches!(step, Step::K3sHere { .. }))
+        );
+        let agent = plan_on(K3sHere::NoServer).unwrap_err();
+        assert!(agent.contains("l8s install --no-k3s"), "{agent}");
+    }
+
+    #[test]
+    fn a_k3s_server_here_is_refused_unless_on_l8s_s_networks_and_at_most_one_minor_back() {
+        let server = |pods: &str, services: &str, version: &str, args: &[&str]| K3sServer {
+            nodes: vec![serde_json::from_value(json!({"spec": {"podCIDRs": [pods]}})).unwrap()],
+            services: serde_json::from_value(
+                json!({"metadata": {"name": "kubernetes"}, "spec": {"cidrs": [services]}}),
+            )
+            .unwrap(),
+            version: version.to_owned(),
+            traefik: !args.contains(&"--disable=traefik"),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        };
+        let flags = k3s_server_flags(Panic::Reboot);
+        let foreign = server(
+            "10.42.0.0/24",
+            "10.43.0.0/16",
+            "v1.36.4+k3s1",
+            &["--tls-san=k3s.example.lan"],
         )
-        .unwrap();
-        check_k3s_networks(&installed).await.unwrap();
-        fs::remove_dir_all(&dir).unwrap();
+        .check(&flags)
+        .unwrap_err();
+        assert_eq!(
+            foreign,
+            "K3s v1.36.4+k3s1 already runs here, and l8s install would move its pods from 10.42.0.0/24 and its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which K3s can't do to a running cluster; take it from v1.36.4+k3s1 to v1.37.2+k3s1; remove Traefik; drop its flags --tls-san=k3s.example.lan. To install Lemonnetes on it as it is, run l8s install --no-k3s; to let l8s install set K3s up, remove it and all it runs with sudo k3s-uninstall.sh, and run l8s install again"
+        );
+        let ours = [
+            "--disable=traefik",
+            "--cluster-cidr=198.18.0.0/16",
+            "--service-cidr=198.19.0.0/17",
+        ];
+        for version in ["v1.37.2+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
+            server("198.18.0.0/24", "198.19.0.0/17", version, &ours)
+                .check(&flags)
+                .unwrap();
+        }
+        for (version, refused) in [
+            (
+                "v1.37.2+k3s2",
+                "take it back from v1.37.2+k3s2 to v1.37.2+k3s1",
+            ),
+            ("v1.38.0+k3s1", "take it back from v1.38.0+k3s1"),
+            ("v1.35.5+k3s1", "more than one minor version at once"),
+        ] {
+            let error = server("198.18.0.0/24", "198.19.0.0/17", version, &ours)
+                .check(&flags)
+                .unwrap_err();
+            assert!(error.contains(refused), "{error}");
+            assert!(error.contains("l8s install --no-k3s"), "{error}");
+        }
+    }
+
+    #[test]
+    fn k3s_s_service_arguments_come_from_systemctl_show() {
+        let shown = "{ path=/usr/local/bin/k3s ; argv[]=/usr/local/bin/k3s server --tls-san=k3s.example.lan --disable=traefik ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n";
+        assert_eq!(
+            service_args(shown),
+            ["--tls-san=k3s.example.lan", "--disable=traefik"]
+        );
+        assert_eq!(service_args(""), Vec::<String>::new());
     }
 
     fn released() -> Flags {
@@ -2143,6 +2425,7 @@ mod tests {
             panic_unit: false,
             proxy: None,
             gpu_memory_mib: None,
+            k3s: K3sHere::None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -2395,6 +2678,7 @@ mod tests {
             panic_unit: false,
             proxy: None,
             gpu_memory_mib: None,
+            k3s: K3sHere::None,
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],

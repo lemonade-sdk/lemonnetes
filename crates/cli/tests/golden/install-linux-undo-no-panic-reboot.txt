@@ -11,7 +11,6 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [check] helm version --short is v3.14.0 or later
-  [check] stop if a cluster already answers at the kubeconfig with pods outside 198.18.0.0/16 or Services outside 198.19.0.0/17
   [you]   curl -fsSL --create-dirs -o /home/alice/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service

@@ -1724,7 +1724,7 @@ jobs:
 
       - *download-build
 
-      - name: v0.1.0-alpha's K3s, on K3s's own networks, which l8s install refuses to move, changing nothing
+      - name: v0.1.0-alpha's K3s, on K3s's own networks, which l8s install, with no kubeconfig of its own, refuses to move, changing nothing
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "v0.1.0-alpha's K3s, refused"
@@ -1735,17 +1735,17 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/k3s-install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
           echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install.sh" | sha256sum -c -
           sudo env INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "$exec" sh "$RUNNER_TEMP/k3s-install.sh"
-          install -d -m 700 ~/.config/l8s
-          sudo cat /etc/rancher/k3s/k3s.yaml | install -m 600 /dev/stdin ~/.config/l8s/kubeconfig
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
           before=$(sudo sha256sum /etc/systemd/system/k3s.service)
           if "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes 2> "$RUNNER_TEMP/refused.txt"; then
             echo "::error::l8s install went ahead on a cluster outside its networks"; exit 1
           fi
-          grep -q "the networks l8s install gives K3s, which can't move a cluster's" "$RUNNER_TEMP/refused.txt"
+          cat "$RUNNER_TEMP/refused.txt"
+          grep -q "already runs here, and l8s install would move its pods from 10.42.0.0/24 and its Services from 10.43.0.0/16" "$RUNNER_TEMP/refused.txt"
+          grep -q "To install Lemonnetes on it as it is, run l8s install --no-k3s" "$RUNNER_TEMP/refused.txt"
           [ "$(sudo sha256sum /etc/systemd/system/k3s.service)" = "$before" ]
+          [ ! -e /etc/sysctl.d/90-kubelet.conf ] && [ ! -e ~/.cache/l8s/k3s-here.yaml ] && [ ! -e ~/.config/l8s ]
           sudo /usr/local/bin/k3s-uninstall.sh
-          rm -r ~/.config/l8s
 
       - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which gives K3s every flag of server.args and kubelet.args, encrypts Secrets, and keeps a running pod and a Secret
         timeout-minutes: 25
