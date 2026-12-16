@@ -1,64 +1,32 @@
 # Only scan.yml's pull-request gate reads this; the weekly scan still reports every entry.
 vulnerabilities:
-  - id: CVE-2026-124851
-    purls: ["pkg:deb/debian/libzstd1"]
-    statement: docker.io/library/python:3.14-slim-trixie, libzstd1, no fixed release upstream yet
-    expired_at: 2027-01-02
-  - id: CVE-2026-114613
-    purls: ["pkg:pypi/msgpack"]
-    statement: docker.io/library/python:3.14-slim-trixie, pip's msgpack, no fixed release upstream yet
-    expired_at: 2027-01-02
-  - id: GHSA-6v7p-g79w-8964
-    purls: ["pkg:pypi/msgpack"]
-    statement: docker.io/library/python:3.14-slim-trixie, pip's msgpack, no fixed release upstream yet
-    expired_at: 2027-01-02
-  - id: CVE-2025-47273
-    purls: ["pkg:pypi/setuptools"]
-    statement: docker.io/library/python:3.14-slim-trixie, pip's setuptools, no fixed release upstream yet
-    expired_at: 2027-01-02
-  - id: CVE-2026-97687
-    purls: ["pkg:pypi/urllib3"]
-    statement: docker.io/library/python:3.14-slim-trixie, pip's urllib3, no fixed release upstream yet
-    expired_at: 2027-01-02
-  - id: CVE-2026-97689
-    purls: ["pkg:pypi/urllib3"]
-    statement: docker.io/library/python:3.14-slim-trixie, pip's urllib3, no fixed release upstream yet
-    expired_at: 2027-01-02
   - id: CVE-2026-140044
     purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
     statement: >-
       ghcr.io/oras-project/oras:v1.4.0, Alpine's busybox 1.37.0-r31, fixed in 1.37.0-r32, which no oras release carries yet.
       The CVE is BusyBox httpd's default document root when busybox-extras-openrc starts it; the image has no httpd
-      applet, no busybox-extras, and no OpenRC, and the push script runs only BusyBox's sh, find, head, cat, and rm
+      applet, no busybox-extras, and no OpenRC, and the push script runs only BusyBox's sh, find, head, cat, and rm.
     expired_at: 2027-01-02
   - id: CVE-2026-107494
-    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
     statement: >-
       ghcr.io/oras-project/oras:v1.4.0, Alpine's libcrypto3 and libssl3 3.5.9-r0, fixed in 3.5.10-r0. Checked 2026-12-16:
       v1.4.0 is oras's newest release, and its tag's digest is unchanged. The CVE is in OpenSSL's QUIC stack; oras is a
       static Go binary that loads no OpenSSL, and only BusyBox's ssl_client, for wget, links it, which the push script
       never calls.
-      docker.io/library/python:3.14-slim-trixie, Debian's OpenSSL, fixed in 3.5.10-1~deb13u1 but not yet in the image; in the code runner's sandboxes only /usr/bin/openssl imports OpenSSL's QUIC client, and their NetworkPolicy denies all ingress and egress, so a program can only exhaust its own 256 MiB sandbox, deleted after the call; the docs fetcher has no QUIC user and its libssl3t64 is upgraded
     expired_at: 2027-01-15
   - id: CVE-2026-124709
-    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
     statement: >-
       ghcr.io/oras-project/oras:v1.4.0, Alpine's libcrypto3 and libssl3 3.5.9-r0, fixed in 3.5.9-r2. Checked 2026-12-16:
       v1.4.0 is oras's newest release, and its tag's digest is unchanged. The CVE is in OpenSSL's QUIC stack; oras is a
       static Go binary that loads no OpenSSL, and only BusyBox's ssl_client, for wget, links it, which the push script
       never calls.
-      docker.io/library/python:3.14-slim-trixie, Debian's OpenSSL, fixed in 3.5.10-1~deb13u1 but not yet in the image; in the code runner's sandboxes only /usr/bin/openssl imports OpenSSL's QUIC client, and their NetworkPolicy denies all ingress and egress, so a program can only exhaust its own 256 MiB sandbox, deleted after the call; the docs fetcher has no QUIC user and its libssl3t64 is upgraded
     expired_at: 2027-01-15
-  - id: CVE-2026-78661
-    purls: ["pkg:golang/golang.org/x/net"]
-    statement: ghcr.io/project-zot/zot-minimal:v2.1.23, golang.org/x/net, no fixed release upstream yet
-    expired_at: 2027-01-02
   - id: CVE-2026-136270
-    purls: ["pkg:deb/debian/libc6", "pkg:deb/debian/libc-bin", "pkg:deb/ubuntu/libc6", "pkg:deb/ubuntu/libc-bin", "pkg:deb/ubuntu/libc-dev-bin", "pkg:deb/ubuntu/libc-devtools", "pkg:deb/ubuntu/libc6-dev"]
+    purls: ["pkg:deb/debian/libc6"]
     statement: >-
-      glibc, fixed in Debian's 2.41-12+deb13u6 and Ubuntu's 2.39-0ubuntu8.13 but not yet in these images:
-      docker.io/envoyproxy/envoy:distroless-v1.40.2, ghcr.io/project-zot/zot-minimal:v2.1.23 and v2.1.24, and
-      ghcr.io/lemonade-sdk/lemonade-server:v2026.49.0 and v2026.50.7. docker.io/library/python:3.14-slim-trixie's
-      rebuilt digest has the fix. Checked 2026-12-16: envoy's v1.40.2 and zot's v2.1.24 are their newest releases, and
-      their tags' digests are unchanged.
+      glibc, fixed in Debian's 2.41-12+deb13u6 but not yet in docker.io/envoyproxy/envoy:distroless-v1.40.2, whose libc6
+      is 2.41-12+deb13u4, or ghcr.io/project-zot/zot-minimal:v2.1.24, whose libc6 is 2.41-12+deb13u5. Checked 2026-12-16:
+      envoy's v1.40.2 and zot's v2.1.24 are their newest releases, and their tags' digests are unchanged.
     expired_at: 2027-01-15
