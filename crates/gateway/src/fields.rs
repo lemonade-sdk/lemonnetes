@@ -6,6 +6,7 @@
 //! the Responses API's input items are checked one at a time, so a body takes about its own size
 //! in memory however it's shaped.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -809,12 +810,15 @@ fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Re
         ));
     }
     if let Some(choice) = raw("tool_choice") {
+        // Counted once, so a choice of many tools among many is checked in time linear in them.
+        let mut named: HashMap<&str, usize> = HashMap::with_capacity(supplied.len());
+        for name in supplied {
+            *named.entry(name.as_str()).or_default() += 1;
+        }
         let once = |function: Option<&Named>| {
             function
                 .and_then(|f| f.name.as_deref())
-                .is_some_and(|name| {
-                    !name.is_empty() && supplied.iter().filter(|s| *s == name).count() == 1
-                })
+                .is_some_and(|name| !name.is_empty() && named.get(name) == Some(&1))
         };
         let known = match choice.chars().next() {
             Some('"') => ["\"auto\"", "\"none\"", "\"required\""].contains(&choice),
@@ -2752,6 +2756,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_tool_choice_among_many_tools_is_checked_in_time_linear_in_them() {
+        // 100,000 tools and an allowed_tools choice of each: about 10 billion name comparisons if
+        // each choice were checked against every tool.
+        let count = 100_000;
+        let tools: Vec<Value> = (0..count)
+            .map(|n| json!({"type": "function", "function": {"name": format!("f{n}")}}))
+            .collect();
+        let body = json!({
+            "model": "m",
+            "messages": [],
+            "tools": tools,
+            "tool_choice": {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": tools}},
+        })
+        .to_string();
+        let (sent, checked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            _ = sent.send(refused(Route::ChatCompletions, &body));
+        });
+        let code = checked
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the check took longer than 20 s");
+        assert_eq!(code, "");
     }
 
     #[test]
