@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use x509_cert::der::Decode;
 
 use crate::config::Settings;
+use crate::hardware::{HARDWARE, Report};
 use crate::install::{
     K3S_PID_CAP, Os, check_ptrace_scope, k3s_network, k3s_steps, on_k3s_networks, render_gid,
 };
@@ -73,7 +74,16 @@ pub struct JoinToken {
     pub registry_ca: String,
     /// The cluster's pods and Services take addresses only in `K3S_NETWORKS`'s networks.
     pub on_k3s_networks: bool,
+    /// The Node `l8s node add` made this token for; `l8s join` refuses another name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A random ID `l8s join` writes on the Node it joins, `JOIN_ID`, so `l8s node add` knows the
+    /// Node came through this token.
+    pub join_id: String,
 }
+
+/// The annotation `l8s join` writes on its host's Node: its token's `join_id`.
+pub const JOIN_ID: &str = "l8s.lemonade-server.ai/join-id";
 
 impl JoinToken {
     /// The join token in `text`, refusing anything `l8s join` couldn't pass to root as it is.
@@ -100,6 +110,15 @@ impl JoinToken {
             );
         }
         check_ca(token.registry_ca.as_bytes())?;
+        if token.join_id.len() != 32 || !token.join_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(
+                "the join token's joinId isn't 32 hex digits, as l8s node token makes it"
+                    .to_owned(),
+            );
+        }
+        if let Some(name) = &token.name {
+            check_node_name(name)?;
+        }
         Ok(token)
     }
 }
@@ -141,6 +160,28 @@ fn check_k3s_version(version: &str) -> Result<(), String> {
     } else {
         Err(format!(
             "{version} isn't a K3s version, such as v1.37.2+k3s1: l8s join joins K3s clusters"
+        ))
+    }
+}
+
+/// Refuses a Node name Kubernetes wouldn't take: a DNS subdomain of lowercase letters, digits, '-',
+/// and '.'.
+pub fn check_node_name(name: &str) -> Result<(), String> {
+    let fits = !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} isn't a Node name Kubernetes takes: lowercase letters, digits, '-', and '.'"
         ))
     }
 }
@@ -363,12 +404,34 @@ fn token_command(kubeconfig: &Path, ttl: SignedDuration) -> Run {
     ])
 }
 
-/// On the K3s server, prints a join token that works for `ttl`, or with `dry_run`, how l8s would.
+/// On the K3s server, prints a join token that works for `ttl`, then on standard error what to do
+/// with it, or with `dry_run`, how l8s would.
 pub async fn node_token(
     settings: &Settings,
     ttl: SignedDuration,
     dry_run: bool,
 ) -> Result<(), String> {
+    let Some(token) = issue(settings, ttl, None, dry_run).await? else {
+        return Ok(());
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&token).map_err(|e| e.to_string())?
+    );
+    eprintln!(
+        "l8s: this join token works for {ttl:#}. Copy it to the new host in a file only you may read, such as join-token, and there run: l8s join --name <node> --token-file join-token. Then delete the file on both hosts."
+    );
+    Ok(())
+}
+
+/// A join token that works for `ttl`, for Node `name` if given, from `k3s token create` on the
+/// cluster `settings` reach; with `dry_run`, none, once l8s prints how it would make it.
+pub async fn issue(
+    settings: &Settings,
+    ttl: SignedDuration,
+    name: Option<&str>,
+    dry_run: bool,
+) -> Result<Option<JoinToken>, String> {
     if Os::this() != Os::Linux {
         return Err("l8s node token runs on the K3s server, a Linux host".to_owned());
     }
@@ -422,7 +485,7 @@ pub async fn node_token(
             "\nThen l8s prints the join token: K3s's token, with registry {registry}, K3s {k3s}, and the registry's CA, SHA-256 {}.",
             hex::encode(digest(&SHA256, registry_ca.as_bytes()))
         );
-        return Ok(());
+        return Ok(None);
     }
     let (program, args) = create.argv.split_first().ok_or("no k3s")?;
     let output = Command::new(program)
@@ -435,20 +498,18 @@ pub async fn node_token(
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
+    let mut id = [0_u8; 16];
+    aws_lc_rs::rand::fill(&mut id).map_err(|e| format!("a random join ID: {e}"))?;
     let token = JoinToken {
         registry,
         k3s,
         token: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         registry_ca,
         on_k3s_networks,
+        name: name.map(str::to_owned),
+        join_id: hex::encode(id),
     };
-    let line = serde_json::to_string(&token).map_err(|e| e.to_string())?;
-    JoinToken::parse(&line)?;
-    println!("{line}");
-    eprintln!(
-        "l8s: this join token works for {ttl:#}. On the new host, save it in a file only you may read, and run l8s join --name <node> --token-file <file>."
-    );
-    Ok(())
+    JoinToken::parse(&serde_json::to_string(&token).map_err(|e| e.to_string())?).map(Some)
 }
 
 /// What `l8s join` depends on about this host.
@@ -520,6 +581,7 @@ pub fn plan(
     name: &str,
     time_server: Option<&str>,
     lan: Option<&str>,
+    report: &Report,
     settings: &Settings,
 ) -> Result<Plan, String> {
     let server = registry_host(&token.registry)?;
@@ -604,6 +666,13 @@ pub fn plan(
         ],
         Some((JOIN_DEADLINE, JOIN_STUCK)),
     );
+    steps.extend(registered(token, name, report)?);
+    Ok(Plan(steps))
+}
+
+/// Once the agent runs: waiting for its Node `name` to register, then reporting `report`, and the
+/// token's join ID, on it.
+fn registered(token: &JoinToken, name: &str, report: &Report) -> Result<[Step; 2], String> {
     // Under OpenRC, K3s's install script returns once the agent starts, before it registers.
     let mut registered = Run::root([
         "sh".to_owned(),
@@ -615,8 +684,22 @@ pub fn plan(
         name.to_owned(),
     ]);
     registered.deadline = Some((JOIN_DEADLINE, JOIN_STUCK));
-    steps.push(Step::Run(registered));
-    Ok(Plan(steps))
+    // With the kubelet's own credential, which may annotate only its own Node.
+    let report = Step::Run(Run::root([
+        K3S_BINARY.to_owned(),
+        "kubectl".to_owned(),
+        format!("--kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig"),
+        "annotate".to_owned(),
+        "--overwrite".to_owned(),
+        "node".to_owned(),
+        name.to_owned(),
+        format!("{JOIN_ID}={}", token.join_id),
+        format!(
+            "{HARDWARE}={}",
+            serde_json::to_string(report).map_err(|e| e.to_string())?
+        ),
+    ]));
+    Ok([Step::Run(registered), report])
 }
 
 /// Joins this host as Node `name`, with the join token in `token_file` or on standard input, or
@@ -639,42 +722,44 @@ pub async fn join(
         std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?
     };
     let token = JoinToken::parse(&text)?;
+    if let Some(other) = token.name.as_deref().filter(|other| *other != name) {
+        return Err(format!(
+            "this join token is for Node {other}, as l8s node add made it, not {name}: join with --name {other}, or ask for a token for {name}"
+        ));
+    }
+    let report = Report::this(Path::new("/sys"), render_gid().ok());
+    report.check(name)?;
     let lan = if host.ufw {
         Some(lan(registry_host(&token.registry)?)?)
     } else {
         None
     };
-    let plan = plan(&token, name, time_server, lan.as_deref(), settings)?;
+    let plan = plan(&token, name, time_server, lan.as_deref(), &report, settings)?;
     if dry_run {
         print!("{plan}");
         return Ok(());
     }
     plan.run(settings).await?;
-    eprintln!(
-        "{}",
-        joined(
-            name,
-            render_gid().ok(),
-            crate::live::gpu_memory_mib(Path::new("/sys"))
-        )
-    );
+    eprintln!("{}", joined(name, &report, token.name.is_some()));
     Ok(())
 }
 
-/// What `l8s join` says once host `name` joined: where to name it, with its render group and GPU
-/// memory, if it has them, for its entry in the chart's hosts.
-fn joined(name: &str, render_gid: Option<u32>, gpu_memory_mib: Option<u64>) -> String {
-    let kind: Vec<String> = [
-        render_gid.map(|gid| format!(" whose deviceGroups hold {gid}, its render group")),
-        gpu_memory_mib.map(|mib| format!(" whose gpuMemoryMiB is {mib}, its GPU memory")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    format!(
-        "l8s: joined as {name}. On the K3s server, kubectl get nodes lists it; to make it a host, label it node-restriction.kubernetes.io/l8s-host-kind=<kind>, with a kind of the chart's hostKinds{}.",
-        kind.join(", and")
-    )
+/// What `l8s join` says once host `name` joined, with its hardware `report`, through a token `l8s
+/// node add` made, which then finishes, or `l8s node token`, after which `l8s install` does.
+fn joined(name: &str, report: &Report, added: bool) -> String {
+    let hardware = match (&report.family, report.gpu_memory_mib) {
+        (Some(family), Some(mib)) => format!("a {family} GPU with {mib} MiB for engines"),
+        (None, Some(mib)) => format!("GPUs with {mib} MiB for engines"),
+        _ => "no GPU, so its engines run on the CPU".to_owned(),
+    };
+    let next = if added {
+        "l8s node add, on the server, now labels it and starts serving on it".to_owned()
+    } else {
+        format!(
+            "on the server, run l8s install to start serving on it, and l8s node trust {name} <tag> for each tag whose data it may see"
+        )
+    };
+    format!("l8s: joined as {name}, reporting {hardware}; {next}.")
 }
 
 #[cfg(test)]
@@ -683,18 +768,54 @@ mod tests {
     use crate::config::{Dirs, File, Flags};
     use crate::plan::golden;
 
-    #[test]
-    fn a_joined_host_hears_the_render_group_and_gpu_memory_its_host_kind_takes() {
-        let strix_halo = crate::live::gpu_memory_mib(
+    fn halo() -> Report {
+        Report::this(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo"),
+            Some(992),
+        )
+    }
+
+    #[test]
+    fn a_joined_host_hears_what_it_reported_and_what_finishes_it_on_the_server() {
+        assert_eq!(
+            joined("host-2", &halo(), true),
+            "l8s: joined as host-2, reporting a gfx1151 GPU with 64042 MiB for engines; l8s node add, on the server, now labels it and starts serving on it."
+        );
+        let cpu = Report::this(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-cpu"),
+            None,
         );
         assert_eq!(
-            joined("host-2", Some(992), strix_halo),
-            "l8s: joined as host-2. On the K3s server, kubectl get nodes lists it; to make it a host, label it node-restriction.kubernetes.io/l8s-host-kind=<kind>, with a kind of the chart's hostKinds whose deviceGroups hold 992, its render group, and whose gpuMemoryMiB is 64042, its GPU memory."
+            joined("host-3", &cpu, false),
+            "l8s: joined as host-3, reporting no GPU, so its engines run on the CPU; on the server, run l8s install to start serving on it, and l8s node trust host-3 <tag> for each tag whose data it may see."
         );
+    }
+
+    #[test]
+    fn a_token_names_its_join_id_and_any_node_it_s_for() {
+        let mut bad = serde_json::to_value(token()).unwrap();
+        bad["joinId"] = "short".into();
+        assert!(
+            JoinToken::parse(&bad.to_string())
+                .err()
+                .unwrap_or_default()
+                .contains("joinId")
+        );
+        let mut named = serde_json::to_value(token()).unwrap();
+        named["name"] = "Host_2".into();
+        assert!(
+            JoinToken::parse(&named.to_string())
+                .err()
+                .unwrap_or_default()
+                .contains("Node name")
+        );
+        named["name"] = "host-2".into();
         assert_eq!(
-            joined("host-3", None, None),
-            "l8s: joined as host-3. On the K3s server, kubectl get nodes lists it; to make it a host, label it node-restriction.kubernetes.io/l8s-host-kind=<kind>, with a kind of the chart's hostKinds."
+            JoinToken::parse(&named.to_string())
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("host-2")
         );
     }
 
@@ -719,6 +840,7 @@ mod tests {
                 "token": format!("K10{}::abcdef.0123456789abcdef", "0a".repeat(32)),
                 "registryCa": CA,
                 "onK3sNetworks": true,
+                "joinId": "01234567890123456789012345678901",
             })
             .to_string(),
         )
@@ -736,7 +858,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_host_joins_as_an_agent_at_the_server_s_version_with_the_registry_s_files_first() {
-        let plan = plan(&token(), "host-2", None, None, &settings(Flags::default())).unwrap();
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            &halo(),
+            &settings(Flags::default()),
+        )
+        .unwrap();
         golden("join-linux", &plan);
         assert!(!plan.to_string().contains("abcdef"), "{plan}");
     }
@@ -749,6 +879,7 @@ mod tests {
             "host-3",
             Some("server.example.lan"),
             Some("192.168.1.0/24"),
+            &halo(),
             &settings(Flags::default()),
         )
         .unwrap();
@@ -766,6 +897,7 @@ mod tests {
             "host-3",
             None,
             Some("192.168.1.0/24"),
+            &halo(),
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -773,7 +905,17 @@ mod tests {
             refused.contains("198.18.0.0/16 and 198.19.0.0/17"),
             "{refused}"
         );
-        assert!(plan(&other, "host-3", None, None, &settings(Flags::default())).is_ok());
+        assert!(
+            plan(
+                &other,
+                "host-3",
+                None,
+                None,
+                &halo(),
+                &settings(Flags::default())
+            )
+            .is_ok()
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -787,7 +929,15 @@ mod tests {
 
     #[test]
     fn the_registry_s_configuration_is_the_playbook_s_for_the_server_s_registry() {
-        let plan = plan(&token(), "host-2", None, None, &settings(Flags::default())).unwrap();
+        let plan = plan(
+            &token(),
+            "host-2",
+            None,
+            None,
+            &halo(),
+            &settings(Flags::default()),
+        )
+        .unwrap();
         let written = plan
             .0
             .iter()
