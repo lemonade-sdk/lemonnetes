@@ -648,8 +648,11 @@ jobs:
           dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
           workspace=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$(jq -r .id <<< "$demo")" -o json)
           kubectl create namespace dns-control
+          # With the workspace's own security contexts, which restricted Pod Security, as l8s install sets it, admits.
           control=$(kubectl -n dns-control run probe --rm -i --quiet --restart=Never --image="$(jq -r '.items[0].spec.containers[0].image' <<< "$workspace")" \
-            --overrides="$(jq -c '{apiVersion: "v1", spec: {nodeName: .items[0].spec.nodeName}}' <<< "$workspace")" --command -- bash -s "$dns" <<< "$probe" | tr -d '\r')
+            --override-type=strategic --overrides="$(jq -c '.items[0].spec as $s | {apiVersion: "v1", spec: {nodeName: $s.nodeName,
+              securityContext: $s.securityContext, containers: [{name: "probe", securityContext: $s.containers[0].securityContext}]}}' <<< "$workspace")" \
+            --command -- bash -s "$dns" <<< "$probe" | tr -d '\r')
           kubectl delete namespace dns-control --wait=false
           echo "From a pod no policy holds, the workspace's DNS probe gets: $(paste -sd ' ' <<< "$control")"
           grep -qx sent <<< "$control" && grep -qx ' *12 34' <<< "$control"
