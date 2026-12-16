@@ -482,7 +482,7 @@ jobs:
           mkdir "$RUNNER_TEMP/notes"
           cat > "$RUNNER_TEMP/notes/notes.md" <<EOF
           > [!WARNING]
-          > **Prototype.** Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on it.
+          > **Prototype.** Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
 
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 

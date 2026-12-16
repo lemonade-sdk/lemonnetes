@@ -14,7 +14,7 @@
 </p>
 
 > [!WARNING]
-> Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on Lemonnetes.
+> Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
 
 One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale. It's for a group sharing AI on its own computers, such as a family, a class, a lab, or a team at work.
 
@@ -24,7 +24,7 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
-Its engines are Lemonade's: on a Strix Halo's GPU, with the engine alone, Qwen3-30B-A3B writes 80.00 tokens a second after a 1,995-token prompt ([findings](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
+Its engines are Lemonade's: on a Strix Halo's GPU, with the engine alone, Qwen3-30B-A3B writes 80.00 tokens a second after a 1,995-token prompt ([findings](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)). With 62.5 GiB for its GPU, a Strix Halo fits 7 engines of Qwen3-4B-Instruct-2507, or 3 of Qwen3-30B-A3B-Instruct-2507, at a `ctxSize`, the tokens one request may hold, of 8,192, and 4 slots each, as the chart's [memory check](docs/playbooks/models.md#size-engines) counts them.
 
 <!-- A terminal capture: l8s install through the first reply, recorded headless on the release's build. -->
 
@@ -74,7 +74,7 @@ To start, open a **terminal**, the window where you type commands: on Ubuntu, pr
 
 One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kubernetes, AMD's GPU device plugin, which hands the GPU to Lemonade, and Lemonnetes. [Your first hour](docs/playbooks/first-hour.md) walks through it.
 
-- **What fits:** each engine, one model loaded for one set of data tags, keeps a full copy of the model in the GPU's memory (VRAM), plus its KV cache, the model's working memory for the requests it holds. On a Strix Halo, AMD's Ryzen AI Max, with 62.5 GiB set aside for its GPU, about 8 engines of Qwen3-4B-Instruct-2507 fit at a `ctxSize`, the tokens one request may hold, of 8,192, or 3 of Qwen3-30B-A3B-Instruct-2507. For your GPU, `l8s models catalog` lists the memory an engine of each catalog model takes, and [Size engines](docs/playbooks/models.md#size-engines) explains it.
+- **What fits:** each engine, one model loaded for one set of data tags, keeps a full copy of the model in the GPU's memory (VRAM), plus its KV cache, the model's working memory for the requests it holds. For your GPU, `l8s models catalog` lists the memory an engine of each catalog model takes, and [Size engines](docs/playbooks/models.md#size-engines) explains it.
 - **Chat in the browser:** [Open WebUI](docs/playbooks/connect-apps.md#open-webui) runs in the cluster, where it reaches the gateway, and nothing outside the cluster. Back up its volume, which holds its accounts and chats. Models download again.
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Reboots and updates:** K3s and Lemonnetes start again with the box, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
