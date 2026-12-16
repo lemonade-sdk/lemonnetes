@@ -364,6 +364,12 @@ jobs:
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false >/dev/null
           helm template lemonade deploy/chart/lemonnetes -f "$every" >/dev/null
+          # Several hosts' templates too: each host's Lemonade and the admission policies that keep keys on the server.
+          hosts=deploy/chart/lemonnetes/tests/hosts-values.yaml
+          helm lint --strict deploy/chart/lemonnetes -f "$hosts"
+          helm template lemonade deploy/chart/lemonnetes --namespace lemonade -f "$hosts" > "$RUNNER_TEMP/hosts.yaml"
+          grep -qx '  name: lemonade-host-a' "$RUNNER_TEMP/hosts.yaml"
+          grep -qx '  name: l8s-lemonade-lemonade-on-server-nodes' "$RUNNER_TEMP/hosts.yaml"
 
   rust:
     name: Rust
