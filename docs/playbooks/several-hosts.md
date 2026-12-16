@@ -184,11 +184,7 @@ Every later `helm upgrade` of amd-gpu drops the patch: every host offers `amd.co
 
 ## Upgrade, or move from one host
 
-Install and upgrade several hosts with the Helm CLI, which lets the chart read the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools render without the cluster. At every render they'd make a new password, and at every sync rebuild every ROCm family, stopping its host. With them:
-
-- Put a password in a Secret with the keys `password` and `htpasswd`, the latter from `htpasswd -nbB l8s-push <password>`.
-- Name the Secret in `registry.existingSecret`, and in `zot.externalSecrets` in place of `l8s-registry-htpasswd`.
-- Leave ROCm hosts out.
+Install and upgrade several hosts with the Helm CLI or `l8s`, which let the chart read the registry's push password, made once, and which ROCm families are built, from the cluster. GitOps tools, such as Argo CD, render without the cluster, so they don't run several hosts.
 
 The chart refuses an upgrade that adds hosts to a one-host install, since the download Job runs before the registry exists. To move from one host:
 
