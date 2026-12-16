@@ -661,8 +661,9 @@ jobs:
         if: matrix.shard == 'upgrade'
         run: |
           source .github/scripts/annotate-failures.sh 'upgrade again'
-          # The release's own values: the base's after the rollback, or this commit's, whose tools need the gateway.
-          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values
+          # The release's own values: the base's after the rollback, or this commit's, whose tools need the gateway. The base's name
+          # no gateway image, which this repository's chart, unlike a released one, doesn't pin, and its Jobs run.
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.image=l8s-gateway:ci
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
