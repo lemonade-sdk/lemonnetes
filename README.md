@@ -154,7 +154,7 @@ A request sent before the model finishes loading waits for it. Any OpenAI-compat
 
 ## How it compares
 
-Other projects' cells come from their own docs; a dash marks what we didn't find there. [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus), also from lemonade-sdk, is a self-hosted mesh VPN that connects machines over an encrypted private network; Lemonnetes joins machines into one Kubernetes cluster that places engines and issues keys.
+Other projects' cells come from their own docs; a dash marks what we didn't find there. [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus), also from lemonade-sdk, is a self-hosted mesh VPN that connects machines over an encrypted private network; Lemonnetes joins machines into one Kubernetes cluster that places engines and issues keys. [Spur](https://github.com/ROCm/spur), from ROCm, is a job scheduler in Rust, compatible with Slurm's CLI, REST API, and C FFI, with WireGuard mesh networking and GPU-first scheduling, and a binary per component; where Lemonnetes uses Kubernetes, through K3s, to place engines and issue keys, Spur schedules jobs, as Slurm does.
 
 | | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM | Lemonade Nexus |
 | --- | --- | --- | --- | --- | --- |
