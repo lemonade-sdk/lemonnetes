@@ -68,6 +68,14 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: HTTPS_PROXY, value: "http://10.1.2.3:3128"}
 
+  - it: builds only on amd64 nodes, as Lemonade's image runs
+    template: build.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
   - it: requests the disk the build takes unpacked and packed, beside Lemonade's requests, and small, fixed resources for its push
     template: build.yaml
     documentIndex: 0

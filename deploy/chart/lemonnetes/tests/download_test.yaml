@@ -305,6 +305,14 @@ tests:
           path: spec.template.spec.automountServiceAccountToken
           value: false
 
+  - it: runs only on amd64 nodes, as Lemonade's image does
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
   - it: runs on Lemonade's node, with its node selector, tolerations, and affinity
     template: download.yaml
     documentIndex: 2

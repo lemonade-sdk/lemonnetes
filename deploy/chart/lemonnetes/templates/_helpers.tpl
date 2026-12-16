@@ -317,10 +317,10 @@ affinity:
 {{- define "l8s.placement" -}}
 {{- $node := index . 1 }}
 {{- with index . 0 }}
-{{- with .Values.nodeSelector }}
+{{- /* Lemonade's image is amd64 only; nodeSelector's own kubernetes.io/arch, as for an image of your
+own, takes its place. */}}
 nodeSelector:
-  {{- toYaml . | nindent 2 }}
-{{- end }}
+  {{- merge (deepCopy (.Values.nodeSelector | default dict)) (dict "kubernetes.io/arch" "amd64") | toYaml | nindent 2 }}
 {{- with .Values.tolerations }}
 tolerations:
   {{- toYaml . | nindent 2 }}

@@ -339,6 +339,8 @@ pub fn redacted(url: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
     pub os: Os,
+    /// The CPU's architecture, as Rust names it, such as `x86_64`.
+    pub arch: &'static str,
     /// Who keys are issued as, in `l8s:operators`.
     pub login: String,
     /// The group that may open the GPU's device files.
@@ -419,6 +421,7 @@ impl Host {
         };
         Ok(Self {
             os,
+            arch: std::env::consts::ARCH,
             login,
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
@@ -657,12 +660,7 @@ pub fn plan(
     } = chosen;
     let k3s = !options.no_k3s && host.os == Os::Linux;
     let rancher_desktop = !options.no_k3s && host.os == Os::Windows;
-    if host.os == Os::Other && !options.no_k3s {
-        return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
-    }
-    if options.image_archive.is_some() && !k3s {
-        return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
-    }
+    refuse_what_doesnt_apply(host, options)?;
     let cpu = options.cpu || rancher_desktop;
     let mut steps = Vec::new();
     let kubeconfig = settings
@@ -720,12 +718,16 @@ pub fn plan(
         file: file.clone(),
         ..settings.clone()
     };
-    // The proxy K3s's pods reach the internet through, as this host does.
-    let proxy = host.proxy.as_ref().filter(|_| k3s).map(|proxy| {
-        let path = settings.dirs.cache.join("proxy-values.json");
-        steps.push(proxy.chart_values(path.clone()));
-        (path, proxy)
-    });
+    // The proxy the cluster's Jobs reach the internet through, as this host does; Rancher Desktop proxies its own.
+    let proxy = host
+        .proxy
+        .as_ref()
+        .filter(|_| !rancher_desktop)
+        .map(|proxy| {
+            let path = settings.dirs.cache.join("proxy-values.json");
+            steps.push(proxy.chart_values(path.clone()));
+            (path, proxy)
+        });
     steps.extend(chart_steps(
         &installed,
         chart,
@@ -741,6 +743,28 @@ pub fn plan(
         host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
     Ok((Plan(steps), installed))
+}
+
+/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, or off
+/// x86-64, which Lemonade's image needs; and settings for a K3s l8s doesn't install here.
+fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String> {
+    let k3s = !options.no_k3s && host.os == Os::Linux;
+    if host.os == Os::Other && !options.no_k3s {
+        return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
+    }
+    if !options.no_k3s && host.arch != "x86_64" {
+        return Err(format!(
+            "Lemonade's image is x86-64 only, so l8s installs K3s or Rancher Desktop only on an x86-64 host, not {}; here, pass --no-k3s to install on an x86-64 cluster your kubeconfig reaches",
+            host.arch
+        ));
+    }
+    if options.panic == Panic::Hang && !k3s {
+        return Err("--no-panic-reboot sets up the kubelet of the K3s l8s installs on Linux, and this install runs none".to_owned());
+    }
+    if options.image_archive.is_some() && !k3s {
+        return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
+    }
+    Ok(())
 }
 
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
@@ -1175,6 +1199,7 @@ mod tests {
     fn linux() -> Host {
         Host {
             os: Os::Linux,
+            arch: "x86_64",
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
@@ -1990,6 +2015,7 @@ mod tests {
     fn windows_starts_rancher_desktop_and_runs_on_the_cpu() {
         let host = Host {
             os: Os::Windows,
+            arch: "x86_64",
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
@@ -2110,6 +2136,91 @@ mod tests {
     }
 
     #[test]
+    fn only_an_x86_64_host_installs_k3s_or_rancher_desktop_since_lemonade_s_image_is_x86_64_only() {
+        for os in [Os::Linux, Os::Windows] {
+            let arm = Host {
+                os,
+                arch: "aarch64",
+                ..linux()
+            };
+            let refused = plan(
+                &arm,
+                &Options::default(),
+                &linux_settings(local_chart()),
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                refused.contains("x86-64 only") && refused.contains("--no-k3s"),
+                "{refused}"
+            );
+            let elsewhere = Options {
+                no_k3s: true,
+                ..Options::default()
+            };
+            assert!(plan(&arm, &elsewhere, &linux_settings(local_chart()), None).is_ok());
+        }
+    }
+
+    #[test]
+    fn no_panic_reboot_is_refused_where_l8s_installs_no_k3s() {
+        let hang = |no_k3s| Options {
+            panic: Panic::Hang,
+            no_k3s,
+            ..Options::default()
+        };
+        let windows = Host {
+            os: Os::Windows,
+            ..linux()
+        };
+        for (host, options) in [(linux(), hang(true)), (windows, hang(false))] {
+            let refused = plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err();
+            assert!(refused.contains("--no-panic-reboot"), "{refused}");
+        }
+        assert!(plan(&linux(), &hang(false), &linux_settings(local_chart()), None).is_ok());
+    }
+
+    #[test]
+    fn the_chart_gets_the_shell_s_proxy_with_no_k3s_too_but_not_in_rancher_desktop() {
+        let options = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
+        let behind = |os| Host {
+            os,
+            proxy: Some(proxy()),
+            ..linux()
+        };
+        let elsewhere = plan(
+            &behind(Os::Linux),
+            &options,
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            elsewhere.contains("-f /home/alice/.cache/l8s/proxy-values.json"),
+            "{elsewhere}"
+        );
+        assert!(!elsewhere.contains("l8s-proxy.env"), "{elsewhere}");
+        let rancher_desktop = plan(
+            &behind(Os::Windows),
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            !rancher_desktop.contains("proxy-values"),
+            "{rancher_desktop}"
+        );
+    }
+
+    #[test]
     fn what_doesnt_apply_is_refused() {
         let archive = Options {
             image_archive: Some(PathBuf::from("gateway.tar")),
@@ -2156,6 +2267,7 @@ mod tests {
     fn a_released_l8s_installs_its_release_s_chart_on_windows() {
         let host = Host {
             os: Os::Windows,
+            arch: "x86_64",
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
