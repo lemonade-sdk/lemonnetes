@@ -54,8 +54,9 @@ pub struct Grow {
     pub values: Value,
     /// Of your values, those the first upgrade takes: `node`, `zot`, and `registry`.
     pub first: Value,
-    /// Secret `REGISTRY_TLS`, where the cluster lacks it, made from the CA l8s install keeps here.
-    pub tls: Option<Input>,
+    /// Where the cluster lacks Secret `REGISTRY_TLS`, the step that makes it as the plan runs, from
+    /// the CA l8s install keeps here.
+    pub tls: Option<Kube>,
 }
 
 /// Merges `over` into `base` as Helm merges values files: maps key by key, anything else replaced.
@@ -319,14 +320,14 @@ fn server_kind(
     Ok((label.clone(), Some((label, value.clone()))))
 }
 
-/// Secret `REGISTRY_TLS` to create, where the cluster lacks it, for the registry `given` values or
-/// this host's `registries` name.
+/// The step that makes Secret `REGISTRY_TLS`, where the cluster lacks it, for the registry `given`
+/// values or this host's `registries` name.
 async fn registry_tls(
     client: kube::Client,
     settings: &Settings,
     given: &Value,
     registries: Option<String>,
-) -> Result<Option<Input>, String> {
+) -> Result<Option<Kube>, String> {
     let secrets: Api<Secret> = Api::namespaced(client, &settings.namespace);
     let tls = if secrets
         .get_opt(REGISTRY_TLS)
@@ -342,11 +343,11 @@ async fn registry_tls(
             .map(str::to_owned)
             .or(registries)
             .ok_or_else(|| format!("Secret {REGISTRY_TLS} isn't in {} and this host has no {REGISTRIES}: on the K3s server, run l8s install first, which sets up the registry, or create the Secret as several-hosts.md step 6 says", settings.namespace))?;
-        Some(tls_secret(
-            &settings.dirs.config,
-            host_of(&registry),
-            &settings.namespace,
-        )?)
+        Some(Kube::RegistryTls {
+            config: settings.dirs.config.clone(),
+            host: host_of(&registry).to_owned(),
+            namespace: settings.namespace.clone(),
+        })
     };
     Ok(tls)
 }
@@ -400,7 +401,7 @@ fn kind_of(current: &Value, given: &Value, sysfs: &Path) -> Result<Value, String
 
 /// Secret `REGISTRY_TLS`'s manifest, with a certificate for `host` and the registry's Service in
 /// `namespace`, signed by the CA in `dir`.
-fn tls_secret(dir: &Path, host: &str, namespace: &str) -> Result<Input, String> {
+pub fn tls_secret(dir: &Path, host: &str, namespace: &str) -> Result<Vec<u8>, String> {
     let (cert, key) = certificate(dir, host, namespace)?;
     let ca = fs::read_to_string(dir.join(CA_CERT))
         .map_err(|e| format!("{}: {e}", dir.join(CA_CERT).display()))?;
@@ -410,13 +411,7 @@ fn tls_secret(dir: &Path, host: &str, namespace: &str) -> Result<Input, String> 
         "metadata": {"name": REGISTRY_TLS, "namespace": namespace},
         "stringData": {"tls.crt": cert, "tls.key": key, "ca.crt": ca},
     });
-    Ok(Input::Bytes {
-        bytes: secret.to_string().into_bytes(),
-        shown: format!(
-            "Secret {namespace}/{REGISTRY_TLS}: zot's certificate for {host} and its Service, signed by the CA in {}, and that CA",
-            dir.display()
-        ),
-    })
+    Ok(secret.to_string().into_bytes())
 }
 
 /// The K3s server's Node: `node`, as `given` values or the release's, `current`, name it, else the
@@ -520,9 +515,7 @@ pub fn plan(
     }
     if grow.switch {
         steps.push(yours);
-        if let Some(tls) = &grow.tls {
-            steps.push(Step::Kube(Kube::Apply(Box::new(tls.clone()))));
-        }
+        steps.extend(grow.tls.clone().map(Step::Kube));
         steps.extend(
             upgrade_with(
                 settings,
@@ -611,9 +604,10 @@ mod tests {
             rocm: true,
             values: json!({"node": "host-1"}),
             first: json!({}),
-            tls: Some(Input::Bytes {
-                bytes: b"{}".to_vec(),
-                shown: "Secret lemonade/l8s-registry-tls: zot's certificate".to_owned(),
+            tls: Some(Kube::RegistryTls {
+                config: PathBuf::from("/home/alice/.config/l8s"),
+                host: "server.example.lan".to_owned(),
+                namespace: "lemonade".to_owned(),
             }),
         };
         golden(
@@ -703,6 +697,35 @@ mod tests {
         let given = json!({"engines": [{"name": "legal", "tags": ["legal"]}]});
         assert_eq!(engine_tags(&current, &given), ["legal"]);
         assert_eq!(engine_tags(&json!({}), &json!({})), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_registry_s_secret_is_signed_as_the_plan_runs_so_the_plan_holds_no_key() {
+        let dir = std::env::temp_dir().join(format!("l8s-grow-tls-{}", std::process::id()));
+        crate::registry::make_ca(&dir).unwrap();
+        let step = Kube::RegistryTls {
+            config: dir.clone(),
+            host: "server.example.lan".to_owned(),
+            namespace: "lemonade".to_owned(),
+        };
+        assert!(!format!("{step:?} {step}").contains("PRIVATE KEY"));
+        let secret: Value =
+            serde_json::from_slice(&tls_secret(&dir, "server.example.lan", "lemonade").unwrap())
+                .unwrap();
+        assert_eq!(
+            secret["metadata"],
+            json!({"name": REGISTRY_TLS, "namespace": "lemonade"})
+        );
+        for key in ["tls.crt", "tls.key", "ca.crt"] {
+            assert!(
+                secret["stringData"][key]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("-----BEGIN"),
+                "{key}"
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

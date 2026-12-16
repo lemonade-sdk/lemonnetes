@@ -320,8 +320,13 @@ pub enum Kube {
     /// Labels the K3s server's Node so `ServiceLB` publishes the gateway's address there alone, as
     /// it does on one host, once other hosts join.
     EnableLb,
-    /// Creates the object in the bytes, a manifest, unless one of its name is there.
-    Apply(Box<Input>),
+    /// Creates the registry's TLS Secret in `namespace`, unless it's there, with a certificate for
+    /// `host` signed as it runs by the CA in `config`, so no plan holds the certificate's key.
+    RegistryTls {
+        config: PathBuf,
+        host: String,
+        namespace: String,
+    },
     /// Sets a label on a Node, as a cluster admin.
     LabelNode {
         node: String,
@@ -377,12 +382,16 @@ impl fmt::Display for Kube {
                 "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
-            Kube::Apply(input) => match input.as_ref() {
-                Input::Bytes { shown, .. } => write!(f, "create {shown}, unless it's there"),
-                Input::File(path) => {
-                    write!(f, "create what {} holds, unless it's there", path.display())
-                }
-            },
+            Kube::RegistryTls {
+                config,
+                host,
+                namespace,
+            } => write!(
+                f,
+                "create Secret {namespace}/{}: zot's certificate for {host} and its Service, signed by the CA in {}, and that CA, unless it's there",
+                crate::grow::REGISTRY_TLS,
+                config.display()
+            ),
             Kube::LabelNode { node, label, value } => {
                 write!(f, "label Node {node} {label}={value}")
             }
@@ -714,7 +723,11 @@ impl Kube {
                 rollout(client, namespace, &names).await
             }
             Kube::EnableLb => enable_lb(client).await,
-            Kube::Apply(input) => create(client, input).await,
+            Kube::RegistryTls {
+                config,
+                host,
+                namespace,
+            } => create(client, &crate::grow::tls_secret(config, host, namespace)?).await,
             Kube::LabelNode { node, label, value } => {
                 label_node(client, node, label, json!(value)).await
             }
@@ -766,14 +779,10 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
         .map_err(|e| format!("applying Namespace {name}: {e}"))
 }
 
-/// Creates the object `input` holds, a manifest, unless one of its name is there.
-async fn create(client: Client, input: &Input) -> Result<(), String> {
-    let bytes = match input {
-        Input::Bytes { bytes, .. } => bytes.clone(),
-        Input::File(path) => fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
-    };
+/// Creates the object `manifest` holds, unless one of its name is there.
+async fn create(client: Client, manifest: &[u8]) -> Result<(), String> {
     let object: kube::api::DynamicObject =
-        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
     let types = object.types.clone().ok_or("the manifest has no kind")?;
     let (group, version) = types
         .api_version
