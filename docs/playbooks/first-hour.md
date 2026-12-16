@@ -190,10 +190,10 @@ engines:
     ctxSize: 4096
 ```
 
-Upgrade with it:
+Upgrade with it. `--allow-removal` lets it replace the default engines, which l8s otherwise refuses to remove:
 
 ```bash
-l8s install --values engines.yaml
+l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 
