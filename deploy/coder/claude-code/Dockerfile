@@ -12,8 +12,8 @@ RUN sed -i '/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}' /etc/apt/sources.list.d/d
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest \
   && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL -o /tmp/helm.tgz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz \
-  && echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  /tmp/helm.tgz" | sha256sum -c - \
+RUN curl -fsSL -o /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz \
+  && echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  /tmp/helm.tgz" | sha256sum -c - \
   && tar -xzf /tmp/helm.tgz -C /usr/local/bin --strip-components=1 linux-amd64/helm \
   && rm /tmp/helm.tgz
 RUN curl -fsSL -o /tmp/typos.tgz https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz \
