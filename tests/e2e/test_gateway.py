@@ -2,6 +2,7 @@
 
 import base64
 import concurrent.futures
+import datetime
 import email.message
 import io
 import json
@@ -782,6 +783,8 @@ def masked(text: str, secrets: dict[str, str]) -> list[str]:
 def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     gateway, model, keys
 ):
+    # A second early, as --since-time takes whole seconds.
+    started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=1)
     nonce = secrets.token_hex(16)
     prompt = f"Repeat this code exactly, and nothing else: {nonce} /no_think"
     chat = {
@@ -822,6 +825,21 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     )
     assert status == 400, refused.get("error")
     assert refused["error"]["code"] == "operator_field", refused["error"]
+    # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
+    # it, and Lemonade logs its error on a stream, which marks this test's span of its log.
+    status, _, refused = gateway.send(
+        gateway.request(
+            "/v1/chat/completions",
+            {
+                **chat,
+                "stream": True,
+                "messages": [{"role": "user", "content": [{"type": nonce}]}],
+            },
+            key=keys["finance"],
+        ),
+        timeout=600,
+    )
+    assert (status, b"unsupported content[].type" in refused) == (200, True), refused
     hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
     leaked = masked(kubectl("logs", "deploy/lemonade-gateway"), hidden)
     assert not leaked, leaked
@@ -834,7 +852,15 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         "--prefix",
         "--tail=-1",
     )
-    assert lemonade.strip(), "no Lemonade log to search"
+    since = kubectl(
+        "logs",
+        "-l",
+        "app.kubernetes.io/component=lemonade",
+        "--all-containers",
+        "--tail=-1",
+        f"--since-time={started:%Y-%m-%dT%H:%M:%SZ}",
+    )
+    assert "unsupported content[].type" in since, "no Lemonade line from this test"
     leaked = masked(lemonade, hidden) + masked(
         kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden
     )
