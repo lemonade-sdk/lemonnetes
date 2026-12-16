@@ -187,7 +187,16 @@ elif [ -z "$gateway_image" ] && ! command -v l8s >/dev/null; then
   l8s=./l8s
 fi
 [ -z "$gateway_image" ] || image=(--set gateway.image="$gateway_image")
-# Without it, a chart from the clone runs the existing release's slimImage; a first install has none.
+# A chart from the clone pins no slimImage, and --reset-then-reuse-values keeps only the values given, so without
+# --lemonade-image it runs the one the existing release runs, as a released chart's default.
+if [ "${chart[0]}" = deploy/chart/lemonnetes ] && [ -z "$lemonade_image" ]; then
+  current=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null || echo '{}')
+  if [ "$(jq -b -r '.slim' <<< "$current")" != false ]; then
+    lemonade_image=$(jq -b -r '.slimImage // ""' <<< "$current")
+    [ -n "$lemonade_image" ] ||
+      { echo "Pass --lemonade-image with an image built from deploy/lemonade: a chart from this clone pins none" >&2; exit 2; }
+  fi
+fi
 [ -z "$lemonade_image" ] || image+=(--set slimImage="$lemonade_image")
 # An image already in the cluster, such as one CI built where no Docker builds Linux images, takes the build's place.
 if [ -z "$workspace_image" ]; then
