@@ -242,6 +242,17 @@ egress:
   # on the LAN; the docs fetcher's proxy never may.
   mirrorCIDRs: []
 
+# A corporate HTTP proxy the download and ROCm build Jobs reach the internet through, in place of
+# reaching it directly. Serving pods never reach the internet.
+proxy:
+  # Its URL, as HTTPS_PROXY, such as http://proxy.example.lan:3128.
+  https: ""
+  # What the Jobs reach directly besides localhost and Services by name, as NO_PROXY.
+  noProxy: []
+  # The proxy's addresses, which the Jobs' NetworkPolicy lets them reach at its port; a URL with an
+  # IP address needs none.
+  cidrs: []
+
 # Cluster DNS's Service address, which a new code-runner sandbox must fail to reach before it takes a
 # program. Empty: read at install from kube-system's Service labeled k8s-app: kube-dns; set it where
 # Helm can't read the cluster, as with helm template or a namespace admin.

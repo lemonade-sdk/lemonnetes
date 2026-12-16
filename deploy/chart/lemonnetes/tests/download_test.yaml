@@ -431,6 +431,77 @@ tests:
                 cidr: "::/0"
                 except: ["::1/128", "64:ff9b::/96", "64:ff9b:1::/48", "fc00::/7", "fe80::/10", "2001:db8::/32"]
 
+  - it: behind a proxy, sends its fetches through the proxy, and Lemonade's own, Services', and what proxy.noProxy lists around it
+    template: download.yaml
+    documentIndex: 2
+    set:
+      proxy.https: http://10.1.2.3:3128
+      proxy.noProxy: [mirror.corp.example]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: HOME
+              value: /var/lib/lemonade
+            - name: LEMONADE_DEFAULTS_PATH
+              value: /etc/lemonade/download.json
+            - name: HTTPS_PROXY
+              value: http://10.1.2.3:3128
+            - name: https_proxy
+              value: http://10.1.2.3:3128
+            - name: NO_PROXY
+              value: localhost,127.0.0.1,::1,.svc,.cluster.local,mirror.corp.example
+            - name: no_proxy
+              value: localhost,127.0.0.1,::1,.svc,.cluster.local,mirror.corp.example
+
+  - it: behind a proxy, reaches the internet only through it, at its address and port
+    template: download.yaml
+    documentIndex: 1
+    set:
+      proxy.https: http://10.1.2.3:3128
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 10.1.2.3/32}
+            ports:
+              - {port: 3128, protocol: TCP}
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: reaches a proxy named by its host name at proxy.cidrs, on its scheme's port when the URL gives none
+    template: download.yaml
+    documentIndex: 1
+    set:
+      proxy.https: https://proxy.corp.example
+      proxy.cidrs: [10.1.2.3/32, "fd00::3/128"]
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 10.1.2.3/32}
+              - ipBlock: {cidr: "fd00::3/128"}
+            ports:
+              - {port: 443, protocol: TCP}
+
+  - it: refuses a proxy named by its host name without its addresses, which the NetworkPolicy needs
+    template: download.yaml
+    set:
+      proxy.https: http://proxy.corp.example:8080
+    asserts:
+      - failedTemplate:
+          errorMessage: "proxy.cidrs: list proxy.corp.example's addresses, which the download Job's NetworkPolicy lets it reach"
+
+  - it: refuses a proxy that isn't an http or https URL
+    template: download.yaml
+    set:
+      proxy.https: socks5://10.1.2.3:1080
+    asserts:
+      - failedTemplate: {}
+
   - it: has no value that removes the default ranges
     template: download.yaml
     set:

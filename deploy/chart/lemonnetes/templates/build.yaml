@@ -80,6 +80,7 @@ spec:
               value: /var/lib/lemonade
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/download.json
+            {{- include "l8s.proxyEnv" . | nindent 12 }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           resources:
