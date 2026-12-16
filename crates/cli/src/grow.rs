@@ -221,7 +221,13 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
                 .as_array()
                 .is_some_and(|clients| !clients.is_empty())
         });
-    let (values, registries) = server_values(&server, clients)?;
+    // With --no-k3s, the cluster isn't this host's K3s, so its registries.yaml, if any, isn't the cluster's.
+    let here = if options.no_k3s {
+        None
+    } else {
+        crate::registry::read_root(REGISTRIES)?
+    };
+    let (values, registries) = server_values(&server, clients, here.as_deref())?;
     let first: Map<String, Value> = ["node", "zot", "registry"]
         .into_iter()
         .filter_map(|key| Some((key.to_owned(), given.get(key)?.clone())))
@@ -250,19 +256,19 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
 }
 
 /// The values l8s sets ahead of yours for `server`: `node`, zot pinned to it by name, and the
-/// registry's address and clients where this host's registries.yaml names it, which it returns too;
-/// `clients`, as values already give them, else the network of the registry's address here.
+/// registry's address and clients where `registries`, this host's registries.yaml, names it, which it
+/// returns too; `clients`, as values already give them, else the network of the registry's address
+/// here.
 fn server_values(
     server: &str,
     clients: Option<&Value>,
+    registries: Option<&str>,
 ) -> Result<(Map<String, Value>, Option<String>), String> {
     let pin = json!({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": [server]}]}]}}});
     let mut values = Map::new();
     values.insert("node".to_owned(), json!(server));
     values.insert("zot".to_owned(), json!({"enabled": true, "affinity": pin}));
-    let registries = crate::registry::read_root(REGISTRIES)?
-        .map(|text| registry_of(&text))
-        .transpose()?;
+    let registries = registries.map(registry_of).transpose()?;
     if let Some(registry) = &registries {
         values.insert("registry".to_owned(), registry_values(registry, clients)?);
     }
@@ -753,6 +759,21 @@ mod tests {
             &values,
             &json!({"hostKinds": {"cpu": {}}})
         ));
+    }
+
+    #[test]
+    fn the_registry_comes_from_this_host_s_registries_yaml_only_when_there_is_one_to_read() {
+        let given = json!(["192.0.2.0/24"]);
+        let (values, registry) = server_values("host-1", Some(&given), None).unwrap();
+        assert_eq!(registry, None);
+        assert!(!values.contains_key("registry"), "{values:?}");
+        let text = crate::registry::registries_yaml("server.example.lan:30500");
+        let (values, registry) = server_values("host-1", Some(&given), Some(&text)).unwrap();
+        assert_eq!(registry.as_deref(), Some("server.example.lan:30500"));
+        assert_eq!(
+            values.get("registry"),
+            Some(&json!({"address": "server.example.lan:30500", "clients": ["192.0.2.0/24"]}))
+        );
     }
 
     #[test]
