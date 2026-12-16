@@ -1,5 +1,6 @@
 # The sources of Lemonnetes's Lemonade image's copyleft code, which each release attaches as lemonade-sources-<version>.tar:
-# each file's SHA-256 and URL. The Release workflow fails while the image's Debian packages differ from these.
+# each file's SHA-256 and URL. The Release workflow, which also runs on each pull request, fails while these differ from
+# the sources, at their versions, of the image's Debian packages with such code.
 # The Debian source packages, at the image's versions, of its packages with code under the GPL, the LGPL, the MPL, or
 # Sleepycat's license, from snapshot.debian.org: /mr/package/<source>/<version>/srcfiles?fileinfo=1 names each file.
 1f42130ccb5442fe2db2aee1dcc03c51a31512dd2519a38e8fc9270c5abbc807  https://snapshot.debian.org/archive/debian/20240503T023658Z/pool/main/a/acl/acl_2.3.2-2.dsc
