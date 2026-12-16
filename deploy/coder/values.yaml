@@ -9,9 +9,8 @@ coder:
         secretKeyRef:
           name: coder-db
           key: url
-    # Absolute, for Coder's DERP client's IPv6-only lookup, which walks past the cluster's empty answer into the host's search domains.
     - name: CODER_ACCESS_URL
-      value: http://coder.coder.svc.cluster.local.
+      value: http://coder.coder.svc
     - name: CODER_TELEMETRY_ENABLE
       value: "false"
     # Path apps serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as the viewer.
