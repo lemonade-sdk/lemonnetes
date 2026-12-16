@@ -1053,6 +1053,9 @@ jobs:
           grep -qx 'l8s uninstall' "$RUNNER_TEMP/uninstall/1.sh"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           export L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz KUBECONFIG=$HOME/.config/l8s/kubeconfig
+          # The playbook's steps left the gateway off; a key is issued through it, to show keys outlast the uninstall.
+          printf 'gateway: {enabled: true}\n' > gateway-on.yaml
+          helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f gateway-on.yaml --wait --timeout 15m
           key=$(l8s key create --user alice --expires 1h)
           l8s uninstall --keep-k3s
           # Nothing of the release's stays, cluster-wide or in another namespace; in lemonade, only the volume, the
