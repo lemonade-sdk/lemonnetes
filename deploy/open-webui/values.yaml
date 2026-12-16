@@ -38,6 +38,9 @@ extraEnvVars:
   # The browser loads images only from Open WebUI, so an answer's image URL can't carry the chat elsewhere.
   - name: CONTENT_SECURITY_POLICY
     value: "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+  # Previews of HTML, such as an answer's, run no script, which could navigate the preview to a URL carrying the chat.
+  - name: IFRAME_CSP
+    value: "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
   # No Python tools, functions, or code runs in the pod or the browser; MCP and OpenAPI tool servers stay on.
   - name: ENABLE_TOOLS
     value: "false"

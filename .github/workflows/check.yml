@@ -783,6 +783,10 @@ jobs:
             jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
           [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          # The policy the browser puts in each HTML preview's frame, which runs no script.
+          iframe=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config | jq -r '.ui.iframe_csp')
+          echo "Open WebUI's HTML previews' policy: $iframe"
+          [ "$iframe" = "default-src 'none'; style-src 'unsafe-inline'; img-src data:" ]
           # Open WebUI 0.14.0 answers a refused create with 400 and a generic "[ERROR: Error creating ...]", and logs why.
           for kind in tools functions; do
             status=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o "$RUNNER_TEMP/create.json" -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
