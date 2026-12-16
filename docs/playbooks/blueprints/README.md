@@ -100,7 +100,7 @@ Preventative healthcare, AI report generator, MRI analysis, financial stock inte
 | financial-stock-intelligence | Works, with its folder and an image you build | Reads Yahoo Finance, so its pod needs the internet, at the empty label | [Financial stock intelligence](financial-stock-intelligence.md) |
 | fintech-fraud-detection | In progress | Graph and XGBoost models on GPUs of its own, with no LLM | — |
 | fintech-kyc-onboarding | Out of scope as packaged | Its back end always requests a GPU and runs `rocminfo` | — |
-| llm-chat | Should work with settings | It's Open WebUI, which [Connect apps](../connect-apps.md#open-webui) sets up | — |
+| llm-chat | Works, with its folder | Two chat apps call the gateway in place of its own model server: Open WebUI, for one key, and LibreChat, for several people, each with their own key | [Chat in the browser](chat.md) |
 | llm-router | Needs a blueprint change | Its classifier embeds without a key, its one classifier key sends every tag's prompts to one engine, and it drops tools, `response_format`, and images | — |
 | med-assist | Should work with settings | Needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key | — |
 | mri-analysis | Works, with its folder | Its report gets 2,048 tokens, which Qwen3.6-35B-A3B's thinking uses up, so Gemma-3-4b-it reads the scans | [MRI analysis](mri-analysis.md) |
