@@ -454,6 +454,35 @@ tests:
             - name: no_proxy
               value: localhost,127.0.0.1,::1,.svc,.cluster.local,mirror.corp.example
 
+  - it: behind a proxy with a password, takes its URL from proxy.existingSecret, so the password stays out of the values and the Job
+    template: download.yaml
+    documentIndex: 2
+    set:
+      proxy.https: http://10.1.2.3:3128
+      proxy.existingSecret: l8s-proxy
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HTTPS_PROXY
+            valueFrom: {secretKeyRef: {name: l8s-proxy, key: url}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: https_proxy
+            valueFrom: {secretKeyRef: {name: l8s-proxy, key: url}}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HTTPS_PROXY, value: http://10.1.2.3:3128}
+
+  - it: refuses a password in proxy.https, which belongs in proxy.existingSecret's Secret
+    template: download.yaml
+    set:
+      proxy.https: http://alice:s3cret@10.1.2.3:3128
+    asserts:
+      - failedTemplate:
+          errorMessage: "proxy.https: keep the proxy's password out of the chart's values, in the Secret proxy.existingSecret names, under url"
+
   - it: behind a proxy, reaches the internet only through it, at its address and port
     template: download.yaml
     documentIndex: 1

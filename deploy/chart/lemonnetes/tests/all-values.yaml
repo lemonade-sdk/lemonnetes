@@ -130,5 +130,6 @@ egress:
   mirrorCIDRs: [192.168.1.20/32]
 proxy:
   https: http://10.1.2.3:3128
+  existingSecret: l8s-proxy
   noProxy: [mirror.corp.example]
   cidrs: [10.1.2.3/32]

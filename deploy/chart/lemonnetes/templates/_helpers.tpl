@@ -384,16 +384,26 @@ protocol, benchmarking, reserved, and NAT64 ranges and egress.extraExcludedCIDRs
       protocol: TCP
 {{- end }}
 
-{{- /* With proxy.https, the env that sends the download and build Jobs' fetches through it, as
-Lemonade's libcurl and Hugging Face's and GitHub's clients read it, but not their own Lemonade's, the
-registry's, or any Service's. */}}
+{{- /* With proxy.https, the env that sends the download and build Jobs' fetches through it, or
+through the URL with its password that proxy.existingSecret holds, as Lemonade's libcurl reads it,
+but not to their own Lemonade, the registry, or any Service. */}}
 {{- define "l8s.proxyEnv" -}}
 {{- with .Values.proxy.https }}
+{{- if contains ":" ((urlParse .).userinfo | default "") }}
+{{- fail "proxy.https: keep the proxy's password out of the chart's values, in the Secret proxy.existingSecret names, under url" }}
+{{- end }}
 {{- $no := concat (list "localhost" "127.0.0.1" "::1" ".svc" ".cluster.local") ($.Values.proxy.noProxy | default list) | uniq | join "," }}
-- name: HTTPS_PROXY
-  value: {{ . | quote }}
-- name: https_proxy
-  value: {{ . | quote }}
+{{- range list "HTTPS_PROXY" "https_proxy" }}
+- name: {{ . }}
+  {{- with $.Values.proxy.existingSecret }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: url
+  {{- else }}
+  value: {{ $.Values.proxy.https | quote }}
+  {{- end }}
+{{- end }}
 - name: NO_PROXY
   value: {{ $no | quote }}
 - name: no_proxy

@@ -10,8 +10,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
+use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
@@ -315,6 +316,13 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// A Secret in `namespace` whose key `url` holds the proxy's URL with its password, which the
+    /// download and build Jobs read, so the password stays out of Helm's values.
+    ProxySecret {
+        namespace: String,
+        name: String,
+        url: Input,
+    },
 }
 
 impl fmt::Display for Kube {
@@ -324,6 +332,12 @@ impl fmt::Display for Kube {
                 f,
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
+            ),
+            Kube::ProxySecret {
+                namespace, name, ..
+            } => write!(
+                f,
+                "apply Secret {namespace}/{name}, holding the proxy's URL with its password, for the download and build Jobs"
             ),
             Kube::Namespace(name) => write!(
                 f,
@@ -489,6 +503,62 @@ impl Plan {
     }
 }
 
+/// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
+async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
+    let namespace = Namespace {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            labels: Some(
+                [(
+                    "pod-security.kubernetes.io/enforce".to_owned(),
+                    "restricted".to_owned(),
+                )]
+                .into(),
+            ),
+            ..ObjectMeta::default()
+        },
+        ..Namespace::default()
+    };
+    Api::<Namespace>::all(client)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER),
+            &Patch::Apply(&namespace),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Namespace {name}: {e}"))
+}
+
+/// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
+async fn apply_proxy_secret(
+    client: Client,
+    namespace: &str,
+    name: &str,
+    url: &Input,
+) -> Result<(), String> {
+    let Input::Bytes { bytes, .. } = url else {
+        return Err("the proxy's Secret takes the URL l8s holds, not a file".to_owned());
+    };
+    let secret = Secret {
+        metadata: ObjectMeta {
+            name: Some(name.to_owned()),
+            ..ObjectMeta::default()
+        },
+        data: Some([("url".to_owned(), ByteString(bytes.clone()))].into()),
+        ..Secret::default()
+    };
+    Api::<Secret>::namespaced(client, namespace)
+        .patch(
+            name,
+            &PatchParams::apply(FIELD_MANAGER).force(),
+            &Patch::Apply(&secret),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| format!("applying Secret {namespace}/{name}: {e}"))
+}
+
 impl Kube {
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
@@ -508,31 +578,12 @@ impl Kube {
                     .await
                     .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
             }
-            Kube::Namespace(name) => {
-                let namespace = Namespace {
-                    metadata: ObjectMeta {
-                        name: Some(name.clone()),
-                        labels: Some(
-                            [(
-                                "pod-security.kubernetes.io/enforce".to_owned(),
-                                "restricted".to_owned(),
-                            )]
-                            .into(),
-                        ),
-                        ..ObjectMeta::default()
-                    },
-                    ..Namespace::default()
-                };
-                Api::<Namespace>::all(client)
-                    .patch(
-                        name,
-                        &PatchParams::apply(FIELD_MANAGER),
-                        &Patch::Apply(&namespace),
-                    )
-                    .await
-                    .map(drop)
-                    .map_err(|e| format!("applying Namespace {name}: {e}"))
-            }
+            Kube::Namespace(name) => apply_namespace(client, name).await,
+            Kube::ProxySecret {
+                namespace,
+                name,
+                url,
+            } => apply_proxy_secret(client, namespace, name, url).await,
             Kube::Rollout {
                 namespace,
                 deployment,

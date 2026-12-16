@@ -166,6 +166,8 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
 
 /// Where K3s's installer reads the proxy from, and so K3s and its containerd, as K3s's docs say.
 const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
+/// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
+const PROXY_SECRET: &str = "l8s-proxy";
 /// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
 /// and other hosts, as K3s's docs advise; l8s's pod and Service networks; and Services by name.
 const DIRECT: [&str; 9] = [
@@ -251,23 +253,41 @@ impl Proxy {
 
     /// The chart's `proxy` values, for its download and build Jobs, in `path`, a file only you may
     /// read.
+    /// A URL that carries a password names the Secret `PROXY_SECRET`, which holds it, and the
+    /// proxy without it.
     pub fn chart_values(&self, path: PathBuf) -> Step {
-        let values = |https: &str| {
-            json!({"proxy": {
-                "https": https,
-                "noProxy": self.no,
-                "cidrs": self.addresses.iter().map(|address| match address {
-                    IpAddr::V4(_) => format!("{address}/32"),
-                    IpAddr::V6(_) => format!("{address}/128"),
-                }).collect::<Vec<_>>(),
-            }})
-            .to_string()
+        let (https, secret) = match without_credentials(&self.https) {
+            Some(bare) => (bare, PROXY_SECRET),
+            None => (self.https.clone(), ""),
         };
+        let text = json!({"proxy": {
+            "https": https,
+            "existingSecret": secret,
+            "noProxy": self.no,
+            "cidrs": self.addresses.iter().map(|address| match address {
+                IpAddr::V4(_) => format!("{address}/32"),
+                IpAddr::V6(_) => format!("{address}/128"),
+            }).collect::<Vec<_>>(),
+        }})
+        .to_string();
         Step::Private {
             path,
-            text: values(&self.https),
-            shown: values(&without_password(&self.https)),
+            shown: text.clone(),
+            text,
         }
+    }
+
+    /// The Secret `PROXY_SECRET` in `namespace`, holding the URL, if it carries a password.
+    pub fn secret(&self, namespace: &str) -> Option<Step> {
+        without_credentials(&self.https)?;
+        Some(Step::Kube(Kube::ProxySecret {
+            namespace: namespace.to_owned(),
+            name: PROXY_SECRET.to_owned(),
+            url: Input::Bytes {
+                bytes: self.https.clone().into_bytes(),
+                shown: "the proxy's URL".to_owned(),
+            },
+        }))
     }
 
     /// Root writes the proxy for K3s's installer to pass to K3s, with `direct` reached directly too.
@@ -299,6 +319,16 @@ impl Proxy {
             format!("the proxy for K3s: {shown}"),
         )
     }
+}
+
+/// `url` without the user and password in it, if it carries a password.
+pub fn without_credentials(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (credentials, host) = authority.rsplit_once('@')?;
+    credentials
+        .contains(':')
+        .then(|| format!("{scheme}://{host}{path}"))
 }
 
 /// `url` with any password in it replaced, for a plan to print.
@@ -702,16 +732,16 @@ pub fn plan(
         ..settings.clone()
     };
     // The proxy K3s's pods reach the internet through, as this host does.
-    let proxy_values = host.proxy.as_ref().filter(|_| k3s).map(|proxy| {
+    let proxy = host.proxy.as_ref().filter(|_| k3s).map(|proxy| {
         let path = settings.dirs.cache.join("proxy-values.json");
         steps.push(proxy.chart_values(path.clone()));
-        path
+        (path, proxy)
     });
     steps.extend(chart_steps(
         &installed,
         chart,
         options,
-        proxy_values.as_deref(),
+        proxy.as_ref().map(|(path, proxy)| (path.as_path(), *proxy)),
         (!cpu).then(|| {
             if options.device_groups.is_empty() {
                 host.render_gid.filter(|_| k3s).into_iter().collect()
@@ -727,13 +757,13 @@ pub fn plan(
 /// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
-/// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy_values`, a
-/// values file Helm reads first.
+/// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy`, the proxy and
+/// its values file, which Helm reads first.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
-    proxy_values: Option<&Path>,
+    proxy: Option<(&Path, &Proxy)>,
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
@@ -777,6 +807,7 @@ fn chart_steps(
         installed.chart_version.as_ref(),
     ));
     steps.push(Step::Kube(Kube::Namespace(installed.namespace.clone())));
+    steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
@@ -812,7 +843,8 @@ fn chart_steps(
         set("backend", json!("cpu"));
     }
     chart_args.extend(
-        proxy_values
+        proxy
+            .map(|(values, _)| values)
             .into_iter()
             .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
@@ -1438,6 +1470,51 @@ mod tests {
         assert_eq!(upper.https, "http://[fd00::3]:3128");
         assert_eq!(upper.http.as_deref(), Some("http://[fd00::3]:3128"));
         assert_eq!(upper.addresses, ["fd00::3".parse::<IpAddr>().unwrap()]);
+    }
+
+    #[test]
+    fn a_proxy_s_password_goes_to_a_secret_and_never_into_helm_s_values() {
+        let values = |proxy: &Proxy| {
+            let Step::Private { text, shown, .. } = proxy.chart_values(PathBuf::from("v.json"))
+            else {
+                unreachable!()
+            };
+            assert_eq!(text, shown);
+            serde_json::from_str::<Value>(&text).unwrap()["proxy"].clone()
+        };
+        let with = proxy();
+        let given = values(&with);
+        assert_eq!(given["https"], "http://proxy.example.lan:3128");
+        assert_eq!(given["existingSecret"], PROXY_SECRET);
+        assert!(!given.to_string().contains("s3cret"), "{given}");
+        let Some(Step::Kube(Kube::ProxySecret {
+            namespace,
+            name,
+            url: Input::Bytes { bytes, .. },
+        })) = with.secret("ai")
+        else {
+            panic!("no Secret for a proxy with a password")
+        };
+        assert_eq!((namespace.as_str(), name.as_str()), ("ai", PROXY_SECRET));
+        assert_eq!(bytes, with.https.as_bytes());
+        let without = Proxy {
+            https: "http://proxy.example.lan:3128".to_owned(),
+            ..proxy()
+        };
+        assert_eq!(values(&without)["https"], "http://proxy.example.lan:3128");
+        assert_eq!(values(&without)["existingSecret"], "");
+        assert!(without.secret("ai").is_none());
+        for (url, bare) in [
+            (
+                "http://alice:s3cret@proxy:3128/",
+                Some("http://proxy:3128/"),
+            ),
+            ("http://alice@proxy:3128", None),
+            ("http://proxy:3128", None),
+            ("proxy:3128", None),
+        ] {
+            assert_eq!(without_credentials(url).as_deref(), bare, "{url}");
+        }
     }
 
     #[test]

@@ -478,6 +478,9 @@
           "type": "string",
           "pattern": "^$|^https?://[^\\s,]+$"
         },
+        "existingSecret": {
+          "type": "string"
+        },
         "noProxy": {
           "type": "array",
           "items": {
