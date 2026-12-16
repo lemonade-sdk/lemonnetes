@@ -662,11 +662,20 @@ jobs:
           mirror node-pods-elsewhere | kubectl "${as_node[@]}" create --dry-run=server -f -
           kubectl delete namespace node-pods-elsewhere --wait=false
 
-      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, a second Coder owner kept out of it, and its DNS probe answered where no policy holds
+      - name: The agents playbook's demo, after it leaves alone a Coder it didn't install, with CI's own workspace in place of Claude Code's, a second Coder owner kept out of it, and its DNS probe answered where no policy holds
         if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "demo"
+          mkdir -p "$RUNNER_TEMP/theirs/templates"
+          printf 'apiVersion: v2\nname: coder\nversion: 0.1.0\n' > "$RUNNER_TEMP/theirs/Chart.yaml"
+          helm install coder "$RUNNER_TEMP/theirs" --namespace coder --create-namespace
+          if refused=$(bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade 2>&1); then
+            echo "::error::demo.sh went ahead over a Coder it didn't install"; exit 1
+          fi
+          grep -q "Release coder in namespace coder isn't the demo's" <<< "$refused" || { echo "::error::$refused"; exit 1; }
+          helm uninstall coder --namespace coder
+          kubectl delete namespace coder
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           # CODER_DISABLE_OWNER_WORKSPACE_ACCESS: bob, a second owner, reads alice's workspace, but its agent refuses him a connection.
           export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false

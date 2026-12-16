@@ -51,6 +51,12 @@ if [ -z "$named" ] && [ -z "$sign_ins" ] && helm -n "$namespace" status "$releas
     "to add the demo's gateway and engine to it, or another --release and --namespace to install the demo beside it" >&2
   exit 2
 fi
+if [ -z "$sign_ins" ] && helm -n coder status coder >/dev/null 2>&1 &&
+  [ -z "$(helm -n coder list --selector l8s.lemonade-server.ai/demo=true --filter '^coder$' -q)" ]; then
+  echo "Release coder in namespace coder isn't the demo's, so the script leaves it alone: the demo installs its own Coder" \
+    "there, with its own values and database. Run the demo on another cluster, or remove that Coder first" >&2
+  exit 2
+fi
 
 # Git Bash on Windows would otherwise rewrite paths meant for the workspace, such as /etc/l8s.
 export MSYS_NO_PATHCONV=1
@@ -261,10 +267,11 @@ kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
 # Coder's DERP client looks up its access URL's IPv6 address alone, which cluster DNS's empty answer sends on to the
 # host's search domains, so its pod finds the name in /etc/hosts, from a Service made before the pod.
 if ! kubectl -n coder get service coder >/dev/null 2>&1; then
-  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0
+  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0 \
+    --labels l8s.lemonade-server.ai/demo=true
 fi
 coder_ip=$(kubectl -n coder get service coder -o jsonpath='{.spec.clusterIP}')
-helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml \
+helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --labels l8s.lemonade-server.ai/demo=true \
   --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
