@@ -75,6 +75,14 @@ Then load the archive into the cluster. The blueprint names its image by tag, wi
 kind load image-archive l8s-bp-<name>.tar --name <cluster>
 ```
 
+On K3s, on each host that may run the blueprint's pods:
+
+```bash
+sudo k3s ctr images import l8s-bp-<name>.tar
+```
+
+Loading on Rancher Desktop hasn't been checked.
+
 ## The blueprints
 
 Preventative healthcare, AI report generator, MRI analysis, financial stock intelligence, agentic RAG, agentic testing, agentic translation, AutoGen Studio, and the deskside secure agent gateway run in CI on each pull request, on kind on the CPU. The first four also ran on Strix Halo hosts' GPUs, as their playbooks' Measured sections say; the others haven't run on a GPU yet. The status of blueprints without a playbook comes from reading their charts and code at the same commit. Those in progress have playbooks on the way. No blueprint's chart has settings for what restricted Pod Security needs, and several wait for a model without the key, so each runs with [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) and the key sidecar.
