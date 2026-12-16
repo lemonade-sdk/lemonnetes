@@ -210,9 +210,11 @@ pub fn registries_steps(existing: &Existing, registry: &str) -> Result<Vec<Step>
             format!("a copy of {REGISTRIES} as it is, before l8s adds its entries"),
         ));
     }
+    // Any entry but l8s's may hold a password, however the file came to hold it.
+    let private = text != registries_yaml(registry);
     steps.push(install(
         REGISTRIES,
-        if others.is_some() { "0600" } else { "0644" },
+        if private { "0600" } else { "0644" },
         text.into_bytes(),
         if others.is_some() {
             format!("registries.yaml: its entries as they are, and l8s's: pull from the other hosts, then from {registry} with that CA")
@@ -350,6 +352,14 @@ mod tests {
         assert_eq!(mode(&steps, REGISTRIES_OWNED).as_deref(), Some("0644"));
         let fresh = registries_steps(&Existing::default(), "server.example.lan:30500").unwrap();
         assert_eq!(mode(&fresh, REGISTRIES).as_deref(), Some("0644"));
+        // Run again over the file it merged, which still holds the other registry's password.
+        let again = Existing {
+            text: written(&steps, REGISTRIES),
+            owned: serde_json::from_str(&written(&steps, REGISTRIES_OWNED).unwrap()).unwrap(),
+            backed_up: true,
+        };
+        let steps = registries_steps(&again, "server.example.lan:30500").unwrap();
+        assert_eq!(mode(&steps, REGISTRIES).as_deref(), Some("0600"));
     }
 
     fn written(steps: &[Step], path: &str) -> Option<String> {
