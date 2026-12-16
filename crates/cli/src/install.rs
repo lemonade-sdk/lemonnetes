@@ -481,8 +481,13 @@ impl K3sServer {
             // A Node has no pod network for a moment after it's Ready.
             let moved: Vec<String> = [("pods", pods), ("Services", services)]
                 .into_iter()
-                .filter(|(_, ranges)| !ranges.is_empty())
-                .map(|(what, ranges)| format!("its {what} from {}", ranges.join(", ")))
+                .map(|(what, ranges)| {
+                    if ranges.is_empty() {
+                        format!("its {what}, which have no network yet,")
+                    } else {
+                        format!("its {what} from {}", ranges.join(", "))
+                    }
+                })
                 .collect();
             changes.push(format!(
                 "move {} to {} and {}, which K3s can't do to a running cluster",
@@ -2251,7 +2256,7 @@ mod tests {
         unassigned.nodes = vec![serde_json::from_value(json!({"spec": {}})).unwrap()];
         let refused = unassigned.check(&flags).unwrap_err();
         assert!(
-            refused.contains("would move its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which"),
+            refused.contains("would move its pods, which have no network yet, and its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17, which"),
             "{refused}"
         );
         let ours = [
