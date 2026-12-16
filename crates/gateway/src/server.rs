@@ -4678,6 +4678,15 @@ mod tests {
             .expect("the padded requests didn't wait for a slot");
             let held = (128 << 20) - gateway.body_budget.available_permits();
             assert!(held < 4 << 10, "{waiters} waiting hold {held} bytes");
+            let sent = fields::check(Route::ChatCompletions, &padded)
+                .unwrap()
+                .body_for("user.engine-finance");
+            assert!(sent.capacity() > sent.len());
+            assert_eq!(
+                held,
+                waiters * (sent.capacity() + THINKING_ROOM),
+                "{waiters} waiting hold their bodies' allocations"
+            );
             let victim = tokio::spawn(gateway.clone().handle(chat(
                 "l8s-b",
                 "/v1/chat/completions",
