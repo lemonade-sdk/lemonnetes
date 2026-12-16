@@ -616,18 +616,23 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         }
         within_bounds(route, checked)?;
     }
-    // Other template arguments change the prompt the engine renders, which is the operator's.
-    if raw("chat_template_kwargs").is_some_and(|kwargs| {
-        !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
-            kwargs
-                .iter()
-                .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+    // Other template arguments change the prompt the engine renders, which is the operator's. In
+    // extra_params, whose chat_template_kwargs llama-server puts in place of the request's, even
+    // enable_thinking would undo the mode `Checked::body_for` picks the sampling for.
+    let in_extra = extra.iter().any(|(k, _)| k == "chat_template_kwargs");
+    if in_extra
+        || raw("chat_template_kwargs").is_some_and(|kwargs| {
+            !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
+                kwargs
+                    .iter()
+                    .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
+            })
         })
-    }) {
+    {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "template_argument",
-            "chat_template_kwargs takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
+            "chat_template_kwargs goes only at the top level, and takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
         ));
     }
     if let Some(served) = route.served()
@@ -1315,6 +1320,14 @@ mod tests {
                 (r#"{"id_slot": 0, "id_slot": 1}"#, "duplicate_field"),
                 (r#"{"seed": 7, "min_p": 0.1, "cache_prompt": true}"#, ""),
                 ("[1]", ""),
+                (
+                    r#"{"chat_template_kwargs": {"tools": []}}"#,
+                    "template_argument",
+                ),
+                (
+                    r#"{"chat_template_kwargs": {"enable_thinking": true}}"#,
+                    "template_argument",
+                ),
             ] {
                 let body = format!(r#"{{"model": "m", "input": "hi", "extra_params": {extra}}}"#);
                 assert_eq!(refused(route, &body), code, "{extra}");
