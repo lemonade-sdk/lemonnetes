@@ -1518,8 +1518,10 @@ jobs:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
         shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download", "apps"]' || '["smoke"]') }}
         include:
-          # One job takes the playbook's second install path: a namespace admin installs.
+          # One job takes the playbook's second install path: a namespace admin installs. Without its shard, the entry
+          # would join every k0s combination.
           - flavor: k0s
+            shard: ${{ inputs.full && 'read' || 'smoke' }}
             install-as: namespace-admin
     env:
       FLAVOR: ${{ matrix.flavor }}

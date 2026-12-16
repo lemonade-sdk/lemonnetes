@@ -142,7 +142,7 @@ Several hosts run all of their tests in one job, and the demo and the playbook's
 | --- | --- | --- |
 | K3s | The chart's own, self-signed | The gateway through K3s's load balancer at the host's address; the tests after an upgrade, as [Run the checks yourself](#run-the-checks-yourself) describes; the tests marked `slow`, which download more than 1 GB, such as image generation's model; Open WebUI and the dashboards, below |
 | kind | cert-manager's | — |
-| k0s | The chart's own | A namespace admin installs the chart after a cluster admin applies its cluster-scoped objects, as [Install as a namespace admin](../docs/playbooks/other-distributions.md#install-as-a-namespace-admin) says. Then again with `--skip-crds` and `gateway.enabled=false` alone |
+| k0s | The chart's own | In the `smoke` job, and nightly in the `read` job, a namespace admin installs the chart after a cluster admin applies its cluster-scoped objects, as [Install as a namespace admin](../docs/playbooks/other-distributions.md#install-as-a-namespace-admin) says. Then again with `--skip-crds` and `gateway.enabled=false` alone |
 | minikube, RKE2, and kubeadm | The chart's own | — |
 | Several hosts, in k3d | The chart's own | Only the `llamacpp` engines' tests, chat, embeddings, and rerank, where its hosts.yaml places them. The [playbook](../docs/playbooks/several-hosts.md)'s registry certificate and registries.yaml, and its check that zot holds each model's images |
 | K3s in WSL2, on Windows | The chart's own | Every engine but Kokoro, the largest, with whisper.cpp transcribing [speech.wav](../tests/e2e/speech.wav) in place of Kokoro's speech; Open WebUI, Claude Code's MCP server, and the dashboards, below |
