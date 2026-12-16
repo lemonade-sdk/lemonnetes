@@ -1191,7 +1191,12 @@ mod tests {
         let client = Client::try_from(config).unwrap();
         let nodes: Api<Node> = Api::all(client.clone());
         let name = format!("l8s-plan-test-uid-{}", std::process::id());
-        let node: Node = serde_json::from_value(json!({"metadata": {"name": name}})).unwrap();
+        // Tainted, so no other test's pod is scheduled to it.
+        let node: Node = serde_json::from_value(json!({
+            "metadata": {"name": name},
+            "spec": {"taints": [{"key": "l8s.lemonade-server.ai/plan-test", "effect": "NoSchedule"}]},
+        }))
+        .unwrap();
         let make = || async {
             nodes
                 .create(&kube::api::PostParams::default(), &node)
@@ -1214,14 +1219,16 @@ mod tests {
             uid: Some(uid.to_owned()),
         };
         let refused = label(&before).run(client.clone()).await;
-        let labels = |node: Node| node.metadata.labels.unwrap_or_default();
-        let unlabeled = labels(nodes.get(&name).await.unwrap());
-        label(&after).run(client.clone()).await.unwrap();
-        let labeled = labels(nodes.get(&name).await.unwrap());
-        nodes
+        let unlabeled = nodes.get(&name).await;
+        let set = label(&after).run(client.clone()).await;
+        let labeled = nodes.get(&name).await;
+        let deleted = nodes
             .delete(&name, &kube::api::DeleteParams::default())
-            .await
-            .unwrap();
+            .await;
+        let labels = |node: Node| node.metadata.labels.unwrap_or_default();
+        let (unlabeled, labeled) = (labels(unlabeled.unwrap()), labels(labeled.unwrap()));
+        set.unwrap();
+        deleted.unwrap();
         let refused = refused.unwrap_err();
         assert!(refused.contains("made again"), "{refused}");
         assert!(!unlabeled.contains_key("l8s.lemonade-server.ai/plan-test"));
@@ -1294,8 +1301,11 @@ mod tests {
         let refused = refused.unwrap_err();
         assert!(elapsed < Duration::from_mins(1), "{elapsed:?}");
         assert!(refused.starts_with("too-big-"), "{refused}");
+        // Other tests may add Nodes to the cluster meanwhile, so only the memory counts.
         assert!(
-            refused.contains("'s pod requests 1000Ti of memory, more than any Node's allocatable memory: 0/1 nodes are available: 1 Insufficient memory."),
+            refused.contains(
+                "'s pod requests 1000Ti of memory, more than any Node's allocatable memory: "
+            ) && refused.contains("Insufficient memory"),
             "{refused}"
         );
     }
