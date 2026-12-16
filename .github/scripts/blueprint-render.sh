@@ -2,7 +2,8 @@
 # Render every blueprint folder as its playbook installs it, after the playbook's own download step. The playbooks
 # apply with kubectl -n, since kustomize sets no namespace on what helmCharts renders, so an object naming another
 # namespace, or a cluster-wide object, which would reach past the blueprint's namespace, fails the check. So does a
-# container other than the key sidecar that mounts or reads the l8s-key Secret, and an object Kubernetes's schema refuses.
+# container other than the key sidecar that mounts or reads the l8s-key Secret, a NetworkPolicy that opens egress to
+# addresses, and an object Kubernetes's schema refuses.
 set -euo pipefail
 
 kubeconform=$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)
@@ -51,6 +52,12 @@ for folder in deploy/blueprints/*/; do
       or any(.envFrom[]?; .secretRef.name == "l8s-key")) | .name')
   if [ -n "$holders" ]; then
     echo "::error::$name gives the key to containers other than the key sidecar: $holders"
+    status=1
+  fi
+  # The internet opens only through l8s connect --internet, which refuses a namespace whose key has tags.
+  openers=$(yq ea -N 'select(.kind == "NetworkPolicy" and ([.spec.egress[]?.to[]? | select(has("ipBlock"))] | length > 0)) | .metadata.name' <<< "$out")
+  if [ -n "$openers" ]; then
+    echo "::error::$name renders NetworkPolicies that open egress to addresses, which l8s connect --internet gives where it's allowed: $openers"
     status=1
   fi
   docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version 1.36.0 - <<< "$out" || status=1

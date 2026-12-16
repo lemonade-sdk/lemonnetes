@@ -5,8 +5,6 @@ helmCharts:
     releaseName: at
     namespace: bp-testing
     valuesFile: values.yaml
-resources:
-  - playwright-internet.yaml
 images:
   - name: python
     newName: l8s-bp-agentic-testing

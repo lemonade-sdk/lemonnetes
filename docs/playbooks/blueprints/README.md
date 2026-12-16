@@ -90,7 +90,7 @@ Preventative healthcare, AI report generator, MRI analysis, financial stock inte
 | Blueprint | Status | Why | Playbook |
 | --- | --- | --- | --- |
 | agentic-rag | Works, with its folder | Its embeddings and model lookups send no key, which the key sidecar adds; it takes the first model `/v1/models` lists as its embedding model, which the sidecar's per-model path names; Qwen3-Embedding-0.6B embeds in place of multilingual-e5 | [Agentic RAG](agentic-rag.md) |
-| agentic-testing | Works, with its folder and an image you build | Its browser alone reaches the internet, and it needs a `ctxSize` of 32,768. Small models report passes the log doesn't show | [Agentic testing](agentic-testing.md) |
+| agentic-testing | Works, with its folder and an image you build | Its browser reaches the internet, so it's connected with `--internet`, at the empty label, and it needs a `ctxSize` of 32,768. Small models report passes the log doesn't show | [Agentic testing](agentic-testing.md) |
 | agentic-translation | Works, with its folder and an image you build | Text only: its speech input, Qwen3-ASR, has no Lemonade recipe, so it stays off | [Agentic translation](agentic-translation.md) |
 | ai-report-generator | Works, with its folder | Without a Tavily key, it writes from its bundled sources, with no internet. Its liveness probe restarts it during a long model call | [AI report generator](ai-report-generator.md) |
 | autogen-studio | Works, with its folder and an image you build | No sign-in, so one install per person, and code the model writes runs in its pod, contained but not sandboxed | [AutoGen Studio](autogen-studio.md) |

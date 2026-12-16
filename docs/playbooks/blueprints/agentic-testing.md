@@ -13,11 +13,11 @@ Every call goes through the gateway, with the key's person and tags, one at a ti
 
 So the tested pages' text reaches the model. The scenarios, logs, and pytest module stay in the UI's pod.
 
-## It reaches the internet, through the browser alone
+## It needs the internet
 
-The browser opens the sites the scenarios name, so its pod, and only its pod, reaches the internet over HTTPS, by [playwright-internet.yaml](../../../deploy/blueprints/agentic-testing/chart/playwright-internet.yaml). The namespace is connected without `--internet`, so the UI, which holds the model's answers, reaches only DNS, the gateway, and its own namespace.
+The browser opens the sites the scenarios name, so connect the namespace with `--internet`, at no tags: the empty label, for public data. `l8s connect` refuses `--internet` with `--label`, so tagged data can't reach a namespace whose pods reach the internet. `--internet` lets the UI's pod, too, reach any HTTPS site.
 
-The model chooses each URL the browser opens, so a page the model reads, or a scenario, can send what the model has seen to any website. Connect it at the empty label, without `--label`, and test sites that may see what the model sees.
+The model chooses each URL the browser opens, so a page the model reads, or a scenario, can send what the model has seen to any website. Test sites that may see what the model sees.
 
 ## Models
 
@@ -30,7 +30,7 @@ It needs a chat model that calls tools: Qwen3-VL-8B-Instruct-GGUF, from the [cat
 
 You need `kubectl`, Helm, and the `l8s` CLI. Run these in a clone of the repository at the release's tag, as for Open WebUI in [Connect apps](../connect-apps.md#open-webui).
 
-1. Name the namespace, as [the kustomization](../../../deploy/blueprints/agentic-testing/kustomization.yaml) does. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), in the same shell, without `--label`:
+1. Name the namespace, as [the kustomization](../../../deploy/blueprints/agentic-testing/kustomization.yaml) does. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), in the same shell, with `--internet` added to `l8s connect`, as [It needs the internet](#it-needs-the-internet) says:
 
    ```bash
    ns=bp-testing
@@ -86,7 +86,6 @@ You need `kubectl`, Helm, and the `l8s` CLI. Run these in a clone of the reposit
 - **The UI's image,** `l8s-bp-agentic-testing:0.5.4`, which step 3 builds: `python:3.13-slim`, by digest, with `imagePullPolicy: Never`, so Kubernetes never pulls it, and with the packages the chart installs from PyPI as it starts, pinned by hash. So the chart's `pip install` finds them all and downloads nothing. It has Pillow 13.0.0, which fixes critical vulnerabilities in the 12.3.0 that Streamlit 1.61.0 asks for.
 - **The browser's image,** Playwright's MCP server, by digest. The chart names both images by tag alone.
 - **No usage statistics:** `STREAMLIT_BROWSER_GATHER_USAGE_STATS=false`, so the page sends none from your browser.
-- **The browser's internet,** above.
 - **Probes for the browser's server,** which the chart has none of: it gets traffic once its port answers, and restarts after its port misses 3 checks 20 seconds apart.
 - **Memory:** 256 MiB requested for the UI, and 1 GiB at most, and 512 MiB for the browser, and 2 GiB at most, each with a tenth of a CPU, in place of the chart's 2 GiB and a CPU each. Their peaks under [Measured](#measured) were 164 MiB and 456 MiB.
 
@@ -147,7 +146,7 @@ Select-String "Page URL" testing.log
 
 ## What stays outside Lemonnetes
 
-- **The internet, from the browser:** any HTTPS site, as [It reaches the internet, through the browser alone](#it-reaches-the-internet-through-the-browser-alone) says.
+- **The internet:** any HTTPS site, from the browser's pod and the UI's, as [It needs the internet](#it-needs-the-internet) says.
 - **Who uses it:** the app has no sign-in. Anyone who reaches its port runs tests as bob, and sends the browser anywhere. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it. Stop the port-forward when you're done.
 - **The verdicts:** the model's own. Check them against the steps the log shows.
 - **The scenarios, logs, and pytest module:** in the UI's memory, with no volume, so a restart of its pod loses them. Copy the pytest module out.
