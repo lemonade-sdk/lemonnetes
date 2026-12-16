@@ -1,10 +1,13 @@
-//! `l8s uninstall`: the release and what it leaves in the cluster, then, where l8s installed K3s on
-//! this host, the files it wrote here and K3s itself. Each step finds its work done, or does it, so
-//! a run that stopped partway finishes when run again.
+//! `l8s uninstall`: the release and what it leaves in the cluster; then, where l8s installed K3s's
+//! server on this host, or joined it to a cluster as K3s's agent, K3s and the files l8s wrote here,
+//! with the kernel's settings as they were before. Each step finds its work done, or does it, so a
+//! run that stopped partway finishes when run again.
 
 use std::fmt::Debug;
+use std::fs;
 use std::io::IsTerminal;
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use k8s_openapi::NamespaceResourceScope;
@@ -15,18 +18,26 @@ use k8s_openapi::api::core::v1::{
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{DeleteParams, ListParams};
+use kube::api::{DeleteParams, ListParams, Patch, PatchParams};
 use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
+use serde_json::json;
 
 use crate::config::Settings;
 use crate::install::{
-    KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm,
-    panic_unit_here,
+    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
+    RANCHER_DESKTOP_CONTEXT, helm, panic_unit_here,
 };
+use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
 
 const K3S_UNINSTALL: &str = "/usr/local/bin/k3s-uninstall.sh";
+const K3S_AGENT_UNINSTALL: &str = "/usr/local/bin/k3s-agent-uninstall.sh";
+/// The registry's CA, which l8s install makes in its config directory for the hosts that join.
+const REGISTRY_CA_FILES: [&str; 2] = ["registry-ca.key", "registry-ca.crt"];
+/// The label l8s install puts on the server's Node, so K3s's load balancer keeps the gateway there.
+const SERVICE_LB: &str = "svccontroller.k3s.cattle.io/enablelb";
+const CONTROL_PLANE: &str = "node-role.kubernetes.io/control-plane";
 /// The group of Lemonnetes's custom resources: its Users, Sessions, Models, Tools, and engines.
 const GROUP: &str = "l8s.lemonade-server.ai";
 /// The hook Jobs the release leaves, and the objects they use, by the components the chart labels
@@ -42,6 +53,7 @@ const PODS_END: Duration = Duration::from_mins(5);
 pub struct Options {
     pub remove_models: bool,
     pub keep_k3s: bool,
+    pub force_agents: bool,
     pub keys: Keys,
 }
 
@@ -56,40 +68,70 @@ pub enum Keys {
     RemoveUnasked,
 }
 
+/// What K3s l8s set up on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum K3s {
+    /// None: Lemonnetes runs on a cluster the kubeconfig reaches, which l8s didn't install.
+    Elsewhere,
+    /// K3s's server, which l8s install, or the several-hosts playbook, installed here, as the
+    /// kubeconfig, l8s's copy of K3s's, says; `present` while its uninstall script is here.
+    Server { present: bool },
+    /// K3s's agent, which l8s join joined to a server's cluster, or the files it left; `present`
+    /// while its uninstall script is here.
+    Agent { present: bool },
+}
+
 /// What `l8s uninstall` finds on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThisHost {
     pub os: Os,
-    /// l8s installed K3s here, as config.json's kubeconfig, l8s's copy of K3s's, says.
-    pub k3s_ours: bool,
-    /// K3s's uninstall script is here, so K3s is too.
-    pub k3s_present: bool,
+    pub k3s: K3s,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The time server l8s join set for timesyncd.
+    pub timesyncd: bool,
+    /// The registry's CA, in l8s's config directory.
+    pub registry_ca: bool,
 }
 
 impl ThisHost {
     pub fn this(settings: &Settings) -> Self {
         let os = Os::this();
+        let server = Path::new(K3S_UNINSTALL).exists();
+        let ours = os == Os::Linux
+            && settings.kubeconfig.as_deref()
+                == Some(settings.dirs.config.join("kubeconfig").as_path());
+        let left = [KUBELET_SYSCTLS_FILE, KERNEL_BEFORE, NO_PANIC_REBOOT_UNIT]
+            .iter()
+            .any(|path| Path::new(path).exists());
+        let agent = Path::new(K3S_AGENT_UNINSTALL).exists();
+        let k3s = if ours {
+            K3s::Server { present: server }
+        } else if os == Os::Linux
+            && ((agent && Path::new(TOKEN_FILE).exists()) || (left && !server))
+        {
+            K3s::Agent { present: agent }
+        } else {
+            K3s::Elsewhere
+        };
         Self {
             os,
-            k3s_ours: os == Os::Linux
-                && settings.file.kubeconfig.as_deref()
-                    == Some(settings.dirs.config.join("kubeconfig").as_path()),
-            k3s_present: Path::new(K3S_UNINSTALL).exists(),
+            k3s,
             panic_unit: os == Os::Linux && panic_unit_here(),
+            timesyncd: Path::new(TIMESYNCD).exists(),
+            registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
         }
     }
 }
 
-/// The plan for `options` on `here`: the release and its leftovers, unless K3s, which l8s
-/// installed, has gone already, with all that ran on it; then, to remove a K3s l8s installed, the
-/// files it wrote for K3s's kubelet, the kernel's settings back to their defaults, and K3s.
+/// The plan for `options` on `here`: on a cluster's server, or one l8s didn't install, the release
+/// and its leftovers, unless the K3s l8s installed has gone already, with all that ran on it; then,
+/// to remove K3s's server or agent, K3s, and the files l8s install or join wrote here.
 pub fn plan(here: ThisHost, options: Options, settings: &Settings) -> Plan {
     let namespace = &settings.namespace;
     let release = &settings.release;
     let mut steps = Vec::new();
-    if !here.k3s_ours || here.k3s_present {
+    if let K3s::Elsewhere | K3s::Server { present: true } = here.k3s {
         steps.push(Step::Helm(helm(
             settings,
             [
@@ -109,12 +151,13 @@ pub fn plan(here: ThisHost, options: Options, settings: &Settings) -> Plan {
             release: release.clone(),
             models: options.remove_models,
         }));
-        if here.k3s_ours && options.keep_k3s {
+        if here.k3s == (K3s::Server { present: true }) && options.keep_k3s {
             steps.push(Step::Helm(helm(
                 settings,
                 ["uninstall", "amd-gpu", "--ignore-not-found"],
                 "kube-system",
             )));
+            steps.push(Step::Kube(Kube::ServiceLb));
         }
         if options.keys != Keys::Keep {
             steps.push(Step::Kube(Kube::Keys {
@@ -126,36 +169,60 @@ pub fn plan(here: ThisHost, options: Options, settings: &Settings) -> Plan {
             }
         }
     }
-    if here.os == Os::Linux && here.k3s_ours && !options.keep_k3s {
-        steps.push(Step::Run(Run::root(["rm", "-f", KUBELET_SYSCTLS_FILE])));
-        if here.panic_unit {
-            steps.extend([
-                Step::Run(Run::root([
-                    "systemctl",
-                    "disable",
-                    "--now",
-                    NO_PANIC_REBOOT,
-                ])),
-                Step::Run(Run::root(["rm", "-f", NO_PANIC_REBOOT_UNIT])),
-                Step::Run(Run::root(["systemctl", "daemon-reload"])),
-            ]);
+    if options.keep_k3s {
+        return Plan(steps);
+    }
+    match here.k3s {
+        K3s::Elsewhere => {}
+        K3s::Server { present } => {
+            if present {
+                steps.push(Step::Run(Run::root([K3S_UNINSTALL])));
+            }
+            steps.extend(kubelet_files(here.panic_unit));
+            steps.push(Step::Run(Run::new(
+                ["rm".to_owned(), "-f".to_owned()].into_iter().chain(
+                    REGISTRY_CA_FILES
+                        .iter()
+                        .map(|file| settings.dirs.config.join(file).display().to_string()),
+                ),
+            )));
         }
-        steps.extend([
-            // The three the kubelet changed from the kernel's defaults, then the distribution's own.
-            Step::Run(Run::root([
-                "sysctl",
-                "-w",
-                "kernel.panic=0",
-                "kernel.panic_on_oops=0",
-                "vm.overcommit_memory=0",
-            ])),
-            Step::Run(Run::root(["sysctl", "--system"])),
-        ]);
-        if here.k3s_present {
-            steps.push(Step::Run(Run::root([K3S_UNINSTALL])));
+        K3s::Agent { present } => {
+            if present {
+                steps.push(Step::Run(Run::root([K3S_AGENT_UNINSTALL])));
+            }
+            steps.extend(kubelet_files(here.panic_unit));
+            steps.push(Step::JoinFirewall);
+            if here.timesyncd {
+                steps.extend([
+                    Step::Run(Run::root(["rm", "-f", TIMESYNCD])),
+                    Step::Run(Run::root(["systemctl", "restart", "systemd-timesyncd"])),
+                ]);
+            }
         }
     }
     Plan(steps)
+}
+
+/// Once K3s is gone: the no-panic-reboot unit, if `panic_unit`; the kubelet's kernel settings
+/// file; and the kernel's settings as they were before.
+fn kubelet_files(panic_unit: bool) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if panic_unit {
+        steps.extend([
+            Step::Run(Run::root([
+                "systemctl",
+                "disable",
+                "--now",
+                NO_PANIC_REBOOT,
+            ])),
+            Step::Run(Run::root(["rm", "-f", NO_PANIC_REBOOT_UNIT])),
+            Step::Run(Run::root(["systemctl", "daemon-reload"])),
+        ]);
+    }
+    steps.push(Step::Run(Run::root(["rm", "-f", KUBELET_SYSCTLS_FILE])));
+    steps.push(Step::Kernel);
+    steps
 }
 
 impl Options {
@@ -170,21 +237,34 @@ impl Options {
         if self.keys == Keys::Remove {
             confirm()?;
         }
-        let cluster = !here.k3s_ours || here.k3s_present;
-        let joined = if cluster && here.k3s_ours {
+        if here.k3s == (K3s::Server { present: true }) && !self.keep_k3s && !self.force_agents {
             let client = settings.client(false).await?;
-            Api::<Node>::all(client)
+            let agents: Vec<String> = Api::<Node>::all(client)
                 .list(&ListParams::default())
                 .await
                 .map_err(|e| format!("listing the cluster's Nodes: {e}"))?
                 .items
-                .len()
-                .saturating_sub(1)
-        } else {
-            0
-        };
+                .into_iter()
+                .filter(|node| {
+                    !node
+                        .metadata
+                        .labels
+                        .as_ref()
+                        .is_some_and(|labels| labels.contains_key(CONTROL_PLANE))
+                })
+                .filter_map(|node| node.metadata.name)
+                .collect();
+            if !agents.is_empty() {
+                return Err(format!(
+                    "hosts joined this cluster as K3s agents: {}. Run l8s uninstall on each first, then here; or pass --force-agents to remove K3s here anyway, which leaves them with no server",
+                    agents.join(", ")
+                ));
+            }
+        }
         plan.run(settings).await?;
-        let sandbox = if cluster && (!here.k3s_ours || self.keep_k3s) {
+        let sandbox = if here.k3s == K3s::Elsewhere
+            || (here.k3s == (K3s::Server { present: true }) && self.keep_k3s)
+        {
             Api::<Namespace>::all(settings.client(false).await?)
                 .get_opt(AGENT_SANDBOX)
                 .await
@@ -193,7 +273,7 @@ impl Options {
         } else {
             false
         };
-        eprintln!("{}", kept(here, *self, settings, joined, sandbox));
+        eprintln!("{}", kept(here, *self, settings, sandbox));
         Ok(())
     }
 }
@@ -218,64 +298,171 @@ fn confirm() -> Result<(), String> {
     }
 }
 
-/// What stays after `options` ran on `here`: `joined` other hosts, and agent-sandbox, if `sandbox`.
-pub fn kept(
-    here: ThisHost,
-    options: Options,
-    settings: &Settings,
-    joined: usize,
-    sandbox: bool,
-) -> String {
+/// What `options` did on `here`, and what stays, with agent-sandbox, if `sandbox`.
+pub fn kept(here: ThisHost, options: Options, settings: &Settings, sandbox: bool) -> String {
     let namespace = &settings.namespace;
     let release = &settings.release;
+    if let K3s::Agent { .. } = here.k3s {
+        return if options.keep_k3s {
+            "l8s: this host joined a cluster, and --keep-k3s keeps it there; on the cluster's server, l8s uninstall removes Lemonnetes.".to_owned()
+        } else {
+            "l8s: removed K3s's agent from this host, with the files and firewall rules l8s join added, and set the kernel's settings back. Its Node stays on the server, NotReady: kubectl delete node <name> there removes it.".to_owned()
+        };
+    }
     let mut lines = vec![format!("l8s: uninstalled {release}.")];
-    let k3s_gone = here.k3s_ours && !options.keep_k3s;
-    if k3s_gone {
-        lines.push(
-            "l8s: K3s's uninstall deleted the models, the Users and keys, and the gateway's certificate, with all K3s stored."
+    if let K3s::Server { .. } = here.k3s
+        && !options.keep_k3s
+    {
+        lines.push(format!(
+            "l8s: K3s's uninstall deleted the models, the Users and keys, and the gateway's certificate, with all K3s stored{}.",
+            if here.registry_ca {
+                "; l8s deleted the registry's CA, and its key, from its config directory"
+            } else {
+                ""
+            }
+        ));
+        return lines.join("\n");
+    }
+    let mut kept = Vec::new();
+    if !options.remove_models {
+        kept.push(format!(
+            "the models' volume, {release}-models, so a reinstall downloads nothing again (l8s uninstall --remove-models deletes it)"
+        ));
+    }
+    if options.keys == Keys::Keep {
+        kept.push(format!(
+            "the Users and keys, and the gateway's certificate: a reinstall in {namespace} serves them again, so every key still open keeps working and apps keep trusting the gateway; close keys with l8s key close, or delete them all with l8s uninstall --remove-keys"
+        ));
+    }
+    if let K3s::Server { .. } = here.k3s {
+        kept.push(
+            "K3s, as --keep-k3s asks, with the files l8s wrote for it, the registry's CA among them, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
+                .to_owned(),
+        );
+    } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT)
+    {
+        kept.push(
+            "Rancher Desktop and its Kubernetes, which Reset Kubernetes, on its Troubleshooting page, removes"
                 .to_owned(),
         );
     } else {
-        let mut kept = Vec::new();
-        if !options.remove_models {
-            kept.push(format!(
-                "the models' volume, {release}-models, so a reinstall downloads nothing again (l8s uninstall --remove-models deletes it)"
-            ));
-        }
-        if options.keys == Keys::Keep {
-            kept.push(format!(
-                "the Users and keys, and the gateway's certificate: a reinstall in {namespace} serves them again, so every key still open keeps working and apps keep trusting the gateway; close keys with l8s key close, or delete them all with l8s uninstall --remove-keys"
-            ));
-        }
-        if here.k3s_ours {
-            kept.push(
-                "K3s, as --keep-k3s asks, with the kernel settings and files l8s wrote for its kubelet; l8s uninstall without --keep-k3s removes them"
-                    .to_owned(),
-            );
-        } else if here.os == Os::Windows
-            && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT)
-        {
-            kept.push(
-                "Rancher Desktop and its Kubernetes, which Reset Kubernetes, on its Troubleshooting page, removes"
-                    .to_owned(),
-            );
-        } else {
-            kept.push("the cluster, which l8s didn't install".to_owned());
-        }
-        if sandbox {
-            kept.push(format!(
-                "agent-sandbox, in {AGENT_SANDBOX}, which the tools playbook installs: kubectl delete -f agent-sandbox.yaml removes it"
-            ));
-        }
-        lines.push(format!("l8s: kept {}.", kept.join("; ")));
+        kept.push("the cluster, which l8s didn't install".to_owned());
     }
-    if joined > 0 {
-        lines.push(format!(
-            "l8s: {joined} other host{} joined this cluster: on each, run sudo k3s-agent-uninstall.sh, then the lines that remove its kernel settings, as lemonade-on-kubernetes.md's Uninstall says.",
-            if joined == 1 { "" } else { "s" }
+    if sandbox {
+        kept.push(format!(
+            "agent-sandbox, in {AGENT_SANDBOX}, which the tools playbook installs: kubectl delete -f agent-sandbox.yaml removes it"
         ));
     }
+    lines.push(format!("l8s: kept {}.", kept.join("; ")));
     lines.join("\n")
+}
+
+/// Sets the kernel's settings back to what they were before l8s install or join first changed them,
+/// as `KERNEL_BEFORE` recorded, or with no record, to the distribution's own; unless a kubelet that
+/// checks them, as `--protect-kernel-defaults` has it, still runs here, as another K3s's or RKE2's.
+pub fn restore_kernel() -> Result<(), String> {
+    if let Some(kubelet) = checking_kubelet(Path::new("/proc")) {
+        eprintln!(
+            "l8s: kept the kernel's settings as they are: {kubelet} runs here with --protect-kernel-defaults, and would stop on others"
+        );
+        return Ok(());
+    }
+    if Path::new(KERNEL_BEFORE).exists() {
+        Run::root(["sysctl", "-p", KERNEL_BEFORE]).run()?;
+        Run::root(["rm", "-f", KERNEL_BEFORE]).run()
+    } else {
+        Run::root(["sysctl", "--system"]).run()
+    }
+}
+
+/// A process under `proc` whose command line passes `--protect-kernel-defaults`, as a kubelet's, or
+/// K3s's, which hands it on to its own: its command and process ID.
+fn checking_kubelet(proc: &Path) -> Option<String> {
+    fs::read_dir(proc).ok()?.flatten().find_map(|entry| {
+        let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+        let line = fs::read(entry.path().join("cmdline")).ok()?;
+        let args: Vec<String> = line
+            .split(|byte| *byte == 0)
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect();
+        args.iter()
+            .any(|arg| {
+                arg == "--protect-kernel-defaults" || arg == "--protect-kernel-defaults=true"
+            })
+            .then(|| {
+                format!(
+                    "{} (process {pid})",
+                    args.first().map_or("", String::as_str)
+                )
+            })
+    })
+}
+
+/// Deletes the ufw rules l8s join added, by their comments, if ufw is here.
+pub fn delete_join_firewall_rules() -> Result<(), String> {
+    if !Path::new("/usr/sbin/ufw").exists() {
+        return Ok(());
+    }
+    let status = Command::new("sudo")
+        .args(["ufw", "status", "numbered"])
+        .output()
+        .map_err(|e| format!("sudo ufw status numbered: {e}"))?;
+    if !status.status.success() {
+        return Err(format!(
+            "sudo ufw status numbered failed: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        ));
+    }
+    // From the last, since each deletion renumbers the rules after it.
+    for number in join_rules(&String::from_utf8_lossy(&status.stdout))
+        .iter()
+        .rev()
+    {
+        Run::root(["ufw", "--force", "delete", &number.to_string()]).run()?;
+    }
+    Ok(())
+}
+
+/// The numbers, in `ufw status numbered`'s `status`, of the rules whose comment is one l8s join
+/// gives its rules.
+fn join_rules(status: &str) -> Vec<u32> {
+    let comments: Vec<&str> = K3S_RANGES
+        .iter()
+        .map(|(_, comment)| *comment)
+        .chain(K3S_PORTS.iter().map(|(_, _, comment)| *comment))
+        .collect();
+    status
+        .lines()
+        .filter_map(|line| {
+            let (number, rest) = line.trim_start().strip_prefix('[')?.split_once(']')?;
+            let (_, comment) = rest.rsplit_once(" # ")?;
+            comments
+                .contains(&comment.trim())
+                .then(|| number.trim().parse().ok())
+                .flatten()
+        })
+        .collect()
+}
+
+/// Removes `SERVICE_LB` from each Node that has it.
+pub async fn delete_service_lb_label(client: Client) -> Result<(), String> {
+    let nodes = Api::<Node>::all(client);
+    let labeled = nodes
+        .list(&ListParams::default().labels(SERVICE_LB))
+        .await
+        .map_err(|e| format!("listing the Nodes labeled {SERVICE_LB}: {e}"))?;
+    for node in labeled.items {
+        let name = node.metadata.name.unwrap_or_default();
+        nodes
+            .patch(
+                &name,
+                &PatchParams::default(),
+                &Patch::Merge(json!({"metadata": {"labels": {SERVICE_LB: null}}})),
+            )
+            .await
+            .map_err(|e| format!("removing {SERVICE_LB} from Node {name}: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Deletes `release`'s leftovers in `namespace`, each if it's there: the hook Jobs and the objects
@@ -446,63 +633,85 @@ mod tests {
         settings(Some("/home/alice/.config/l8s/kubeconfig"), None)
     }
 
-    fn linux(panic_unit: bool) -> ThisHost {
+    fn host(k3s: K3s, panic_unit: bool) -> ThisHost {
         ThisHost {
             os: Os::Linux,
-            k3s_ours: true,
-            k3s_present: true,
+            k3s,
             panic_unit,
+            timesyncd: true,
+            registry_ca: true,
         }
     }
+
+    const SERVER: K3s = K3s::Server { present: true };
 
     // Only Linux builds a Linux plan; elsewhere its paths take that OS's separators.
     #[cfg(unix)]
     #[test]
-    fn on_k3s_l8s_installed_it_removes_the_release_its_leftovers_the_kubelet_s_files_and_k3s() {
+    fn on_k3s_l8s_installed_it_removes_the_release_k3s_the_kubelet_s_files_and_the_registry_s_ca() {
         golden(
             "uninstall-linux",
-            &plan(linux(true), Options::default(), &ours()),
+            &plan(host(SERVER, true), Options::default(), &ours()),
         );
     }
 
     #[cfg(unix)]
     #[test]
-    fn keeping_k3s_it_removes_the_device_plugin_and_no_host_file_and_with_both_removals_the_namespace()
-     {
+    fn keeping_k3s_it_removes_the_device_plugin_and_the_service_lb_label_and_no_host_file() {
         let options = Options {
             remove_models: true,
             keep_k3s: true,
+            force_agents: false,
             keys: Keys::Remove,
         };
         golden(
             "uninstall-linux-keep-k3s-remove-all",
-            &plan(linux(false), options, &ours()),
+            &plan(host(SERVER, false), options, &ours()),
         );
     }
 
     #[cfg(unix)]
     #[test]
     fn once_k3s_is_gone_a_rerun_finishes_the_host_files_alone() {
-        let gone = ThisHost {
-            k3s_present: false,
-            ..linux(true)
-        };
         golden(
             "uninstall-linux-after-k3s",
-            &plan(gone, Options::default(), &ours()),
+            &plan(
+                host(K3s::Server { present: false }, true),
+                Options::default(),
+                &ours(),
+            ),
         );
     }
 
     #[cfg(unix)]
     #[test]
     fn on_a_cluster_l8s_didn_t_install_it_removes_the_release_and_its_leftovers_alone() {
-        let elsewhere = ThisHost {
-            k3s_ours: false,
-            ..linux(true)
-        };
         golden(
             "uninstall-no-k3s",
-            &plan(elsewhere, Options::default(), &settings(None, None)),
+            &plan(
+                host(K3s::Elsewhere, true),
+                Options::default(),
+                &settings(None, None),
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_a_joined_host_it_removes_k3s_s_agent_join_s_files_and_firewall_rules_and_no_release() {
+        let planned = plan(
+            host(K3s::Agent { present: true }, true),
+            Options::default(),
+            &ours(),
+        );
+        golden("uninstall-joined", &planned);
+        let kept = Options {
+            keep_k3s: true,
+            ..Options::default()
+        };
+        assert_eq!(
+            plan(host(K3s::Agent { present: true }, true), kept, &ours()),
+            Plan::default()
         );
     }
 
@@ -510,9 +719,10 @@ mod tests {
     fn on_windows_it_removes_the_release_and_its_leftovers_and_keeps_rancher_desktop() {
         let windows = ThisHost {
             os: Os::Windows,
-            k3s_ours: false,
-            k3s_present: false,
+            k3s: K3s::Elsewhere,
             panic_unit: false,
+            timesyncd: false,
+            registry_ca: false,
         };
         let rancher = settings(None, Some(RANCHER_DESKTOP_CONTEXT));
         let steps = plan(windows, Options::default(), &rancher).0;
@@ -526,7 +736,7 @@ mod tests {
             ),
             "{steps:?}"
         );
-        let said = kept(windows, Options::default(), &rancher, 0, false);
+        let said = kept(windows, Options::default(), &rancher, false);
         assert!(
             said.contains("Rancher Desktop and its Kubernetes, which Reset Kubernetes"),
             "{said}"
@@ -535,17 +745,8 @@ mod tests {
 
     #[test]
     fn it_says_what_stays_and_that_kept_keys_keep_working_after_a_reinstall() {
-        let elsewhere = ThisHost {
-            k3s_ours: false,
-            ..linux(false)
-        };
-        let said = kept(
-            elsewhere,
-            Options::default(),
-            &settings(None, None),
-            0,
-            true,
-        );
+        let elsewhere = host(K3s::Elsewhere, false);
+        let said = kept(elsewhere, Options::default(), &settings(None, None), true);
         assert!(
             said.contains("the models' volume, lemonade-models"),
             "{said}"
@@ -564,24 +765,71 @@ mod tests {
         );
         let removed = Options {
             remove_models: true,
-            keep_k3s: false,
             keys: Keys::RemoveUnasked,
+            ..Options::default()
         };
-        let said = kept(elsewhere, removed, &settings(None, None), 0, false);
+        let said = kept(elsewhere, removed, &settings(None, None), false);
         assert!(!said.contains("models' volume"), "{said}");
         assert!(!said.contains("Users and keys"), "{said}");
-        let said = kept(linux(false), Options::default(), &ours(), 2, false);
+        let said = kept(host(SERVER, false), Options::default(), &ours(), false);
         assert!(
             said.contains("K3s's uninstall deleted the models, the Users and keys"),
             "{said}"
         );
-        assert!(said.contains("2 other hosts joined this cluster"), "{said}");
+        assert!(
+            said.contains("l8s deleted the registry's CA, and its key"),
+            "{said}"
+        );
         let kept_k3s = Options {
             keep_k3s: true,
             ..Options::default()
         };
-        let said = kept(linux(false), kept_k3s, &ours(), 1, false);
+        let said = kept(host(SERVER, false), kept_k3s, &ours(), false);
         assert!(said.contains("K3s, as --keep-k3s asks"), "{said}");
-        assert!(said.contains("1 other host joined this cluster"), "{said}");
+        let said = kept(
+            host(K3s::Agent { present: false }, false),
+            Options::default(),
+            &ours(),
+            false,
+        );
+        assert!(
+            said.contains("removed K3s's agent from this host"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_kubelet_that_checks_the_kernel_s_settings_is_found_by_its_command_line() {
+        let proc = std::env::temp_dir().join(format!("l8s-proc-{}", std::process::id()));
+        let process = |pid: &str, args: &[&str]| {
+            let dir = proc.join(pid);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("cmdline"), args.join("\0") + "\0").unwrap();
+        };
+        process("1", &["/sbin/init"]);
+        process(
+            "812",
+            &["/usr/bin/kubelet", "--protect-kernel-defaults=false"],
+        );
+        fs::create_dir_all(proc.join("self")).unwrap();
+        assert_eq!(checking_kubelet(&proc), None);
+        process(
+            "4242",
+            &[
+                "/var/lib/rancher/rke2/bin/kubelet",
+                "--protect-kernel-defaults=true",
+            ],
+        );
+        assert_eq!(
+            checking_kubelet(&proc).as_deref(),
+            Some("/var/lib/rancher/rke2/bin/kubelet (process 4242)")
+        );
+        fs::remove_dir_all(&proc).unwrap();
+    }
+
+    #[test]
+    fn the_firewall_rules_join_added_are_found_by_their_comments() {
+        let status = "Status: active\n\n     To                         Action      From\n     --                         ------      ----\n[ 1] 22/tcp                     ALLOW IN    Anywhere\n[ 2] Anywhere on cni0           ALLOW IN    198.18.0.0/16              # K3s pods\n[ 3] Anywhere on flannel-wg     ALLOW IN    198.19.0.0/17              # K3s services\n[ 4] 51820/udp                  ALLOW IN    192.168.1.0/24             # K3s WireGuard\n[ 5] 8080                       ALLOW IN    Anywhere                   # my web server\n[10] 5001,6443/tcp              ALLOW IN    192.168.1.0/24             # K3s embedded registry\n";
+        assert_eq!(join_rules(status), [2, 3, 4, 10]);
     }
 }

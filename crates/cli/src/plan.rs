@@ -23,12 +23,15 @@ use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    self, HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm,
-    check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
+    self, HELM_MINIMUM, KERNEL_BEFORE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals,
+    check_helm, check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::status::condition;
-use crate::uninstall::{delete_keys, delete_leftovers, delete_namespace};
+use crate::uninstall::{
+    delete_join_firewall_rules, delete_keys, delete_leftovers, delete_namespace,
+    delete_service_lb_label, restore_kernel,
+};
 
 pub const FIELD_MANAGER: &str = "l8s";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -109,7 +112,7 @@ impl Run {
         }
     }
 
-    fn run(&self) -> Result<(), String> {
+    pub fn run(&self) -> Result<(), String> {
         let command_line = self.command();
         let (program, args) = match (self.root, command_line.split_first()) {
             (true, _) => ("sudo", command_line.as_slice()),
@@ -396,6 +399,8 @@ pub enum Kube {
         release: String,
     },
     DeleteNamespace(String),
+    /// The label that keeps K3s's load balancer on the server's Node, off every Node.
+    ServiceLb,
 }
 
 impl fmt::Display for Kube {
@@ -516,6 +521,10 @@ impl fmt::Display for Kube {
                 "delete the gateway's certificate, Secret {namespace}/{release}-gateway-tls or, with cert-manager, its CA, {release}-gateway-ca, and the custom resource definitions of l8s.lemonade-server.ai, with every User and key on the cluster"
             ),
             Kube::DeleteNamespace(name) => write!(f, "delete Namespace {name}, if it's there"),
+            Kube::ServiceLb => write!(
+                f,
+                "remove the label svccontroller.k3s.cattle.io/enablelb from each Node that has it, as l8s install gave the server's"
+            ),
         }
     }
 }
@@ -570,12 +579,18 @@ pub enum Step {
     /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
     /// lets it.
     Removes(Removals),
+    /// Root sets the kernel's settings back to what they were before l8s install or join changed
+    /// them, unless a kubelet that checks them still runs.
+    Kernel,
+    /// Root deletes the ufw rules l8s join added.
+    JoinFirewall,
 }
 
 impl Step {
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
+            Step::Kernel | Step::JoinFirewall => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
             Step::Check { .. } | Step::RancherDesktop | Step::K3sHere { .. } | Step::Removes(_) => {
@@ -634,6 +649,14 @@ impl fmt::Display for Step {
                 f,
                 "the upgrade removes {removals}, as --allow-removal allows"
             ),
+            Step::Kernel => write!(
+                f,
+                "sudo sysctl -p {KERNEL_BEFORE}, then sudo rm -f it, or with no such record, sudo sysctl --system; unless a kubelet that checks the kernel's settings, with --protect-kernel-defaults, still runs here"
+            ),
+            Step::JoinFirewall => write!(
+                f,
+                "sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here"
+            ),
         }
     }
 }
@@ -647,7 +670,10 @@ impl fmt::Display for Plan {
         let mut root = self
             .0
             .iter()
-            .filter(|s| matches!(s, Step::Run(run) if run.root))
+            .filter(|s| {
+                matches!(s, Step::Run(run) if run.root)
+                    || matches!(s, Step::Kernel | Step::JoinFirewall)
+            })
             .peekable();
         if root.peek().is_none() {
             writeln!(f, "  none")?;
@@ -736,6 +762,8 @@ impl Plan {
                     check_k3s_here(settings, kubeconfig, flags).await?;
                 }
                 Step::Removes(_) => {}
+                Step::Kernel => restore_kernel()?,
+                Step::JoinFirewall => delete_join_firewall_rules()?,
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -915,6 +943,7 @@ impl Kube {
             } => delete_leftovers(client, namespace, release, *models).await,
             Kube::Keys { namespace, release } => delete_keys(client, namespace, release).await,
             Kube::DeleteNamespace(name) => delete_namespace(client, name).await,
+            Kube::ServiceLb => delete_service_lb_label(client).await,
             Kube::Lemonades {
                 namespace,
                 selector,

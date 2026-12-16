@@ -1,20 +1,19 @@
 Steps that need root (each runs through sudo):
-  sudo rm -f /etc/sysctl.d/90-kubelet.conf
+  sudo /usr/local/bin/k3s-uninstall.sh
   sudo systemctl disable --now l8s-no-panic-reboot.service
   sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   sudo systemctl daemon-reload
-  sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
-  sudo sysctl --system
-  sudo /usr/local/bin/k3s-uninstall.sh
+  sudo rm -f /etc/sysctl.d/90-kubelet.conf
+  sudo sysctl -p /etc/sysctl.d/90-kubelet.conf.before, then sudo rm -f it, or with no such record, sudo sysctl --system; unless a kubelet that checks the kernel's settings, with --protect-kernel-defaults, still runs here
 
 Plan:
   [check] helm version --short is v3.14.0 or later
   [helm]  helm uninstall lemonade --wait --cascade foreground --timeout 10m --ignore-not-found --namespace lemonade --kubeconfig /home/alice/.config/l8s/kubeconfig
   [kube]  delete what lemonade leaves in lemonade, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume, the Secrets l8s-registry-tls and l8s-proxy, and the NetworkPolicy lemonade-metrics
-  [sudo]  sudo rm -f /etc/sysctl.d/90-kubelet.conf
+  [sudo]  sudo /usr/local/bin/k3s-uninstall.sh
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   [sudo]  sudo systemctl daemon-reload
-  [sudo]  sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
-  [sudo]  sudo sysctl --system
-  [sudo]  sudo /usr/local/bin/k3s-uninstall.sh
+  [sudo]  sudo rm -f /etc/sysctl.d/90-kubelet.conf
+  [sudo]  sudo sysctl -p /etc/sysctl.d/90-kubelet.conf.before, then sudo rm -f it, or with no such record, sudo sysctl --system; unless a kubelet that checks the kernel's settings, with --protect-kernel-defaults, still runs here
+  [you]   rm -f /home/alice/.config/l8s/registry-ca.key /home/alice/.config/l8s/registry-ca.crt

@@ -32,12 +32,12 @@ use crate::plan::{Plan, Run, Step};
 use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
-const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
-const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
+pub const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
+pub const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
 const UFW: &str = "/etc/ufw/ufw.conf";
 /// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
 /// K3s's requirements say, with each one's ufw comment.
-const K3S_RANGES: [(&str, &str); 2] = [
+pub const K3S_RANGES: [(&str, &str); 2] = [
     ("--cluster-cidr", "K3s pods"),
     ("--service-cidr", "K3s services"),
 ];
@@ -49,7 +49,7 @@ const K3S_INTERFACES: [&str; 2] = ["cni0", "flannel-wg"];
 /// `l8s install` and the playbook make: flannel's `wireguard-native` backend, the kubelet, which
 /// metrics-server reaches, and the embedded registry's peer router and supervisor; with each
 /// port's protocol and ufw comment.
-const K3S_PORTS: [(&str, &str, &str); 3] = [
+pub const K3S_PORTS: [(&str, &str, &str); 3] = [
     ("51820", "udp", "K3s WireGuard"),
     ("10250", "tcp", "K3s kubelet"),
     ("5001,6443", "tcp", "K3s embedded registry"),

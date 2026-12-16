@@ -157,24 +157,9 @@ enum Command {
         allow_removal: bool,
     },
     /// Uninstall Lemonnetes, keeping its models, its Users and keys, and the gateway's certificate
-    /// for a reinstall; and on Linux, where l8s install installed K3s, the files l8s wrote for its
-    /// kubelet, and K3s, with all it stored.
-    Uninstall {
-        /// Delete the models' volume too.
-        #[arg(long)]
-        remove_models: bool,
-        /// Keep the K3s l8s install installed, and the files l8s wrote for its kubelet, for what
-        /// else runs on it.
-        #[arg(long)]
-        keep_k3s: bool,
-        /// Delete the gateway's certificate and Lemonnetes's custom resource definitions, with
-        /// every User and key on the cluster, every install's, after asking.
-        #[arg(long)]
-        remove_keys: bool,
-        /// Don't ask before --remove-keys.
-        #[arg(long)]
-        yes: bool,
-    },
+    /// for a reinstall; and on Linux, where l8s install or l8s join set up K3s, K3s, with all it
+    /// stored, and the files l8s wrote for it, with the kernel's settings as they were before.
+    Uninstall(Uninstall),
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
     Node(NodeCommand),
@@ -373,6 +358,34 @@ enum UserCommand {
 }
 
 #[derive(Args)]
+struct Uninstall {
+    #[command(flatten)]
+    removed: Removed,
+    /// Keep the K3s l8s install installed, and the files l8s wrote for its kubelet, for what
+    /// else runs on it.
+    #[arg(long)]
+    keep_k3s: bool,
+    /// Remove the K3s server l8s install installed even while hosts are joined to it as agents.
+    #[arg(long)]
+    force_agents: bool,
+}
+
+/// What `l8s uninstall` removes beyond what it always does.
+#[derive(Args)]
+struct Removed {
+    /// Delete the models' volume too.
+    #[arg(long)]
+    remove_models: bool,
+    /// Delete the gateway's certificate and Lemonnetes's custom resource definitions, with
+    /// every User and key on the cluster, every install's, after asking.
+    #[arg(long)]
+    remove_keys: bool,
+    /// Don't ask before --remove-keys.
+    #[arg(long)]
+    yes: bool,
+}
+
+#[derive(Args)]
 struct Key {
     #[command(flatten)]
     operator: Operator,
@@ -507,24 +520,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             .run(&settings, dry_run)
             .await?;
         }
-        Command::Uninstall {
-            remove_models,
-            keep_k3s,
-            remove_keys,
-            yes,
-        } => {
-            uninstall::Options {
-                remove_models,
-                keep_k3s,
-                keys: match (remove_keys, yes) {
-                    (false, _) => uninstall::Keys::Keep,
-                    (true, false) => uninstall::Keys::Remove,
-                    (true, true) => uninstall::Keys::RemoveUnasked,
-                },
-            }
-            .run(&settings, dry_run)
-            .await?;
-        }
+        Command::Uninstall(args) => args.run(&settings, dry_run).await?,
         Command::Node(command) => command.run(&settings, dry_run).await?,
         Command::Join(args) => args.run(&settings, dry_run).await?,
         Command::Status => {
@@ -591,6 +587,23 @@ impl Command {
             _ => {}
         }
         flags
+    }
+}
+
+impl Uninstall {
+    async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        uninstall::Options {
+            remove_models: self.removed.remove_models,
+            keep_k3s: self.keep_k3s,
+            force_agents: self.force_agents,
+            keys: match (self.removed.remove_keys, self.removed.yes) {
+                (false, _) => uninstall::Keys::Keep,
+                (true, false) => uninstall::Keys::Remove,
+                (true, true) => uninstall::Keys::RemoveUnasked,
+            },
+        }
+        .run(settings, dry_run)
+        .await
     }
 }
 
