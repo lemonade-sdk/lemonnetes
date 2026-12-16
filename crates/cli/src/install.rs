@@ -1218,7 +1218,7 @@ mod tests {
 
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
-    use crate::plan::golden;
+    use crate::plan::{golden, quote};
     use crate::test_support::FORK;
 
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
@@ -2313,18 +2313,18 @@ mod tests {
             proxy: Some(proxy()),
             ..linux()
         };
-        let elsewhere = plan(
-            &behind(Os::Linux),
-            &options,
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap()
-        .0
-        .to_string();
-        assert!(
-            elsewhere.contains("-f /home/alice/.cache/l8s/proxy-values.json"),
-            "{elsewhere}"
+        let settings = linux_settings(local_chart());
+        let elsewhere = plan(&behind(Os::Linux), &options, &settings, None)
+            .unwrap()
+            .0
+            .to_string();
+        // Joined and quoted as the plan does, so Windows' separator passes too.
+        let values = settings.dirs.cache.join("proxy-values.json");
+        let given = format!("-f {}", quote(&values.display().to_string()));
+        assert!(elsewhere.contains(&given), "{given} in {elsewhere}");
+        assert_eq!(
+            format!("-f {}", quote(r"/home/alice/.cache/l8s\proxy-values.json")),
+            r"-f '/home/alice/.cache/l8s\proxy-values.json'"
         );
         assert!(!elsewhere.contains("l8s-proxy.env"), "{elsewhere}");
         let rancher_desktop = plan(
