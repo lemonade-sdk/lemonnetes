@@ -1053,7 +1053,7 @@ models:
     labels: [reranking]
     checkpoints:
       main:
-        checkpoint: pqnet/bge-reranker-v2-m3-Q8_0-GGUF
+        checkpoint: pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf
         files:
           bge-reranker-v2-m3-q8_0.gguf: "ad1a16cbec026ae2a7625ac9f6055d993591acaea64783be595323a508d38042"
   - name: Devstral-Small-2507-GGUF

@@ -499,6 +499,59 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                 )
             else:
                 assert bound.returncode == 0, bound.stderr
+        # An empty term of a pod's own matches no Node, and the pin mustn't make it match the server.
+        windows_or_nothing = {
+            "affinity": {
+                "nodeAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": {
+                        "nodeSelectorTerms": [
+                            {
+                                "matchExpressions": [
+                                    {
+                                        "key": "kubernetes.io/os",
+                                        "operator": "In",
+                                        "values": ["windows"],
+                                    }
+                                ]
+                            },
+                            {},
+                        ]
+                    }
+                }
+            }
+        }
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                namespace,
+                "run",
+                "unmatched",
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                "--override-type=strategic",
+                f"--overrides={restricted('unmatched', windows_or_nothing)}",
+                "--",
+                "sleep",
+                "600",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        terms = json.loads(
+            subprocess.run(
+                ["kubectl", "-n", namespace, "get", "pod", "unmatched", "-o", "json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        pin = {"key": "metadata.name", "operator": "In", "values": [SERVER]}
+        assert terms[0]["matchFields"] == [pin], terms
+        assert not terms[1].get("matchFields"), terms
+        assert not terms[1].get("matchExpressions"), terms
     finally:
         subprocess.run(
             [

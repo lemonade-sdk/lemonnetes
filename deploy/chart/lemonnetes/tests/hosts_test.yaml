@@ -387,6 +387,19 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server
+      # A pod's own empty term, which matches no Node, stays empty rather than gain the pin.
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '\.map\(t, \(has\(t\.matchExpressions\) && size\(t\.matchExpressions\) > 0\) \|\| \(has\(t\.matchFields\) && size\(t\.matchFields\) > 0\) \?'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: '"server-a"\]\}\]\} : Object\.spec\.affinity\.nodeAffinity\.requiredDuringSchedulingIgnoredDuringExecution\.nodeSelectorTerms\{\}\)'
+        documentSelector:
+          path: metadata.name
+          value: l8s-lemonade-lemonade-on-server
       - notMatchRegex:
           path: spec.mutations[0].jsonPatch.expression
           pattern: '/spec/nodeSelector|kubernetes\.io/hostname'
@@ -557,6 +570,98 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-team-a-team-no-node-pods-0
+
+  - it: refuses an upgrade while mirrors of hosts' static pods, from before their namespace's policy, remain there, naming each
+    template: cluster.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy":
+          gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}
+          namespaced: false
+      objects:
+        # A list of a kind registers only once the provider holds one of it.
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: coredns, namespace: kube-system}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: lemonade}
+        - apiVersion: admissionregistration.k8s.io/v1
+          kind: ValidatingAdmissionPolicy
+          metadata: {name: l8s-lemonade-lemonade-no-node-pods}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: coder, labels: {l8s.lemonade-server.ai/on-server: "true"}}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: l8s-probe-host-b
+            namespace: lemonade
+            annotations: {kubernetes.io/config.mirror: abc}
+          spec: {nodeName: host-b}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: probe-host-a
+            namespace: coder
+            annotations: {kubernetes.io/config.mirror: def}
+          spec: {nodeName: host-a}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: lemonade-gateway-x, namespace: lemonade}
+          spec: {nodeName: server-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "these pods are mirrors of hosts' static pods, .*: lemonade/l8s-probe-host-b on host-b, coder/probe-host-a on host-a\\. Delete each"
+
+  - it: installs the policy beside mirrors from before it, and says to delete them once it's there
+    template: cluster.yaml
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy":
+          gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}
+          namespaced: false
+      objects:
+        # A list of a kind registers only once the provider holds one of it.
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: coredns, namespace: kube-system}
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: lemonade}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: l8s-probe-host-b
+            namespace: lemonade
+            annotations: {kubernetes.io/config.mirror: abc}
+          spec: {nodeName: host-b}
+    asserts:
+      - notFailedTemplate: {}
 
   - it: pins no namespace's pods to a node on one host, and still refuses a node's pods there
     template: cluster.yaml

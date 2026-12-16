@@ -455,6 +455,27 @@ tests:
               matchFields:
                 - {key: metadata.name, operator: In, values: [node-a]}
 
+  - it: leaves an empty term of the affinity's own matching no Node, rather than pin it to Lemonade's
+    template: deployment.yaml
+    set:
+      node: node-a
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/os, operator: In, values: [windows]}
+              - {}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchExpressions:
+                - {key: kubernetes.io/os, operator: In, values: [windows]}
+              matchFields:
+                - {key: metadata.name, operator: In, values: [node-a]}
+            - {}
+
   - it: requests memory for each engine, so it isn't the first pod a node short of memory evicts
     template: deployment.yaml
     set:

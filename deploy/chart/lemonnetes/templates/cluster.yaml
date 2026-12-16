@@ -361,6 +361,11 @@ spec:
       {{- toYaml $selector | nindent 6 }}
 {{- end }}
 {{- if .Values.hosts }}
+{{- with include "l8s.mirrorPods" . | trim }}
+{{- if lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" (printf "%s-no-node-pods" $name) }}
+{{- fail (printf "these pods are mirrors of hosts' static pods, which the no-node-pods policy refuses only as they're created, so they keep the labels NetworkPolicy trusts: %s. Delete each, such as with kubectl -n <namespace> delete pod <name>; the policy keeps its kubelet from creating it again, and its static pod, which runs on, has no Pod for NetworkPolicy to admit" (splitList "\n" . | join ", ")) }}
+{{- end }}
+{{- end }}
 ---
 # With several hosts, pods in a namespace l8s connect labels, or one labeled on-server, as Coder's and its
 # workspaces' are, hold people's keys, and K3s's local-path provisioner a token that creates pods reading them,
@@ -384,7 +389,8 @@ spec:
 {{- $term := "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
 {{- $pin := printf "%s.matchFields{key: \"metadata.name\", operator: \"In\", values: [%s]}" $term (.Values.node | quote) }}
 {{- $own := "object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms" }}
-{{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]})}" $own $term $pin }}
+{{- /* An empty term matches no Node, and stays so: the pin would make it match the server. */}}
+{{- $required := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: %s.map(t, (has(t.matchExpressions) && size(t.matchExpressions) > 0) || (has(t.matchFields) && size(t.matchFields) > 0) ? %s{matchExpressions: has(t.matchExpressions) ? t.matchExpressions : [], matchFields: (has(t.matchFields) ? t.matchFields : []) + [%s]} : %s{})}" $own $term $pin $term }}
 {{- /* Its helper pods, unlabeled, stay on their volumes' nodes. */}}
 {{- $provisioner := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "objectSelector" (dict "matchLabels" (dict "app" "local-path-provisioner")) }}
 {{- $alone := printf "Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{nodeSelectorTerms: [%s{matchFields: [%s]}]}" $term $pin }}

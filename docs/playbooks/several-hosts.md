@@ -289,6 +289,8 @@ The chart refuses an upgrade that adds hosts to a one-host install, since the do
 
 3. Install as above.
 
+The chart's policy refuses a host's static pod in its namespaces only as its kubelet creates the pod's mirror, so a mirror from before the policy stays, with the labels NetworkPolicy trusts. Helm then lists each to delete; once the policy is installed, the kubelet can't create it again, and the chart refuses an upgrade until it's gone.
+
 A host's Lemonade starts from values at every pod start, so a setting changed through Lemonade lasts until its pod restarts. Set settings in values ([Change a setting](lemonade-on-kubernetes.md#change-a-setting)).
 
 ## Repair a host's copy of a model

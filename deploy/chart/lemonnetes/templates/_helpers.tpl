@@ -334,8 +334,16 @@ tolerations:
 {{- $nodeAffinity := $affinity.nodeAffinity | default dict }}
 {{- $required := $nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution | default dict }}
 {{- $terms := list }}
-{{- range $required.nodeSelectorTerms | default (list dict) }}
+{{- range $required.nodeSelectorTerms }}
+{{- /* An empty term matches no Node, and stays so: the pin would make it match this one. */}}
+{{- if or .matchExpressions .matchFields }}
 {{- $terms = append $terms (set (deepCopy .) "matchFields" (append (.matchFields | default list) $pin)) }}
+{{- else }}
+{{- $terms = append $terms . }}
+{{- end }}
+{{- end }}
+{{- if not $required.nodeSelectorTerms }}
+{{- $terms = list (dict "matchFields" (list $pin)) }}
 {{- end }}
 {{- $_ := set $required "nodeSelectorTerms" $terms }}
 {{- $_ := set $nodeAffinity "requiredDuringSchedulingIgnoredDuringExecution" $required }}
@@ -1021,6 +1029,24 @@ app.kubernetes.io/component: code-runner
 {{- define "l8s.codeRunnerLabels" -}}
 {{ include "l8s.codeRunnerSelectorLabels" . }}
 {{ include "l8s.chartLabels" . }}
+{{- end }}
+
+{{- /* With hosts, the mirrors of hosts' static pods already in the namespaces the no-node-pods policy
+covers, "namespace/name on node", one a line; the policy refuses a mirror only as it's created. */}}
+{{- define "l8s.mirrorPods" -}}
+{{- $namespaces := list .Release.Namespace (include "l8s.sandboxNamespace" .) }}
+{{- range (lookup "v1" "Namespace" "" "").items | default list }}
+{{- if eq (dig "metadata" "labels" "l8s.lemonade-server.ai/on-server" "" .) "true" }}
+{{- $namespaces = append $namespaces .metadata.name }}
+{{- end }}
+{{- end }}
+{{- range $namespace := $namespaces | uniq }}
+{{- range (lookup "v1" "Pod" $namespace "").items | default list }}
+{{- if hasKey (.metadata.annotations | default dict) "kubernetes.io/config.mirror" }}
+{{ $namespace }}/{{ .metadata.name }} on {{ .spec.nodeName }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- /* The code runner may exec in any pod there, and every pod there is denied all traffic, so it holds
