@@ -443,6 +443,11 @@ pub enum Step {
     /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
     /// cluster.
     RegistryCa(PathBuf),
+    /// Writes the bytes to a file of yours, making its directory, on every OS.
+    Save {
+        path: PathBuf,
+        input: Input,
+    },
 }
 
 impl Step {
@@ -452,7 +457,7 @@ impl Step {
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
             Step::Check { .. } | Step::RancherDesktop | Step::K3sNetworks => "check",
-            Step::Write { .. } | Step::RegistryCa(_) => "write",
+            Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -466,6 +471,10 @@ impl fmt::Display for Step {
                 None => write!(f, "{run}"),
             },
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
+            Step::Save { path, input } => match input {
+                Input::Bytes { shown, .. } => write!(f, "{}: {shown}", path.display()),
+                Input::File(from) => write!(f, "{}: {}'s bytes", path.display(), from.display()),
+            },
             Step::Write { path, file } => write!(
                 f,
                 "{}: {}",
@@ -536,6 +545,7 @@ impl Plan {
                 Step::Run(run) | Step::Helm(run) => run.run()?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
+                Step::Save { path, input } => save(path, input)?,
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
@@ -551,6 +561,18 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+/// Writes `input`'s bytes to `path`, making its directory.
+fn save(path: &Path, input: &Input) -> Result<(), String> {
+    let bytes = match input {
+        Input::Bytes { bytes, .. } => bytes.clone(),
+        Input::File(from) => fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?,
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl Kube {

@@ -19,7 +19,7 @@ use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
 use crate::kinds::joined;
 use crate::live::gpu_memory_mib;
-use crate::plan::{Input, Kube, Plan, Run, Step};
+use crate::plan::{Input, Kube, Plan, Step};
 use crate::registry::{CA_CERT, REGISTRIES, certificate};
 
 /// Secret zot serves with, as several-hosts.md step 6 makes it.
@@ -429,13 +429,14 @@ pub fn plan(
 ) -> Result<Plan, String> {
     let file = |name: &str, value: &Value, shown: String| {
         let path = settings.dirs.cache.join(name);
-        let mut write = Run::new(["install", "-D", "-m", "0644", "/dev/stdin"]);
-        write.argv.push(path.display().to_string());
-        write.stdin = Some(Input::Bytes {
-            bytes: value.to_string().into_bytes(),
-            shown,
-        });
-        (Step::Run(write), path.display().to_string())
+        let save = Step::Save {
+            path: path.clone(),
+            input: Input::Bytes {
+                bytes: value.to_string().into_bytes(),
+                shown,
+            },
+        };
+        (save, path.display().to_string())
     };
     let (set, ours) = file(
         "grow-values.json",
@@ -523,6 +524,7 @@ pub fn plan(
 mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
+    #[cfg(unix)]
     use crate::plan::golden;
 
     #[cfg(unix)]
@@ -590,6 +592,48 @@ mod tests {
             kind_of(&rocm, &json!({}), &fixtures.join("sysfs-cpu"))
                 .unwrap_err()
                 .contains("no GPU")
+        );
+    }
+
+    /// On every OS, the grow writes its files itself, running no install(1), which Windows lacks and
+    /// macOS's BSD install takes otherwise.
+    #[test]
+    fn growing_writes_its_files_with_no_command() {
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+                chart_version: Some("0.1.0".to_owned()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::from("config"),
+                cache: PathBuf::from("cache"),
+            },
+        );
+        let grow = Grow {
+            server: "host-1".to_owned(),
+            hosts: Some(json!({"hostKinds": {"cpu": {}}})),
+            kind: "cpu".to_owned(),
+            switch: true,
+            labels: vec![("host-1".to_owned(), "cpu".to_owned())],
+            rocm: false,
+            values: json!({}),
+            first: json!({}),
+            tls: None,
+        };
+        let plan = plan(&grow, &Options::default(), &settings, None).unwrap();
+        let saved = plan
+            .0
+            .iter()
+            .filter(|step| matches!(step, Step::Save { .. }))
+            .count();
+        assert_eq!(saved, 3, "{plan}");
+        assert!(
+            plan.0
+                .iter()
+                .all(|step| !matches!(step, Step::Run(run) if run.argv.first().is_some_and(|program| program == "install"))),
+            "{plan}"
         );
     }
 
