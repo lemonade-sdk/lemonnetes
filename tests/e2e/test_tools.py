@@ -228,6 +228,8 @@ def every_log(namespace: str) -> str:
     return "\n".join(logs)
 
 
+# Its inference would change the grants and cache metrics the gateway's and hosts' tests read as they run.
+@pytest.mark.alone
 def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
     gateway, keys, pytestconfig
 ):
