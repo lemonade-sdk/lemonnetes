@@ -30,7 +30,7 @@ use crate::node::Admission;
 use crate::status::condition;
 use crate::uninstall::{
     delete_join_firewall_rules, delete_keys, delete_leftovers, delete_namespace,
-    delete_service_lb_label, restore_kernel,
+    delete_service_lb_label, pods_first, restore_kernel,
 };
 
 pub const FIELD_MANAGER: &str = "l8s";
@@ -509,12 +509,13 @@ impl fmt::Display for Kube {
                 models,
             } => write!(
                 f,
-                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume{}, and the NetworkPolicy {release}-metrics; and once no Helm release is left in {namespace}, the Secrets l8s-registry-tls and l8s-proxy",
+                "delete what {release} leaves in {namespace}, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume{}, the NetworkPolicy {release}-metrics, and the copy of the policy on Lemonade's pods, and its binding, that the chart's hook made, {}; and once no Helm release is left in {namespace}, the Secrets l8s-registry-tls and l8s-proxy",
                 if *models {
                     format!(", the models' volume, {release}-models")
                 } else {
                     String::new()
-                }
+                },
+                pods_first(namespace, release)
             ),
             Kube::Keys { namespace, release } => write!(
                 f,

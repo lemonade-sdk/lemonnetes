@@ -12,6 +12,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use k8s_openapi::NamespaceResourceScope;
+use k8s_openapi::api::admissionregistration::v1::{
+    ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
+};
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::batch::v1::{CronJob, Job};
 use k8s_openapi::api::core::v1::{
@@ -616,13 +619,49 @@ pub async fn delete_leftovers(
     }
     let metrics = format!("{release}-metrics");
     gone(
-        Api::<NetworkPolicy>::namespaced(client, namespace)
+        Api::<NetworkPolicy>::namespaced(client.clone(), namespace)
             .delete(&metrics, &background)
             .await
             .map(drop),
         "NetworkPolicy",
         &metrics,
-    )
+    )?;
+    let first = pods_first(namespace, release);
+    let deleted = [
+        Api::<ValidatingAdmissionPolicyBinding>::all(client.clone())
+            .delete(&first, &background)
+            .await
+            .map(drop),
+        Api::<ValidatingAdmissionPolicy>::all(client)
+            .delete(&first, &background)
+            .await
+            .map(drop),
+    ];
+    for (deleted, kind) in deleted.into_iter().zip([
+        "ValidatingAdmissionPolicyBinding",
+        "ValidatingAdmissionPolicy",
+    ]) {
+        match deleted {
+            // A namespace's admin, who may not delete these, had a cluster admin apply them.
+            Err(kube::Error::Api(status)) if status.code == 403 => eprintln!(
+                "l8s: kept {kind} {first}, which you may not delete: a cluster admin deletes it with kubectl delete {} {first}",
+                kind.to_lowercase()
+            ),
+            deleted => gone(deleted, kind, &first)?,
+        }
+    }
+    Ok(())
+}
+
+/// The name of the copy of the policy on Lemonade's pods, and its binding, which the chart makes
+/// for `release` in `namespace` as a hook, so Helm leaves them: the chart's `l8s.clusterName`, then
+/// -lemonade-pods-first.
+pub fn pods_first(namespace: &str, release: &str) -> String {
+    let cluster: String = format!("l8s-{namespace}-{release}")
+        .chars()
+        .take(63)
+        .collect();
+    format!("{}-lemonade-pods-first", cluster.trim_end_matches('-'))
 }
 
 /// Deletes every `K` in `namespace` that `labeled` selects, Jobs with their pods.
@@ -974,6 +1013,24 @@ mod tests {
                 Options::default(),
                 &settings(None, None),
             ),
+        );
+    }
+
+    #[test]
+    fn the_pod_policy_s_hook_copy_is_named_as_the_chart_names_it() {
+        assert_eq!(
+            pods_first("lemonade", "lemonade"),
+            "l8s-lemonade-lemonade-lemonade-pods-first"
+        );
+        // The chart's l8s.clusterName: trunc 63, then trimSuffix "-".
+        let namespace = "n".repeat(55);
+        assert_eq!(
+            pods_first(&namespace, "ai"),
+            format!("l8s-{namespace}-ai-lemonade-pods-first")
+        );
+        assert_eq!(
+            pods_first(&namespace, "ab-cd"),
+            format!("l8s-{namespace}-ab-lemonade-pods-first")
         );
     }
 

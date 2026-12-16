@@ -1065,6 +1065,8 @@ jobs:
               grep -vxE 'persistentvolumeclaim/lemonade-models|secret/lemonade-gateway-tls|configmap/kube-root-ca.crt|serviceaccount/default|(user|session)\.l8s\.lemonade-server\.ai/.*' || true
           } )
           [ -z "$left" ] || { echo "::error::l8s uninstall --keep-k3s left $(paste -sd ' ' <<< "$left")"; exit 1; }
+          [ -z "$(kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding --ignore-not-found -o name | grep -F lemonade-pods-first)" ] ||
+            { echo "::error::l8s uninstall --keep-k3s left the hook's copy of the policy on Lemonade's pods"; exit 1; }
           [ -z "$(kubectl get nodes -l svccontroller.k3s.cattle.io/enablelb -o name)" ] ||
             { echo "::error::l8s uninstall --keep-k3s left the load balancer's label on the server's Node"; exit 1; }
           kubectl get crd users.l8s.lemonade-server.ai sessions.l8s.lemonade-server.ai
