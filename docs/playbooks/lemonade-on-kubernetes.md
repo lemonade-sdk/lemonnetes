@@ -16,7 +16,7 @@ This playbook picks up after the README's [Try it](../../README.md#try-it), or [
   - Install WSL with `wsl --install` in a PowerShell opened as administrator, and restart. Then install Rancher Desktop, and open a new PowerShell to find its `rdctl`, `kubectl`, and `helm`.
   - Rancher Desktop runs on x64 only. On Arm, the Windows CLI, `l8s-windows-arm64.exe`, manages a cluster elsewhere: install with `--no-k3s` on the cluster its kubeconfig reaches.
   - Engines run on the CPU. WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods, and doesn't offer the NPU.
-- **macOS:** Lemonade ships for macOS, but a Lemonnetes host runs Linux, or Windows through Rancher Desktop. On a Mac, `l8s` manages a cluster elsewhere: `l8s install` needs `--no-k3s` there, and `l8s join` joins only Linux hosts.
+- **macOS:** Lemonade ships for macOS, but a Lemonnetes host runs Linux on x86-64, or Windows through Rancher Desktop, and `l8s join` joins only Linux hosts.
 - **Port 13308:** Lemonnetes uses it, so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it, and either can take memory the other needs.
 - **Other distributions:** see [Run it on other distributions and Windows](other-distributions.md).
 
