@@ -104,6 +104,8 @@ While the agents talk, the app answers nothing, so the page and `curl` wait.
 
 ## What stays outside Lemonnetes
 
+Before real patient data, read [Patient data](README.md#patient-data).
+
 - **The patients' data:** the CSV, the matches, and the drafts are in the app's memory and on its volume, which Kubernetes deletes with the pod. A restart loses every campaign.
 - **Who uses it:** the app has no sign-in. Anyone who reaches its port reads every campaign, and sends requests as bob. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
 - **Web pages:** its API answers requests from any web page, by its CORS settings. While the port-forward runs, a page open in your browser can read the campaigns. Stop the port-forward when you're done.

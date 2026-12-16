@@ -172,6 +172,8 @@ The answer comes when every step is done: in 377 seconds on the CPU under [Measu
 
 ## What stays outside Lemonnetes
 
+Before real patient data, read [Patient data](README.md#patient-data).
+
 - **The notes:** the page holds them, and the results, until you reload it. The orchestrator keeps none on disk, but its log records what it finds in each, such as `bilateral knee joint pain`, and its diagnoses' reasoning, in the pod's log, which the cluster keeps by its own rules.
 - **Who uses it:** the app has no sign-in. Anyone who reaches its port analyzes notes as bob. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
 - **Web pages:** with `corsOrigins` set, a page from another site, open in your browser while the port-forward runs, can't read results, nor start an analysis, which takes a JSON request. Stop the port-forward when you're done.

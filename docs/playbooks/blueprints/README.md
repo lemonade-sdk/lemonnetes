@@ -80,6 +80,22 @@ Each blueprint with a playbook ran on Lemonnetes, on Strix Halo hosts, and runs 
 | telecom-assistant | Should work with settings | Needs Whisper and Kokoro models, gpt-oss-20b in place of its large default, gpt-oss-120b, and waits without the key | — |
 | video-intelligence | Out of scope | GPU pods of its own, CLIP, and embeddings without a key | — |
 
+## Patient data
+
+Lemonnetes is a prototype, not meant for real patient data yet. The table maps what it does to HIPAA's technical safeguards, [45 CFR 164.312](https://www.law.cornell.edu/cfr/text/45/164.312), and what you'd add. It claims no compliance: HIPAA also needs administrative and physical safeguards, and business associate agreements, which no software provides.
+
+| Safeguard | What Lemonnetes does | What you add |
+| --- | --- | --- |
+| Access control, (a) | A key per person, and a label that keeps a tag's data on its own engines; Secrets encrypted in K3s's datastore (`--secrets-encryption`), with the key on the same disk | The blueprints' apps have no sign-in, so install one per person, reached through a port-forward on that person's Kubernetes credentials. Encrypt the disk that holds `/var/lib/rancher/k3s/storage` with LUKS, since local-path volumes aren't encrypted. In Open WebUI, shorten `JWT_EXPIRES_IN` from its 4 weeks |
+| Audit controls, (b) | A content-free audit line per gateway decision; the API server's audit log, kept 30 days in at most 10 files of 100 MB | Ship both off the host, and keep them as long as your policy says. Treat pod logs as patient data: the clinical orchestrator logs what it finds in each note |
+| Integrity, (c) | Charts checked by SHA-256 and images pinned by digest; restricted Pod Security through admission policies | Back up volumes off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local` |
+| Person or entity authentication, (d) | Keys stored only as SHA-256 hashes, and issued only by `l8s:operators` | The apps authenticate no one, as under (a) |
+| Transmission security, (e) | TLS to the gateway, from the key sidecar too; WireGuard between hosts; NetworkPolicies that let a blueprint's pods reach only DNS, the gateway, and each other; no `--internet` once a namespace is set up | TLS in front of an app's page for anyone not on the host |
+
+The order matters. A blueprint that downloads its models as it starts, such as the clinical diagnostic assistant, gets them with `--internet` first, before any patient data enters its namespace; `l8s connect` refuses `--internet` with `--label`, so that step holds only a public key. Then seal the namespace, as the playbook's next step does, and only then bring in patient data, at a tag.
+
+Telemetry: Lemonade's pod removes Lemonade's telemetry settings at each start, since its offline mode doesn't stop telemetry export ([issue 9](https://github.com/lemonade-sdk/lemonnetes/issues/9)), and reaches no network. An app's pods reach only DNS, the gateway, and each other, but a browser that loads its page isn't limited, so check each app's own telemetry before patient data reaches it.
+
 ## Remove a blueprint
 
 Close its key, and delete the namespace, with everything the install made in it:

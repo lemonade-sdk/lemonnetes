@@ -107,6 +107,8 @@ $run.result.report
 
 ## What stays outside Lemonnetes
 
+Before real patient data, read [Patient data](README.md#patient-data).
+
 - **The scans:** the app keeps each upload in `/tmp` until its analysis ends, and its last 8 results in memory, which a restart loses.
 - **Who uses it:** the app has no sign-in. Anyone who reaches its port sends scans as bob, and reads a result with its ID. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
 - **Web pages:** its API lets only pages from `http://localhost:5173`, its developers' web server, read its answers. While the port-forward runs, a page open in your browser can still send it a scan, as bob, though it can't read the result. Stop the port-forward when you're done.
