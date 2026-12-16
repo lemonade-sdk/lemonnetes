@@ -245,6 +245,10 @@ pub struct Checkpoint {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(with = "Files")]
     pub files: BTreeMap<String, String>,
+    /// The Hugging Face commit whose snapshot the files must come from, in lowercase hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(pattern(r"^[0-9a-f]{40}$"))]
+    pub revision: Option<String>,
 }
 
 /// The schema of `ModelSpec::recipe_options`: any object, kept as it is.

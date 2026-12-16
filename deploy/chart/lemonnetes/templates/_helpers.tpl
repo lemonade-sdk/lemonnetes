@@ -904,6 +904,9 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- $pins = append $pins (printf "%s  %s\n" $sha256 $path) }}
 {{- end }}
 {{- $_ := set $files (printf "model-%d-%s.sha256" $i $role) (join "" $pins) }}
+{{- with $checkpoint.revision }}
+{{- $_ := set $files (printf "model-%d-%s.revision" $i $role) (printf "%s\n" .) }}
+{{- end }}
 {{- /* Lemonade lists a kokoro model by its index.json alone, which names the files Kokoro loads. */}}
 {{- $pinned = append $pinned (printf "user.%s %s %s model-%d-%s.sha256\n" $model.name $role (ternary "index" "listed" (eq $model.recipe "kokoro")) $i $role) }}
 {{- end }}
@@ -1426,6 +1429,11 @@ check_pins() {
     listed=$(printf '%s' "$files" |
       grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
     root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
+    revision=/etc/lemonade/${pins%.sha256}.revision
+    [ -z "$root" ] || [ ! -e "$revision" ] || [ "${root##*/}" = "$(cat "$revision")" ] || {
+      echo "l8s: $id's $role is Hugging Face's revision ${root##*/}, but its pin is $(cat "$revision"). Hugging Face's main moved: check the new revision, then update the revision and file pins (see Declare models in the models playbook)."
+      return 2
+    }
     {{- /* Kokoro loads the files its index names as model and voices, from beside the index. */}}
     [ "$scope" = listed ] || listed=$(printf '%s\n' "$listed"; DIR=${listed%/*} perl -MJSON::PP -0777 -ne 'my $i = decode_json($_); print "$ENV{DIR}/$i->{$_}\n" for grep { defined $i->{$_} } qw(model voices)' "$listed" || true)
     {{- /* Each listed file, or every file in a listed directory, hidden ones included. */}}

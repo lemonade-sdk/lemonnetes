@@ -119,6 +119,14 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\n *for build in sd-cpp:vulkan whispercpp:vulkan; do\n'
 
+  - it: fails at once on a snapshot from another Hugging Face revision than its pin, naming both, before it reads the files
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *root=\$\(printf ''%s\\n'' "\$listed" \| sed -n ''1s\|\^\\\(\.\*/snapshots/\[\^/\]\*\\\)/\.\*\|\\1\|p''\)\n *revision=/etc/lemonade/\$\{pins%\.sha256\}\.revision\n *\[ -z "\$root" \] \|\| \[ ! -e "\$revision" \] \|\| \[ "\$\{root##\*/\}" = "\$\(cat "\$revision"\)" \] \|\| \{\n *echo "l8s: \$id''s \$role is Hugging Face''s revision \$\{root##\*/\}, but its pin is \$\(cat "\$revision"\)\. [^\n]*"\n *return 2\n *\}\n'
+
   - it: installs the engine build each declared recipe needs, once
     template: download.yaml
     documentIndex: 2

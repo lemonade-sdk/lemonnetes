@@ -123,9 +123,14 @@
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["checkpoint"],
+                  "dependencies": {"revision": ["files"]},
                   "properties": {
                     "checkpoint": {
                       "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
                     },
                     "files": {
                       "type": "object",

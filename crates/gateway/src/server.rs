@@ -2351,6 +2351,7 @@ mod tests {
                             "Qwen3-0.6B-Q4_0.gguf".to_owned(),
                             "ab".repeat(32),
                         )]),
+                        revision: None,
                     },
                 )]),
                 approved_for: vec!["finance".to_owned()],

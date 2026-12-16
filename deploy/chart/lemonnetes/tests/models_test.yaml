@@ -593,6 +593,46 @@ tests:
       - failedTemplate:
           errorPattern: "at '/models/0/checkpoints/main': 'not' failed"
 
+  - it: pins a llama.cpp model's revision too, beside its files, when values give one
+    template: download.yaml
+    documentIndex: 0
+    set:
+      gateway.enabled: false
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: data["model-0-main.revision"]
+          value: |
+            0123456789abcdef0123456789abcdef01234567
+
+  - it: refuses a revision that isn't a full commit
+    template: configmap.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: main
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/models/0/checkpoints/main/revision': 'main' does not match pattern"
+
   - it: refuses a llama.cpp model without pins
     template: configmap.yaml
     set:
