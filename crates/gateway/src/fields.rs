@@ -722,6 +722,144 @@ fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Re
     Ok(())
 }
 
+/// The content block types Anthropic documents for a Messages request's messages. Lemonade logs
+/// the type of a block it doesn't convert, so only these, none a request's own text, reach it.
+const MESSAGES_BLOCK_TYPES: [&str; 18] = [
+    "text",
+    "image",
+    "document",
+    "search_result",
+    "thinking",
+    "redacted_thinking",
+    "tool_use",
+    "tool_result",
+    "server_tool_use",
+    "web_search_tool_result",
+    "web_fetch_tool_result",
+    "code_execution_tool_result",
+    "bash_code_execution_tool_result",
+    "text_editor_code_execution_tool_result",
+    "tool_search_tool_result",
+    "mcp_tool_use",
+    "mcp_tool_result",
+    "container_upload",
+];
+
+/// The block types Anthropic documents in a tool result's content.
+const TOOL_RESULT_BLOCK_TYPES: [&str; 5] = [
+    "text",
+    "image",
+    "document",
+    "search_result",
+    "tool_reference",
+];
+
+/// The media types Anthropic documents for an image, which Lemonade puts in the data URL it gives
+/// llama-server, which names the URL's start in its error unless it's an image's.
+const IMAGE_MEDIA_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+/// An entry of a Messages API list, which Lemonade drops, saying only that it did, unless it's an
+/// object; then it's read as `T`.
+struct Entry<'a, T>(&'a RawValue, PhantomData<T>);
+
+impl<'de, T> Deserialize<'de> for Entry<'de, T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Entry(<&RawValue>::deserialize(deserializer)?, PhantomData))
+    }
+}
+
+impl<'a, T: Deserialize<'a> + Shaped> Shaped for Entry<'a, T> {
+    fn shaped(&self) -> bool {
+        !self.0.get().starts_with('{')
+            || serde_json::from_str::<T>(self.0.get()).is_ok_and(|entry| entry.shaped())
+    }
+}
+
+/// A Messages API message, as far as Lemonade logs what it ignores of it.
+#[derive(Deserialize)]
+struct AnthropicMessage<'a> {
+    role: Option<String>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+impl Shaped for AnthropicMessage<'_> {
+    fn shaped(&self) -> bool {
+        matches!(
+            self.role.as_deref(),
+            None | Some("user" | "assistant" | "system")
+        ) && self.content.is_none_or(|content| {
+            content.get().starts_with('"')
+                || serde_json::from_str::<All<Entry<AnthropicBlock>>>(content.get())
+                    .is_ok_and(|all| all.0)
+        })
+    }
+}
+
+/// A Messages API content block, as far as Lemonade logs what it ignores of it.
+#[derive(Deserialize)]
+struct AnthropicBlock<'a> {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+    source: Option<ImageSource>,
+}
+
+#[derive(Deserialize)]
+struct ImageSource {
+    media_type: Option<String>,
+}
+
+impl Shaped for AnthropicBlock<'_> {
+    fn shaped(&self) -> bool {
+        let Some(kind) = self.kind.as_deref() else {
+            return false;
+        };
+        let source = self.source.as_ref().and_then(|s| s.media_type.as_deref());
+        MESSAGES_BLOCK_TYPES.contains(&kind)
+            && (kind != "image" || source.is_none_or(|media| IMAGE_MEDIA_TYPES.contains(&media)))
+            && (kind != "tool_result"
+                || self.content.is_none_or(|content| {
+                    content.get().starts_with('"')
+                        || serde_json::from_str::<All<Entry<ToolResultBlock>>>(content.get())
+                            .is_ok_and(|all| all.0)
+                }))
+    }
+}
+
+/// A block of a tool result's content.
+#[derive(Deserialize)]
+struct ToolResultBlock {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    source: Option<ImageSource>,
+}
+
+impl Shaped for ToolResultBlock {
+    fn shaped(&self) -> bool {
+        let media = self.source.as_ref().and_then(|s| s.media_type.as_deref());
+        self.kind
+            .as_deref()
+            .is_some_and(|kind| TOOL_RESULT_BLOCK_TYPES.contains(&kind))
+            && (self.kind.as_deref() != Some("image")
+                || media.is_none_or(|media| IMAGE_MEDIA_TYPES.contains(&media)))
+    }
+}
+
+/// A Messages API `system` block, `thinking`, or output format, by its type.
+#[derive(Deserialize)]
+struct Typed {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// A Messages API `output_config`.
+#[derive(Deserialize)]
+struct OutputConfig {
+    format: Option<Typed>,
+}
+
 /// A Messages API `tool_choice`, which Lemonade logs the type of unless it knows it, and turns into
 /// a chat tool choice naming its function if it's of type tool.
 #[derive(Deserialize)]
@@ -738,11 +876,45 @@ struct MessagesTool<'a> {
     name: Option<&'a RawValue>,
 }
 
-/// Refuses a Messages request whose tool choice Lemonade would log as it ignored it, or whose
-/// chat request llama-server would refuse naming the chosen tool, as it does unless the request
-/// supplies that tool exactly once.
+/// Refuses a Messages request with a role, block type, image media type, or other type Lemonade
+/// would log as it ignored it, or whose chat request llama-server would refuse naming the chosen
+/// tool, as it does unless the request supplies that tool exactly once.
 fn within_messages_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
+    let typed = |value: &str, known: &[&str]| {
+        serde_json::from_str::<Typed>(value).is_ok_and(|typed| {
+            typed
+                .kind
+                .is_some_and(|kind| known.contains(&kind.as_str()))
+        })
+    };
+    let shaped = raw("messages").is_none_or(|messages| {
+        serde_json::from_str::<All<Entry<AnthropicMessage>>>(messages).is_ok_and(|all| all.0)
+    }) && raw("system").is_none_or(|system| {
+        system.starts_with('"')
+            || serde_json::from_str::<Vec<&RawValue>>(system)
+                .is_ok_and(|blocks| blocks.iter().all(|b| typed(b.get(), &["text"])))
+    }) && raw("thinking")
+        .is_none_or(|thinking| typed(thinking, &["enabled", "disabled", "adaptive"]))
+        && raw("output_config").is_none_or(|config| {
+            serde_json::from_str::<OutputConfig>(config).is_ok_and(|config| {
+                config
+                    .format
+                    .is_none_or(|format| format.kind.as_deref() == Some("json_schema"))
+            })
+        });
+    if !shaped {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            format!(
+                "Lemonade takes a Messages request's roles user and assistant, its content blocks of the types Anthropic documents ({}), with tool results of {} and images of {}, its system as text or text blocks, thinking of type enabled, disabled, or adaptive, and an output_config format of type json_schema",
+                MESSAGES_BLOCK_TYPES.join(", "),
+                TOOL_RESULT_BLOCK_TYPES.join(", "),
+                IMAGE_MEDIA_TYPES.join(", "),
+            ),
+        ));
+    }
     let Some(choice) = raw("tool_choice") else {
         return Ok(());
     };
@@ -1063,12 +1235,6 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             }
         }
     }
-    match route {
-        Route::ChatCompletions => within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?,
-        Route::Responses => within_responses_shapes(&fields, &extra)?,
-        Route::Messages => within_messages_shapes(&fields)?,
-        _ => {}
-    }
     // Lemonade drops such a message; refused in these words, Claude Code sends it again without.
     let system = raw("messages")
         .filter(|v| route == Route::Messages && v.starts_with('['))
@@ -1079,6 +1245,13 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             "system_role",
             r#"Unexpected role "system": each input message role must be "user" or "assistant"; put system text in the top-level system field"#,
         ));
+    }
+    // After the system role's refusal, which Claude Code retries on.
+    match route {
+        Route::ChatCompletions => within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?,
+        Route::Responses => within_responses_shapes(&fields, &extra)?,
+        Route::Messages => within_messages_shapes(&fields)?,
+        _ => {}
     }
     // Read from the array's text, already valid JSON, so a long one isn't built.
     let tools = raw("tools")
@@ -2485,9 +2658,55 @@ mod tests {
             "tool_choice": "auto",
         });
         assert_eq!(refused(Route::ChatCompletions, &fine.to_string()), "");
-        // Lemonade builds a Messages request's chat request anew, of the shapes it knows.
+        // Lemonade builds a Messages request's chat request anew, of a tool result's text.
         let anthropic = r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": [{"type": "tool_result", "content": "x"}]}]}"#;
         assert_eq!(refused(Route::Messages, anthropic), "");
+    }
+
+    #[test]
+    fn a_messages_type_or_role_lemonade_would_log_as_it_ignored_it_is_refused() {
+        let message = |content: Value| json!({"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": content}]});
+        let fine = [
+            message(json!("hi")),
+            message(json!([
+                {"type": "text", "text": "hi"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}},
+                {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "42"}},
+                {"type": "tool_result", "tool_use_id": "1", "content": [{"type": "text", "text": "42"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AA=="}}]},
+            ])),
+            json!({"model": "m", "max_tokens": 8, "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}], "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [{"type": "thinking", "thinking": "t", "signature": "s"}, {"type": "redacted_thinking", "data": "d"}, {"type": "tool_use", "id": "1", "name": "f", "input": {}}]},
+            ]}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "adaptive"}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "disabled"}, "output_config": {"format": {"type": "json_schema", "schema": {"type": "object"}}}}),
+        ];
+        for body in fine {
+            assert_eq!(refused(Route::Messages, &body.to_string()), "", "{body}");
+        }
+        let refused_bodies = [
+            message(json!([{"type": "secret"}])),
+            message(json!([{"text": "hi"}])),
+            message(
+                json!([{"type": "tool_result", "tool_use_id": "1", "content": [{"type": "secret"}]}]),
+            ),
+            message(
+                json!([{"type": "image", "source": {"type": "base64", "media_type": "secret", "data": "AA=="}}]),
+            ),
+            json!({"model": "m", "max_tokens": 8, "messages": [{"role": "secret", "content": "hi"}]}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "system": [{"type": "secret"}]}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "system": 7}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "thinking": {"type": "secret"}}),
+            json!({"model": "m", "max_tokens": 8, "messages": [], "output_config": {"format": {"type": "secret"}}}),
+        ];
+        for body in refused_bodies {
+            assert_eq!(
+                refused(Route::Messages, &body.to_string()),
+                "invalid_body",
+                "{body}"
+            );
+        }
     }
 
     #[test]

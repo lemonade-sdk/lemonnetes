@@ -822,6 +822,7 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         answer.read()
     # Each of these, llama-server or Lemonade would log the nonce from as it refused or ignored it.
     chosen = {"type": "function", "function": {"name": nonce}}
+    anthropic = {"model": model, "max_tokens": 64, "messages": chat["messages"]}
     for path, body in [
         (
             "/v1/chat/completions",
@@ -841,6 +842,47 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
             },
         ),
         ("/v1/chat/completions", {**chat, "response_format": {"type": nonce}}),
+        *[
+            ("/v1/messages", {**anthropic, **extra})
+            for extra in [
+                {"messages": [{"role": nonce, "content": "hi"}]},
+                {"messages": [{"role": "user", "content": [{"type": nonce}]}]},
+                {"system": [{"type": nonce, "text": "hi"}]},
+                {"thinking": {"type": nonce}},
+                {"output_config": {"format": {"type": nonce}}},
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": "1",
+                                    "content": [{"type": nonce}],
+                                }
+                            ],
+                        }
+                    ]
+                },
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": nonce,
+                                        "data": "AA==",
+                                    },
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ]
+        ],
         (
             "/v1/messages",
             {
