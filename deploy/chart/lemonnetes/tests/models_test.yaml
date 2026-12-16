@@ -27,8 +27,6 @@ tests:
                 },
                 "offline": true
               }
-            surge: |
-              true
         template: configmap.yaml
 
   - it: without the gateway, waits in an init container for its revision's download, then registers the models and checks the pins offline, with the volume read-only and fresh settings, as Lemonade has them

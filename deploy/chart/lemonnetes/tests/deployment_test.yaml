@@ -1534,7 +1534,7 @@ tests:
           pattern: '^[0-9]+\n$'
         template: configmap.yaml
 
-  - it: keeps checking served models' pins while a removed engine drains, and holds back only a new engine's registration
+  - it: keeps checking served models' pins while a removed engine drains, and holds back only a new engine's registration, on every backend, so the pod's memory holds no engine past its request
     template: deployment.yaml
     set:
       gateway.image: l8s-gateway:test
@@ -1546,6 +1546,9 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '\[ -z "\$draining" \] \|\| continue'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: surge
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '\[ -z "\$draining" \] \|\| adding=\n *for path in /etc/lemonade/model-\*\.json; do\n'

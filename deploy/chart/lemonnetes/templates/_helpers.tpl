@@ -1007,8 +1007,8 @@ model's sizes: findings.md, section 1. Otherwise empty. */}}
 
 {{- /* Lemonade's registrar, beside it in its pod: every 2 s, it registers each engine the ConfigMap lists that
 Lemonade lacks, once its model's files match their pins, and unloads each engine it registered that the ConfigMap no
-longer lists, once its open answers end. With surge, it adds before it unloads; otherwise an engine waits until those
-end. It sets max_loaded_models to the engines held at once. It reads Lemonade's own state each time, so a restart of
+longer lists, once its open answers end. A new engine waits until those end, so the pod's memory, sized to the engines
+listed, holds no engine past them. It sets max_loaded_models to the engines held at once. It reads Lemonade's own state each time, so a restart of
 Lemonade's container is repaired by the next pass. */}}
 {{- define "l8s.register" -}}
 set -u
@@ -1106,9 +1106,9 @@ while :; do
   done
   { printf '%s\n' "$desired"; printf '%s\n' "$loaded" | cut -d' ' -f1; } | grep -xFf "$state/mine" | sort -u > "$state/mine.new"
   mv "$state/mine.new" "$state/mine"
-  {{- /* Without surge, a new engine waits for those to unload; pin checks go on meanwhile. */}}
+  {{- /* A new engine waits for those to unload; pin checks go on meanwhile. */}}
   adding=yes
-  [ "$(cat /etc/lemonade/surge 2>/dev/null)" = true ] || [ -z "$draining" ] || adding=
+  [ -z "$draining" ] || adding=
   for path in /etc/lemonade/model-*.json; do
     [ -e "$path" ] || continue
     model=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$path")

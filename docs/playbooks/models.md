@@ -81,7 +81,7 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
 
 ## What restarts Lemonade
 
-With the gateway, adding, removing, or changing a model or an engine leaves Lemonade running: its pod registers new engines, and unloads removed ones once their answers end. With several hosts, that holds on a host that already has the engine's model. The rest restarts Lemonade, which first gives its open answers up to `drainSeconds`, while the gateway holds new requests up to `gateway.holdSeconds`:
+With the gateway, adding, removing, or changing a model or an engine leaves Lemonade running: its pod registers new engines, and unloads removed ones once their answers end. A new engine registers once those have unloaded, so Lemonade's memory holds no more engines than its request counts; the gateway holds requests for it meanwhile, up to `gateway.holdSeconds`. With several hosts, that holds on a host that already has the engine's model. The rest restarts Lemonade, which first gives its open answers up to `drainSeconds`, while the gateway holds new requests up to `gateway.holdSeconds`:
 
 | Change | Restarts |
 | --- | --- |

@@ -303,16 +303,9 @@ tests:
       - contains:
           path: spec.template.spec.containers[1].volumeMounts
           content: {name: defaults, mountPath: /etc/lemonade, readOnly: true}
-      - equal:
+      - notExists:
           path: data.surge
-          value: "true\n"
         template: configmap.yaml
-        documentSelector: {path: metadata.name, value: lemonade-host-b-defaults}
-      - equal:
-          path: data.surge
-          value: "false\n"
-        template: configmap.yaml
-        documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
 
   - it: lets the scale Job start every host's Lemonade, and stops none
     template: scale.yaml
