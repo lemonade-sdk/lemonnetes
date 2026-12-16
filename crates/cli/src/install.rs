@@ -212,7 +212,17 @@ impl Proxy {
                 .iter()
                 .find_map(|name| env(name).filter(|value| !value.is_empty()))
         };
-        let https = var("HTTPS_PROXY")?;
+        // curl and Go read a proxy without a scheme as http://, and its user information is found only after one.
+        let url = |name: &str| {
+            var(name).map(|value| {
+                if value.contains("://") {
+                    value
+                } else {
+                    format!("http://{value}")
+                }
+            })
+        };
+        let https = url("HTTPS_PROXY")?;
         let authority = https
             .split_once("://")
             .map_or(https.as_str(), |(_, rest)| rest);
@@ -230,7 +240,7 @@ impl Proxy {
         Some(Self {
             addresses,
             https,
-            http: var("HTTP_PROXY"),
+            http: url("HTTP_PROXY"),
             no: var("NO_PROXY")
                 .unwrap_or_default()
                 .split(',')
@@ -1819,6 +1829,31 @@ mod tests {
         assert_eq!(upper.https, "http://[fd00::3]:3128");
         assert_eq!(upper.http.as_deref(), Some("http://[fd00::3]:3128"));
         assert_eq!(upper.addresses, ["fd00::3".parse::<IpAddr>().unwrap()]);
+    }
+
+    #[test]
+    fn a_proxy_without_a_scheme_is_http_and_its_password_still_goes_to_a_secret() {
+        let given = Proxy::from_vars(|name| {
+            (name == "HTTPS_PROXY" || name == "HTTP_PROXY")
+                .then(|| "alice:s3cret@10.1.2.3:3128".to_owned())
+        })
+        .unwrap();
+        assert_eq!(given.https, "http://alice:s3cret@10.1.2.3:3128");
+        assert_eq!(
+            given.http.as_deref(),
+            Some("http://alice:s3cret@10.1.2.3:3128")
+        );
+        assert_eq!(given.addresses, ["10.1.2.3".parse::<IpAddr>().unwrap()]);
+        let Step::Private { text, .. } = given.chart_values(PathBuf::from("v.json")) else {
+            unreachable!()
+        };
+        let values: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(values["proxy"]["https"], "http://10.1.2.3:3128");
+        assert_eq!(values["proxy"]["existingSecret"], PROXY_SECRET);
+        assert!(given.secret("lemonade").is_some());
+        let shown = format!("{}", given.k3s_env(&[]));
+        assert!(!shown.contains("s3cret"), "{shown}");
+        assert!(shown.contains("http://***@10.1.2.3:3128"), "{shown}");
     }
 
     #[test]
