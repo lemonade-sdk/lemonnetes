@@ -59,6 +59,9 @@ librechat:
     NO_INDEX: "true"
     # Otherwise npm looks for its own update at registry.npmjs.org as the server starts.
     NPM_CONFIG_UPDATE_NOTIFIER: "false"
+    # Both off already in 0.8.9; set so a later image or setting can't turn them on.
+    OTEL_SDK_DISABLED: "true"
+    SCARF_ANALYTICS: "false"
     CSP_ENABLED: "true"
     CSP_REPORT_ONLY: "false"
   configYamlContent: |

@@ -1,3 +1,15 @@
+# The image's entrypoint runs mongosh at first start, which by default sends telemetry, checks for updates, and fetches its snippet index.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mongosh
+data:
+  mongosh.conf: |
+    mongosh:
+      forceDisableTelemetry: true
+      updateURL: ""
+      snippetIndexSourceURLs: ""
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -67,11 +79,17 @@ spec:
               mountPath: /data/configdb
             - name: tmp
               mountPath: /tmp
+            - name: mongosh
+              mountPath: /etc/mongosh.conf
+              subPath: mongosh.conf
       volumes:
         - name: configdb
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: mongosh
+          configMap:
+            name: mongosh
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -207,7 +207,7 @@ echo "$answer"
 - **The chats:** in MongoDB, as plain text, until they expire. Anyone who reads MongoDB's volume reads every chat.
 - **The keys:** in MongoDB, encrypted with `CREDS_KEY`, from the `librechat-credentials-env` Secret. Anyone who reads both can use every person's key until it expires. Keep the namespace's Secrets to the people who run LibreChat.
 - **Files:** pictures go to a 1 GiB volume, and other files to an emptyDir at `/app/uploads`, which a restart empties.
-- **The internet:** none. `l8s connect`'s NetworkPolicy lets the pods reach only DNS, the gateway, and each other, and `NPM_CONFIG_UPDATE_NOTIFIER` stops the check for npm's updates that LibreChat's image makes as it starts. From a pod in another namespace, LibreChat's and MongoDB's ports didn't answer, and Envoy's did.
+- **The internet:** none. `l8s connect`'s NetworkPolicy lets the pods reach only DNS, the gateway, and each other, and `NPM_CONFIG_UPDATE_NOTIFIER` stops the check for npm's updates that LibreChat's image makes as it starts. `/etc/mongosh.conf`, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml), turns off telemetry, the update check, and the snippet index of mongosh, which MongoDB's image runs at first start. On kind, from the install through alice's and bob's chats, MongoDB's pod made no DNS lookups; without that file, its first start looked up `compass.mongodb.com`, the snippet index's host, 12 times. A NetworkPolicy can't stop those lookups, since policies add up, and `l8s connect`'s allows DNS. From a pod in another namespace, LibreChat's and MongoDB's ports didn't answer, and Envoy's did.
 
 ## Measured
 
