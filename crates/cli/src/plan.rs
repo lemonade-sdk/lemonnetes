@@ -654,7 +654,7 @@ impl fmt::Display for Step {
             ),
             Step::Kernel => write!(
                 f,
-                "if l8s's record {KERNEL_BEFORE} is here, and no kubelet, K3s, or RKE2 runs here: sudo rm -f {KUBELET_SYSCTLS_FILE}, sudo sysctl -p the record, sudo sysctl --system, then sudo rm -f the record"
+                "if l8s's record {KERNEL_BEFORE} is here, and no kubelet, K3s, or RKE2 runs here: sudo rm -f {KUBELET_SYSCTLS_FILE}, sudo sysctl -p the record, then sudo rm -f the record"
             ),
             Step::JoinFirewall => write!(
                 f,

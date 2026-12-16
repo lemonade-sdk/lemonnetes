@@ -448,8 +448,8 @@ pub fn restore_kernel() -> Result<(), String> {
 }
 
 /// What sets the kernel's settings back, on the host whose root directory is `root`, to those
-/// `KERNEL_BEFORE` recorded before l8s install or join first changed them, then the distribution's
-/// own, as boot does, removing the kubelet's settings file and the record; nothing, saying why, if
+/// `KERNEL_BEFORE` recorded before l8s install or join first changed them, removing the kubelet's
+/// settings file and the record; nothing, saying why, if
 /// there's no record, so that file isn't l8s's, or a kubelet still runs here, which may check them.
 fn kernel_restore(root: &Path) -> Vec<Run> {
     let [record, sysctls] =
@@ -471,7 +471,6 @@ fn kernel_restore(root: &Path) -> Vec<Run> {
     vec![
         Run::root(["rm", "-f", KUBELET_SYSCTLS_FILE]),
         Run::root(["sysctl", "-p", KERNEL_BEFORE]),
-        Run::root(["sysctl", "--system"]),
         Run::root(["rm", "-f", KERNEL_BEFORE]),
     ]
 }
@@ -890,7 +889,6 @@ mod tests {
             [
                 format!("true rm -f {KUBELET_SYSCTLS_FILE}"),
                 format!("true sysctl -p {KERNEL_BEFORE}"),
-                "true sysctl --system".to_owned(),
                 format!("true rm -f {KERNEL_BEFORE}"),
             ]
         );

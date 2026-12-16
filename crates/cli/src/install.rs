@@ -1030,8 +1030,8 @@ pub fn panic_unit_here() -> bool {
 }
 
 /// The settings `KUBELET_SYSCTLS` names, one `name=value` a line, as the kernel of the host whose
-/// root directory is `root` has them now; or, if K3s or a kubelet was here before l8s, the
-/// kernel's defaults; or none, where `KERNEL_BEFORE` holds them already, from an earlier install
+/// root directory is `root` has them now; or, if K3s or a kubelet was here before l8s, or its
+/// settings still are, the kernel's defaults; or none, where `KERNEL_BEFORE` holds them already, from an earlier install
 /// or join, or `KUBELET_SYSCTLS_FILE` is someone else's.
 pub fn kernel_before(root: &Path) -> Option<String> {
     let [record, sysctls, k3s] = [KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, K3S_BINARY]
@@ -1039,10 +1039,17 @@ pub fn kernel_before(root: &Path) -> Option<String> {
     if record.exists() || sysctls.exists() {
         return None;
     }
-    if k3s.exists() || kubelet_runs(&root.join("proc")).is_some() {
+    let proc_sys = root.join("proc/sys");
+    let [panic, oops] = ["kernel/panic", "kernel/panic_on_oops"]
+        .map(|path| fs::read_to_string(proc_sys.join(path)).map(|value| value.trim().to_owned()));
+    // The kubelet's pair, which no distribution sets, stays until a reboot, as after
+    // k3s-uninstall.sh.
+    if k3s.exists()
+        || kubelet_runs(&root.join("proc")).is_some()
+        || (panic.is_ok_and(|panic| panic == "10") && oops.is_ok_and(|oops| oops == "1"))
+    {
         return Some(KERNEL_DEFAULTS.to_owned());
     }
-    let proc_sys = root.join("proc/sys");
     Some(
         KUBELET_SYSCTLS
             .lines()
@@ -2334,6 +2341,18 @@ mod tests {
                 "vm.panic_on_oom=0\nvm.overcommit_memory=2\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n"
             )
         );
+        write("proc/sys/kernel/panic", "10\n");
+        assert_eq!(
+            kernel_before(&root).as_deref(),
+            Some(
+                "vm.panic_on_oom=0\nvm.overcommit_memory=2\nkernel.panic=10\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n"
+            )
+        );
+        // As a kubelet left them, after k3s-uninstall.sh and no reboot.
+        write("proc/sys/kernel/panic_on_oops", "1\n");
+        assert_eq!(kernel_before(&root).as_deref(), Some(KERNEL_DEFAULTS));
+        write("proc/sys/kernel/panic", "0\n");
+        write("proc/sys/kernel/panic_on_oops", "0\n");
         write("proc/4242/cmdline", "k3s server\0\0\0");
         assert_eq!(kernel_before(&root).as_deref(), Some(KERNEL_DEFAULTS));
         fs::remove_dir_all(root.join("proc/4242")).unwrap();
