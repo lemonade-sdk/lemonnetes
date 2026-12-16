@@ -21,7 +21,17 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 AMD's default is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so Lemonnetes serves it with the `vllm` recipe, on a GPU, from a token of yours:
 
 1. Accept Google's terms on [the model's page](https://huggingface.co/google/medgemma-27b-it), with your Hugging Face account.
-2. Give the download Job your token, as [Gated models](../models.md#gated-models) says, and declare the model in your values file:
+2. Give the download Job your token, as [Gated models](../models.md#gated-models) says.
+3. Pin the model. Its revision is `main`'s commit, which Hugging Face's API gives anyone; on December 16, 2026, `2d3e00ea38b50018bf5dd3aa1009457cd2d5a48f`. Its files' pins need your token: on Linux, this prints each file's line for `files`, taking a large file's pin from Hugging Face and hashing a small one's download:
+
+   ```bash
+   rev=$(curl -s https://huggingface.co/api/models/google/medgemma-27b-it | jq -r .sha)
+   auth="Authorization: Bearer $(cat ~/.cache/huggingface/token)"
+   curl -s -H "$auth" "https://huggingface.co/api/models/google/medgemma-27b-it/tree/$rev?recursive=true" | jq -r '.[] | select(.type == "file") | [.path, (.lfs.oid // "")] | @tsv' | while IFS=$'\t' read -r path sha; do [ -n "$sha" ] || sha=$(curl -sfL -H "$auth" "https://huggingface.co/google/medgemma-27b-it/resolve/$rev/$path" | sha256sum | cut -d' ' -f1); printf '          %s: "%s"\n' "$path" "$sha"; done
+   ```
+
+   The repository holds 25 files. Lemonade may download fewer of them into the snapshot: if the pins name a file it didn't download, or miss one it did, the download fails with both lists, and you keep the files it found.
+4. Declare the model in your values file, with the revision and the lines from step 3:
 
    ```yaml
    huggingFace:
@@ -33,12 +43,16 @@ AMD's default is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publish
        checkpoints:
          main:
            checkpoint: google/medgemma-27b-it
+           revision: "2d3e00ea38b50018bf5dd3aa1009457cd2d5a48f"
+           files:
+             config.json: "<its pin, from step 3>"
+             # ...each file's line from step 3
    ```
 
-3. Name it in `pipeline.llmModel` in [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml).
+5. Name it in `pipeline.llmModel` in [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml).
 
-- **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. Its 27.4 billion 16-bit weights take about 55 GB, more than a 32 GB Radeon AI PRO R9700 holds. A Strix Halo's 64 GB might hold them with room for its context; only a run will tell. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice.
-- **Pinned by name only:** a `vllm` model has no file pins, and Lemonade can't fetch a chosen revision, so each download takes what Google's `main` holds then ([Gated models](../models.md#gated-models)).
+- **Not yet run:** MedGemma through Lemonnetes hasn't run this blueprint. Its 27.4 billion 16-bit weights take about 55 GB, more than a 32 GB Radeon AI PRO R9700 holds. A Strix Halo's 64 GB might hold them with room for its context; only a run will tell. `google/medgemma-4b-it`, 4.3 billion weights or about 9 GB, is the smaller choice, pinned the same way. The files' pins aren't in this playbook, since reading them needs a token.
+- **When Google moves `main`,** the pinned model fails its next download, naming both commits, until you repeat step 3 with the new revision, as [Pins](../models.md#declare-models) says.
 - **On the CPU,** as CI runs it, Gemma-3-4b-it-GGUF from the catalog stands in. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
 
 ## Install it
