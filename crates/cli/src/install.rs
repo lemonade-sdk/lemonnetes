@@ -1453,9 +1453,14 @@ pub fn upgrade(
     settings: &Settings,
     version: Option<&str>,
 ) -> Result<Plan, String> {
+    let (flag, does) = if options.values.is_empty() {
+        ("--several-hosts", "only switches it to several hosts")
+    } else {
+        ("--values", "only upgrades it with those files")
+    };
     if options.panic == Panic::Hang {
         return Err(format!(
-            "release {} exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic",
+            "release {} exists, so l8s install {flag} {does} and leaves K3s as it is; run l8s install --no-panic-reboot without {flag} to keep the host from rebooting on a kernel panic",
             settings.release
         ));
     }
@@ -1466,7 +1471,7 @@ pub fn upgrade(
         || !options.device_groups.is_empty()
     {
         return Err(format!(
-            "release {} exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values",
+            "release {} exists, so l8s install {flag} {does}; give its other settings in a values file, or run l8s install without {flag}",
             settings.release
         ));
     }
@@ -3092,6 +3097,15 @@ mod tests {
         assert_eq!(
             upgrade(&hang, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic"
+        );
+        let several = Options {
+            several_hosts: SeveralHosts::Yes,
+            panic: Panic::Hang,
+            ..Options::default()
+        };
+        assert_eq!(
+            upgrade(&several, &linux_settings(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --several-hosts only switches it to several hosts and leaves K3s as it is; run l8s install --no-panic-reboot without --several-hosts to keep the host from rebooting on a kernel panic"
         );
         let with_model = Options {
             models: vec!["Qwen3-0.6B-GGUF".to_owned()],
