@@ -349,14 +349,18 @@ echo "From the workspace, the gateway answers $gateway, the internet $internet, 
 lookup=$("$coder" ssh demo -- "getent hosts github.com || true")
 # Past the workspace's resolv.conf, straight to a cluster DNS pod: a query for github.com, whose answer starts with its ID, 12 34.
 dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
-answer=$("$coder" ssh demo -- bash -s "$dns" <<'EOF'
+probe=$(cat <<'EOF'
+set -e
 exec 3<>"/dev/udp/$1/53"
 printf '\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x06github\x03com\x00\x00\x01\x00\x01' >&3
+echo sent
 timeout 5 head -c 2 <&3 | od -An -tx1 || true
 EOF
 )
-echo "From the workspace, github.com resolves to ${lookup:-nothing}, and cluster DNS answers ${answer:-nothing}."
-[ -z "$lookup" ] && [ -z "$(tr -d ' ' <<< "$answer")" ] || exit 1
+answer=$("$coder" ssh demo -- bash -s "$dns" <<< "$probe" | tr -d '\r')
+reply=$(grep -vx sent <<< "$answer" | tr -d '\n' || true)
+echo "From the workspace, github.com resolves to ${lookup:-nothing}, and cluster DNS answers ${reply:-nothing}."
+grep -qx sent <<< "$answer" && [ -z "$lookup" ] && [ -z "$(tr -d ' ' <<< "$reply")" ] || exit 1
 if [ -n "$hosts" ]; then
   id=$("$coder" list -o json | jq -b -r '.[] | select(.name == "demo") | .id')
   placed=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$id" -o jsonpath='{.items[*].spec.nodeName}')

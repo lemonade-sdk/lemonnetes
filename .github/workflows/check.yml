@@ -612,7 +612,7 @@ jobs:
           mirror node-pods-elsewhere | kubectl "${as_node[@]}" create --dry-run=server -f -
           kubectl delete namespace node-pods-elsewhere --wait=false
 
-      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, and a second Coder owner kept out of it
+      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, a second Coder owner kept out of it, and its DNS probe answered where no policy holds
         if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
@@ -636,6 +636,17 @@ jobs:
           bob_connects=$(as "$bob" "$coordinate")
           echo "bob reads alice's workspace with $reads, and connecting to its agent answers alice $alice_connects and bob $bob_connects."
           [ "$reads" = 200 ] && [ "$alice_connects" = 400 ] && [ "$bob_connects" = 404 ]
+          # demo.sh's DNS probe, from the workspace's image on its node but in a namespace no NetworkPolicy holds, gets cluster DNS's answer.
+          probe=$(sed -n "/^probe=\$(cat <<'EOF'\$/,/^EOF\$/p" deploy/coder/demo.sh | sed '1d;$d')
+          grep -q '^exec 3<>"/dev/udp/' <<< "$probe" || { echo "::error::demo.sh no longer has its DNS probe where this step reads it"; exit 1; }
+          dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
+          workspace=$(kubectl -n agents get pod -l "app.kubernetes.io/instance=coder-$(jq -r .id <<< "$demo")" -o json)
+          kubectl create namespace dns-control
+          control=$(kubectl -n dns-control run probe --rm -i --quiet --restart=Never --image="$(jq -r '.items[0].spec.containers[0].image' <<< "$workspace")" \
+            --overrides="$(jq -c '{apiVersion: "v1", spec: {nodeName: .items[0].spec.nodeName}}' <<< "$workspace")" --command -- bash -s "$dns" <<< "$probe" | tr -d '\r')
+          kubectl delete namespace dns-control --wait=false
+          echo "From a pod no policy holds, the workspace's DNS probe gets: $(paste -sd ' ' <<< "$control")"
+          grep -qx sent <<< "$control" && grep -qx ' *12 34' <<< "$control"
 
       - name: The demo again, with Claude Code's own image, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
