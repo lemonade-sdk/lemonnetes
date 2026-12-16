@@ -12,8 +12,11 @@ use kube::api::ListParams;
 use serde_json::{Map, Value, json};
 
 use crate::config::Settings;
+use crate::hardware::one_family;
+use crate::install::render_gid;
 use crate::install::{Options, SeveralHosts, helm_output, upgrade_with};
 use crate::join::{own_network, registry_of};
+use crate::live::gpu_memory_mib;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, REGISTRIES, certificate};
 
@@ -104,7 +107,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
     }
     let mut hosts = None;
     if !has_hosts(&given) {
-        let kind = kind_of(&current, &given)?;
+        let kind = kind_of(&current, &given, Path::new("/sys"))?;
         hosts = Some(json!({"hostKinds": kind}));
         merge(&mut given, json!({"hostKinds": kind}));
     }
@@ -210,8 +213,10 @@ async fn registry_tls(
 }
 
 /// The one host kind a one-host install with `current`, all its values, and `given` serves as: its
-/// backend, as the kind's name, its devices, their groups, and its GPU memory.
-fn kind_of(current: &Value, given: &Value) -> Result<Value, String> {
+/// backend, its devices, their groups, and its GPU memory, named for its backend, or on `ROCm`, for
+/// the family of this host's GPU under `sysfs`, which a `ROCm` build holds, with this host's render
+/// group and GPU memory where values give none.
+fn kind_of(current: &Value, given: &Value, sysfs: &Path) -> Result<Value, String> {
     let mut values = current.clone();
     merge(&mut values, given.clone());
     let backend = values
@@ -219,9 +224,6 @@ fn kind_of(current: &Value, given: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .unwrap_or("vulkan")
         .to_owned();
-    if backend == "rocm" {
-        return Err("a ROCm host's kind names its GPU's family, which l8s can't tell: give hostKinds in a values file, with the server's kind and its family, as several-hosts.md step 5 says".to_owned());
-    }
     let mut kind = Map::new();
     kind.insert("backend".to_owned(), json!(backend));
     kind.insert(
@@ -236,7 +238,18 @@ fn kind_of(current: &Value, given: &Value) -> Result<Value, String> {
             kind.insert(key.to_owned(), value.clone());
         }
     }
-    Ok(json!({ backend: kind }))
+    let mut name = backend.clone();
+    if backend == "rocm" {
+        name = one_family(sysfs)?;
+        kind.insert("family".to_owned(), json!(name));
+        if !kind.contains_key("deviceGroups") {
+            kind.insert("deviceGroups".to_owned(), json!([render_gid()?]));
+        }
+        if let Some(mib) = gpu_memory_mib(sysfs).filter(|_| !kind.contains_key("gpuMemoryMiB")) {
+            kind.insert("gpuMemoryMiB".to_owned(), json!(mib));
+        }
+    }
+    Ok(json!({ name: kind }))
 }
 
 /// Secret `REGISTRY_TLS`'s manifest, with a certificate for `host` and the registry's Service in
@@ -420,21 +433,28 @@ mod tests {
     }
 
     #[test]
-    fn a_host_serving_alone_becomes_a_kind_of_its_backend_devices_groups_and_gpu_memory() {
+    fn a_host_serving_alone_becomes_a_kind_of_its_backend_devices_groups_gpu_memory_and_rocm_family()
+     {
         let current = json!({"backend": "vulkan", "deviceGroups": [992], "gpuMemoryMiB": 64042});
         assert_eq!(
-            kind_of(&current, &json!({})).unwrap(),
+            kind_of(&current, &json!({}), Path::new("/absent")).unwrap(),
             json!({"vulkan": {"backend": "vulkan", "devices": {"amd.com/gpu": 1}, "deviceGroups": [992], "gpuMemoryMiB": 64042}})
         );
         let cpu = json!({"backend": "cpu", "devices": {"amd.com/gpu": 0}, "deviceGroups": null});
         assert_eq!(
-            kind_of(&cpu, &json!({})).unwrap(),
+            kind_of(&cpu, &json!({}), Path::new("/absent")).unwrap(),
             json!({"cpu": {"backend": "cpu", "devices": {"amd.com/gpu": 0}}})
         );
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let rocm = json!({"backend": "rocm", "deviceGroups": [992]});
+        assert_eq!(
+            kind_of(&rocm, &json!({}), &fixtures.join("sysfs-strix-halo")).unwrap(),
+            json!({"gfx1151": {"backend": "rocm", "family": "gfx1151", "devices": {"amd.com/gpu": 1}, "deviceGroups": [992], "gpuMemoryMiB": 64042}})
+        );
         assert!(
-            kind_of(&json!({"backend": "rocm"}), &json!({}))
+            kind_of(&rocm, &json!({}), &fixtures.join("sysfs-cpu"))
                 .unwrap_err()
-                .contains("family")
+                .contains("no GPU")
         );
     }
 
