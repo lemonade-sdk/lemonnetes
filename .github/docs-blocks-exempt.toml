@@ -68,7 +68,6 @@
 "--values docs-fetch.yaml" = "Turns the docs fetcher on for docs-fetch.yaml's sites. The e2e jobs turn it on for tests/e2e/gateway.yaml's"
 
 ["docs/playbooks/troubleshooting.md"."## Problems and fixes"]
-"k3s-agent.service.env" = "Upgrades K3s on a joined host, with sudo. The install-over-k3s job reruns l8s install over an older K3s"
 "--reset-then-reuse-values" = "Upgrades to the released chart. The K3s upgrade job runs the same upgrade with this commit's chart"
 "helm -n lemonade rollback lemonade" = "Rolls back to the previous revision. The K3s upgrade job rolls back to the base chart's by its number"
 "dns=" = "Changes the host: K3s's resolv.conf, with sudo"

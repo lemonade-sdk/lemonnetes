@@ -1918,6 +1918,33 @@ jobs:
           fi
           [ "$(docker exec l8s-join-server stat -c %a "$(dirname "$log")")" = 700 ]
 
+      - name: host-2 reruns K3s's install script with the troubleshooting playbook's upgrade block, as written, at the server's version, keeping its agent's flags, and runs a pod once the agent restarts
+        timeout-minutes: 10
+        run: |
+          source .github/scripts/annotate-failures.sh "host-2's agent, reinstalled as the troubleshooting playbook says"
+          k() { docker exec l8s-join-server k3s kubectl "$@"; }
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$RUNNER_TEMP/upgrade" --language bash --containing 'k3s-agent.service.env' --count 1
+          server=$(docker exec l8s-join-server k3s --version | awk 'NR == 1 {print $3}')
+          grep -qx "version=$server  # the K3s server's version" "$RUNNER_TEMP/upgrade/1.sh"
+          flags() { docker exec l8s-join-host-2 systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/'; }
+          before=$(flags)
+          docker cp "$RUNNER_TEMP/upgrade/1.sh" l8s-join-host-2:/home/alice/upgrade.sh
+          docker exec l8s-join-host-2 chown alice: /home/alice/upgrade.sh
+          docker exec -u alice -w /home/alice l8s-join-host-2 bash -euo pipefail upgrade.sh
+          after=$(flags)
+          echo "k3s-agent's flags: $after"
+          [ "$after" = "$before" ]
+          grep -q -- ' --protect-kernel-defaults ' <<< " $after "
+          # At the same version K3s's script restarts nothing, so the agent restarts here, on the unit the script wrote.
+          docker exec l8s-join-host-2 systemctl restart k3s-agent
+          k wait --for=condition=Ready node/host-2 --timeout=3m
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          restricted='"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}}'
+          container='"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}'
+          k run upgraded --image="$busybox" --restart=Never --overrides="{\"spec\":{\"nodeName\":\"host-2\",$restricted,\"containers\":[{\"name\":\"upgraded\",\"image\":\"$busybox\",$container,\"args\":[\"echo\",\"upgraded\"]}]}}"
+          k wait --for=jsonpath='{.status.phase}'=Succeeded pod/upgraded --timeout=3m
+          [ "$(k logs upgraded)" = upgraded ]
+
       - name: host-4 joins with a token that lasts a minute, made through ~/.kube/config, and its agent restarts once the token is gone
         timeout-minutes: 10
         run: |
