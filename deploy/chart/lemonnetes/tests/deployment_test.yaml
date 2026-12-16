@@ -1677,7 +1677,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *work=yes\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *tag "\$model" "\$\{path##\*/\}" > "\$state/failed/\$model"'
+          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *work=yes\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *echo "\$checked" > "\$state/failed/\$model"'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'

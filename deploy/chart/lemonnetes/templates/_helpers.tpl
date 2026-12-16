@@ -1181,7 +1181,8 @@ while :; do
       work=yes
       echo "l8s: $model's check didn't finish, so the next pass tries again"
     else
-      tag "$model" "${path##*/}" > "$state/failed/$model"
+      {{- /* The tag from before the check, so a file the download Job repairs meanwhile is checked again. */}}
+      echo "$checked" > "$state/failed/$model"
       {{- /* Lemonade can't unregister an engine, so one whose model's files changed after their check takes Lemonade out of
       rotation, by its readiness, until they match again. A loaded engine keeps the files it opened, so one whose files
       are only missing serves on, rather than reload and find them gone. */}}
