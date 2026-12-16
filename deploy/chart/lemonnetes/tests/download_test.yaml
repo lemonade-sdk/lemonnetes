@@ -833,6 +833,16 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nfinished=\$\( \{ ls -t /var/lib/lemonade/builds/\*/l8s-downloaded 2>/dev/null \| sed ''s\|/l8s-downloaded\$\|\|; s\|\.\*/\|\|''; ls -t /var/lib/lemonade/builds 2>/dev/null; \} \|\n  grep -vxF [0-9a-f]{16} \| head -n 1\)\nls /var/lib/lemonade/builds 2>/dev/null \| grep -vxF -e [0-9a-f]{16} -e 078febcd74933751 -e "\$finished" \|\n  while read -r old; do rm -rf "/var/lib/lemonade/builds/\$old"; done\n'
 
+  - it: labels the download Job with the revision whose hook it is, which l8s reads a failed upgrade's download by
+    template: download.yaml
+    documentIndex: 2
+    release:
+      revision: 7
+    asserts:
+      - equal:
+          path: metadata.labels["l8s.lemonade-server.ai/revision"]
+          value: "7"
+
   - it: keys Lemonade's builds by values alone, the same whether or not Helm reads the cluster
     template: deployment.yaml
     set:

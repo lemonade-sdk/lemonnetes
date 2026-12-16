@@ -15,7 +15,6 @@ use control::crd::ModelDeployment;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
@@ -507,9 +506,6 @@ impl Plan {
             match step {
                 Step::Run(run) | Step::Helm(run) => run.run()?,
                 Step::HelmUpgrade(run) => {
-                    // Whole seconds, as the download Job's creationTimestamp has them.
-                    let since = Timestamp::from_second(Timestamp::now().as_second())
-                        .map_err(|e| e.to_string())?;
                     let mut bytes = [0u8; 8];
                     SystemRandom::new()
                         .fill(&mut bytes)
@@ -521,7 +517,7 @@ impl Plan {
                         format!("{}={attempt}", install::ATTEMPT),
                     ]);
                     if let Err(failed) = labeled.run() {
-                        return Err(install::recover(settings, failed, since, &attempt).await);
+                        return Err(install::recover(settings, failed, &attempt).await);
                     }
                 }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),

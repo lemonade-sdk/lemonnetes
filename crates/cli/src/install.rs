@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{Node, Secret};
 use k8s_openapi::api::networking::v1::ServiceCIDR;
-use k8s_openapi::jiff::Timestamp;
 use kube::Api;
 use kube::api::ListParams;
 use serde::Deserialize;
@@ -830,33 +829,59 @@ fn revisions(settings: &Settings) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// After the release's upgrade failed with `failed`: why its download Job failed, if it did after
-/// `since`, then, if the upgrade labeled `attempt` made a revision that failed, a rollback to the
-/// last revision Helm deployed, which downloads that revision's models and starts Lemonade on them.
-/// Without --wait, since a revision an older chart installed leaves Lemonade's count to a Job that
-/// runs only after Helm's wait.
-pub async fn recover(
-    settings: &Settings,
-    failed: String,
-    since: Timestamp,
-    attempt: &str,
-) -> String {
+/// What `recover` does after a failed upgrade, from the revision the upgrade made, if any, and
+/// Helm's history of the release, oldest first.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Recovery {
+    /// Helm made no revision, as when it refused the upgrade, or another operation held the
+    /// release, whose revisions a rollback would cut short.
+    NoRevision,
+    /// The revision Helm made isn't failed, so it's no failure of this upgrade's to undo.
+    NotFailed { made: i64, status: String },
+    /// The revision failed, and no revision ever deployed.
+    NoneDeployed,
+    /// The revision failed: roll back to the last that deployed.
+    RollBack { to: i64 },
+}
+
+/// What to do after an upgrade whose revision is `made`, with the release's `history` as `helm
+/// history` lists it.
+pub fn recovery(made: Option<i64>, history: &[Value]) -> Recovery {
+    let Some(made) = made else {
+        return Recovery::NoRevision;
+    };
+    let status = history
+        .iter()
+        .find(|r| r["revision"].as_i64() == Some(made))
+        .and_then(|r| r["status"].as_str())
+        .unwrap_or("unknown");
+    if status != "failed" {
+        return Recovery::NotFailed {
+            made,
+            status: status.to_owned(),
+        };
+    }
+    history
+        .iter()
+        .rev()
+        .find(|r| r["status"] == "deployed")
+        .and_then(|r| r["revision"].as_i64())
+        .map_or(Recovery::NoneDeployed, |to| Recovery::RollBack { to })
+}
+
+/// After an upgrade, labeled with `attempt`, failed with `failed`: why its revision's download Job
+/// failed, if it did, then a rollback to the last revision Helm deployed, which downloads that
+/// revision's models and starts Lemonade on them, if Helm made a revision and marked it failed.
+pub async fn recover(settings: &Settings, failed: String, attempt: &str) -> String {
     let mut message = failed;
     let client = settings.client(false).await.ok();
-    if let Some(client) = &client
-        && let Some(lines) = status::download_failure(client.clone(), settings, since).await
-    {
-        message.push_str("\nThe download Job failed:\n");
-        message.push_str(&lines);
-    }
     let release = &settings.release;
     // Helm labels the Secret that records a revision with its upgrade's labels, and keeps them on
     // a later revision made from that one, so the lowest with this attempt's label is the one it
-    // made. Helm makes none for an upgrade it refuses, as on a value's schema or while another
-    // operation holds the release, whose revisions a rollback would cut short.
+    // made.
     let mut made = None;
-    if let Some(client) = client
-        && let Ok(secrets) = Api::<Secret>::namespaced(client, &settings.namespace)
+    if let Some(client) = &client
+        && let Ok(secrets) = Api::<Secret>::namespaced(client.clone(), &settings.namespace)
             .list(
                 &ListParams::default()
                     .labels(&format!("owner=helm,name={release},{ATTEMPT}={attempt}")),
@@ -876,32 +901,30 @@ pub async fn recover(
             })
             .min();
     }
-    let Some(made) = made else {
-        message.push_str(
-            "\nHelm made no new revision for this upgrade, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
-        );
-        return message;
-    };
-    let history = revisions(settings);
-    let status = history
-        .iter()
-        .find(|r| r["revision"].as_i64() == Some(made))
-        .and_then(|r| r["status"].as_str())
-        .unwrap_or("unknown");
-    if status != "failed" {
-        return format!(
-            "{message}\nHelm's revision {made} is {status}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
-            settings.namespace
-        );
+    if let (Some(client), Some(made)) = (client, made)
+        && let Some(lines) = status::download_failure(client, settings, made).await
+    {
+        message.push_str("\nThe download Job failed:\n");
+        message.push_str(&lines);
     }
-    let deployed = history
-        .iter()
-        .rev()
-        .find(|r| r["status"] == "deployed")
-        .and_then(|r| r["revision"].as_i64());
-    let Some(revision) = deployed else {
-        message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
-        return message;
+    let revision = match recovery(made, &revisions(settings)) {
+        Recovery::NoRevision => {
+            message.push_str(
+                "\nHelm made no new revision for this upgrade, so l8s rolls nothing back: fix what Helm says above, and run l8s again.",
+            );
+            return message;
+        }
+        Recovery::NotFailed { made, status } => {
+            return format!(
+                "{message}\nHelm's revision {made} is {status}, not failed, so l8s rolls nothing back; helm -n {} history {release} shows it.",
+                settings.namespace
+            );
+        }
+        Recovery::NoneDeployed => {
+            message.push_str("\nHelm has no deployed revision to roll back to: fix the values, and run l8s install again.");
+            return message;
+        }
+        Recovery::RollBack { to } => to,
     };
     eprintln!("l8s: rolling {release} back to revision {revision}, the last that deployed");
     let rolled = match helm_output(
@@ -1051,6 +1074,49 @@ mod tests {
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::plan::golden;
     use crate::test_support::FORK;
+
+    #[test]
+    fn a_failed_upgrade_rolls_back_only_the_failed_revision_it_made_to_the_last_deployed() {
+        let history = |rows: &[(i64, &str)]| -> Vec<Value> {
+            rows.iter()
+                .map(|(revision, status)| serde_json::json!({"revision": revision, "status": status}))
+                .collect()
+        };
+        let made_and_failed = history(&[(1, "superseded"), (2, "deployed"), (3, "failed")]);
+        assert_eq!(recovery(None, &made_and_failed), Recovery::NoRevision);
+        assert_eq!(
+            recovery(Some(3), &made_and_failed),
+            Recovery::RollBack { to: 2 }
+        );
+        // Another operation's revision, still pending, or one Helm hasn't recorded.
+        let pending = history(&[(2, "deployed"), (3, "pending-upgrade")]);
+        assert_eq!(
+            recovery(Some(3), &pending),
+            Recovery::NotFailed {
+                made: 3,
+                status: "pending-upgrade".to_owned()
+            }
+        );
+        assert_eq!(
+            recovery(Some(4), &pending),
+            Recovery::NotFailed {
+                made: 4,
+                status: "unknown".to_owned()
+            }
+        );
+        // The last deployed, not the newest, nor one only superseded.
+        let several = history(&[
+            (1, "superseded"),
+            (2, "deployed"),
+            (3, "failed"),
+            (4, "failed"),
+        ]);
+        assert_eq!(recovery(Some(4), &several), Recovery::RollBack { to: 2 });
+        assert_eq!(
+            recovery(Some(1), &history(&[(1, "failed")])),
+            Recovery::NoneDeployed
+        );
+    }
 
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
         Settings::resolve(

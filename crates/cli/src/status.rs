@@ -875,12 +875,12 @@ pub async fn logs(
     Ok(())
 }
 
-/// Why the download Job failed, if it failed after `since`: its files that differ from their pins,
-/// and l8s's own lines, from its log.
+/// Why the download Job failed, if it's revision `revision`'s and failed: its files that differ
+/// from their pins, and l8s's own lines, from its log.
 pub async fn download_failure(
     client: Client,
     settings: &Settings,
-    since: Timestamp,
+    revision: i64,
 ) -> Option<String> {
     let job = Api::<Job>::namespaced(client.clone(), &settings.namespace)
         .get_opt(&format!("{}-download", settings.release))
@@ -893,7 +893,11 @@ pub async fn download_failure(
         .iter()
         .flatten()
         .any(|c| c.type_ == "Failed" && c.status == "True");
-    if !failed || job.metadata.creation_timestamp.as_ref()?.0 < since {
+    let its = job
+        .labels()
+        .get("l8s.lemonade-server.ai/revision")
+        .is_some_and(|r| *r == revision.to_string());
+    if !failed || !its {
         return None;
     }
     let (selector, container) = Part::Download.pods(settings);

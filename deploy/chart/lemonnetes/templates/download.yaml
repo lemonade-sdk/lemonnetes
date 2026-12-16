@@ -111,6 +111,8 @@ metadata:
   labels:
     {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- /* The revision whose hook it is, which l8s reads a failed upgrade's download by. */}}
+    l8s.lemonade-server.ai/revision: {{ .Release.Revision | quote }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "0"
