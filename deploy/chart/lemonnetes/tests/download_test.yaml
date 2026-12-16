@@ -125,7 +125,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *root=\$\(printf ''%s\\n'' "\$listed" \| sed -n ''1s\|\^\\\(\.\*/snapshots/\[\^/\]\*\\\)/\.\*\|\\1\|p''\)\n *revision=/etc/lemonade/\$\{pins%\.sha256\}\.revision\n *\[ -z "\$root" \] \|\| \[ ! -e "\$revision" \] \|\| \[ "\$\{root##\*/\}" = "\$\(cat "\$revision"\)" \] \|\| \{\n *echo "l8s: \$id''s \$role is Hugging Face''s revision \$\{root##\*/\}, but its pin is \$\(cat "\$revision"\)\. [^\n]*"\n *return 2\n *\}\n'
+          pattern: '\n *root=\$\(printf ''%s\\n'' "\$listed" \| sed -n ''1s\|\^\\\(\.\*/snapshots/\[\^/\]\*\\\)\\\(/\.\*\\\)\\\{0,1\\\}\$\|\\1\|p''\)\n *revision=/etc/lemonade/\$\{pins%\.sha256\}\.revision\n *\[ -z "\$root" \] \|\| \[ ! -e "\$revision" \] \|\| \[ "\$\{root##\*/\}" = "\$\(cat "\$revision"\)" \] \|\| \{\n *echo "l8s: \$id''s \$role is Hugging Face''s revision \$\{root##\*/\}, but its pin is \$\(cat "\$revision"\)\. [^\n]*"\n *return 2\n *\}\n'
 
   - it: installs the engine build each declared recipe needs, once
     template: download.yaml
@@ -152,6 +152,9 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
         - name: Qwen3-0.6B-Q8
           recipe: llamacpp
           weightsMiB: 610
@@ -303,6 +306,9 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]

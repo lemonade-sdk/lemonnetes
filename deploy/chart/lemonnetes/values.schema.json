@@ -48,9 +48,16 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["name", "recipe", "checkpoints"],
-            "if": {"properties": {"recipe": {"not": {"enum": ["vllm", "flm"]}}}},
-            "then": {"properties": {"checkpoints": {"additionalProperties": {"required": ["files"]}}}},
-            "else": {"properties": {"checkpoints": {"additionalProperties": {"not": {"required": ["files"]}}}}},
+            "allOf": [
+              {
+                "if": {"properties": {"recipe": {"const": "flm"}}},
+                "then": {"properties": {"checkpoints": {"additionalProperties": {"not": {"anyOf": [{"required": ["files"]}, {"required": ["revision"]}]}}}}}
+              },
+              {
+                "if": {"properties": {"recipe": {"not": {"enum": ["vllm", "flm"]}}}},
+                "then": {"properties": {"checkpoints": {"additionalProperties": {"required": ["files"]}}}}
+              }
+            ],
             "properties": {
               "name": {
                 "type": "string",
@@ -123,7 +130,6 @@
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["checkpoint"],
-                  "dependencies": {"revision": ["files"]},
                   "properties": {
                     "checkpoint": {
                       "type": "string"

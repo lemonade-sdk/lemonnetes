@@ -62,7 +62,8 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
   - Images: `sd-cpp`.
 
   With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build; with several hosts, each host's kind sets their backend.
-- **`vllm` and `flm` models have no `files`:** Lemonade lists a vLLM model as one snapshot directory, and FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
+- **`vllm` models pin their whole snapshot:** Lemonade lists a vLLM model as one snapshot directory, so its `files` name every file in it, and its `revision` is required. The download's error lists the files it found, when they differ from the pins. A vLLM engine needs a GPU: Lemonade refuses to download one where it finds none.
+- **`flm` models have no `files`:** FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
 - **Engine builds:** when they change, the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.
 - **Pins:** name each file by its path in the repository. Pin every file a role loads, each shard of a split GGUF included. A `kokoro` model pins its `index.json`, and the `model` and `voices` files it names. Quote each pin, so YAML reads it as text.
   - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`:
@@ -72,7 +73,7 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
     ```
 
   - For a file with no `lfs` entry, pin a downloaded copy's `sha256sum`.
-- **Revision:** a checkpoint's `revision`, the Hugging Face commit its files must come from, which any model with `files` may give. Lemonade downloads a repository as its `main` branch stands, and can't fetch a chosen revision, so the check fails when `main` has moved past the pin, naming both, as a changed file fails its pin. The commit is the repository's `sha`, quoted, as for the pins:
+- **Revision:** a checkpoint's `revision`, the Hugging Face commit its files must come from, which `vllm` models require and the others may give. Lemonade downloads a repository as its `main` branch stands, and can't fetch a chosen revision, so the check fails when `main` has moved past the pin, naming both, as a changed file fails its pin. The commit is the repository's `sha`, quoted, as for the pins:
 
   ```bash
   curl -s "https://huggingface.co/api/models/unsloth/Qwen3-0.6B-GGUF" | jq -r .sha
@@ -128,7 +129,7 @@ kubectl -n lemonade create secret generic hf-token --from-file=token=$HOME/.cach
 ```
 
 - **Only the download Job gets it,** as a file, not as a variable, and Lemonade sends it to Hugging Face for each request there. Lemonade's pod, which serves the models, never mounts it.
-- **What's pinned:** Lemonade downloads a repository as its `main` branch stands when the Job runs, and can't fetch a chosen revision, in the release the chart runs or in Lemonade's main as of December 2026. A `llamacpp` model's files have SHA-256 pins, so a file that changed fails the download. A `vllm` model has none: nothing checks the files it downloads, so you approve its name, and whatever its owner puts on `main`.
+- **Pins for a gated repository:** Hugging Face's API gives a gated repository's commit to anyone, but shows its files' `lfs.oid` as asterisks without a token, as it did for `google/medgemma-27b-it` in December 2026. Ask with a token that may read it, `-H "Authorization: Bearer $(cat ~/.cache/huggingface/token)"`, and pin each file as [Pins](#declare-models) says.
 
 ## What Lemonade features work, and how to set them
 

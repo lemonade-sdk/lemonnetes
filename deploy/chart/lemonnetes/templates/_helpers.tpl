@@ -52,6 +52,14 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
 {{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
 {{- end }}
+{{- $model := . }}
+{{- if eq .recipe "vllm" }}
+{{- range $role, $checkpoint := .checkpoints }}
+{{- if not (and $checkpoint.files $checkpoint.revision) }}
+{{- fail (printf "model %s runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.%s its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows" $model.name $role) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- toJson $models }}
 {{- end }}
@@ -1428,7 +1436,7 @@ check_pins() {
     }
     listed=$(printf '%s' "$files" |
       grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
-    root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
+    root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)\(/.*\)\{0,1\}$|\1|p')
     revision=/etc/lemonade/${pins%.sha256}.revision
     [ -z "$root" ] || [ ! -e "$revision" ] || [ "${root##*/}" = "$(cat "$revision")" ] || {
       echo "l8s: $id's $role is Hugging Face's revision ${root##*/}, but its pin is $(cat "$revision"). Hugging Face's main moved: check the new revision, then update the revision and file pins (see Declare models in the models playbook)."
