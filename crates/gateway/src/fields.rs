@@ -2617,6 +2617,10 @@ mod tests {
             ),
             (
                 "tools",
+                r#"[{"type": "custom", "function": {"name": "f", "description": "secret"}}]"#,
+            ),
+            (
+                "tools",
                 r#"[{"type": "function", "function": {"description": "secret"}}]"#,
             ),
             (
@@ -2874,6 +2878,11 @@ mod tests {
             (
                 r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"user.engine-finance","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
                 r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"Qwen3-0.6B","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
+            ),
+            // Only the carried object is the answer's: what it carries in turn goes on as it came.
+            (
+                r#"{"type":"message_start","message":{"model":"user.engine-finance","message":{"model":"user.engine-finance"}}}"#,
+                r#"{"type":"message_start","message":{"model":"Qwen3-0.6B","message":{"model":"user.engine-finance"}}}"#,
             ),
         ] {
             assert_eq!(

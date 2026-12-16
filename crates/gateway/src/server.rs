@@ -2233,7 +2233,10 @@ mod tests {
             )
         };
         let first = chat(r#"{"model": "Qwen3-0.6B", "messages": []}"#);
-        let (mut running, _) = engine.accept().await.unwrap();
+        let (mut running, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the request reached the engine")
+            .unwrap();
         received(&mut running).await;
         let waiting =
             chat(r#"{"model": "Qwen3-0.6B", "messages": [], "reasoning_effort": "high"}"#);
@@ -2262,7 +2265,10 @@ mod tests {
             .unwrap();
         let response = first.await.unwrap().unwrap();
         response.into_body().collect().await.unwrap();
-        let (mut socket, _) = engine.accept().await.unwrap();
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
+            .await
+            .expect("the request reached the engine")
+            .unwrap();
         let sent = received(&mut socket).await;
         assert!(
             sent.contains(r#""chat_template_kwargs":{"enable_thinking":true}"#)
@@ -3149,7 +3155,11 @@ mod tests {
                     r#"{{"model": "Qwen3-0.6B", "messages": [{{"role": "user", "content": "{canary}"}}]}}"#
                 );
                 let call = tokio::spawn(gateway.handle(sized(KEY, body)));
-                let (mut socket, _) = engine.accept().await.unwrap();
+                let (mut socket, _) =
+                    tokio::time::timeout(Duration::from_secs(5), engine.accept())
+                        .await
+                        .expect("the request reached the engine")
+                        .unwrap();
                 received(&mut socket).await;
                 socket
                     .write_all(
@@ -3433,8 +3443,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_other_engines_routes_reach_the_engine_and_answer_as_it_does() {
-        let (control, _sessions, engine) = control();
-        let (gateway, engine) = gateway_and_engine(control, engine);
+        let (control, _sessions, mut models, mut engines) = hosts(1);
+        // A model whose thinking is optional, whose sampling only chat and Responses bodies take.
+        let (_, _, mut model, _, _, _) = objects(0);
+        model.spec.thinking = Some(Thinking::Optional);
+        put(&mut models, model);
+        let (gateway, engine) = gateway_and_engine(control, engines.remove(0));
         let form = "--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nQwen3-0.6B\r\n--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\r\nRIFF\r\n--b0--\r\n";
         let audio: &[u8] = b"\x00\x01\xff{\"model\"";
         for (path, content_type, body, sent, answer_type, answer, given) in [
@@ -3484,7 +3498,7 @@ mod tests {
                         .unwrap(),
                 ),
             );
-            let (mut socket, _) = engine.accept().await.unwrap();
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept()).await.expect("the request reached the engine").unwrap();
             let text = received(&mut socket).await;
             assert!(text.starts_with(&format!("POST {path} HTTP/1.1")), "{text}");
             assert!(
@@ -5098,6 +5112,17 @@ mod tests {
             let response = call.await.unwrap().unwrap();
             assert_eq!(refusal_code(response).await, "invalid_api_key");
         });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let refused: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["fields"]["l8s.reason"] == "session_closed")
+            .collect();
+        assert_eq!(refused.len(), 1, "{text}");
+        assert_eq!(
+            refused[0]["fields"]["l8s.deployment"], "engine-finance",
+            "it names the engine it waited for: {text}"
+        );
         forbade_once(&logged, &mut at, "session_closed");
     }
 
@@ -6041,7 +6066,7 @@ data: {"type":"message_start","message":{"content":[]}}
             r#"{{"model":"Qwen3-0.6B","messages":[{{"role":"user","content":"{}"}}]}}"#,
             "a".repeat(300 << 10)
         );
-        let _alice = queue(&gateway, [sized("l8s-a", prompt)]).await;
+        let alice = queue(&gateway, [sized("l8s-a", prompt)]).await;
         let full = gateway.clone().handle(sized("l8s-d", CHAT)).await.unwrap();
         let body = full.into_body().collect().await.unwrap().to_bytes();
         let refusal: Value = serde_json::from_slice(&body).unwrap();
@@ -6060,6 +6085,13 @@ data: {"type":"message_start","message":{"content":[]}}
                 .contains("stayed full"),
             "it waited for a slot, in its own label's share: {refusal}"
         );
+        // Once nothing waits at finance, its share goes as the next request waits.
+        for call in alice {
+            let waited = call.await.unwrap().unwrap();
+            assert_eq!(refusal_code(waited).await, "engine_busy");
+        }
+        gateway.clone().handle(sized("l8s-b", CHAT)).await.unwrap();
+        assert_eq!(gateway.waiting_shares.lock().len(), 1);
     }
 
     #[tokio::test]

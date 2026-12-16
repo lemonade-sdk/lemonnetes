@@ -131,4 +131,24 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert_eq!(stalled.elapsed(), timeout);
     }
+
+    #[tokio::test]
+    async fn a_flush_and_a_shutdown_reach_the_stream_beneath() {
+        let (mut client, server) = tokio::io::duplex(64);
+        let mut written =
+            WriteProgress::new(tokio::io::BufWriter::new(server), Duration::from_secs(60));
+        written.write_all(b"the answer's last bytes").await.unwrap();
+        written.flush().await.unwrap();
+        let mut read = [0u8; 23];
+        let within = Duration::from_secs(5);
+        tokio::time::timeout(within, client.read_exact(&mut read))
+            .await
+            .expect("the flush sent them")
+            .unwrap();
+        assert_eq!(&read, b"the answer's last bytes");
+        written.shutdown().await.unwrap();
+        let mut rest = Vec::new();
+        let ended = tokio::time::timeout(within, client.read_to_end(&mut rest)).await;
+        assert_eq!(ended.expect("the shutdown ended it").unwrap(), 0);
+    }
 }
