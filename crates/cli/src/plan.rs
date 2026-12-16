@@ -111,7 +111,8 @@ impl Run {
             (false, None) => return Ok(()),
         };
         let mut command = Command::new(program);
-        command.args(args);
+        // l8s's own standard output holds only what it prints for you to keep, such as a join token.
+        command.args(args).stdout(std::io::stderr());
         let checked = match (&self.stdin, self.stdin_sha256) {
             (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
             (Some(Input::File(path)), None) => {
@@ -1176,6 +1177,37 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own"]
+    fn a_step_that_prints() {
+        Run::new(["sh", "-c", "echo l8s-step-printed"])
+            .run()
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own() {
+        let ran = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "plan::tests::a_step_that_prints",
+                "--test-threads=1",
+            ])
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr),
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        assert!(!stdout.contains("l8s-step-printed"), "{stdout}");
+        assert!(stderr.contains("l8s-step-printed"), "{stderr}");
+    }
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
