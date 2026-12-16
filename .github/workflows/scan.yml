@@ -64,7 +64,7 @@ jobs:
             helm template lemonade "$chart" -f "$chart/tests/all-values.yaml"
             echo ---
             # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
-            helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set tools.enabled=true \
+            helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set renderWithoutCluster=true --set tools.enabled=true \
               --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
               --set clusterDNS.serviceIP=10.43.0.10
           } > "$RUNNER_TEMP/rendered.yaml"

@@ -49,7 +49,7 @@ spec:
       labels:
         {{- include "l8s.agentgatewaySelectorLabels" . | nindent 8 }}
     spec:
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server: it carries every label's tool arguments and results, which a workstation's root could read.
       {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}
@@ -168,7 +168,7 @@ spec:
     spec:
       serviceAccountName: {{ $runner }}
       enableServiceLinks: false
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
       {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}

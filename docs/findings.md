@@ -564,6 +564,14 @@ These come from one several-hosts install on 2026-12-02: a K3s v1.37.2+k3s1 serv
 - **Limits:** no load made a session move; one run; three different GPUs, not a general comparison.
 - **Grade:** one session.
 
+### On the Strix Halo's CPU, switching a host that served alone to several took 124 s; requests failed for 21 s, and one got no answer for 120 s
+
+- **Device:** the Strix Halo's CPU, with K3s v1.37.2+k3s1 in Docker through k3d: a server and two agents, each a container.
+- **Evidence:** a request went through the gateway every half second, one at a time, while `l8s node add` switched the server to several hosts and then added an agent. The switch took 124 s, with 173 requests. Requests failed for 21.1 s from 2 s in, as the first upgrade restarted the server's Lemonade. One request, started 92 s in, during the second upgrade, got no answer until the client stopped it at 120 s. The slowest success took 0.9 s. On a server serving as several hosts from the start, adding a host took 29 s, with 45 requests, and removing it took 19 s, with 30 requests; none failed, and the slowest took 0.6 s.
+- **Conditions:** 2026-12-16; Lemonade v2026.50.10; Qwen3-0.6B on the CPU at a 4,096-token context, as an engine with no tags and one tagged `finance`; 2 output tokens per request; a 120 s client timeout; CI's e2e-grow job.
+- **Limits:** one run each; k3d's containers share one machine, unlike hosts on a LAN; while a request hung, no other was sent.
+- **Grade:** one session.
+
 ## What we haven't measured
 
 - **Devices:** discrete GPUs' memory and sharing (beyond the W7900's decode speed and ROCm build in [section 9](#9-what-does-serving-from-several-hosts-take)); NPUs' speed, and an NPU engine per label keeping labels apart; benchmarks on CPU-only hosts; Windows hosts, where Rancher Desktop's K3s gives pods no GPU.

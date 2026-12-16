@@ -1557,6 +1557,40 @@ tests:
           value: "1536"
         template: configmap.yaml
 
+  - it: on a device, requests a llama.cpp engine whose model sets its CPU build as on the CPU, with its KV cache and compute buffer
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      models:
+        - name: Qwen3-0.6B-CPU
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions:
+            llamacpp_backend: cpu
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: small, model: Qwen3-0.6B-CPU, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      # 512 and the model's files, 365; its engine's weights, KV of 4 slots, compute buffer, and 27: 365 + 1,792 + 33 + 27.
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 512Mi
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "3094"
+        template: configmap.yaml
+
   - it: requests no memory of its own without the gateway, as before it
     template: deployment.yaml
     set:

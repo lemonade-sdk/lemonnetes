@@ -13,18 +13,20 @@ use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::crd::ModelDeployment;
 use k8s_openapi::ByteString;
-use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node, Pod, Secret};
+use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
+use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
 use crate::install::{
     self, HELM_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm,
     check_k3s_here, check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
+use crate::node::Admission;
 use crate::status::condition;
 
 pub const FIELD_MANAGER: &str = "l8s";
@@ -114,7 +116,8 @@ impl Run {
             (false, None) => return Ok(()),
         };
         let mut command = Command::new(program);
-        command.args(args);
+        // l8s's own standard output holds only what it prints for you to keep, such as a join token.
+        command.args(args).stdout(std::io::stderr());
         let checked = match (&self.stdin, self.stdin_sha256) {
             (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
             (Some(Input::File(path)), None) => {
@@ -320,6 +323,52 @@ pub enum Kube {
         namespace: String,
         selector: String,
     },
+    /// Labels the K3s server's Node so `ServiceLB` publishes the gateway's address there alone, as
+    /// it does on one host, once other hosts join.
+    EnableLb,
+    /// Creates the registry's TLS Secret in `namespace`, unless it's there, with a certificate for
+    /// `host` signed as it runs by the CA in `config`, so no plan holds the certificate's key.
+    RegistryTls {
+        config: PathBuf,
+        host: String,
+        namespace: String,
+    },
+    /// Sets a label on a Node, as a cluster admin.
+    LabelNode {
+        node: String,
+        label: String,
+        value: String,
+        /// The UID the Node had when l8s chose it, if it did: a Node made again since, under its
+        /// name, takes no label, and the step fails.
+        uid: Option<String>,
+    },
+    /// Removes a label from a Node, as a cluster admin.
+    UnlabelNode {
+        node: String,
+        label: String,
+    },
+    /// Sets, or with none removes, a Node's admission in a `ConfigMap`, creating it if it isn't there.
+    Admit {
+        namespace: String,
+        config_map: String,
+        node: String,
+        admission: Option<Admission>,
+    },
+    /// Removes an annotation from a Node, as a cluster admin.
+    UnannotateNode {
+        node: String,
+        annotation: String,
+    },
+    /// Waits for a `StatefulSet`'s pods to be ready.
+    StatefulSetReady {
+        namespace: String,
+        name: String,
+    },
+    /// Scales a Deployment to none, and waits for its pods to go.
+    ScaleToZero {
+        namespace: String,
+        deployment: String,
+    },
     /// A Secret in `namespace` whose key `url` holds the proxy's URL with its password, which the
     /// download and build Jobs read, so the password stays out of Helm's values.
     ProxySecret {
@@ -360,6 +409,65 @@ impl fmt::Display for Kube {
                 f,
                 "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
                 spoken(ROLLOUT_TIMEOUT)
+            ),
+            Kube::RegistryTls {
+                config,
+                host,
+                namespace,
+            } => write!(
+                f,
+                "create Secret {namespace}/{}: zot's certificate for {host} and its Service, signed by the CA in {}, and that CA, unless it's there",
+                crate::grow::REGISTRY_TLS,
+                config.display()
+            ),
+            Kube::LabelNode {
+                node,
+                label,
+                value,
+                uid,
+            } => match uid {
+                Some(uid) => write!(
+                    f,
+                    "label Node {node} {label}={value}, while its UID is {uid}"
+                ),
+                None => write!(f, "label Node {node} {label}={value}"),
+            },
+            Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                admission,
+            } => match admission {
+                Some(Admission { join_id, uid }) => write!(
+                    f,
+                    "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
+                ),
+                None => write!(
+                    f,
+                    "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
+                ),
+            },
+            Kube::UnannotateNode { node, annotation } => {
+                write!(f, "remove Node {node}'s annotation {annotation}")
+            }
+            Kube::StatefulSetReady { namespace, name } => write!(
+                f,
+                "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
+                spoken(NODE_TIMEOUT)
+            ),
+            Kube::ScaleToZero {
+                namespace,
+                deployment,
+            } => write!(
+                f,
+                "scale Deployment {namespace}/{deployment} to 0, and wait for its pods to go, for at most {}",
+                spoken(NODE_TIMEOUT)
+            ),
+            Kube::EnableLb => write!(
+                f,
+                "label the K3s server's Node {ENABLE_LB}=true, so ServiceLB publishes the gateway's address there alone once other hosts join, waiting for it for at most {}",
+                spoken(NODE_TIMEOUT)
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
@@ -419,6 +527,14 @@ pub enum Step {
         kubeconfig: PathBuf,
         flags: Vec<String>,
     },
+    /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
+    /// cluster.
+    RegistryCa(PathBuf),
+    /// Writes the bytes to a file of yours, making its directory, on every OS.
+    Save {
+        path: PathBuf,
+        input: Input,
+    },
     /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
     /// lets it.
     Removes(Removals),
@@ -433,7 +549,9 @@ impl Step {
             Step::Check { .. } | Step::RancherDesktop | Step::K3sHere { .. } | Step::Removes(_) => {
                 "check"
             }
-            Step::Write { .. } | Step::Private { .. } => "write",
+            Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } | Step::Private { .. } => {
+                "write"
+            }
             Step::Kube(_) => "kube",
         }
     }
@@ -452,6 +570,10 @@ impl fmt::Display for Step {
                 install::ATTEMPT
             ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
+            Step::Save { path, input } => match input {
+                Input::Bytes { shown, .. } => write!(f, "{}: {shown}", path.display()),
+                Input::File(from) => write!(f, "{}: {}'s bytes", path.display(), from.display()),
+            },
             Step::Write { path, file } => write!(
                 f,
                 "{}: {}",
@@ -470,6 +592,11 @@ impl fmt::Display for Step {
                 kubeconfig.display(),
                 k3s_network("--cluster-cidr"),
                 k3s_network("--service-cidr")
+            ),
+            Step::RegistryCa(dir) => write!(
+                f,
+                "{}: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster",
+                dir.join(crate::registry::CA_CERT).display()
             ),
             Step::Removes(removals) => write!(
                 f,
@@ -567,6 +694,8 @@ impl Plan {
                 }
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
+                Step::Save { path, input } => save(path, input)?,
+                Step::RegistryCa(dir) => crate::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
@@ -585,6 +714,57 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+/// Sets `node`'s join ID in `ConfigMap` `name` in `namespace`, or with none, removes it, creating
+/// the `ConfigMap` if it isn't there.
+async fn admit(
+    client: Client,
+    namespace: &str,
+    name: &str,
+    node: &str,
+    admission: Option<&Admission>,
+) -> Result<(), String> {
+    let api: Api<ConfigMap> = Api::namespaced(client, namespace);
+    let failed = |e: kube::Error| format!("writing ConfigMap {namespace}/{name}: {e}");
+    if api.get_opt(name).await.map_err(failed)?.is_none() {
+        let created = ConfigMap {
+            metadata: ObjectMeta {
+                name: Some(name.to_owned()),
+                ..ObjectMeta::default()
+            },
+            ..ConfigMap::default()
+        };
+        match api
+            .create(&kube::api::PostParams::default(), &created)
+            .await
+        {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.code == 409 => {}
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    let value = admission
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let patch = json!({"data": {node: value}});
+    api.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .map(drop)
+        .map_err(failed)
+}
+
+/// Writes `input`'s bytes to `path`, making its directory.
+fn save(path: &Path, input: &Input) -> Result<(), String> {
+    let bytes = match input {
+        Input::Bytes { bytes, .. } => bytes.clone(),
+        Input::File(from) => fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?,
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
@@ -644,6 +824,22 @@ async fn apply_proxy_secret(
 }
 
 impl Kube {
+    /// Runs a `LabelNode` or `UnlabelNode` step.
+    async fn label(&self, client: Client) -> Result<(), String> {
+        match self {
+            Kube::LabelNode {
+                node,
+                label,
+                value,
+                uid,
+            } => label_node(client, node, label, json!(value), uid.as_deref()).await,
+            Kube::UnlabelNode { node, label } => {
+                label_node(client, node, label, Value::Null, None).await
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
             Kube::WaitNode => {
@@ -698,6 +894,29 @@ impl Kube {
                 }
                 rollout(client, namespace, &names).await
             }
+            Kube::EnableLb => enable_lb(client).await,
+            Kube::RegistryTls {
+                config,
+                host,
+                namespace,
+            } => create(client, &crate::grow::tls_secret(config, host, namespace)?).await,
+            Kube::LabelNode { .. } | Kube::UnlabelNode { .. } => self.label(client).await,
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                admission,
+            } => admit(client, namespace, config_map, node, admission.as_ref()).await,
+            Kube::UnannotateNode { node, annotation } => {
+                unannotate_node(client, node, annotation).await
+            }
+            Kube::ScaleToZero {
+                namespace,
+                deployment,
+            } => scale_to_zero(client, namespace, deployment).await,
+            Kube::StatefulSetReady { namespace, name } => {
+                stateful_set_ready(client, namespace, name).await
+            }
             Kube::Engines {
                 namespace,
                 selector,
@@ -705,6 +924,179 @@ impl Kube {
         }
     }
 }
+
+/// Creates the object `manifest` holds, unless one of its name is there.
+async fn create(client: Client, manifest: &[u8]) -> Result<(), String> {
+    let object: kube::api::DynamicObject =
+        serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
+    let types = object.types.clone().ok_or("the manifest has no kind")?;
+    let (group, version) = types
+        .api_version
+        .split_once('/')
+        .unwrap_or(("", types.api_version.as_str()));
+    let resource = kube::api::ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(
+        group,
+        version,
+        &types.kind,
+    ));
+    let name = object.metadata.name.clone().unwrap_or_default();
+    let namespace = object.metadata.namespace.clone().unwrap_or_default();
+    let api: Api<kube::api::DynamicObject> = Api::namespaced_with(client, &namespace, &resource);
+    match api.create(&kube::api::PostParams::default(), &object).await {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status)) if status.code == 409 => Ok(()),
+        Err(e) => Err(format!("creating {} {namespace}/{name}: {e}", types.kind)),
+    }
+}
+
+/// Waits up to `NODE_TIMEOUT` for `StatefulSet` `name` in `namespace` to have every pod ready.
+async fn stateful_set_ready(client: Client, namespace: &str, name: &str) -> Result<(), String> {
+    let sets: Api<StatefulSet> = Api::namespaced(client, namespace);
+    let ready = async {
+        loop {
+            if let Ok(set) = sets.get(name).await {
+                let wanted = set.spec.replicas.unwrap_or(1);
+                let ready = set
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.ready_replicas)
+                    .unwrap_or(0);
+                if ready >= wanted {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    tokio::time::timeout(NODE_TIMEOUT, ready)
+        .await
+        .map_err(|_| {
+            format!(
+                "StatefulSet {name} wasn't ready after {}",
+                spoken(NODE_TIMEOUT)
+            )
+        })
+}
+
+/// Scales Deployment `deployment` in `namespace` to none, and waits up to `NODE_TIMEOUT` for its
+/// pods to go, so another pod can take the devices they held.
+async fn scale_to_zero(client: Client, namespace: &str, deployment: &str) -> Result<(), String> {
+    let deployments: Api<Deployment> = Api::namespaced(client.clone(), namespace);
+    let scaled = deployments
+        .patch(
+            deployment,
+            &PatchParams::default(),
+            &Patch::Merge(&serde_json::json!({"spec": {"replicas": 0}})),
+        )
+        .await
+        .map_err(|e| format!("scaling Deployment {deployment} to 0: {e}"))?;
+    let selector = scaled
+        .spec
+        .selector
+        .match_labels
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let pods: Api<Pod> = Api::namespaced(client, namespace);
+    let gone = async {
+        loop {
+            if let Ok(listed) = pods.list(&ListParams::default().labels(&selector)).await
+                && listed.items.is_empty()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    tokio::time::timeout(NODE_TIMEOUT, gone).await.map_err(|_| {
+        format!(
+            "Deployment {deployment}'s pods were still there after {}",
+            spoken(NODE_TIMEOUT)
+        )
+    })
+}
+
+/// Labels each K3s server Node `ENABLE_LB`, waiting for one for at most `NODE_TIMEOUT`.
+async fn enable_lb(client: Client) -> Result<(), String> {
+    let nodes: Api<Node> = Api::all(client);
+    let servers = ListParams::default().labels("node-role.kubernetes.io/control-plane");
+    let found = async {
+        loop {
+            if let Ok(listed) = nodes.list(&servers).await
+                && !listed.items.is_empty()
+            {
+                return listed.items;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    let servers = tokio::time::timeout(NODE_TIMEOUT, found)
+        .await
+        .map_err(|_| format!("no K3s server Node after {}", spoken(NODE_TIMEOUT)))?;
+    for name in servers.into_iter().filter_map(|node| node.metadata.name) {
+        label_node(
+            nodes.clone().into_client(),
+            &name,
+            ENABLE_LB,
+            json!("true"),
+            None,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Removes `annotation` from Node `node`.
+async fn unannotate_node(client: Client, node: &str, annotation: &str) -> Result<(), String> {
+    let patch = json!({"metadata": {"annotations": {annotation: null}}});
+    Api::<Node>::all(client)
+        .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .map(drop)
+        .map_err(|e| format!("removing Node {node}'s annotation {annotation}: {e}"))
+}
+
+/// Sets `label` to `value` on Node `node`, or with null, removes it.
+/// Sets, or with a null `value` removes, Node `node`'s `label`; with `uid`, only while the Node has
+/// that UID, which the patch carries, so the API server refuses it for a Node made again.
+async fn label_node(
+    client: Client,
+    node: &str,
+    label: &str,
+    value: Value,
+    uid: Option<&str>,
+) -> Result<(), String> {
+    let mut metadata = serde_json::Map::new();
+    metadata.insert("labels".to_owned(), json!({label: value}));
+    if let Some(uid) = uid {
+        metadata.insert("uid".to_owned(), json!(uid));
+    }
+    match Api::<Node>::all(client)
+        .patch(
+            node,
+            &PatchParams::default(),
+            &Patch::Merge(&json!({"metadata": metadata})),
+        )
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status))
+            if uid.is_some() && (status.code == 409 || status.code == 422) =>
+        {
+            Err(format!(
+                "Node {node} isn't the one l8s chose, whose UID was {}: it was made again under that name, so l8s labels nothing; add it again with l8s node add or l8s node admit ({})",
+                uid.unwrap_or_default(),
+                status.message
+            ))
+        }
+        Err(e) => Err(format!("setting Node {node}'s label {label}: {e}")),
+    }
+}
+
+/// The label that has K3s's `ServiceLB` publish a `LoadBalancer`'s address on those Nodes alone.
+const ENABLE_LB: &str = "svccontroller.k3s.cattle.io/enablelb";
 
 /// Applies the custom resource definitions in `path` server-side, as field manager helm, taking
 /// their fields; a user who may not apply them keeps the cluster's.
@@ -990,6 +1382,100 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own"]
+    fn a_step_that_prints() {
+        Run::new(["sh", "-c", "echo l8s-step-printed"])
+            .run()
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own() {
+        let ran = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "plan::tests::a_step_that_prints",
+                "--test-threads=1",
+            ])
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr),
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        assert!(!stdout.contains("l8s-step-printed"), "{stdout}");
+        assert!(stderr.contains("l8s-step-printed"), "{stderr}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_node_made_again_under_its_name_takes_no_label_meant_for_the_one_before() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let nodes: Api<Node> = Api::all(client.clone());
+        let name = format!("l8s-plan-test-uid-{}", std::process::id());
+        // Tainted, so no other test's pod is scheduled to it.
+        let node: Node = serde_json::from_value(json!({
+            "metadata": {"name": name},
+            "spec": {"taints": [{"key": "l8s.lemonade-server.ai/plan-test", "effect": "NoSchedule"}]},
+        }))
+        .unwrap();
+        let make = || async {
+            nodes
+                .create(&kube::api::PostParams::default(), &node)
+                .await
+                .unwrap()
+                .metadata
+                .uid
+                .unwrap()
+        };
+        let before = make().await;
+        nodes
+            .delete(&name, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let after = make().await;
+        let label = |uid: &str| Kube::LabelNode {
+            node: name.clone(),
+            label: "l8s.lemonade-server.ai/plan-test".to_owned(),
+            value: "true".to_owned(),
+            uid: Some(uid.to_owned()),
+        };
+        let refused = label(&before).run(client.clone()).await;
+        let unlabeled = nodes.get(&name).await;
+        let set = label(&after).run(client.clone()).await;
+        let labeled = nodes.get(&name).await;
+        let deleted = nodes
+            .delete(&name, &kube::api::DeleteParams::default())
+            .await;
+        let labels = |node: Node| node.metadata.labels.unwrap_or_default();
+        let (unlabeled, labeled) = (labels(unlabeled.unwrap()), labels(labeled.unwrap()));
+        set.unwrap();
+        deleted.unwrap();
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("made again"), "{refused}");
+        assert!(!unlabeled.contains_key("l8s.lemonade-server.ai/plan-test"));
+        assert_eq!(
+            labeled
+                .get("l8s.lemonade-server.ai/plan-test")
+                .map(String::as_str),
+            Some("true")
+        );
+    }
+
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster() {
@@ -1051,8 +1537,11 @@ mod tests {
         let refused = refused.unwrap_err();
         assert!(elapsed < Duration::from_mins(1), "{elapsed:?}");
         assert!(refused.starts_with("too-big-"), "{refused}");
+        // Other tests may add Nodes to the cluster meanwhile, so only the memory counts.
         assert!(
-            refused.contains("'s pod requests 1000Ti of memory, more than any Node's allocatable memory: 0/1 nodes are available: 1 Insufficient memory."),
+            refused.contains(
+                "'s pod requests 1000Ti of memory, more than any Node's allocatable memory: "
+            ) && refused.contains("Insufficient memory"),
             "{refused}"
         );
     }

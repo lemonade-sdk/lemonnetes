@@ -24,6 +24,13 @@ tests:
           path: data["config.json"]
           pattern: '"anonymousPolicy": \["read"\]'
 
+  - it: lets l8s-push write every repository, and l8s-rocm-push, which a ROCm builder host holds, only the ROCm builds, whose more specific pattern zot applies
+    template: charts/zot/templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"accessControl": \{\s+"repositories": \{\s+"\*\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push"\], "actions": \["read", "create", "update"\]\}\]\s+\},\s+"l8s/builds/\*/rocm-\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push", "l8s-rocm-push"\], "actions": \["read", "create", "update"\]\}\]\s+\}\s+\}\s+\}'
+
   - it: keeps in each repository the tag last checked, the current release's, and the last two pushed, and deletes the rest
     template: charts/zot/templates/configmap.yaml
     asserts:
@@ -41,12 +48,15 @@ tests:
           count: 0
         template: charts/zot/templates/serviceaccount.yaml
 
-  - it: keeps zot on the node its nodeSelector names
+  - it: keeps zot on the server by its Node's name, which no host's kubelet can take
     template: charts/zot/templates/statefulset.yaml
     asserts:
       - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
+      - notExists:
           path: spec.template.spec.nodeSelector
-          value: {kubernetes.io/hostname: server-a}
 
   - it: requests CPU and memory for zot, and bounds its memory
     template: charts/zot/templates/statefulset.yaml

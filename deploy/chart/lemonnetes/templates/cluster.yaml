@@ -161,7 +161,7 @@ spec:
       # own boundary, and gVisor's refuses hostUsers: false (google/gvisor issue 13303).
       hostUsers: false
       {{- end }}
-      {{- if .Values.hosts }}
+      {{- if .Values.hostKinds }}
       # On the server, beside the code runner, so model-written code never runs on a workstation.
       {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}
@@ -353,7 +353,7 @@ spec:
     namespaceSelector:
       {{- toYaml $selector | nindent 6 }}
 {{- end }}
-{{- if .Values.hosts }}
+{{- if .Values.hostKinds }}
 {{- with include "l8s.mirrorPods" . | trim }}
 {{- if lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" (printf "%s-no-node-pods" $name) }}
 {{- fail (printf "these pods are mirrors of hosts' static pods, which the no-node-pods policy refuses only as they're created, so they keep the labels NetworkPolicy trusts: %s. Delete each, such as with kubectl -n <namespace> delete pod <name>; the policy keeps its kubelet from creating it again, and its static pod, which runs on, has no Pod for NetworkPolicy to admit" (splitList "\n" . | join ", ")) }}

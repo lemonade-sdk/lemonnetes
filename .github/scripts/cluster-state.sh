@@ -68,7 +68,7 @@ case "$flavor" in
   k3d) for node in k3d-l8s-server-0 k3d-l8s-agent-0 k3d-l8s-agent-1; do docker logs --tail 200 "$node"; done ;;
   join)
     docker exec l8s-join-server journalctl -u k3s --no-pager | tail -n 100
-    for host in host-2 host-3 host-4; do docker exec "l8s-join-$host" journalctl -u k3s-agent --no-pager | tail -n 100; done
+    for host in host-2 host-3 host-4 host-5; do docker exec "l8s-join-$host" journalctl -u k3s-agent --no-pager | tail -n 100; done
     ;;
   wsl)
     cat "$temp"/port-forward-{gateway,open-webui}.err.log

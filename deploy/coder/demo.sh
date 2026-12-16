@@ -6,7 +6,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|k3d|rancher-desktop" \
-    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE] [--host NODE]" >&2
+    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE]" >&2
   echo "       deploy/coder/demo.sh --sign-ins [--release NAME] [--namespace NAMESPACE]" >&2
   exit 2
 }
@@ -18,19 +18,17 @@ gateway_image=
 build_from_source=
 release=lemonade
 namespace=lemonade
-host=
 named=
 sign_ins=
 while [ $# -gt 0 ]; do
   case $1 in
-    --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace | --host) [ $# -ge 2 ] || usage ;;&
+    --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
     --distribution) distribution=$2 ;;
     --workspace) workspace=$2 ;;
     --workspace-image) workspace_image=$2 ;;
     --gateway-image) gateway_image=$2 ;;
     --release) release=$2 named=yes ;;
     --namespace) namespace=$2 ;;
-    --host) host=$2 ;;
     --build) build_from_source=yes; shift; continue ;;
     --sign-ins) sign_ins=yes; shift; continue ;;
     *) usage ;;
@@ -200,14 +198,13 @@ if ! helm -n "$namespace" status "$release" >/dev/null 2>&1; then
   first=(--labels l8s.lemonade-server.ai/demo=true --set devices=null --set backend=cpu --set service.type=ClusterIP)
 fi
 selector=app.kubernetes.io/instance=$release,app.kubernetes.io/component=lemonade
-hosts=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null | jq -b -r '.hosts // [] | .[].node' || true)
-if [ -n "$hosts" ]; then
-  # Several hosts: the release's node stays as it is, and the agents' engine runs on --host, or the first host.
-  [ -n "$host" ] || host=$(head -n 1 <<< "$hosts")
-  grep -qxF "$host" <<< "$hosts" || { echo "--host $host isn't one of the release's hosts: $(paste -sd " " <<< "$hosts")" >&2; exit 2; }
-  place=(--set "engines[0].host=$host")
+# Several hosts: the release's node stays the server's, and the agents' engine runs on every host its labels trust.
+place=()
+server=
+installed=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null || echo '{}')
+if [ -n "$(jq -b -r '.hostKinds // {} | keys[]' <<< "$installed")" ]; then
+  server=$(jq -b -r '.node' <<< "$installed")
 else
-  [ -z "$host" ] || { echo "--host is for a release with several hosts, and $release has none" >&2; exit 2; }
   node=$(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
   [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
   place=(--set node="$node")
@@ -224,6 +221,19 @@ engine=$(jq -b -c '.engines[0]' <<< "$values")
 gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$values")
 
 echo "== PostgreSQL, the agents namespace, and Coder"
+off_server() {
+  kubectl -n "$1" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
+    awk -v server="$server" 'NF == 2 && $2 != server { print $1 " on " $2 }'
+}
+# Before Coder's upgrade can replace them: a host that ran a pod here could read alice's key, or Coder's token,
+# which starts pods that read it, so the key is replaced below, and the marker kept until it is.
+if [ -n "$server" ]; then
+  exposed=$( { off_server coder; off_server agents; } | paste -sd, -)
+  if [ -n "$exposed" ]; then
+    echo "== Off the K3s server, $server, before Coder's upgrade: $exposed; alice's key is replaced once they're moved"
+    : > .demo/key-exposed
+  fi
+fi
 curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
 echo "bba93565fd7e55e64a258f61c419145fa07851853d19f5bf6d95bd4d7b2e20a2  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
@@ -258,6 +268,27 @@ helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/c
   --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
+# With several hosts, the chart's policy puts a pod in coder or agents on the K3s server only as the pod is
+# created, so pods from before their namespace's label, or before several hosts, are replaced.
+if [ -n "$server" ]; then
+  for ns in coder agents; do
+    [ -n "$(off_server "$ns")" ] || continue
+    echo "== Replacing $ns's pods off the K3s server, $server: $(off_server "$ns" | paste -sd, -)"
+    : > .demo/key-exposed
+    kubectl -n "$ns" rollout restart deployment
+    for deployment in $(kubectl -n "$ns" get deployment -o name); do
+      kubectl -n "$ns" rollout status "$deployment" --timeout=5m ||
+        { echo "$ns's $deployment didn't move to $server: a volume bound to another host, as local-path binds one, keeps its pod there; move the volume's data, or delete it to start over" >&2; exit 1; }
+    done
+    # Until the replaced pods have gone.
+    for _ in $(seq 60); do
+      [ -n "$(off_server "$ns")" ] || break
+      sleep 2
+    done
+    [ -z "$(off_server "$ns")" ] ||
+      { echo "pods in $ns still run off the K3s server, $server: $(off_server "$ns" | paste -sd, -)" >&2; exit 1; }
+  done
+fi
 
 echo "== The gateway's certificate for workspaces, and a Lemonnetes User for alice"
 tls=$(kubectl -n "$namespace" get deploy "$release-gateway" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
@@ -293,7 +324,15 @@ if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
 fi
 if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
   "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d --secret "agents/l8s-key-$alice_id"
+elif [ -f .demo/key-exposed ]; then
+  echo "== Replacing alice's key, which a host off the K3s server could read, and restarting the workspaces with the new one"
+  "$l8s" -n "$namespace" key rotate --as l8s-demo --as-group l8s:operators --secret "agents/l8s-key-$alice_id" --expires 7d
+  for deployment in $(kubectl -n agents get deployment -o name); do
+    kubectl -n agents rollout restart "$deployment"
+    kubectl -n agents rollout status "$deployment" --timeout=5m
+  done
 fi
+rm -f .demo/key-exposed
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
   --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes

@@ -126,7 +126,7 @@ tests:
 
   - it: with several hosts, says to delete each mirror of a host's static pod from before the no-node-pods policy
     set:
-      hosts: [{node: host-a, backend: cpu, devices: null}]
+      hostKinds: {cpu: {backend: cpu, devices: null}}
     kubernetesProvider:
       scheme:
         "v1/Pod":

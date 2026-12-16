@@ -99,9 +99,10 @@ impl Refusal {
                         Denial::UnknownDeployment
                         | Denial::DeploymentServesOtherLabel
                         | Denial::DeploymentServesOtherModel { .. }
-                        | Denial::RequestCut,
+                        | Denial::RequestCut
+                        | Denial::NodeNotTrusted { .. },
                     ) => {
-                        "the model's engine was removed, replaced, or retagged during this request: send it again"
+                        "the model's engine was removed, replaced, or retagged, or its host stopped being trusted for these tags, during this request: send it again"
                     }
                     Some(Denial::UnknownTool) => {
                         "no tool of that name serves this key: call one that tools/list lists"

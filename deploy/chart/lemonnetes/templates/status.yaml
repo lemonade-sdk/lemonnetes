@@ -1,8 +1,8 @@
-{{- /* With hosts, after Helm has applied the Models and the download and builds have run, a Job
+{{- /* With hostKinds, after Helm has applied the Models and the download and builds have run, a Job
 records on each Model whether the registry holds every image of it, as its Available condition,
 for kubectl and kube-state-metrics. It alone holds a token, which may only read and patch Models'
 status, and it reaches only zot and the API server. */}}
-{{- if and .Values.hosts .Values.models }}
+{{- if and .Values.hostKinds .Values.models }}
 {{- $served := list }}
 {{- range include "l8s.engines" . | fromJsonArray }}
 {{- $served = append $served (include "l8s.modelObject" (list $ .model)) }}

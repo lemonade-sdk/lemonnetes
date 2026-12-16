@@ -99,7 +99,11 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
         live::queues(client.clone(), settings)
     );
     let lemonades = lemonades?;
-    let (hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
+    let (mut hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
+    hosts.push_str(&admission(
+        &nodes,
+        crate::node::admitted(client.clone()).await,
+    ));
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
     let (engines, engines_ready) = engines(client.clone(), settings, &lemonades, &queues).await?;
     let certificate = match gateway_secret(client, settings).await {
@@ -121,6 +125,19 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
             .join("\n"),
         hosts_ready && parts_ready && engines_ready,
     ))
+}
+
+/// What to say of the hosts that joined but no cluster admin admitted, of `nodes` and `admitted`,
+/// the admitted hosts' admissions, or why they're unknown, such as to someone who can't read them.
+fn admission(
+    nodes: &[Node],
+    admitted: Result<BTreeMap<String, crate::node::Admission>, String>,
+) -> String {
+    match admitted {
+        Ok(admitted) => crate::node::unadmitted_note(&crate::kinds::unadmitted(nodes, &admitted))
+            .map_or_else(String::new, |note| format!("{note}.\n")),
+        Err(e) => format!("Admitted hosts: unknown, {e}\n"),
+    }
 }
 
 /// Each host's table row, with its GPU memory from its Lemonade's pod, or else from node-exporter
@@ -1493,6 +1510,24 @@ mod tests {
             pick(&single, Part::Gateway, Some("agent-2"), "l").unwrap_err(),
             "no gateway pod on agent-2: gateway runs on agent-0"
         );
+    }
+
+    #[test]
+    fn admission_someone_can_t_read_is_unknown_and_status_goes_on() {
+        let forbidden = "reading ConfigMap kube-system/l8s-admitted-hosts: configmaps \"l8s-admitted-hosts\" is forbidden";
+        assert_eq!(
+            admission(&[], Err(forbidden.to_owned())),
+            format!("Admitted hosts: unknown, {forbidden}\n")
+        );
+        let joined: Node = serde_json::from_value(serde_json::json!({
+            "metadata": {"name": "host-2", "annotations": {crate::hardware::HARDWARE: "{\"backend\":\"cpu\"}"}},
+        }))
+        .unwrap();
+        assert!(
+            admission(&[joined], Ok(BTreeMap::new()))
+                .starts_with("host-2 joined, but no cluster admin admitted it"),
+        );
+        assert_eq!(admission(&[], Ok(BTreeMap::new())), "");
     }
 
     #[test]

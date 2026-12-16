@@ -1,20 +1,17 @@
 {{- if .Values.zot.enabled }}
-{{- if not .Values.hosts }}
-{{- fail "zot holds the images hosts mount: set hosts, or zot.enabled=false" }}
-{{- end }}
+{{- /* On one host too, so the first upgrade with hostKinds finds the registry there to push to. */}}
+{{- include "l8s.zotOnServer" . }}
 {{- if not .Values.registry.clients }}
 {{- fail "with zot, set registry.clients to the addresses nodes pull from, such as the hosts' subnet" }}
 {{- end }}
-{{- if not .Values.registry.existingSecret }}
 {{- /* Kept across upgrades, so a push never needs a new password. */}}
 {{- $password := dig "data" "password" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push" | default dict) | b64dec }}
+{{- $rocmPassword := dig "data" "password" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-rocm-push" | default dict) | b64dec }}
 {{- $htpasswd := dig "data" "htpasswd" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-htpasswd" | default dict) | b64dec }}
-{{- if not $password }}
-{{- $password = randAlphaNum 32 }}
-{{- $htpasswd = "" }}
-{{- end }}
-{{- if not $htpasswd }}
-{{- $htpasswd = htpasswd "l8s-push" $password }}
+{{- if not (and $password $rocmPassword (contains "l8s-rocm-push:" $htpasswd)) }}
+{{- $password = $password | default (randAlphaNum 32) }}
+{{- $rocmPassword = $rocmPassword | default (randAlphaNum 32) }}
+{{- $htpasswd = printf "%s\n%s" (htpasswd "l8s-push" $password) (htpasswd "l8s-rocm-push" $rocmPassword) }}
 {{- end }}
 # The download Job's credential, which only it mounts.
 apiVersion: v1
@@ -29,6 +26,19 @@ data:
   username: {{ "l8s-push" | b64enc }}
   password: {{ $password | b64enc }}
 ---
+# The ROCm build Jobs' credential, which they mount on a host: it writes only ROCm builds.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: l8s-registry-rocm-push
+  labels:
+    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+type: kubernetes.io/basic-auth
+data:
+  username: {{ "l8s-rocm-push" | b64enc }}
+  password: {{ $rocmPassword | b64enc }}
+---
 apiVersion: v1
 kind: Secret
 metadata:
@@ -41,7 +51,6 @@ metadata:
 data:
   htpasswd: {{ printf "%s\n" $htpasswd | b64enc }}
 ---
-{{- end }}
 # zot's own chart can't turn off its ServiceAccount's token, so this one, which zot uses, does.
 apiVersion: v1
 kind: ServiceAccount

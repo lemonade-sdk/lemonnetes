@@ -43,7 +43,7 @@
 "/sys/class/kfd/kfd/topology/nodes" = "Reads a host's GPU memory from amdgpu's KFD, which CI's runners have no GPU for. live.rs's tests read the same files from a Strix Halo's capture"
 
 ["docs/playbooks/run-the-demo.md"."## Set it up"]
-"--host host-2" = "Needs a second physical host. The run-the-demo job runs On one host's demo.sh instead"
+"demo.sh --distribution k3s --release lemonade" = "Needs two or more physical hosts. The run-the-demo job runs On one host's demo.sh instead, and the e2e-hosts job runs demo.sh on k3d's hosts"
 "helm unittest deploy/chart/lemonnetes | grep" = "Needs Claude Code, git, and Helm in the workspace, which CI's workspace image lacks"
 
 ["docs/playbooks/run-the-demo.md"."## What you'll see"]
@@ -52,8 +52,10 @@
 "git fetch demo:lemonnetes" = "Fetches the branch Claude Code wrote in the workspace"
 
 ["docs/playbooks/several-hosts.md"."## Set up the hosts"]
-"-f hosts.yaml --timeout 30m" = "Needs the physical hosts above. The e2e-hosts job installs this commit's chart on k3d's, with tests/e2e/hosts.yaml"
 "export L8S_AS=$USER" = "Sets L8S_AS in the reader's shell only, as each job sets it in its environment"
+
+["docs/playbooks/several-hosts.md"."## Override with values"]
+"-f hosts.yaml --timeout 30m" = "Needs the physical hosts above. The e2e-hosts job installs this commit's chart on k3d's, with tests/e2e/hosts.yaml"
 
 ["docs/playbooks/several-hosts.md"."## Name GPUs by product"]
 "product-names.yaml" = "Needs AMD GPUs"

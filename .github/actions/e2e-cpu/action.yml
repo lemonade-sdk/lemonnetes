@@ -18,7 +18,7 @@ inputs:
     description: Serve the gateway from a LoadBalancer Service the cluster provides, and test it at its node's address.
     default: "false"
   hosts:
-    description: Install on a k3d server and two agents with tests/e2e/hosts.yaml, a Lemonade on each agent, with the registry's certificate in $RUNNER_TEMP/registry.
+    description: Install on a k3d server and two agents with tests/e2e/hosts.yaml, each agent labeled a host, with the registry's certificate in $RUNNER_TEMP/registry.
     default: "false"
   proxy:
     description: An HTTP proxy at an IP address, which the download Job reaches the internet through.
@@ -34,7 +34,7 @@ inputs:
       Lemonade takes without a restart, and of its pin checks; or none, for a job whose own steps come next.
     default: all
   engines:
-    description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, only those whose recipe is llamacpp. A test marked with engines the install doesn't declare is deselected.
+    description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, hosts.yaml's engines replace them. A test marked with engines the install doesn't declare is deselected.
     default: ""
 
 runs:
@@ -102,9 +102,10 @@ runs:
         if unknown:
             raise SystemExit(f"tests/e2e/engines.json has no engines {sorted(unknown)}")
         if os.environ["HOSTS"] == "true":
-            # Hosts serve llamacpp models only, for now, and hosts.yaml places their engines.
-            recipes = {model["name"]: model["recipe"] for model in values["models"]}
-            keep = [name for name in keep if recipes[engines[name]["model"]] == "llamacpp"]
+            # Each host's kind sets its recipes' backend.
+            for model in values["models"]:
+                options = model.get("recipeOptions", {})
+                options.pop(f"{model['recipe']}_backend", None)
         values["engines"] = [engine for engine in values["engines"] if engine["name"] in keep]
         served = {engine["model"] for engine in values["engines"]}
         values["models"] = [model for model in values["models"] if model["name"] in served]
@@ -147,6 +148,10 @@ runs:
           kubectl -n lemonade create secret generic l8s-registry-tls \
             --from-file="$RUNNER_TEMP/registry/tls.crt" --from-file="$RUNNER_TEMP/registry/tls.key" --from-file="$RUNNER_TEMP/registry/ca.crt"
           values+=(-f tests/e2e/hosts.yaml)
+          # As a cluster admin trusts each host, under a prefix no node may label itself with.
+          kubectl label node k3d-l8s-agent-0 node-restriction.kubernetes.io/l8s-host-kind=cpu \
+            node-restriction.kubernetes.io/l8s-tag-finance=true node-restriction.kubernetes.io/l8s-tag-legal=true
+          kubectl label node k3d-l8s-agent-1 node-restriction.kubernetes.io/l8s-host-kind=cpu
         fi
         if [ -n "$PROXY" ]; then
           values+=(--set "proxy.https=$PROXY")
@@ -199,6 +204,17 @@ runs:
           kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
         fi
 
+    - name: A namespace admin upgrades a release on one host with l8s install --values, which reads nothing outside its namespace
+      if: inputs.install-as == 'namespace-admin' && inputs.gateway == 'true'
+      shell: bash
+      run: |
+        source .github/scripts/annotate-failures.sh 'namespace-admin upgrade'
+        echo 'settings: {ctx_size: 8192}' > "$RUNNER_TEMP/same-context.yaml"
+        # As the namespace admin, in Helm's requests and l8s's own, with a config.json of its own, so the steps after
+        # act as before.
+        HELM_KUBEASUSER=ci-namespace-admin L8S_AS=ci-namespace-admin L8S_CHART=deploy/chart/lemonnetes PATH="$RUNNER_TEMP/bin:$PATH" \
+          XDG_CONFIG_HOME="$RUNNER_TEMP/namespace-admin-config" l8s install --no-k3s --values "$RUNNER_TEMP/same-context.yaml"
+
     - name: Upgrade to this commit's chart with the playbook's CPU-only command and the test model declared, which keeps the base chart's download and the keys
       if: inputs.upgrade-from
       shell: bash
@@ -212,7 +228,7 @@ runs:
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the several-hosts playbook says, from this commit's chart.
         version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-        python .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade, or move from one host" "$RUNNER_TEMP/crds" --language bash --count 1 \
+        python .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade" "$RUNNER_TEMP/crds" --language bash --containing 'helm show crds' --count 1 \
           --replace "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version" deploy/chart/lemonnetes
         bash -euo pipefail "$RUNNER_TEMP/crds/1.sh"
         helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu -f tests/e2e/models.yaml \

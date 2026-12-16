@@ -116,6 +116,7 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
             engine_service: Some(ServiceRef {
                 name: name.to_owned(),
             }),
+            host_kind: None,
         },
         status: None,
     }

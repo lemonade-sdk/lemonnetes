@@ -233,6 +233,14 @@
                     ],
                     "type": "object"
                   },
+                  "hostKind": {
+                    "description": "With several hosts, the kind of host the chart placed the engine on by `node`'s labels.\nControl then serves it only while `node` is labeled\n`node-restriction.kubernetes.io/l8s-host-kind` with this kind, and\n`node-restriction.kubernetes.io/l8s-tag-<tag>=true` for every tag of its label, at each\ndecision. Unset: control reads none of `node`'s labels.",
+                    "maxLength": 63,
+                    "minLength": 1,
+                    "nullable": true,
+                    "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+                    "type": "string"
+                  },
                   "model": {
                     "description": "The `metadata.name` of the Model it serves.",
                     "maxLength": 253,

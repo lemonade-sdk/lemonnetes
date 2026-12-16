@@ -17,7 +17,9 @@ use crate::call::{
     Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
     ThinkingSwitch,
 };
-use crate::crd::{Model, ModelDeployment, Session, Thinking, Tool, User};
+use crate::crd::{
+    HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
+};
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -129,6 +131,9 @@ struct Started {
     model_uid: Option<String>,
     node: String,
     node_uid: Option<String>,
+    /// The labels its Node had to carry when it started, which it must still carry, even once
+    /// its deployment is gone.
+    trust: Vec<(String, String)>,
 }
 
 /// A session and the person it belongs to, as the caches have them now.
@@ -155,7 +160,19 @@ struct Engine {
     version_of: String,
     /// The `metadata.name` of its `Model`.
     model: String,
+    /// With a host kind, the labels its Node must carry, each as `(key, value)`: the kind's, then
+    /// each tag's of its label.
+    trust: Vec<(String, String)>,
     thinking: Option<ThinkingSwitch>,
+}
+
+/// The first of `trust`'s labels, as `key=value`, that `node` lacks.
+fn lacking(node: Option<&Node>, trust: &[(String, String)]) -> Option<String> {
+    let labels = node.and_then(|n| n.metadata.labels.as_ref());
+    trust
+        .iter()
+        .find(|(key, value)| labels.and_then(|l| l.get(key)) != Some(value))
+        .map(|(key, value)| format!("{key}={value}"))
 }
 
 impl Candidate {
@@ -180,6 +197,7 @@ enum Unaccepted {
 /// Why an accepted engine can't take work now.
 enum Unready {
     NodeNotFound,
+    NodeNotTrusted { label: String },
     NodeNotReady,
     NodeCordoned,
     NoEngineService,
@@ -401,6 +419,21 @@ impl Control {
             });
         }
         let node_seen = self.get(&self.inner.stores.nodes, &spec.node);
+        let label = Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for));
+        let trust = spec
+            .host_kind
+            .iter()
+            .flat_map(|kind| {
+                std::iter::once((HOST_KIND_LABEL.to_owned(), kind.clone())).chain(label.tags().map(
+                    |tag| {
+                        (
+                            format!("{TAG_LABEL_PREFIX}{}", tag.as_str()),
+                            "true".to_owned(),
+                        )
+                    },
+                ))
+            })
+            .collect();
         let fields = |sampling| match serde_json::to_value(sampling) {
             Ok(serde_json::Value::Object(fields)) => fields,
             _ => serde_json::Map::new(),
@@ -415,7 +448,7 @@ impl Control {
             model_uid: model.uid(),
             model_created: model.creation_timestamp().map(|t| t.0),
             served: model.spec.name.clone(),
-            label: Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for)),
+            label,
             node: spec.node.clone(),
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
@@ -425,6 +458,7 @@ impl Control {
                 .cloned()
                 .unwrap_or_else(|| deployment.name_any()),
             model: spec.model.clone(),
+            trust,
             thinking,
         })
     }
@@ -475,6 +509,9 @@ impl Control {
             .as_ref()
             .filter(|_| engine.node_uid.is_some())
             .ok_or(Unready::NodeNotFound)?;
+        if let Some(label) = lacking(Some(node), &engine.trust) {
+            return Err(Unready::NodeNotTrusted { label });
+        }
         let ready = node
             .status
             .as_ref()
@@ -589,6 +626,11 @@ impl Control {
         let (status, reason, message) = match self.readiness(deployment, &engine) {
             Ok(_) => (true, "EngineReady", String::new()),
             Err(Unready::NodeNotFound) => (false, "NodeNotFound", format!("no Node {node}")),
+            Err(Unready::NodeNotTrusted { label }) => (
+                false,
+                "NodeNotTrusted",
+                format!("Node {node} isn't labeled {label}"),
+            ),
             Err(Unready::NodeNotReady) => {
                 (false, "NodeNotReady", format!("Node {node} isn't Ready"))
             }
@@ -843,6 +885,7 @@ impl Control {
                         model_uid: engine.model_uid.clone(),
                         node: engine.node.clone(),
                         node_uid: engine.node_uid.clone(),
+                        trust: engine.trust.clone(),
                     });
                 })
         };
@@ -880,6 +923,9 @@ impl Control {
         policy::serves(&holder.label, &engine.label)?;
         match self.readiness(&deployment, &engine) {
             Ok(endpoint) => Ok((engine, endpoint)),
+            Err(Unready::NodeNotTrusted { .. }) => {
+                Err(Denial::NodeNotTrusted { node: engine.node })
+            }
             Err(Unready::NodeNotFound | Unready::NodeNotReady | Unready::NodeCordoned) => {
                 Err(Denial::NodeNotReady { node: engine.node })
             }
@@ -891,11 +937,12 @@ impl Control {
 
     /// Whether `request`'s session may still use it: the same live, unexpired session, its
     /// `User`, and its clearance, and once it has started, its Node, never deleted or created
-    /// again, its `Model`, if it stands, never created again, and its deployment, if it stands,
-    /// and every live later version of its engine, each serving exactly the session's label. So
-    /// a deployment deleted lets its open answers finish, and a retagged engine cuts them.
-    /// Readiness isn't checked again, so a started stream finishes on a node that has since gone
-    /// not ready or been cordoned.
+    /// again and still carrying the host labels it started under, its `Model`, if it stands,
+    /// never created again, and its deployment, if it stands, and every live later version of
+    /// its engine, each serving exactly the session's label. So a deployment deleted lets its
+    /// open answers finish, and a retagged engine or a host's lost label cuts them. Readiness
+    /// isn't checked again, so a started stream finishes on a node that has since gone not ready
+    /// or been cordoned.
     fn still_allowed(&self, request: &Request) -> Result<(), Denial> {
         let session = self
             .get(&self.inner.stores.sessions, &request.session)
@@ -911,10 +958,15 @@ impl Control {
         };
         let node = self.get(&self.inner.stores.nodes, &started.node);
         let model = self.get(&self.inner.stores.models, &started.model);
-        if node.and_then(|n| n.uid()) != started.node_uid
+        if node.as_ref().and_then(|n| n.uid()) != started.node_uid
             || model.is_some_and(|m| m.uid() != started.model_uid)
         {
             return Err(Denial::RequestCut);
+        }
+        if lacking(node.as_deref(), &started.trust).is_some() {
+            return Err(Denial::NodeNotTrusted {
+                node: started.node.clone(),
+            });
         }
         for deployment in self.inner.stores.deployments.state() {
             let Ok(engine) = self.engine(&deployment) else {

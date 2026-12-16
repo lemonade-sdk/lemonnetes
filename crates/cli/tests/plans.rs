@@ -87,6 +87,7 @@ fn join(dir: &Path, flags: &[&str], proxy: Option<&str>) -> String {
             "token": format!("K10{}::abcdef.0123456789abcdef", "0a".repeat(32)),
             "registryCa": include_str!("fixtures/gateway.pem"),
             "onK3sNetworks": true,
+            "joinId": "01234567890123456789012345678901",
         })
         .to_string(),
     )
@@ -208,8 +209,13 @@ fn install_passes_the_shell_s_proxy_to_k3s_and_the_chart() {
     assert!(!plan.contains("l8s-proxy.env"), "{plan}");
     assert_chart_proxied(&plan);
     if runs_here("systemd", Path::new(SYSTEMD).exists()) {
-        let plan = install(&dir, &[], Some(PROXY));
-        assert_k3s_proxied(&plan, PROXY_SHOWN);
+        // The registry's host, which K3s reaches directly, as a joined host does the server.
+        let plan = install(
+            &dir,
+            &["--registry-host", "server.example.lan"],
+            Some(PROXY),
+        );
+        assert_k3s_proxied(&plan, &format!("{PROXY_SHOWN},server.example.lan"));
         assert_chart_proxied(&plan);
         let plan = install(&dir, &[], None);
         assert!(!plan.contains("l8s-proxy"), "{plan}");
