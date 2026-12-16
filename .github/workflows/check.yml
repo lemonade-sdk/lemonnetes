@@ -2990,30 +2990,31 @@ jobs:
       matrix:
         include:
           - playbook: preventative-healthcare
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > campaign.json'
             values: .llm.model
             # Qwen3-0.6B picked no agent to speak, and returned no criteria.
             model: Qwen3-4B-Instruct-2507-GGUF
-            run: Run a campaign
             check: >-
               jq -e '.status == "completed" and (.criteria.criteria | length > 0) and .summary.drafts_generated > 0
               and (.emails[0].content | test("colonoscopy"; "i") and test("555-0100"))' campaign.json
             summary: jq -r '"\(.summary.matched_patients) patients matched, \(.summary.drafts_generated) drafts"' campaign.json
           - playbook: ai-report-generator
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > report.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            run: Write a report
             check: >-
               jq -e '(.sections | length > 1) and all(.sections[].content; length > 0 and (startswith("*Content generation failed") | not))
               and (.final_report | test("EPYC") and test("Instinct"))' report.json
             summary: jq -r '"\(.metadata.section_count) sections, \(.metadata.total_words) words"' report.json
           - playbook: mri-analysis
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > analysis.json'
             values: .llm.model
             model: Gemma-3-4b-it-GGUF
-            run: Analyze a scan
             # The prompt's last section, so a report cut off at the app's 2,048 tokens fails.
             check: jq -e '.state == "done" and (.result.report | test("Technical Quality") and test("brain"; "i"))' analysis.json
             summary: jq -r '"a report of \(.result.report | length) characters"' analysis.json
           - playbook: agentic-rag
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $answer > answer.json'
             model: Qwen3-4B-Instruct-2507-GGUF
             values: .llm.model
             # Its embedding model needs an engine of its own, beside the chat model's.
@@ -3022,14 +3023,13 @@ jobs:
               engines:
                 - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
                 - {name: embed, model: Qwen3-Embedding-0.6B-GGUF, tags: [], ctxSize: 8192}
-            run: Ask a question
             check: >-
               jq -e '(.answer | test("4417")) and (.citations | length > 0) and (.citations[0].source == "roster.txt")' answer.json
             summary: jq -r '"\(.citations | length) citation, answering \(.answer | length) characters"' answer.json
           - playbook: financial-stock-intelligence
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > analysis.json; ConvertTo-Json -Depth 100 -InputObject $chat > chat.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            run: Run an analysis
             # Its playbook adds this to the shared step's l8s connect.
             connect: --internet
             # Without Yahoo Finance's data, the app asks the model nothing.
@@ -3039,6 +3039,7 @@ jobs:
               jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not) and test("risk"; "i")' chat.json
             summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json
           - playbook: agentic-testing
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its playbook adds this to the shared step's l8s connect, for the browser.
@@ -3049,24 +3050,23 @@ jobs:
               engineParallel: 1
               engines:
                 - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
-            run: Run a test
             # Qwen3-4B answers PASS without the browser reaching the result, so the check asserts what the browser and the agent did.
             check: >-
               jq -e '.results[0].status == "completed" and (.pytest | test("def test_"))' testing.json &&
               grep -q 'Page Title: AMD - Wikipedia' testing.log
             summary: jq -r '"\(.results[0].iterations) steps, verdict \(.results[0].result | split("\n")[0])"' testing.json
           - playbook: autogen-studio
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            run: Run a team
             check: >-
               jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[].content]
               | any(. == "7006652.0"))' team.json
             summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.run.status)"' team.json
           - playbook: agentic-translation
+            ps-save: '$turns | ForEach-Object { ConvertTo-Json -Depth 100 -Compress -InputObject $_ } > translation.ndjson'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            run: Translate a text
             check: jq -se 'any(.agent == "judge") and (map(select(.agent == "action")) | last | .content | test("jardin"; "i"))' translation.ndjson
             summary: jq -rs '"\(length) turns, \(map(select(.agent == "judge")) | length) verdicts"' translation.ndjson
           - playbook: deskside-secure-agent-gateway
@@ -3080,7 +3080,6 @@ jobs:
               engineParallel: 1
               engines:
                 - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
-            run: Run an agent
             check: >-
               jq -e '.is_error == false' agent.json &&
               jq -se 'any(.event == "axis.toolcall" and .decision == "allow" and (.command.argv_redacted[2] | test("ROCM_OK")))
@@ -3092,11 +3091,16 @@ jobs:
               grep -q '^503 ' failclosed.txt &&
               l8s logs gateway | jq -se --arg uid "$(kubectl -n lemonade get l8suser bob -o jsonpath='{.metadata.uid}')"
               'any(.target == "audit" and .fields."user.id" == $uid and .fields."l8s.action" == "request_completed")'
+            ps-check: >-
+              jq -e '.is_error == false' agent.json &&
+              grep -q '^502 frontier .*fetch failed' leg.log &&
+              grep -q 'refused: the audit database /nowhere/audit.db' leg.log &&
+              grep -q '^503 ' leg.log
             summary: jq -rs '"\(map(select(.event == "llm.request")) | length) model calls and \(map(select(.event == "axis.toolcall")) | length) commands in the audit"' audit.ndjson
           - playbook: clinical-diagnostic-assistant
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $bundle > bundle.json'
             values: .pipeline.llmModel
             model: Gemma-3-4b-it-GGUF
-            run: Analyze a note
             # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
             connect: --internet
             check: >-
@@ -3105,16 +3109,38 @@ jobs:
             summary: >-
               jq -r '"\([.entry[].resource | select(.resourceType == "RiskAssessment")] | length) diagnoses,
               \(.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion)"' bundle.json
+          - playbook: chat
+            model: Qwen3-0.6B-GGUF
+            # alice's key is at finance, so an engine serves that tag.
+            install: |
+              models: [Qwen3-0.6B-GGUF]
+              engines:
+                - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance]}
+            # A certificate for localhost, alice at finance, and her first password, as a person would make them.
+            before: |
+              openssl req -x509 -newkey rsa:2048 -nodes -keyout chat.key -out chat.crt -subj /CN=localhost -addext subjectAltName=DNS:localhost -days 1
+              l8s user add alice --clearance finance
+              password=$(openssl rand -hex 12)
+              echo "::add-mask::$password"
+              printf 'CHAT_PASSWORD=%s\npassword=%s\nemail=alice@example.com\n' "$password" "$password" >> "$GITHUB_ENV"
+              # alice's key is issued as a member of l8s:operators, as the admission policy requires.
+              printf 'L8S_AS=ci-operator\nL8S_AS_GROUPS=l8s:operators\n' >> "$GITHUB_ENV"
+            # The policies on the page, then the answer, which Check it from the shell prints.
+            check: grep -qx 2 leg.log && grep -qx 42 leg.log
+            summary: echo "an answer through LibreChat, at finance"
     env: &blueprint-env
       PLAYBOOK: docs/playbooks/blueprints/${{ matrix.playbook }}.md
       # The file in the blueprint's folder that names its model, and the model's place in it, which the job sets to its own.
       FILE: ${{ matrix.file || 'chart/values.yaml' }}
       VALUES: ${{ matrix.values }}
       MODEL: ${{ matrix.model }}
-      RUN: ${{ matrix.run }}
       CONNECT: ${{ matrix.connect }}
       INSTALL: ${{ matrix.install }}
+      BEFORE: ${{ matrix.before }}
       CHECK: ${{ matrix.check }}
+      # A PowerShell line that writes the run's objects where the check reads them, and the check of that run.
+      PS_SAVE: ${{ matrix.ps-save }}
+      PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
     steps: &blueprint-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3140,9 +3166,6 @@ jobs:
           kind load docker-image l8s-gateway:ci --name l8s
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
-          # The playbooks name K3s's class; kind's runs the same provisioner as standard.
-          kubectl get storageclass standard -o json |
-            jq '{apiVersion, kind, metadata: {name: "local-path"}, provisioner, reclaimPolicy, volumeBindingMode}' | kubectl apply -f -
           # A blueprint that sends many requests at once waits for the CPU's slots longer than the gateway's 300 seconds.
           echo 'gateway: {slotWaitSeconds: 600}' > "$RUNNER_TEMP/slow.yaml"
           # A blueprint whose models need engines of their own names them all in its own values.
@@ -3160,41 +3183,25 @@ jobs:
           || hashFiles(format('deploy/blueprints/{0}/image/*/Dockerfile', matrix.playbook)) != '' }}
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
-      - name: The playbook's steps as written, with this job's model, and what the blueprint makes through the gateway
+      - name: The job's own setup for the playbook
+        if: ${{ matrix.before }}
+        run: bash -euo pipefail -c "$BEFORE"
+
+      - name: The playbook's steps as written, in bash, with this job's model, and what the blueprint makes through the gateway
         timeout-minutes: ${{ inputs.full && 120 || 50 }}
         run: |
           source .github/scripts/annotate-failures.sh "${PLAYBOOK##*/}"
-          step() { bash .github/scripts/playbook-step.sh "$@"; }
-          script=$RUNNER_TEMP/blueprint.sh
-          {
-            step "$PLAYBOOK" "## Install it" 1
-            step docs/playbooks/blueprints/README.md "## Set up a namespace" flat
-            for n in 2 3 4 5 6 7 8 9; do
-              block=$(step "$PLAYBOOK" "## Install it" "$n")
-              printf '%s\n' "$block"
-              # A step that builds a blueprint's images loads each archive as the README says, into this job's cluster.
-              if grep -q 'docker buildx build' <<< "$block"; then
-                while read -r tar; do
-                  step docs/playbooks/blueprints/README.md "## Build a blueprint's image" flat |
-                    sed "s/l8s-bp-<name>.tar/$tar/; s/<cluster>/l8s/" | grep -x 'kind load image-archive .*' ||
-                    { echo "::error::The README's Build a blueprint's image section has no kind load line, as this job expects"; exit 1; }
-                done < <(grep -o 'dest=[^,]*' <<< "$block" | cut -d= -f2)
-              fi
-            done
-            step "$PLAYBOOK" "## $RUN" flat
-          } > "$script"
-          values=deploy/blueprints/${{ matrix.playbook }}/$FILE
-          [ "$(yq "$VALUES | type" "$values")" = '!!str' ] || { echo "::error::$values names no model at $VALUES, as this job expects; update the job with it"; exit 1; }
-          yq -i "$VALUES = strenv(MODEL)" "$values"
-          if [ -n "$CONNECT" ]; then
-            # shellcheck disable=SC2016 # The playbook's $ns, as its line reads.
-            connect='l8s connect "$ns" --user bob'
-            grep -qxF -- "$connect" "$script" || { echo "::error::The shared step no longer runs '$connect' as this job expects; update the job with it"; exit 1; }
-            grep -qF -- "with \`$CONNECT\` added to \`l8s connect\`" "$PLAYBOOK" || { echo "::error::The playbook no longer adds $CONNECT to l8s connect as this job expects; update the job with it"; exit 1; }
-            # The first only: a playbook that closes the internet after a download connects again without it.
-            sed -i "0,/^$connect\$/s//& $CONNECT/" "$script"
+          name=$(basename "$PLAYBOOK" .md)
+          if [ -n "$VALUES" ]; then
+            values=deploy/blueprints/$name/$FILE
+            [ "$(yq "$VALUES | type" "$values")" = '!!str' ] || { echo "::error::$values names no model at $VALUES, as this job expects; update the job with it"; exit 1; }
+            yq -i "$VALUES = strenv(MODEL)" "$values"
           fi
-          bash -euo pipefail "$script"
+          if [ -n "$CONNECT" ]; then
+            grep -qF -- "with \`$CONNECT\` added to \`l8s connect\`" "$PLAYBOOK" || { echo "::error::The playbook no longer adds $CONNECT to l8s connect as this job expects; update the job with it"; exit 1; }
+          fi
+          git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
+          bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
           # Each command as it runs, so a failure's annotation shows which check failed.
           bash -euo pipefail -xc "$CHECK"
           echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
@@ -3205,6 +3212,22 @@ jobs:
       - name: The key sidecar's per-model path, and the malformed ones it leaves to the gateway
         if: ${{ matrix.playbook == 'preventative-healthcare' }}
         run: bash .github/scripts/key-sidecar-check.sh bp-health aimsb-preventative-healthcare-ph aimsb-preventative-healthcare "$MODEL"
+
+      - name: The playbook's removal, then its steps again in PowerShell, and the same check on what they make
+        timeout-minutes: ${{ inputs.full && 120 || 50 }}
+        run: |
+          source .github/scripts/annotate-failures.sh "${PLAYBOOK##*/} in PowerShell"
+          name=$(basename "$PLAYBOOK" .md)
+          bash .github/scripts/blueprint-leg.sh "$name" bash remove
+          # The bash run's files, so the check reads only what PowerShell makes.
+          comm -13 <(sort "$RUNNER_TEMP/untracked") <(git ls-files --others --exclude-standard | sort) | xargs -r -d '\n' rm -f --
+          # PowerShell 7 on Linux, not the Windows PowerShell 5.1 that the playbooks' Windows readers may run.
+          # shellcheck disable=SC2016 # PowerShell's own expression.
+          pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
+          ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
+          bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
+          bash -euo pipefail -xc "$PS_CHECK"
+          bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -3222,7 +3245,11 @@ jobs:
       matrix:
         include:
           - playbook: pdf-to-podcast
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > status.json; ConvertTo-Json -Depth 100 -InputObject $transcript > transcript.json'
             file: chart/values.yaml
+            # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
+            before: ""
+            ps-check: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its speech model needs an engine of its own, and its longest request was 5,727 tokens.
@@ -3231,7 +3258,6 @@ jobs:
               engines:
                 - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
                 - {name: speech, model: kokoro-v1, tags: []}
-            run: Make a podcast
             # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
             connect: --internet
             check: >-

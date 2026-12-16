@@ -169,7 +169,7 @@ Lint fails unless a job runs each bash block in the README and `docs/`, and each
 
 Another runs the [several-hosts playbook](../docs/playbooks/several-hosts.md)'s steps 1 to 4 as written, on hosts in containers, one behind ufw, and restarts a host's agent after its join token expires.
 
-The blueprints job runs each [blueprint playbook](../docs/playbooks/blueprints/README.md#the-blueprints)'s steps as written, on kind, one playbook per runner, with a catalog model small enough for the CPU in place of the playbook's, and checks what the blueprint makes through the gateway with bob's key. PDF to podcast's leg runs nightly, since its podcast alone took 17 minutes on a 32-core host.
+The blueprints job runs each [blueprint playbook](../docs/playbooks/blueprints/README.md#the-blueprints)'s steps as written, on kind, one playbook per runner, with a catalog model small enough for the CPU in place of the playbook's, and checks what the blueprint makes through the gateway with bob's key. It runs them in bash, removes the blueprint as the README says, then runs them again in PowerShell 7 on Linux, with the same check: Windows PowerShell 5.1 doesn't run them. [blueprint-blocks.sh](scripts/blueprint-blocks.sh) extracts each playbook's blocks with docs-blocks.py. PDF to podcast's leg runs nightly, since its podcast alone took 17 minutes on a 32-core host.
 
 A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
 
