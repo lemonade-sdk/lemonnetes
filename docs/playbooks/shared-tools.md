@@ -22,10 +22,11 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    sed "s#image: $image\$#&@$digest#" sandbox-with-extensions.yaml > agent-sandbox.yaml
    kubectl apply --server-side -f agent-sandbox.yaml
    kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
+   kubectl label namespace agent-sandbox-system l8s.lemonade-server.ai/on-server=true
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason.
+   The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason. On [several hosts](several-hosts.md), the namespace's label keeps the controller, whose token creates pods in every namespace, on the K3s server. Installed before the chart, restart it again after the chart's install.
 
 2. Turn tools on, with the tags whose data the code runner may receive. Without tags, it serves only keys with no tags. Save this as `tools.yaml`:
 

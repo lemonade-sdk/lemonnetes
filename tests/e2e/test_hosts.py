@@ -332,6 +332,37 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
         )
 
 
+def test_agent_sandboxs_controller_runs_on_the_server_pinned_by_its_node_name(gateway):
+    """Its token creates pods in every namespace, so pods that mount any Secret, and a host's root
+    could read it there."""
+    pods = json.loads(
+        subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                "agent-sandbox-system",
+                "get",
+                "pods",
+                "-l",
+                "app=agent-sandbox-controller",
+                "-o",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )["items"]
+    assert pods
+    pin = {"key": "metadata.name", "operator": "In", "values": [SERVER]}
+    for pod in pods:
+        terms = pod["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        assert all(pin in term.get("matchFields", []) for term in terms), terms
+        assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
+
+
 @pytest.mark.smoke
 def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemonade(
     gateway,
