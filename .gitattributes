@@ -2,3 +2,5 @@
 crates/cli/src/k3s/* text eol=lf
 # Files the agents' workspace image copies in and runs on Linux, its git wrapper, which has no extension, among them.
 deploy/coder/claude-code/* text eol=lf
+# Captured download Job logs, whose line endings the CLI's tests read byte for byte.
+crates/cli/tests/fixtures/download-log*.txt text eol=lf

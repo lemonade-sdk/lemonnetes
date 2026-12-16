@@ -3107,7 +3107,10 @@ mod tests {
         };
         let (thirty_days, installed) =
             plan(&linux(), &given, &linux_settings(local_chart()), None).unwrap();
-        golden("install-linux-audit-days", &thirty_days);
+        // A Linux host's plan joins Linux paths, as the other Linux plans' goldens are read on Unix.
+        if cfg!(unix) {
+            golden("install-linux-audit-days", &thirty_days);
+        }
         assert_eq!(installed.file.audit_days, Some(30));
         let rerun = Settings {
             file: File {
