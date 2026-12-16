@@ -949,6 +949,8 @@ mod tests {
             "host-2",
             None,
             Some("192.168.1.0/24"),
+            &halo(),
+            &Existing::default(),
             &settings(Flags::default()),
         )
         .unwrap_err();
@@ -956,7 +958,18 @@ mod tests {
             refused,
             "this cluster's pods or Services take addresses outside 198.18.0.0/16 and 198.19.0.0/17, the networks l8s install and the several-hosts playbook give K3s, and the only ones l8s join lets through ufw: with ufw off, l8s join changes no rules, and you let the cluster's networks and K3s's ports through yourself"
         );
-        assert!(plan(&upgraded, "host-2", None, None, &settings(Flags::default())).is_ok());
+        assert!(
+            plan(
+                &upgraded,
+                "host-2",
+                None,
+                None,
+                &halo(),
+                &Existing::default(),
+                &settings(Flags::default())
+            )
+            .is_ok()
+        );
     }
 
     #[cfg(target_os = "linux")]
