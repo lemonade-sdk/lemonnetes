@@ -705,12 +705,13 @@ pub fn plan(
 /// Once the agent runs: waiting for its Node `name` to register, then reporting `report`, and the
 /// token's join ID, on it.
 fn registered(token: &JoinToken, name: &str, report: &Report) -> Result<[Step; 2], String> {
-    // Under OpenRC, K3s's install script returns once the agent starts, before it registers.
+    // Under OpenRC, K3s's install script returns once the agent starts, before it registers. The
+    // wait says why every 30 s itself, since a spinner would draw over sudo's password prompt.
     let mut registered = Run::root([
         "sh".to_owned(),
         "-c".to_owned(),
         format!(
-            r#"until {K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1" > /dev/null 2>&1; do sleep 2; done"#
+            r#"start=$(date +%s); n=0; until said=$({K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1" 2>&1); do [ $((n % 15)) -ne 0 ] || echo "l8s: $(date -u +%Y-%m-%dT%H:%M:%SZ) $(($(date +%s) - start))s waiting for Node $1 to register: $(printf "%s\n" "$said" | tail -n 1)"; n=$((n + 1)); sleep 2; done"#
         ),
         "sh".to_owned(),
         name.to_owned(),
