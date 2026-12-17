@@ -215,7 +215,8 @@ jobs:
   lemonade-image:
     name: Build the slim Lemonade image${{ matrix.again && ', again on another runner' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # arm64's stages run under BuildKit's own emulator.
+    timeout-minutes: 75
     permissions:
       contents: read
     strategy:
@@ -228,18 +229,19 @@ jobs:
 
       - *buildkit
 
-      - name: Build the image for amd64, the only architecture of Lemonade's image
+      - name: Build the image for amd64 and arm64
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           mkdir "$RUNNER_TEMP/image"
-          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
             --output "type=oci,dest=$RUNNER_TEMP/image/lemonade.tar,rewrite-timestamp=true" deploy/lemonade
-          # One architecture: the archive names the image's manifest itself, not an index, which publish attests.
-          tar -xOf "$RUNNER_TEMP/image/lemonade.tar" index.json |
-            jq -e -r '.manifests | select(length == 1)[0] | select(.mediaType == "application/vnd.oci.image.manifest.v1+json" and .platform.architecture == "amd64") | .digest' \
-            > "$RUNNER_TEMP/image/lemonade-digest"
-          echo "The slim Lemonade image is $LEMONADE_IMAGE@$(cat "$RUNNER_TEMP/image/lemonade-digest")." | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -xOf "$RUNNER_TEMP/image/lemonade.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/lemonade-digest"
+          # An index of exactly the two, whose digest the chart pins and publish attests, with each architecture's.
+          digest=$(cat "$RUNNER_TEMP/image/lemonade-digest")
+          tar -xOf "$RUNNER_TEMP/image/lemonade.tar" "blobs/sha256/${digest#sha256:}" |
+            jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64", "linux/arm64"]' > /dev/null
+          echo "The slim Lemonade image is $LEMONADE_IMAGE@$digest." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
         if: ${{ !matrix.again }}
@@ -251,7 +253,7 @@ jobs:
           pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-lemonade:dry-run | sha256sum | cut -d' ' -f1)
           [ "$pushed" = "$(cat "$RUNNER_TEMP/image/lemonade-digest")" ]
 
-      - name: No compiler, linker, or apt in it
+      - name: No compiler, linker, or apt in it, on amd64; Check's arm64 job runs the same on arm64
         if: ${{ !matrix.again }}
         run: |
           found=$(docker run --rm localhost:5000/l8s-lemonade:dry-run sh -c \
@@ -261,44 +263,50 @@ jobs:
             exit 1
           fi
 
-      - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy
+      - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' }}
         run: |
           mkdir "$RUNNER_TEMP/oci"
           tar -xf "$RUNNER_TEMP/image/lemonade.tar" -C "$RUNNER_TEMP/oci"
-          docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
-            "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform linux/amd64 --input /image
+          for arch in amd64 arm64; do
+            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+              "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+          done
 
-      - name: An SBOM, from the Debian packages in it
+      - name: An SBOM for each architecture, from the Debian packages in it
         if: ${{ !matrix.again }}
         run: |
-          docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
-            scan oci-archive:lemonade.tar --platform linux/amd64 -o "spdx-json=lemonade-amd64.spdx.json" -q
+          for arch in amd64 arm64; do
+            docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
+              scan oci-archive:lemonade.tar --platform "linux/$arch" -o "spdx-json=lemonade-$arch.spdx.json" -q
+          done
 
-      - name: The sources of the image's copyleft code, which sources.txt lists at the versions in the image
+      - name: The sources of the image's copyleft code, which sources.txt lists at the versions in each architecture
         if: ${{ !matrix.again }}
         run: |
           list=deploy/lemonade/sources.txt
           # The Debian source packages in the image with no GPL, LGPL, MPL, or Sleepycat code in it.
           permissive=" bzip2 e2fsprogs expat krb5 libffi libzstd media-types ncurses openssl sqlite3 tzdata unzip xz-utils zlib "
-          sbom=$RUNNER_TEMP/image/lemonade-amd64.spdx.json
-          # Each package's source and version, from its purl: upstream=<source>[%40<version>], else its own.
-          jq -r '.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:deb/"))' "$sbom" |
-            sed -E -e 's/%2B/+/g; s/%3A/:/g; s/%40/@/g' \
-              -e 's/^pkg:deb\/debian\/[^@]+@[^?]+\?(.*&)?upstream=([^&@]+)@([^&]+).*/\2 \3/' \
-              -e 's/^pkg:deb\/debian\/[^@]+@([^?]+)\?(.*&)?upstream=([^&]+).*/\3 \1/' \
-              -e 's/^pkg:deb\/debian\/([^@]+)@([^?]+).*/\1 \2/' -e 's/ [0-9]+:/ /' |
-            sort -u | while read -r source version; do
-              [[ $permissive == *" $source "* ]] || echo "$source $version"
-            done > "$RUNNER_TEMP/packaged-sources"
-          # With the Debian sources the Dockerfile builds into the image itself, such as Mesa's, which no package names.
-          sed -nE 's|.*/([^/_]+)_([^/]+)\.dsc /src/$|\1 \2|p' deploy/lemonade/Dockerfile |
-            sort -u - "$RUNNER_TEMP/packaged-sources" > "$RUNNER_TEMP/image-sources"
-          if ! diff <(sed -nE 's/.*\/([^/_]+)_([^/]+)\.dsc$/\1 \2/p' "$list" | sort) "$RUNNER_TEMP/image-sources"; then
-            echo "::error::$list must list the Debian source packages of the image's packages above, after >, in place of those after <"
-            exit 1
-          fi
+          for arch in amd64 arm64; do
+            sbom=$RUNNER_TEMP/image/lemonade-$arch.spdx.json
+            # Each package's source and version, from its purl: upstream=<source>[%40<version>], else its own.
+            jq -r '.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:deb/"))' "$sbom" |
+              sed -E -e 's/%2B/+/g; s/%3A/:/g; s/%40/@/g' \
+                -e 's/^pkg:deb\/debian\/[^@]+@[^?]+\?(.*&)?upstream=([^&@]+)@([^&]+).*/\2 \3/' \
+                -e 's/^pkg:deb\/debian\/[^@]+@([^?]+)\?(.*&)?upstream=([^&]+).*/\3 \1/' \
+                -e 's/^pkg:deb\/debian\/([^@]+)@([^?]+).*/\1 \2/' -e 's/ [0-9]+:/ /' |
+              sort -u | while read -r source version; do
+                [[ $permissive == *" $source "* ]] || echo "$source $version"
+              done > "$RUNNER_TEMP/packaged-sources"
+            # With the Debian sources the Dockerfile builds into the image itself, such as Mesa's, which no package names.
+            sed -nE 's|.*/([^/_]+)_([^/]+)\.dsc /src/$|\1 \2|p' deploy/lemonade/Dockerfile |
+              sort -u - "$RUNNER_TEMP/packaged-sources" > "$RUNNER_TEMP/image-sources"
+            if ! diff <(sed -nE 's/.*\/([^/_]+)_([^/]+)\.dsc$/\1 \2/p' "$list" | sort) "$RUNNER_TEMP/image-sources"; then
+              echo "::error::$list must list the Debian source packages of the $arch image's packages above, after >, in place of those after <"
+              exit 1
+            fi
+          done
           mkdir "$RUNNER_TEMP/sources"
           grep -v '^#' "$list" > "$RUNNER_TEMP/sources.txt"
           while read -r sum url; do
@@ -916,7 +924,7 @@ jobs:
 
           For Helm alone, \`lemonnetes-crds-$VERSION.tgz\`, also at \`oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds\`, holds the custom resource definitions as a chart of their own, which \`helm upgrade\` updates and \`helm uninstall\` keeps.
 
-          By default, Lemonade's pods and Jobs run Lemonnetes's slim build of Lemonade's server by its digest, \`$LEMONADE_IMAGE:$VERSION@$LEMONADE_DIGEST\`, for amd64: Lemonade's own \`lemond\` on Debian 13, without a compiler or apt, and with far fewer known vulnerabilities than Lemonade's image ([why](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/design.md#lemonades-image)); \`slim: false\` runs Lemonade's own image. With \`gateway.enabled\`, the chart runs the gateway's image, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, \`<file>.sbom.spdx.json\`, and every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart. It's also packaged for apt and dnf, as \`l8s-linux-<arch>.deb\` and \`.rpm\`, which install its completions for bash, zsh, and fish, and its manual page; \`l8s.bash\`, \`l8s.zsh\`, \`l8s.fish\`, \`l8s.ps1\`, and \`l8s.1\` are those files alone, with PowerShell's. Each CLI is also archived with its license for krew, as \`l8s-<os>-<arch>.tar.gz\`, and Homebrew, Scoop, and krew install it from this repository once the pull request that points them at this release merges.
+          By default, Lemonade's pods and Jobs run Lemonnetes's slim build of Lemonade's server by its digest, \`$LEMONADE_IMAGE:$VERSION@$LEMONADE_DIGEST\`, for amd64 and arm64: Lemonade's own \`lemond\` on Debian 13, without a compiler or apt, and with far fewer known vulnerabilities than Lemonade's image ([why](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/design.md#lemonades-image)); \`slim: false\` runs Lemonade's own image. With \`gateway.enabled\`, the chart runs the gateway's image, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, \`<file>.sbom.spdx.json\`, and every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart. It's also packaged for apt and dnf, as \`l8s-linux-<arch>.deb\` and \`.rpm\`, which install its completions for bash, zsh, and fish, and its manual page; \`l8s.bash\`, \`l8s.zsh\`, \`l8s.fish\`, \`l8s.ps1\`, and \`l8s.1\` are those files alone, with PowerShell's. Each CLI is also archived with its license for krew, as \`l8s-<os>-<arch>.tar.gz\`, and Homebrew, Scoop, and krew install it from this repository once the pull request that points them at this release merges.
 
           \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/THIRD-PARTY.md) sums them up. \`sources-$VERSION.tar\` and \`lemonade-sources-$VERSION.tar\` hold the source of the docs fetcher's and the slim Lemonade image's code under the LGPL, the GPL, the MPL, and Sleepycat's license.
           EOF
@@ -1296,8 +1304,10 @@ jobs:
             echo "::error::$LEMONADE_IMAGE:$VERSION is $pushed, not the chart's $DIGEST"
             exit 1
           fi
-          # The image's own manifest, for amd64 alone, as the lemonade-image job checked.
-          echo "amd64=$DIGEST" >> "$GITHUB_OUTPUT"
+          index=$(tar -xOf "$archive" "blobs/sha256/${DIGEST#sha256:}")
+          for arch in amd64 arm64; do
+            echo "$arch=$(jq -r --arg arch "$arch" '.manifests[] | select(.platform.architecture == $arch) | .digest' <<< "$index")" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Push the chart and the CRD chart
         id: push
@@ -1474,12 +1484,37 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
+      - name: Attest the slim Lemonade image for amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.LEMONADE_IMAGE }}
+          subject-digest: ${{ steps.lemonade.outputs.amd64 }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest the slim Lemonade image for arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.LEMONADE_IMAGE }}
+          subject-digest: ${{ steps.lemonade.outputs.arm64 }}
+          push-to-registry: true
+          create-storage-record: false
+
       - name: Attest the slim Lemonade image's SBOM for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.LEMONADE_IMAGE }}
           subject-digest: ${{ steps.lemonade.outputs.amd64 }}
           sbom-path: ${{ runner.temp }}/lemonade-image/lemonade-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest the slim Lemonade image's SBOM for arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.LEMONADE_IMAGE }}
+          subject-digest: ${{ steps.lemonade.outputs.arm64 }}
+          sbom-path: ${{ runner.temp }}/lemonade-image/lemonade-arm64.spdx.json
           push-to-registry: true
           create-storage-record: false
 
