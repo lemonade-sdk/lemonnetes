@@ -543,7 +543,8 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
 @pytest.mark.download_upgrade
 def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_release():
     # A download Job no node can schedule holds the other upgrade in its pre-upgrade hooks, with
-    # its revision pending, until its timeout.
+    # its revision pending, until its timeout. l8s's check before it changes anything finds the
+    # release pending, and says how to free it unless that other command still runs.
     revision = release()["version"]
     holder = subprocess.Popen(
         [
@@ -571,14 +572,22 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
                 f"the other upgrade never held the release: {release()['info']}"
             )
         added = subprocess.run(
-            ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-1.7B-GGUF"],
+            ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-0.6B-GGUF"],
             check=False,
             capture_output=True,
             text=True,
         )
         assert added.returncode != 0, added.stderr
-        assert "another operation" in added.stderr, added.stderr
-        assert "Helm made no new revision" in added.stderr, added.stderr
+        assert (
+            "Helm holds release lemonade in lemonade as pending-upgrade" in added.stderr
+        ), added.stderr
+        assert (
+            "Unless another l8s install or helm command is running on it now"
+            in added.stderr
+        )
+        assert f"helm -n lemonade rollback lemonade {revision}," in added.stderr, (
+            added.stderr
+        )
         assert "rolling lemonade back" not in added.stderr, added.stderr
         held = release()
         assert held["version"] == revision + 1, (revision, held["version"])
@@ -630,7 +639,7 @@ exec {real} "$@"
     shim.chmod(0o755)
     revision = release()["version"]
     added = subprocess.run(
-        ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-1.7B-GGUF"],
+        ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-0.6B-GGUF"],
         check=False,
         capture_output=True,
         text=True,
@@ -657,7 +666,8 @@ def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_fai
     tmp_path, declared
 ):
     # helm, as l8s finds it on PATH, has another operator roll the release back as l8s first reads its
-    # history after its own upgrade failed, so a newer revision follows the failed one.
+    # history after its own upgrade failed, so a newer revision follows the failed one. l8s reads it
+    # before its upgrade too, to count what the download adds, so the operator waits for the upgrade.
     revision = release()["version"]
     real = shutil.which("helm")
     assert real, "helm isn't on PATH"
@@ -667,8 +677,10 @@ def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_fai
     shim.write_text(
         f"""#!/usr/bin/env bash
 case " $* " in
+  *" upgrade "*" --dry-run"*) ;;
+  *" upgrade "*) touch {tmp_path}/upgraded ;;
   *" history "*)
-    if [ ! -e {tmp_path}/raced ]; then
+    if [ -e {tmp_path}/upgraded ] && [ ! -e {tmp_path}/raced ]; then
       touch {tmp_path}/raced
       {real} -n lemonade rollback lemonade {revision} --timeout=10m > {tmp_path}/other.log 2>&1 ||
         {{ cat {tmp_path}/other.log >&2; exit 1; }}
