@@ -565,26 +565,39 @@ pub fn plan(
             .iter()
             .map(|tag| label(&grow.server, format!("{TAG}{tag}"), "true".to_owned())),
     );
+    let mut upgrade = upgrade_with(
+        settings,
+        version,
+        last.into_iter().chain(
+            options
+                .values
+                .iter()
+                .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
+        ),
+    )?
+    .0;
     if grow.switch && grow.rocm {
-        steps.push(Step::Kube(Kube::ScaleToZero {
-            namespace: settings.namespace.clone(),
-            deployment: settings.release.clone(),
-        }));
+        stop_before_helm(&mut upgrade, settings);
     }
-    steps.extend(
-        upgrade_with(
-            settings,
-            version,
-            last.into_iter().chain(
-                options
-                    .values
-                    .iter()
-                    .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
-            ),
-        )?
-        .0,
-    );
+    steps.extend(upgrade);
     Ok(Plan(steps))
+}
+
+/// Stops Lemonade for the devices a `ROCm` build takes just before `upgrade`'s Helm step, once no
+/// check before it can refuse, so a refusal leaves Lemonade serving.
+fn stop_before_helm(upgrade: &mut Vec<Step>, settings: &Settings) {
+    if let Some(helm) = upgrade
+        .iter()
+        .position(|step| matches!(step, Step::HelmUpgrade(_)))
+    {
+        upgrade.insert(
+            helm,
+            Step::Kube(Kube::ScaleToZero {
+                namespace: settings.namespace.clone(),
+                deployment: settings.release.clone(),
+            }),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -634,9 +647,18 @@ mod tests {
             }),
             removals: Removals::default(),
         };
-        golden(
-            "install-grow",
-            &plan(&grow, &options, &settings, None).unwrap(),
+        let planned = plan(&grow, &options, &settings, None).unwrap();
+        golden("install-grow", &planned);
+        // Lemonade stops for the ROCm build's devices only once nothing before Helm can refuse.
+        // The last upgrade's, after the registry's on one host.
+        let at = |wanted: fn(&Step) -> bool| planned.0.iter().rposition(wanted).unwrap();
+        let stop = at(|s| matches!(s, Step::Kube(Kube::ScaleToZero { .. })));
+        assert!(at(|s| matches!(s, Step::Fits(_))) < stop, "{planned}");
+        assert!(at(|s| matches!(s, Step::Release)) < stop, "{planned}");
+        assert_eq!(
+            stop + 1,
+            at(|s| matches!(s, Step::HelmUpgrade(_))),
+            "{planned}"
         );
     }
 
