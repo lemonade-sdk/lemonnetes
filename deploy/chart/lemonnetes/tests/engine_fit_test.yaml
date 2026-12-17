@@ -247,3 +247,50 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  - it: reads a Node's allocatable memory in each unit a quantity may have
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            # 3,040 MiB.
+            allocatable: {memory: 0.0029Ti}
+    asserts:
+      - failedTemplate:
+          errorPattern: "need Lemonade's pod to request 3130 MiB of memory, more than the Node's allocatable 3040 MiB,"
+
+  - it: reads a decimal unit's allocatable memory
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            # 3,051 MiB.
+            allocatable: {memory: 3.2G}
+    asserts:
+      - failedTemplate:
+          errorPattern: "more than the Node's allocatable 3051 MiB,"
+
+  - it: fits Lemonade's pod at its Node's allocatable memory in bytes
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            allocatable: {memory: "3282042880"}
+    asserts:
+      - hasDocuments:
+          count: 1
