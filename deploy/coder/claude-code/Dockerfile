@@ -4,19 +4,22 @@ FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a048
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-# Packages come from the Debian snapshot the base image was built from, at the address its sources name in a
-# comment, so a rebuild installs the same versions. That's HTTP, since the image has no CA certificates yet, and
-# apt checks the snapshot's signature.
-RUN sed -i '/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}' /etc/apt/sources.list.d/debian.sources \
+# Packages come from a Debian snapshot, so a rebuild installs the same versions: this one, with the security updates
+# since the base image's, or the base image's, whichever is later. Bump the date for later updates. That's HTTP, at the
+# address the base's sources name in a comment, since the image has no CA certificates yet, and apt checks the
+# snapshot's signature.
+RUN snapshot=$(printf '%s\n' 20261216T000000Z "$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)" | sort | tail -n 1) \
+  && sed -i -E "/^# http:\/\/snapshot/{s/^# /URIs: /;s|/[0-9]{8}T[0-9]{6}Z\$|/$snapshot|;n;d}" /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
 RUN apt-get update \
+  && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest \
   && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL -o /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz \
+RUN curl -fsSL --retry 5 --retry-all-errors -o /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz \
   && echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  /tmp/helm.tgz" | sha256sum -c - \
   && tar -xzf /tmp/helm.tgz -C /usr/local/bin --strip-components=1 linux-amd64/helm \
   && rm /tmp/helm.tgz
-RUN curl -fsSL -o /tmp/typos.tgz https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz \
+RUN curl -fsSL --retry 5 --retry-all-errors -o /tmp/typos.tgz https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz \
   && echo "3b13d1291281d39d01822e54035636487a7a0f228e70097899b1e33aeb0e7e93  /tmp/typos.tgz" | sha256sum -c - \
   && tar -xzf /tmp/typos.tgz -C /usr/local/bin ./typos \
   && rm /tmp/typos.tgz
@@ -30,7 +33,7 @@ WORKDIR /home/coder
 
 FROM tools
 USER 0:0
-RUN curl -fsSL -o /tmp/claude.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.334.tgz \
+RUN curl -fsSL --retry 5 --retry-all-errors -o /tmp/claude.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.334.tgz \
   && echo "7c9da03e96071b6ae1e235cd284e38ac88560270ad0edc3aeaf53eeb2e124511  /tmp/claude.tgz" | sha256sum -c - \
   && tar -xzf /tmp/claude.tgz -C /usr/local/bin --strip-components=1 package/claude \
   && rm /tmp/claude.tgz

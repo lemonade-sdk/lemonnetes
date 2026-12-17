@@ -54,6 +54,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 - **Engines as their own pods:** scaled to zero by KEDA; when a host's engines don't fit its GPU's memory, or labels mustn't trust each other's engines ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32), [proposal](docs/proposals/engine-pods.md)).
 - **GPU memory that Kubernetes counts:** when Kubernetes places an engine, or a host spills ([proposal](docs/proposals/gpu-memory-ledger.md)).
+- **Serving the engines that fit:** control grants a host's memory to its engines in a fixed order until the Node is full, and marks the rest `MemoryPastNode`; when a user asks for it.
 - **A prompt cache per Session:** when an engine takes a per-request cache key (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Lemonade's router within a label:** when a team asks.
 - **Lemonade's other recipes:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`, each once it passes the chart's recipe checks; Loom first, for the Strix Halo and the R9700.
@@ -87,6 +88,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Token counts in the audit line:** each request's input and output tokens, so usage adds up per person.
 - **OTLP traces:** an in-cluster collector, with Lemonade's options that hide content forced on; when a team runs one.
 - **Air-gapped installs:** K3s, images, builds, and models from a mirror the team runs; when a team's hosts have no internet.
+- **Staged downloads:** the download Job fetches a file whose pin changed beside the one Lemonade serves, checks it, and only then swaps it in, so the served file is never missing; when a request meets a missing file during a download again.
 - **Rights after their policy:** at an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace; when the chart can grant them after the policy loads.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review:** before Lemonnetes is more than a prototype.

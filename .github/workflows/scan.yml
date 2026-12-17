@@ -39,6 +39,7 @@ jobs:
     outputs:
       images: ${{ steps.rendered.outputs.images }}
       release: ${{ steps.rendered.outputs.release }}
+      latest: ${{ steps.rendered.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +48,7 @@ jobs:
       - name: Helm
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -80,6 +81,8 @@ jobs:
             grep -vE '/l8s-(gateway|docs-fetch):|^example\.(com|org|net)/' | sort -u)
           main=$images
           latest=
+          released=
+          pinned=
           [ "$EVENT" = pull_request ] || latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           if [ -n "$latest" ]; then
             values=$(helm show values oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "${latest#v}")
@@ -95,6 +98,8 @@ jobs:
           # The latest release's images that main no longer runs, which the Security tab keeps apart from main's.
           release=$(comm -13 <(printf '%s\n' "$main") <(printf '%s\n' "$images"))
           echo "release=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$release")" >> "$GITHUB_OUTPUT"
+          # Every image the latest release runs, main's among them.
+          echo "latest=$(printf '%s\n%s\n' "$released" "$pinned" | jq -Rnc '[inputs | select(length > 0)] | unique')" >> "$GITHUB_OUTPUT"
 
   scan:
     name: Scan ${{ matrix.image }}
@@ -118,6 +123,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           RELEASE_ONLY: ${{ contains(fromJSON(needs.images.outputs.release), matrix.image) }}
+          IN_LATEST: ${{ contains(fromJSON(needs.images.outputs.latest), matrix.image) }}
         run: |
           docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
@@ -127,11 +133,22 @@ jobs:
           prefix=image
           [ "$RELEASE_ONLY" != true ] || prefix=release-image
           echo "category=$prefix-${repository##*/}" >> "$GITHUB_OUTPUT"
+          # An image main and the release both run replaces the release's category too, which nothing else would
+          # upload again once the release catches up with main, leaving its alerts open.
+          if [ "$IN_LATEST" = true ] && [ "$RELEASE_ONLY" != true ]; then
+            echo "release-category=release-image-${repository##*/}" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
           category: ${{ steps.trivy.outputs.category }}
+
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: steps.trivy.outputs.release-category != ''
+        with:
+          sarif_file: ${{ runner.temp }}/trivy.sarif
+          category: ${{ steps.trivy.outputs.release-category }}
 
   gate:
     name: No HIGH or CRITICAL vulnerability with a fix in ${{ matrix.image }}

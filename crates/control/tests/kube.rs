@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use common::{DEPLOYMENT, MODEL, denial, deployment, key_hash, model, name, user};
+use common::{Captured, DEPLOYMENT, MODEL, denial, deployment, key_hash, model, name, user};
 use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
 use control::{Agentgateway, Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
@@ -1793,6 +1793,8 @@ async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
                     "image": "registry.k8s.io/pause:3.10",
                     "imagePullPolicy": "IfNotPresent",
                     "resources": {"requests": {"cpu": "10m", "memory": "512Mi"}},
+                    // As the chart names Lemonade's port, by which control finds its pods.
+                    "ports": [{"name": "http", "containerPort": 13305}],
                 }],
                 "volumes": [{"name": "defaults", "configMap": {"name": "lemonade-defaults"}}],
             },
@@ -1987,6 +1989,110 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
         pod.uid(),
         cluster.api::<Pod>().get("lemonade").await.unwrap().uid()
     );
+
+    for (api, name) in installed {
+        api.delete(&name, &DeleteParams::default()).await.unwrap();
+    }
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_changes() {
+    let (captured, _guard) = Captured::install();
+    let refusals = || {
+        captured
+            .text()
+            .lines()
+            .filter(|line| line.contains("Kubernetes refused to resize"))
+            .count()
+    };
+    let cluster = Cluster::connect().await;
+    let mut installed = cluster.apply(RBAC).await;
+    installed.extend(cluster.apply(ADMISSION).await);
+    let (_, _, account) = lemonade_pods(&cluster).await;
+    let budget = |mib: &str| {
+        Patch::Merge(json!({
+            "metadata": {"annotations": {"l8s.lemonade-server.ai/memory-mib": mib}},
+        }))
+    };
+    // 1 TiB, past any test node's allocatable memory.
+    cluster
+        .api::<ConfigMap>()
+        .patch(
+            "lemonade-defaults",
+            &PatchParams::default(),
+            &budget("1048576"),
+        )
+        .await
+        .unwrap();
+    let (control, _running) = cluster
+        .control(impersonating(cluster.config.clone(), &account, &[]))
+        .await;
+    let address = tokio::time::timeout(SYNC_TIMEOUT, async {
+        loop {
+            let pod = cluster.api::<Pod>().get("lemonade").await.unwrap();
+            if let Some(address) = pod.status.and_then(|s| s.pod_ip)
+                && !control.may_resize(&address, &cluster.node, 1_048_576)
+            {
+                return address;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("control never recorded the API server's refusal");
+
+    // Another change to the ConfigMap, of the same budget, which control tells the pod of.
+    let changed = cluster
+        .api::<ConfigMap>()
+        .patch(
+            "lemonade-defaults",
+            &PatchParams::default(),
+            &Patch::Merge(json!({"data": {"other.txt": "1"}})),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        SYNC_TIMEOUT,
+        await_condition(cluster.api::<Pod>(), "lemonade", move |p: Option<&Pod>| {
+            p.is_some_and(|p| {
+                p.annotations().get("l8s.lemonade-server.ai/defaults")
+                    == changed.resource_version().as_ref()
+            })
+        }),
+    )
+    .await
+    .expect("control never told the pod of its ConfigMap's change")
+    .unwrap();
+    // The pod event of that write, which control steps through too.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(refusals(), 1, "control asked again for the same resize");
+    assert!(!control.may_resize(&address, &cluster.node, 1_048_576));
+
+    cluster
+        .api::<ConfigMap>()
+        .patch("lemonade-defaults", &PatchParams::default(), &budget("640"))
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        SYNC_TIMEOUT,
+        await_condition(cluster.api::<Pod>(), "lemonade", |p: Option<&Pod>| {
+            p.and_then(|p| {
+                p.spec.as_ref()?.containers[0]
+                    .resources
+                    .as_ref()?
+                    .requests
+                    .clone()
+            })
+            .is_some_and(|r| r.get("memory").is_some_and(|q| q.0 == "640Mi"))
+        }),
+    )
+    .await
+    .expect("control never resized the pod once its need fit")
+    .unwrap();
+    assert!(control.may_resize(&address, &cluster.node, 640));
+    assert_eq!(refusals(), 1);
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
