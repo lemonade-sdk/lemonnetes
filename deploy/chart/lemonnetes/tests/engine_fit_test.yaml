@@ -230,3 +230,20 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "the engines on host host-1 need Lemonade's pod to request 3130 MiB of memory, more than the Node's allocatable 3129 MiB, past which Kubernetes refuses to resize it, so none would load. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Lemonade's host memory"
+
+  - it: reads no Node for a namespace admin, who can't
+    template: deployment.yaml
+    set:
+      <<: *cpu
+      clusterResources: false
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            allocatable: {memory: 3205119Ki}
+    asserts:
+      - hasDocuments:
+          count: 1
