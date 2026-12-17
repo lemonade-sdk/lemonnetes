@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use k8s_openapi::api::core::v1::{Node, PersistentVolumeClaim};
+use k8s_openapi::api::core::v1::{Node, NodeSelectorRequirement, PersistentVolumeClaim, PodSpec};
 use k8s_openapi::api::storage::v1::StorageClass;
 use kube::api::ListParams;
 use kube::{Api, Client};
@@ -115,8 +115,9 @@ pub fn fetch_line(models: &[Declared]) -> String {
 
 /// Lemonade's Deployments in `manifests`, Helm's rendered objects, with what each pod requests of
 /// memory once its engines register, in bytes: its `lemonade` container at the memory its
-/// `ConfigMap` names, which control resizes it to in place, where that's more than it starts at.
-pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64)> {
+/// `ConfigMap` names, which control resizes it to in place, where that's more than it starts at;
+/// and its pod's spec, which says where it may run.
+pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64, PodSpec)> {
     let resized = |config_map: &str| {
         manifests
             .iter()
@@ -168,9 +169,67 @@ pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64)> {
                     })
                 })
                 .sum();
-            (requested > 0.0).then_some((name, requested))
+            let pod = serde_json::from_value(m.pointer("/spec/template/spec")?.clone()).ok()?;
+            (requested > 0.0).then_some((name, requested, pod))
         })
         .collect()
+}
+
+/// Whether `pod` may run on `node`, by its `nodeSelector` and its required node affinity, as the
+/// scheduler reads them.
+pub fn may_run_on(pod: &PodSpec, node: &Node) -> bool {
+    let labels = node.metadata.labels.clone().unwrap_or_default();
+    let selected = pod
+        .node_selector
+        .iter()
+        .flatten()
+        .all(|(key, value)| labels.get(key) == Some(value));
+    let required = pod
+        .affinity
+        .as_ref()
+        .and_then(|a| a.node_affinity.as_ref())
+        .and_then(|a| {
+            a.required_during_scheduling_ignored_during_execution
+                .as_ref()
+        });
+    selected
+        && required.is_none_or(|required| {
+            // Terms are ORed, each one's requirements ANDed; a term with none matches no Node.
+            required.node_selector_terms.iter().any(|term| {
+                let expressions = term.match_expressions.as_deref().unwrap_or_default();
+                let fields = term.match_fields.as_deref().unwrap_or_default();
+                !(expressions.is_empty() && fields.is_empty())
+                    && expressions
+                        .iter()
+                        .all(|r| holds(r, labels.get(&r.key).map(String::as_str)))
+                    && fields.iter().all(|r| {
+                        holds(
+                            r,
+                            (r.key == "metadata.name")
+                                .then_some(node.metadata.name.as_deref())
+                                .flatten(),
+                        )
+                    })
+            })
+        })
+}
+
+/// Whether a node selector requirement holds of `value`, its key's value on a Node, if it has one.
+fn holds(requirement: &NodeSelectorRequirement, value: Option<&str>) -> bool {
+    let values = requirement.values.as_deref().unwrap_or_default();
+    let compared = |ordering| {
+        let number = |v: &str| v.parse::<i64>().ok();
+        matches!((value.and_then(number), values.first().and_then(|v| number(v))), (Some(v), Some(w)) if v.cmp(&w) == ordering)
+    };
+    match requirement.operator.as_str() {
+        "In" => value.is_some_and(|v| values.iter().any(|w| w == v)),
+        "NotIn" => !value.is_some_and(|v| values.iter().any(|w| w == v)),
+        "Exists" => value.is_some(),
+        "DoesNotExist" => value.is_none(),
+        "Gt" => compared(std::cmp::Ordering::Greater),
+        "Lt" => compared(std::cmp::Ordering::Less),
+        _ => false,
+    }
 }
 
 /// The models' volume's size in `manifests`, Helm's rendered objects, for release `release`.
@@ -295,9 +354,10 @@ pub fn disk_verdict(disk: &Path, free: u64, adding: Option<u64>) -> Result<Strin
 }
 
 /// What Lemonade's pods' memory `requests`, in bytes, mean for `nodes`, the cluster's, where l8s
-/// could list them: a refusal for a pod no Node's allocatable memory holds, else a note each.
+/// could list them: a refusal for a pod that no Node it may run on holds in its allocatable
+/// memory, else a note each.
 pub fn memory_verdict(
-    requests: &[(String, f64)],
+    requests: &[(String, f64, PodSpec)],
     nodes: Result<&[Node], String>,
 ) -> Result<Vec<String>, String> {
     if requests.is_empty() {
@@ -311,28 +371,33 @@ pub fn memory_verdict(
             )]);
         }
     };
-    let largest = nodes
-        .iter()
-        .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
-        .reduce(f64::max);
     let mut said = Vec::new();
-    for (name, requested) in requests {
+    for (name, requested, pod) in requests {
+        let eligible: Vec<&Node> = nodes.iter().filter(|n| may_run_on(pod, n)).collect();
+        let largest = eligible
+            .iter()
+            .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
+            .reduce(f64::max);
         match largest {
             Some(largest) if *requested > largest => {
                 return Err(format!(
-                    "{name}'s pod requests {} of memory, more than any Node's allocatable memory, {}: {}",
+                    "{name}'s pod requests {} of memory, more than the allocatable memory of any Node it may run on, {}: {}",
                     shown(*requested),
                     shown(largest),
                     memory_fix(nodes)
                 ));
             }
             Some(largest) => said.push(format!(
-                "{name}'s pod requests {} of memory; the largest Node allocates {}",
+                "{name}'s pod requests {} of memory; the largest Node it may run on allocates {}",
                 shown(*requested),
                 shown(largest)
             )),
+            None if eligible.is_empty() => said.push(format!(
+                "{name}'s pod requests {} of memory; it may run on no Node l8s lists",
+                shown(*requested)
+            )),
             None => said.push(format!(
-                "{name}'s pod requests {} of memory; no Node says what it allocates",
+                "{name}'s pod requests {} of memory; no Node it may run on says what it allocates",
                 shown(*requested)
             )),
         }
@@ -670,7 +735,7 @@ mod tests {
     fn lemonade_s_memory_request_and_the_volume_come_from_the_chart_as_helm_renders_it() {
         let manifests = rendered(&[]);
         let requests = lemonade_requests(&manifests);
-        let [(name, requested)] = requests.as_slice() else {
+        let [(name, requested, _)] = requests.as_slice() else {
             panic!("{requests:?}")
         };
         assert_eq!(name, "lemonade");
@@ -688,8 +753,14 @@ mod tests {
             "--set",
             "storage.size=20Gi",
         ]);
+        let sized = |manifests: &[Value]| {
+            lemonade_requests(manifests)
+                .into_iter()
+                .map(|(name, requested, _)| (name, requested))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            lemonade_requests(&set),
+            sized(&set),
             // Lemonade's own 3 GiB, and its pod's other container's 32 MiB.
             vec![(
                 "lemonade".to_owned(),
@@ -703,7 +774,7 @@ mod tests {
         // A memory limit alone, which Kubernetes takes as the request too.
         let limited = rendered(&["--set", "resources.limits.memory=4Gi"]);
         assert_eq!(
-            lemonade_requests(&limited),
+            sized(&limited),
             vec![(
                 "lemonade".to_owned(),
                 4.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2)
@@ -726,9 +797,9 @@ mod tests {
         assert!(here > 0);
     }
 
-    fn node(kernel: &str, allocatable: &str) -> Node {
+    fn node(name: &str, kernel: &str, allocatable: &str) -> Node {
         serde_json::from_value(serde_json::json!({
-            "metadata": {"name": "host-1"},
+            "metadata": {"name": name, "labels": {"kubernetes.io/arch": "amd64"}},
             "status": {
                 "allocatable": {"memory": allocatable},
                 "nodeInfo": {
@@ -841,23 +912,27 @@ mod tests {
     #[test]
     fn memory_refuses_a_request_past_every_node_and_goes_on_without_nodes_to_read() {
         let gib = |n: f64| n * 1024f64.powi(3);
-        let request = [("lemonade".to_owned(), gib(8.0))];
+        let request = [("lemonade".to_owned(), gib(8.0), PodSpec::default())];
         // Rancher Desktop's WSL at half of 16 GB.
-        let wsl = [node("6.6.87.2-microsoft-standard-WSL2", "7962012Ki")];
+        let wsl = [node(
+            "host-1",
+            "6.6.87.2-microsoft-standard-WSL2",
+            "7962012Ki",
+        )];
         let refused = memory_verdict(&request, Ok(&wsl)).unwrap_err();
         assert!(
-            refused.starts_with("lemonade's pod requests 8.0 GiB of memory, more than any Node's allocatable memory, 7.6 GiB: "),
+            refused.starts_with("lemonade's pod requests 8.0 GiB of memory, more than the allocatable memory of any Node it may run on, 7.6 GiB: "),
             "{refused}"
         );
         assert!(
             refused.contains("put memory=10GB, or more, under [wsl2]"),
             "{refused}"
         );
-        let big = [node("7.0.0-42-generic", "128Gi")];
+        let big = [node("host-1", "7.0.0-42-generic", "128Gi")];
         assert_eq!(
             memory_verdict(&request, Ok(&big)),
             Ok(vec![
-                "lemonade's pod requests 8.0 GiB of memory; the largest Node allocates 128.0 GiB"
+                "lemonade's pod requests 8.0 GiB of memory; the largest Node it may run on allocates 128.0 GiB"
                     .to_owned()
             ])
         );
@@ -871,5 +946,70 @@ mod tests {
             memory_verdict(&[], Ok(&big)).unwrap()[0]
                 .starts_with("Lemonade's pod requests no memory")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn memory_counts_only_the_nodes_lemonade_s_pod_may_run_on() {
+        // The chart pins Lemonade to node, host-1, by name, and to amd64 Nodes.
+        let requests = lemonade_requests(&rendered(&[]));
+        let small = node("host-1", "7.0.0-42-generic", "4Gi");
+        let big = node("host-2", "7.0.0-42-generic", "32Gi");
+        let refused = memory_verdict(&requests, Ok(&[small, big.clone()])).unwrap_err();
+        assert!(
+            refused.starts_with("lemonade's pod requests 7.5 GiB of memory, more than the allocatable memory of any Node it may run on, 4.0 GiB: "),
+            "{refused}"
+        );
+        let mut arm = node("host-1", "7.0.0-42-generic", "64Gi");
+        arm.metadata.labels = Some([("kubernetes.io/arch".to_owned(), "arm64".to_owned())].into());
+        assert_eq!(
+            memory_verdict(&requests, Ok(&[arm, big.clone()])),
+            Ok(vec![
+                "lemonade's pod requests 7.5 GiB of memory; it may run on no Node l8s lists"
+                    .to_owned()
+            ])
+        );
+        let roomy = node("host-1", "7.0.0-42-generic", "16Gi");
+        assert!(memory_verdict(&requests, Ok(&[roomy, big])).is_ok());
+
+        // The scheduler's operators, on labels and the Node's name.
+        let pod = |term: Value| -> PodSpec {
+            serde_json::from_value(
+                serde_json::json!({"containers": [], "affinity": {"nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}}}),
+            )
+            .unwrap()
+        };
+        let mut labeled = node("host-3", "7.0.0-42-generic", "8Gi");
+        labeled.metadata.labels = Some(
+            [
+                ("gpus".to_owned(), "2".to_owned()),
+                ("zone".to_owned(), "a".to_owned()),
+            ]
+            .into(),
+        );
+        let expression = |key: &str, operator: &str, values: &[&str]| {
+            pod(
+                serde_json::json!({"matchExpressions": [{"key": key, "operator": operator, "values": values}]}),
+            )
+        };
+        for (term, runs) in [
+            (expression("zone", "In", &["a", "b"]), true),
+            (expression("zone", "NotIn", &["a"]), false),
+            (expression("rack", "NotIn", &["a"]), true),
+            (expression("zone", "Exists", &[]), true),
+            (expression("zone", "DoesNotExist", &[]), false),
+            (expression("gpus", "Gt", &["1"]), true),
+            (expression("gpus", "Lt", &["2"]), false),
+            (
+                pod(
+                    serde_json::json!({"matchFields": [{"key": "metadata.name", "operator": "NotIn", "values": ["host-3"]}]}),
+                ),
+                false,
+            ),
+            (pod(serde_json::json!({})), false),
+        ] {
+            assert_eq!(may_run_on(&term, &labeled), runs, "{term:?}");
+        }
     }
 }
