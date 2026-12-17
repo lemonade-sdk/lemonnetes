@@ -1162,7 +1162,7 @@ Otherwise empty. */}}
 {{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
 {{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
 {{- end }}
-{{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
+{{- $measure := "Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
 {{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $root.Values.engineParallel) }}
 {{- $ubatch := include "l8s.ubatch" (list . $engine $root.Values.engineParallel) | atoi }}
 {{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
@@ -1173,7 +1173,7 @@ Otherwise empty. */}}
 {{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds engine %s's vision projector's compute buffer. %s" .name $engine.name $measure) .computeMiB) }}
 {{- end }}
 {{- else }}
-{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
+{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
 {{- end }}
 {{- end }}
 {{- end }}

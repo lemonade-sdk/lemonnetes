@@ -761,7 +761,7 @@ tests:
       gateway.image: l8s-gateway:test
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-0.6B needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine small's compute buffer. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+          errorPattern: "model Qwen3-0.6B needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine small's compute buffer. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources\\.requests\\.memory yourself, or measure it with .github/scripts/measure-compute.py"
 
   - it: on the CPU, refuses a catalog model not yet measured there
     template: deployment.yaml
@@ -774,7 +774,7 @@ tests:
       gateway.image: l8s-gateway:test
     asserts:
       - failedTemplate:
-          errorPattern: "model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+          errorPattern: "model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources\\.requests\\.memory yourself, or measure it with .github/scripts/measure-compute.py"
 
   - it: on the CPU, counts a hybrid model's recurrent state per slot and a vision model's projector per engine
     template: deployment.yaml
@@ -1482,7 +1482,7 @@ tests:
       gateway.image: l8s-gateway:test
     asserts:
       - failedTemplate:
-          errorPattern: "model Gemma-3-4b needs computeMiB: on the CPU, Lemonade's memory request holds engine vision's vision projector's compute buffer\\. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py"
+          errorPattern: "model Gemma-3-4b needs computeMiB: on the CPU, Lemonade's memory request holds engine vision's vision projector's compute buffer\\. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources\\.requests\\.memory yourself, or measure it with .github/scripts/measure-compute.py"
 
   - it: needs no model sizes once resources sets Lemonade's memory
     template: deployment.yaml
