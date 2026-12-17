@@ -629,7 +629,16 @@ jobs:
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh 'slim answers'
+          registered() {
+            # shellcheck disable=SC2016 # Expanded in Lemonade's container.
+            kubectl -n lemonade exec deploy/lemonade -c lemonade -- sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" \
+              http://127.0.0.1:13305/v1/models/user.Qwen3-0.6B' | jq -e .downloaded > /dev/null
+          }
+          export -f registered
           ask() {
+            # Lemonade is Ready before its register container imports the model, which a request until then doesn't find.
+            timeout 300 bash -c 'until registered; do sleep 2; done' ||
+              { echo "Lemonade didn't register user.Qwen3-0.6B within 5 minutes" >&2; return 1; }
             jq -nc '{model: "user.Qwen3-0.6B", temperature: 0, seed: 42, max_tokens: 64,
               messages: [{role: "user", content: "Name the capital of France and one fact about it. /no_think"}]}' |
               kubectl -n lemonade exec -i deploy/lemonade -c lemonade -- sh -c "curl -sf -H \"Authorization: Bearer \$LEMONADE_API_KEY\" \
