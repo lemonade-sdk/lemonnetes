@@ -32,8 +32,9 @@ use serde_json::json;
 
 use crate::config::Settings;
 use crate::install::{
-    K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
-    NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
+    GATEWAY_ARCHIVE, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV, KERNEL_BEFORE,
+    KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm,
+    kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
@@ -112,6 +113,10 @@ pub enum K3s {
 }
 
 /// What `l8s uninstall` finds on this host.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says whether a file l8s writes is on the host"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThisHost {
     pub os: Os,
@@ -122,6 +127,8 @@ pub struct ThisHost {
     pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
     pub registry_ca: bool,
+    /// The gateway's image archive l8s install --image-archive put where K3s imports it.
+    pub gateway_archive: bool,
     /// registries.yaml without l8s's entries, where `REGISTRIES_OWNED` records them, or why it
     /// can't be read, which matters only where l8s edits the file.
     pub registries: Result<Option<Unmerged>, String>,
@@ -192,6 +199,8 @@ impl ThisHost {
             panic_unit,
             timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
+            gateway_archive: os == Os::Linux
+                && root.join(GATEWAY_ARCHIVE.trim_start_matches('/')).exists(),
             registries,
         }
     }
@@ -234,7 +243,11 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         K3s::Server { present: true } | K3s::Agent { present: true }
     );
     let unmerged = here.registries.as_ref().ok().and_then(Option::as_ref);
+    let archive = Step::Run(Run::root(["rm", "-f", GATEWAY_ARCHIVE]));
     if options.keep_k3s != KeepK3s::No {
+        if here.gateway_archive && here.k3s == (K3s::Server { present: true }) {
+            steps.push(archive.clone());
+        }
         if let (true, Some(registries)) = (present, unmerged) {
             steps.extend(unmerged_steps(registries));
             if options.keep_k3s == KeepK3s::Restarted {
@@ -275,6 +288,10 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         ),
     };
     steps.push(Step::Run(k3s));
+    // K3s's own uninstall deletes its images directory with the rest.
+    if here.gateway_archive && !present {
+        steps.push(archive);
+    }
     if let (false, Some(registries)) = (present, unmerged) {
         steps.extend(unmerged_steps(registries));
     }
@@ -946,6 +963,7 @@ mod tests {
             timesyncd: true,
             registry_ca: true,
             registries: Ok(None),
+            gateway_archive: false,
         }
     }
 
@@ -1133,6 +1151,32 @@ mod tests {
         delete_namespace(client.clone(), &empty).await.unwrap();
         let going = namespaces.get_opt(&empty).await.unwrap();
         assert!(going.is_none_or(|n| n.metadata.deletion_timestamp.is_some()));
+    }
+
+    #[test]
+    fn the_gateway_s_staged_image_goes_wherever_k3s_stays_or_never_started() {
+        let staged = |k3s: K3s| ThisHost {
+            gateway_archive: true,
+            ..host(k3s, false)
+        };
+        let removes = |here: &ThisHost, options: Options| {
+            plan(here, options, &ours()).0.iter().any(|step| {
+                matches!(step, Step::Run(run) if run.argv.iter().any(|arg| arg == GATEWAY_ARCHIVE))
+            })
+        };
+        let kept = Options {
+            keep_k3s: KeepK3s::Yes,
+            ..Options::default()
+        };
+        assert!(removes(&staged(SERVER), kept));
+        assert!(removes(&staged(K3s::Left), Options::default()));
+        assert!(removes(
+            &staged(K3s::Server { present: false }),
+            Options::default()
+        ));
+        // K3s's own uninstall deletes its images directory with the rest.
+        assert!(!removes(&staged(SERVER), Options::default()));
+        assert!(!removes(&host(SERVER, false), kept));
     }
 
     #[test]
@@ -1422,6 +1466,7 @@ mod tests {
             timesyncd: false,
             registry_ca: false,
             registries: Ok(None),
+            gateway_archive: false,
         };
         let rancher = settings(None, Some(RANCHER_DESKTOP_CONTEXT));
         let steps = plan(&windows, Options::default(), &rancher).0;

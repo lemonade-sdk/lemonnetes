@@ -27,7 +27,8 @@ pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
 pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
-pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
+/// Where `--image-archive` puts the gateway's image, for K3s to import as it starts.
+pub const GATEWAY_ARCHIVE: &str = "/var/lib/rancher/k3s/agent/images/l8s-gateway.tar";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
 pub const K3S_DATA: &str = "/var/lib/rancher/k3s";
 pub const K3S_BINARY: &str = "/usr/local/bin/k3s";
@@ -1306,14 +1307,7 @@ fn before_k3s(
     ];
     steps.extend(registries_steps(&host.registries, &registry)?);
     if let Some(archive) = &options.image_archive {
-        let mut import = Run::root([
-            "install",
-            "-D",
-            "-m",
-            "0600",
-            "/dev/stdin",
-            &format!("{K3S_IMAGES}/l8s-gateway.tar"),
-        ]);
+        let mut import = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", GATEWAY_ARCHIVE]);
         import.stdin = Some(Input::File(archive.clone()));
         steps.push(Step::Run(import));
     }
