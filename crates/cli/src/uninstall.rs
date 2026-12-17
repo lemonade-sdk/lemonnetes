@@ -160,11 +160,17 @@ impl ThisHost {
                 .as_deref()
                 .or_else(|| kubeconfig_env.map(Path::new))
                 == Some(copy.as_path());
+        // Nothing names a cluster, yet K3s's server and l8s's record of the kernel's settings are
+        // here: a first l8s install that stopped after starting K3s, before saving config.json.
+        let unsaved = os == Os::Linux
+            && settings.kubeconfig.is_none()
+            && settings.context.is_none()
+            && kubeconfig_env.is_none();
         // Join's token first: config.json can outlast a server l8s uninstalled on a host since
         // joined to another.
         let k3s = if token || (agent && (before || panic_unit)) {
             K3s::Agent { present: agent }
-        } else if ours {
+        } else if ours || (unsaved && server && before) {
             K3s::Server { present: server }
         } else if (before || panic_unit) && !server && !agent {
             K3s::Left
@@ -987,6 +993,7 @@ mod tests {
     #[test]
     fn only_files_l8s_alone_writes_show_that_l8s_set_k3s_up_here() {
         let elsewhere = settings(None, None);
+        let other = settings(Some("/home/alice/.kube/config"), None);
         for (name, files, settings, k3s) in [
             (
                 "hardened-agent",
@@ -1046,8 +1053,15 @@ mod tests {
             (
                 "server-other-cluster",
                 &[K3S_UNINSTALL, KERNEL_BEFORE][..],
-                &elsewhere,
+                &other,
                 K3s::Elsewhere,
+            ),
+            // A first install that stopped after starting K3s, before it saved config.json.
+            (
+                "server-unsaved",
+                &[K3S_UNINSTALL, KERNEL_BEFORE][..],
+                &elsewhere,
+                SERVER,
             ),
         ] {
             let root = root(name, files);
