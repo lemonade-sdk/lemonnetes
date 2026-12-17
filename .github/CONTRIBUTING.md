@@ -43,6 +43,7 @@ Lemonnetes follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemon
 - **Nothing extra:** can anything be deleted or merged with no loss?
 - **Said once:** is this logic, setting, or explanation already somewhere else?
 - **Safe by default:** does it widen what anyone can reach, or weaken a default?
+- **Tested:** does new behavior come with a test, in the suite that covers it, that fails without the change?
 - **Holds up on a shared cluster:** upgrades, restarts, eviction, a full disk.
 - **Clear to the person using it:** someone installing for the first time, or connecting an app.
 

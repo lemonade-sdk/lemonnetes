@@ -8,18 +8,53 @@
 <h3 align="center">Refreshingly orchestrated local AI</h3>
 
 <p align="center">
+  <a href="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml"><img alt="Check" src="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml/badge.svg?branch=main&event=push"></a>
+  <a href="https://github.com/lemonade-sdk/lemonnetes/releases"><img alt="Release" src="https://img.shields.io/github/v/release/lemonade-sdk/lemonnetes?include_prereleases"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/lemonade-sdk/lemonnetes"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/lemonade-sdk/lemonnetes/badge"></a>
 </p>
 
 > [!WARNING]
-> Lemonnetes is an experimental prototype. Expect breaking changes, and don't rely on Lemonnetes.
+> Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
 
-One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale.
+One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale. It's for a group sharing AI on its own computers, such as a family, a class, a lab, or a team at work.
 
-- **A key per person,** over HTTPS, with each set of data tags on its own engines.
-- **One URL for several hosts,** where the gateway spreads the load, and keeps each key on its last engine, which may still hold its cache, while that engine has a free slot.
+- **A key per person,** over HTTPS, that apps for OpenAI's and Anthropic's APIs already accept.
+- **Data kept apart by label:** give a key a label, such as `research`, and its conversations run only on engines of exactly that label, which share no process and no cache with another label's.
+- **One URL, from one host to several:** start on one Linux or Windows computer, and join more Linux hosts as you grow; the gateway spreads the load.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
+
+Its engines are Lemonade's: on a Strix Halo's GPU, with the engine alone, Qwen3-30B-A3B writes 80.00 tokens a second after a 1,995-token prompt ([findings](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)). With 62.5 GiB for its GPU, a Strix Halo fits 7 engines of Qwen3-4B-Instruct-2507, or 3 of Qwen3-30B-A3B-Instruct-2507, at a `ctxSize`, the tokens one request may hold, of 8,192, and 4 slots each, as the chart's [memory check](docs/playbooks/models.md#size-engines) counts them.
+
+<!-- A terminal capture: l8s install through the first reply, recorded headless on the release's build. -->
+
+## How it fits together
+
+```mermaid
+flowchart TB
+  clients["Apps on people's computers: curl, the OpenAI SDKs, Goose, Continue, Claude Code"]
+  browsers["People's browsers"]
+  subgraph host["A host, or several in one K3s cluster"]
+    gateway["Gateway, with control in its process"]
+    lemonade["Lemonade: an engine per label and model, each its own process"]
+    openwebui["Open WebUI: a chat app per person, reaching only the gateway"]
+    tools["Tools through /mcp: agentgateway, the code runner, and the docs fetcher"]
+    coder["Coder's control plane and PostgreSQL"]
+    workspaces["Workspaces: a restricted pod per person, reaching only the gateway and Coder"]
+  end
+  clients -->|"HTTPS on 13308, a key per person"| gateway
+  openwebui -->|"HTTPS on 13308, a person's key"| gateway
+  workspaces -->|"HTTPS on 13308, the person's key"| gateway
+  gateway -->|"/mcp"| tools
+  browsers --> openwebui
+  gateway -->|"exact label"| lemonade
+  workspaces -->|"Coder's workspace agent connects out"| coder
+  browsers --> coder
+  lemonade --- gpu["GPU"]
+```
+
+<!-- A dashboard screenshot, recorded headless on the release's build. -->
 
 **Lemonnetes** is said like the end of Kubernetes, and **l8s** is its short form, as k8s is for Kubernetes.
 
@@ -40,7 +75,7 @@ To start, open a **terminal**, the window where you type commands: on Ubuntu, pr
 
 One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kubernetes, AMD's GPU device plugin, which hands the GPU to Lemonade, and Lemonnetes. [Your first hour](docs/playbooks/first-hour.md) walks through it.
 
-- **What fits:** each engine, one model loaded for one set of data tags, keeps a full copy of the model in the GPU's memory (VRAM), plus its KV cache, the model's working memory for the requests it holds. On a Strix Halo, AMD's Ryzen AI Max, with 62.5 GiB set aside for its GPU, about 8 engines of Qwen3-4B-Instruct-2507 fit at a `ctxSize`, the tokens one request may hold, of 8,192, or 3 of Qwen3-30B-A3B-Instruct-2507. For your GPU, `l8s models catalog` lists the memory an engine of each catalog model takes, and [Size engines](docs/playbooks/models.md#size-engines) explains it.
+- **What fits:** each engine, one model loaded for one set of data tags, keeps a full copy of the model in the GPU's memory (VRAM), plus its KV cache, the model's working memory for the requests it holds. For your GPU, `l8s models catalog` lists the memory an engine of each catalog model takes, and [Size engines](docs/playbooks/models.md#size-engines) explains it.
 - **Chat in the browser:** [Open WebUI](docs/playbooks/connect-apps.md#open-webui) runs in the cluster, where it reaches the gateway, and nothing outside the cluster. Back up its volume, which holds its accounts and chats. Models download again.
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Reboots and updates:** K3s and Lemonnetes start again with the box, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
@@ -69,14 +104,16 @@ Any app that speaks OpenAI's chat completions or Responses API, or Anthropic's M
 <details>
 <summary>Contributors</summary>
 
-Issues labeled `good first issue` need no GPU, and each has a note on where to start, how to check the result, and whom to ask. [Your first pull request](.github/CONTRIBUTING.md#your-first-pull-request) walks through one, from a fork to a merge.
+[Issues labeled `good first issue`](https://github.com/lemonade-sdk/lemonnetes/labels/good%20first%20issue) need no GPU, and each has a note on where to start, how to check the result, and whom to ask. Tell us what you run it on in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [Your first pull request](.github/CONTRIBUTING.md#your-first-pull-request) walks through one, from a fork to a merge.
 </details>
 
 ## Try it
 
 Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull request. See the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements). Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](docs/playbooks/lemonade-on-kubernetes.md#behind-a-corporate-proxy) says.
 
-**On Linux,** you need `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
+**Try it on a CPU, no GPU needed:** on Linux, add `--cpu` to `l8s install`; on Windows, engines always run on the CPU. The CLI itself runs on Linux, macOS, and Windows, on x86-64 or Arm; on a Mac, it manages a cluster elsewhere with `l8s install --no-k3s` and its other commands. `l8s install` sets up K3s for you; on a cluster of your own, Lemonnetes needs Kubernetes 1.36 or later, whose MutatingAdmissionPolicy, stable from 1.36, sets up apps' namespaces and agents' workspaces.
+
+**On Linux on x86-64,** the one architecture Lemonade's image has, you need `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
 
 ```bash
 curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
@@ -124,6 +161,18 @@ curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_K
 ```
 
 A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens, pieces of words, a request on a GPU, or 32,768 or 65,536 for a model whose memory allows, and 4,096 on the CPU. [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
+
+## How it compares
+
+Other projects' cells come from their own docs; a dash marks what we didn't find there. [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus), also from lemonade-sdk, is a self-hosted mesh VPN that connects machines over an encrypted private network; Lemonnetes joins machines into one Kubernetes cluster that places engines and issues keys. [Spur](https://github.com/ROCm/spur), from ROCm, is a job scheduler in Rust, compatible with Slurm's CLI, REST API, and C FFI, with WireGuard mesh networking and GPU-first scheduling, and a binary per component; where Lemonnetes uses Kubernetes, through K3s, to place engines and issue keys, Spur schedules jobs, as Slurm does. [llm-d](https://github.com/llm-d/llm-d), a CNCF sandbox project, is a Kubernetes-native distributed inference serving stack that sits above model servers such as vLLM and SGLang and routes requests across their replicas by prefix cache and load; Lemonnetes runs Lemonade's engines instead, behind a gateway that gives each person a key and each set of data tags engines of its own. Sandbox projects sit a layer below: [E2B](https://github.com/e2b-dev/E2B) runs AI-generated code in isolated sandboxes in its cloud, or on infrastructure you deploy with Terraform, and [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox), a Kubernetes SIG Apps project that Lemonnetes's code runner uses, manages isolated pods and leaves isolation to runtimes such as gVisor or Kata Containers. [LLMKube](https://github.com/defilantech/LLMKube), an Apache-2.0 Kubernetes operator with a pre-1.0 API, deploys local models on NVIDIA, AMD, Intel, and Apple Silicon hosts from one spec, running a Mac's as native processes that its Metal Agent registers with the cluster behind an ordinary Service; Lemonnetes runs on Linux and Windows hosts, and adds a key per person and engines per set of data tags.
+
+| | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM | Lemonade Nexus |
+| --- | --- | --- | --- | --- | --- |
+| **Keys** | One per person, with a label and an expiry | Two for the whole server: a regular key and an admin key | Open WebUI: one per account, acting as that person; Ollama's local API takes none | LiteLLM: virtual keys per person or team, with budgets and expiry; vLLM: server-wide keys | An Ed25519 identity for every server and client, with passkeys |
+| **Who may use which model** | A key reaches only the engines of exactly its label | — | Open WebUI: private models shared with chosen groups or people | LiteLLM: each key's list of models | — |
+| **Several machines, one URL** | Hosts join one cluster, and the gateway spreads requests | — | Open WebUI: several Ollama servers, one picked at random per request | vLLM: data parallel across nodes behind one entry point; LiteLLM: load balancing across a model's deployments | An encrypted mesh between machines, peer to peer, with relays |
+| **Hardware** | Lemonade's; tested on AMD GPUs, with Vulkan or ROCm, and the CPU | llama.cpp on the CPU, Vulkan, ROCm, CUDA, and Metal; FastFlowLM on the NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs | A packaged Linux server, with AMD SEV-SNP for its top tier; clients on desktops, iOS, and Android |
+| **Agents and tools** | A Coder workspace per person, running Claude Code under managed settings, reaching only the gateway and Coder; MCP tools at the key's label, each code run in a new sandbox with no network, and internet tools for public keys only | `lemonade launch claude` runs Claude Code on your computer; `/mcp` offers Lemonade's models as tools, behind the server's key when one is set | Ollama: `ollama launch` runs Claude Code, Codex, and others on your computer; Open WebUI: tools and MCP, with workspace tools running in its own server unless its Tool Sandbox is on, and a container per person only through its enterprise Terminals | LiteLLM: an MCP gateway, with servers allowed by key, team, or organization; vLLM: tool calling | — |
 
 ## Learn more
 

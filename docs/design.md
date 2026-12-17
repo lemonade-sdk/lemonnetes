@@ -28,28 +28,7 @@ Four rules shape the design:
 - **Agents reach models only through the gateway,** from hardened containers whose only routes out lead to the gateway and Coder, with no DNS server.
 - **Existing components first.** Helm values and Kubernetes YAML around existing components, with Lemonnetes's own Rust only where nothing existing fits: the gateway, control, the CLI, and the code runner.
 
-```mermaid
-flowchart TB
-  clients["Apps on people's computers: curl, the OpenAI SDKs, Goose, Continue, Claude Code"]
-  browsers["People's browsers"]
-  subgraph host["A host, or several in one K3s cluster"]
-    gateway["Gateway, with control in its process"]
-    lemonade["Lemonade: an engine per label and model, each its own process"]
-    openwebui["Open WebUI: a chat app per person, reaching only the gateway"]
-    tools["Tools through /mcp: agentgateway, the code runner, and the docs fetcher"]
-    coder["Coder's control plane and PostgreSQL"]
-    workspaces["Workspaces: a restricted pod per person, reaching only the gateway and Coder"]
-  end
-  clients -->|"HTTPS on 13308, a key per person"| gateway
-  openwebui -->|"HTTPS on 13308, a person's key"| gateway
-  workspaces -->|"HTTPS on 13308, the person's key"| gateway
-  gateway -->|"/mcp"| tools
-  browsers --> openwebui
-  gateway -->|"exact label"| lemonade
-  workspaces -->|"Coder's workspace agent connects out"| coder
-  browsers --> coder
-  lemonade --- gpu["GPU"]
-```
+The [README](../README.md#how-it-fits-together) shows how the parts connect.
 
 ### The demo
 
@@ -118,7 +97,8 @@ The models schema accepts seven recipes: `llamacpp`, `llamacpp-hrx`, `vllm`, `fl
 - **Checked:** `llamacpp`, in CI on the CPU and on a Strix Halo with Vulkan and ROCm; `vllm` on ROCm on a Strix Halo, with Lemonade 2026.48.3's vLLM 0.20.1, not yet v2026.50.10's 0.32.1.dev0 build, where it needed a uid in the image's `/etc/passwd`, as the chart's 10001 is ([findings](findings.md#on-a-strix-halo-llamacpp-and-vllm-on-rocm-ran-in-a-restricted-pod-and-a-rocm-process-left-all-of-its-gpu-local-memory-for-the-next-process-to-read)); and `whispercpp`, `kokoro`, `sd-cpp`, embeddings, and reranking, in CI on the CPU, all but `sd-cpp` on several hosts too.
 - **Accepted, untested until each passes the checks below:** `llamacpp-hrx`, and `flm`, which also needs the NPU in the pod.
 - **Refused until each passes the checks below:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`.
-- **Excluded:** Lemonade's container back ends (nathanw, halobox, DS4, Gufo, Halogen, and ROCm FPX), which need `docker` or `podman`; Ryzen AI LLM, which is Windows-only; and `moonshine`, which writes beside its model on the read-only volume.
+- **Not supported yet:** Lemonade's container back ends (`ds4`, `gufo`, `halogen`, `rocmfpx`, and `llamacpp`'s nathanw and halobox), which Lemonade starts with Podman or Docker. Lemonade's image has neither, and rootless Podman can't start in a restricted pod. Lemonade's host-Podman setup ([lemonade#4388](https://github.com/lemonade-sdk/lemonade/pull/4388)) needs the host's Podman socket and host networking, which restricted Pod Security refuses. Lemonade lists these back ends as `podman is not on PATH`.
+- **Excluded:** Ryzen AI LLM, which is Windows-only; and `moonshine`, which writes beside its model on the read-only volume.
 
 A recipe passes once each registered name runs in its own process (measured for llama.cpp only); GPU local memory is cleared between processes, or the gap is stated; its files are pinned and checked, or the gap is stated; and, for llama.cpp, the cache flags above hold. `vllm` and `flm` models are approved by name, not pinned file by file, a risk [security.md](security.md) states.
 
@@ -323,7 +303,7 @@ The kernel's OOM killer and the kubelet act alone, and an OOM kill in Lemonade's
 ## Releases and tests
 
 - **CI:** every Check and Release job runs on every pull request, the distributions other than K3s and several hosts with the `smoke` tests only, and the image scan on those that change the chart's images; every night, the full suite runs on every distribution ([CONTRIBUTING.md](../.github/CONTRIBUTING.md#tests)).
-- **Releases:** versions are `0.MINOR.PATCH-alpha`, marked as alpha everywhere a release shows. [RELEASING.md](../.github/RELEASING.md) lists what each release publishes, built twice and published only where both builds match byte for byte, and the playbook shows how to [verify a release](playbooks/lemonade-on-kubernetes.md#verify-a-release). Nothing publishes from main. From 0.1.0-alpha on, no Deployment's or StatefulSet's selector changes between releases: Kubernetes can't change one in place, so an upgrade would fail.
+- **Releases:** versions are `0.MINOR.PATCH-alpha`, marked as a prototype everywhere a release shows. [RELEASING.md](../.github/RELEASING.md) lists what each release publishes, built twice and published only where both builds match byte for byte, and the playbook shows how to [verify a release](playbooks/lemonade-on-kubernetes.md#verify-a-release). Nothing publishes from main. From 0.1.0-alpha on, no Deployment's or StatefulSet's selector changes between releases: Kubernetes can't change one in place, so an upgrade would fail.
   - **A draft first:** a published release can't take new files, and one published before its files are built leaves its tag behind for good if the build fails.
   - **An admin's tag:** a workflow that created the tag would need a bypass of the tag ruleset, since its bot isn't an admin.
   - **No bot-opened release pull request:** a pull request opened with `GITHUB_TOKEN` runs no checks, so a bot would need a long-lived token.

@@ -1,6 +1,6 @@
 # Run it on several hosts
 
-Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and engine builds as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). `l8s node add` on the K3s server adds a host: it prints the `l8s join` to run there, then labels the host's kind, from the hardware it reports, and each tag a cluster admin trusts it for.
+Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonade, pulling models and engine builds as images from other hosts or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)). `l8s node add` on the K3s server adds a host: it prints the `l8s join` to run there, then labels the host's kind, from the hardware it reports, and each tag a cluster admin trusts it for. Hosts reach each other over the LAN, through K3s's WireGuard; [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus), a self-hosted mesh VPN also from lemonade-sdk, is a separate project that Lemonnetes doesn't use.
 
 **Join only hosts whose owners you'd trust with every label.** Every host's Lemonade takes the same two keys, so root on any joined host holds the keys to every host's Lemonade, kept from the others' only by NetworkPolicy: treat it as reaching every label served anywhere. A key per trust group is on the [roadmap](../../ROADMAP.md#several-hosts).
 
