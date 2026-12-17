@@ -1476,7 +1476,10 @@ impl Gateway {
                     metrics.first_token(agent, first - arrived);
                 }
                 let (outcome, passed) = match (succeeded, ended.whole) {
-                    (false, _) => ("engine_error", Ok(())),
+                    (false, _) => {
+                        guard.fail(ended.error.as_deref());
+                        ("engine_error", Ok(()))
+                    }
                     (true, false) => {
                         guard.fail(ended.error.as_deref());
                         let outcome = if ended.error.is_some() {
@@ -6858,27 +6861,37 @@ data: {"type":"message_start","message":{"content":[]}}
         let answers = [
             (
                 "/v1/chat/completions",
+                "200 OK",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n",
                 "unavailable_error",
             ),
             (
+                "/v1/chat/completions",
+                "500 Internal Server Error",
+                "data: {\"error\":{\"code\":500,\"message\":\"failed\",\"type\":\"server_error\"}}\n\ndata: [DONE]\n\n",
+                "server_error",
+            ),
+            (
                 "/v1/messages",
+                "200 OK",
                 "event: error\ndata: {\"error\":{\"message\":\"llama-server was unresponsive\",\"type\":\"api_error\"},\"type\":\"error\"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
                 "api_error",
             ),
             (
                 "/v1/responses",
+                "200 OK",
                 "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"server is shutting down\"}\n\ndata: [DONE]\n\n",
                 "server_error",
             ),
             (
                 "/v1/responses",
+                "200 OK",
                 "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"error\":null}}\n\n",
                 "server_error",
             ),
         ];
         runtime.block_on(async {
-            for (path, answer, _) in answers {
+            for (path, status, answer, _) in answers {
                 let (control, _sessions, engine) = control();
                 let (gateway, engine) = gateway_and_engine(control, engine);
                 let call = tokio::spawn(
@@ -6896,7 +6909,7 @@ data: {"type":"message_start","message":{"content":[]}}
                 socket
                     .write_all(
                         format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{answer}\r\n0\r\n\r\n",
+                            "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{answer}\r\n0\r\n\r\n",
                             answer.len()
                         )
                         .as_bytes(),
@@ -6924,7 +6937,7 @@ data: {"type":"message_start","message":{"content":[]}}
             .collect();
         let expected: Vec<(Value, Value)> = answers
             .iter()
-            .map(|(_, _, kind)| (json!("request_failed"), json!(kind)))
+            .map(|(_, _, _, kind)| (json!("request_failed"), json!(kind)))
             .collect();
         assert_eq!(ended, expected, "{text}");
     }
