@@ -6,6 +6,7 @@ import http.client
 import json
 import secrets
 import subprocess
+import threading
 import time
 import urllib.parse
 
@@ -500,32 +501,34 @@ def test_a_call_whose_client_leaves_has_its_sandbox_deleted_at_once(gateway, key
 
 
 def test_a_key_runs_at_most_two_tool_calls_at_once(gateway, keys):
-    # The gateway admits a call before the code runner claims its sandbox, so two claimed
-    # sandboxes mean two admitted calls, which run until their programs end.
-    third = Mcp(gateway, keys["finance"]).start()
-    earlier = set(claimed_sandboxes())
+    # Three calls sent at once, each running for seconds, so the gateway admits them while the
+    # others still run, whatever order they arrive in.
+    sessions = [Mcp(gateway, keys["finance"]).start() for _ in range(3)]
     call = {
         "name": RUN,
         "arguments": {"language": "shell", "code": f"sleep {run_seconds() - 2}"},
     }
-    with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        running = [
-            pool.submit(
-                lambda: Mcp(gateway, keys["finance"]).start().call("tools/call", call)
-            )
-            for _ in range(2)
-        ]
-        new_claims(earlier, 2)
-        status, _, messages = third.post(
-            {"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": call}
-        )
-        assert status == 200, messages
-        assert messages[0]["result"]["isError"], messages
-        assert messages[0]["result"]["structuredContent"]["error"].startswith(
+    together = threading.Barrier(3)
+
+    def send(mcp: Mcp) -> dict:
+        together.wait()
+        return mcp.call("tools/call", call)
+
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        answers = list(pool.map(send, sessions))
+    refused = [
+        answer
+        for answer in answers
+        if answer["result"].get("isError")
+        and answer["result"]["structuredContent"]["error"].startswith(
             "this key already runs 2 tool calls"
-        ), messages
-        for done in running:
-            assert ran(done.result())["exitCode"] == 0
+        )
+    ]
+    assert len(refused) == 1, answers
+    assert [ran(answer)["exitCode"] for answer in answers if answer not in refused] == [
+        0,
+        0,
+    ], answers
 
 
 @pytest.mark.parametrize(
