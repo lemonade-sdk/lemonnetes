@@ -3032,9 +3032,11 @@ jobs:
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $answer > answer.json'
             model: Qwen3-4B-Instruct-2507-GGUF
             values: .llm.model
-            # Its embedding model needs an engine of its own, beside the chat model's.
+            # Its embedding model needs an engine of its own, beside the chat model's. At engineParallel 4, the two engines
+            # needed 20,041 MiB, past a runner's 16 GB, so Kubernetes refused Lemonade's resize and neither started.
             install: |
               models: [Qwen3-4B-Instruct-2507-GGUF, Qwen3-Embedding-0.6B-GGUF]
+              engineParallel: 1
               engines:
                 - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
                 - {name: embed, model: Qwen3-Embedding-0.6B-GGUF, tags: [], ctxSize: 8192}
