@@ -904,6 +904,17 @@ jobs:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
 
+      - &buildkit
+        name: BuildKit, as the Release workflow runs it
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - &buildx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-${{ github.sha }}
+          restore-keys: buildx-
+
       - name: Try it's steps as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
         timeout-minutes: 40
         run: |
@@ -919,11 +930,10 @@ jobs:
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
-          # The release's files, built as the Release workflow builds them: the CLI where the download leaves it, and the chart with the gateway's image pinned.
-          docker build --target cli --build-arg "L8S_VERSION=$version" --output . crates
+          # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with the gateway's image pinned.
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/cli" --target cli --build-arg "L8S_VERSION=$version" --output . crates
           [ "$(./l8s --version)" = "l8s $version" ]
-          docker build -t l8s-gateway:ci crates
-          docker save l8s-gateway:ci -o gateway.tar
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --output type=docker,dest=gateway.tar crates
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(grep -c '^  image: ""$' "$values")" = 1 ]
           sed -i 's|^  image: ""$|  image: l8s-gateway:ci|' "$values"
@@ -1056,14 +1066,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: BuildKit, as the Release workflow runs it
-        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+      - *buildkit
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-${{ github.sha }}
-          restore-keys: buildx-
+      - *buildx-cache
 
       - name: Build them once, for every job that installs Lemonnetes
         run: |
