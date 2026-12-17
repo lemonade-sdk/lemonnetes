@@ -2341,7 +2341,8 @@ jobs:
             { echo "::error::l8s uninstall took the pod that ran before l8s install"; exit 1; }
           [ "$(k -n kube-system get secret kept -o jsonpath='{.data.value}' | base64 -d)" = l8s-kept-value ] ||
             { echo "::error::l8s uninstall took the Secret from before l8s install"; exit 1; }
-          [ -z "$(helm --kubeconfig ~/.config/l8s/kubeconfig -n lemonade list -aq)" ]
+          # Helm 4 lists releases in every status.
+          [ -z "$(helm --kubeconfig ~/.config/l8s/kubeconfig -n lemonade list -q)" ]
           [ -z "$(k get deployment,statefulset,job -A -l app.kubernetes.io/instance=lemonade -o name)" ]
           "$RUNNER_TEMP/l8s" uninstall --remove-k3s
           if systemctl is-active --quiet k3s || [ -e /usr/local/bin/k3s ] || sudo test -e /var/lib/rancher/k3s; then
