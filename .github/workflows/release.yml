@@ -466,7 +466,7 @@ jobs:
             echo "fetch-digest=$fetch"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Draft a release only if this push changed the version to an unreleased alpha
+      - name: Draft a release only if this push changed the version to an unreleased release's
         id: decide
         if: github.event_name == 'push'
         env:
@@ -480,7 +480,7 @@ jobs:
             exit 0
           fi
           previous=$(git show "FETCH_HEAD:$chart" | sed -n 's/^version: //p')
-          if [[ $VERSION != "$previous" && $VERSION == *-alpha ]] &&
+          if [[ $VERSION != "$previous" ]] && python3 -I .github/scripts/release-version.py check "$VERSION" >/dev/null &&
             ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
             echo "draft=true" >> "$GITHUB_OUTPUT"
             echo "This drafts v$VERSION: the version was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -523,10 +523,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          if [[ ! $VERSION =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha$ ]]; then
-            echo "::error::$VERSION isn't 0.MINOR.PATCH-alpha"
-            exit 1
-          fi
+          python3 -I .github/scripts/release-version.py check "$VERSION"
           if [ "$TAG" != "v$VERSION" ]; then
             echo "::error::The tag $TAG doesn't match the chart's version, $VERSION"
             exit 1
@@ -538,8 +535,8 @@ jobs:
               exit 1
               ;;
           esac
-          if ! gh release view "$TAG" --json isPrerelease,body \
-            --jq '.isPrerelease and (.body | gsub("\r"; "") | startswith("> [!WARNING]\n> **Prototype.**"))' | grep -qx true; then
+          if ! grep -qx true < <(gh release view "$TAG" --json isPrerelease,body \
+            --jq '.isPrerelease and (.body | gsub("\r"; "") | startswith("> [!WARNING]\n> **Prototype.**"))'); then
             echo "::error::$TAG must stay a pre-release with its prototype warning first; fix the release, then re-run this job"
             exit 1
           fi

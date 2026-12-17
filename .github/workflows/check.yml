@@ -207,10 +207,10 @@ jobs:
           # A file whose first line is a shebang runs on Linux, in an image or a container, so it's LF in the index and
           # in every checkout, a Windows one too.
           git grep -I -l -e '^#!/' -- . | while read -r file; do
-            head -n 1 "$file" | grep -q '^#!/' || continue
+            grep -q '^#!/' < <(head -n 1 "$file") || continue
             [ "$(git check-attr eol -- "$file" | sed 's/.*: //')" = lf ] ||
               { echo "::error file=$file::$file starts with a shebang, so .gitattributes needs eol=lf for it"; exit 1; }
-            git ls-files --eol -- "$file" | grep -q '^i/lf ' || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
+            grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
           done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
             "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
@@ -243,7 +243,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             git fetch --no-tags origin "$BASE_REF"
             if git diff --quiet "origin/$BASE_REF...HEAD" -- .github/scripts/catalog.py .github/scripts/catalog-inputs.json &&
-              ! git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml | grep -q '^[-+]image: '; then
+              ! grep -q '^[-+]image: ' < <(git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml); then
               echo "This pull request changes neither Lemonade's image nor the catalog's script or record."
               exit 0
             fi
@@ -506,7 +506,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The README and the playbooks use the chart's version, an alpha no older than the latest release
+      - name: release-version.py orders versions as SemVer does, by its tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_release_version.py
+
+      - name: The README and the playbooks use the chart's version, a release's no older than the latest release
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # A released CLI installs its own release's chart, so the CLI the README downloads picks the chart.
@@ -516,7 +522,7 @@ jobs:
           fi
           # Each link on its own, since a line can hold several.
           escaped=${version//./\\.}
-          if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha' \
+          if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?' \
             README.md docs/playbooks/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$"; then
             echo "::error::The README and the playbooks must install the released chart and CLI, clone the release's tag, and name the release, all of version $version, the version in Chart.yaml"
             exit 1
@@ -525,14 +531,10 @@ jobs:
             echo "::error::The README and the playbooks must install and upgrade the released chart from ghcr.io, not deploy/chart, which readers without a clone don't have"
             exit 1
           fi
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
-          if [[ ! $version =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha$ ]]; then
-            echo "::error::$version isn't 0.MINOR.PATCH-alpha"
-            exit 1
-          fi
-          if [[ -n $latest ]] && ! printf '%s\n' "${latest%-alpha}" "${version%-alpha}" | sort -V -C; then
-            echo "::error::$version is older than the latest release, $latest"
-            exit 1
+          python3 -I .github/scripts/release-version.py check "$version"
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          if [[ -n $latest ]]; then
+            python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
           fi
 
   e2e-cpu:
@@ -704,7 +706,7 @@ jobs:
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh "demo again"
-          secret=$(kubectl -n agents get secrets -o name | grep -m1 '^secret/l8s-key-')
+          secret=$(grep -m1 '^secret/l8s-key-' < <(kubectl -n agents get secrets -o name))
           key_id() { kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1; }
           old=$(key_id)
           # A finalizer keeps the Session as it closes, as one can stay a while after it closes or expires.
@@ -763,7 +765,8 @@ jobs:
           echo "Open WebUI's answer, streamed through the gateway: $answer"
           grep -q 42 <<< "$answer"
           # Browsers load images and frames only from Open WebUI, sign-up closes with the first account, and the admin can't export others' chats.
-          curl -sf -D - -o /dev/null http://localhost:8080/ | grep -qiF "content-security-policy: img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:;"
+          headers=$(curl -sf -D - -o /dev/null http://localhost:8080/)
+          grep -qiF "content-security-policy: img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:;" <<< "$headers"
           signup=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
             -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password"}' http://localhost:8080/api/v1/auths/signup)
           exported=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o /dev/null -w '%{http_code}' -H @- http://localhost:8080/api/v1/chats/all/db)
@@ -784,11 +787,22 @@ jobs:
           [ "$own" = 200 ]
           [[ $listed =~ ^40[13]$ ]]
           [[ $opened =~ ^40[13]$ ]]
-          # No Python tools or functions, no running an answer's code, and no sharing to Open WebUI's community site; tool servers stay on.
+          # No Python tools or functions, no running an answer's code, no memories, and no sharing to Open WebUI's community site; tool servers stay on.
           features=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config |
-            jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_community_sharing, enable_tool_servers}')
+            jq -c '.features | {enable_tools, enable_functions, enable_code_execution, enable_code_interpreter, enable_memories, enable_community_sharing, enable_tool_servers}')
           echo "Open WebUI's features: $features"
-          [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          [ "$features" = '{"enable_tools":false,"enable_functions":false,"enable_code_execution":false,"enable_code_interpreter":false,"enable_memories":false,"enable_community_sharing":false,"enable_tool_servers":true}' ]
+          # No Ollama, which Open WebUI's chart turns off without an Ollama URL, and no pip installs from a tool's frontmatter.
+          ollama=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/ollama/config | jq -c '{ENABLE_OLLAMA_API}')
+          pip=$(kubectl -n open-webui exec open-webui-0 -c open-webui -- env WEBUI_SECRET_KEY=ci PYTHONPATH=/app/backend \
+            python3 -c 'from open_webui import env; print(env.ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS)' | tail -n 1)
+          echo "Open WebUI's Ollama: $ollama; pip installs from frontmatter: $pip"
+          [ "$ollama" = '{"ENABLE_OLLAMA_API":false}' ]
+          [ "$pip" = False ]
+          # Its root filesystem is read-only.
+          if kubectl -n open-webui exec open-webui-0 -c open-webui -- touch /app/ci-write 2>/dev/null; then
+            echo "::error::Open WebUI's container could write to its root filesystem"; exit 1
+          fi
           # The policy the browser puts in each HTML preview's frame, which runs no script.
           iframe=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- http://localhost:8080/api/config | jq -r '.ui.iframe_csp')
           echo "Open WebUI's HTML previews' policy: $iframe"
@@ -1596,14 +1610,15 @@ jobs:
       - name: The latest release, and whether the upgrade playbook's title names it
         id: base
         run: |
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
             echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
             exit 0
           fi
-          # A playbook that names another release would turn the upgrade's test off silently, so it fails.
-          if ! grep -qx "# Upgrade from v${latest%-alpha}" docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%-alpha}, the latest release: upgrade from it, or remove the playbook"
+          # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
+          # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
+          if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
             exit 1
           fi
           echo "version=$latest" >> "$GITHUB_OUTPUT"
@@ -1652,7 +1667,7 @@ jobs:
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 3 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
           curl -fsSL --retry 3 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
-          (cd "$work" && sha256sum -c SHA256SUMS --ignore-missing | grep -qx 'l8s-windows-amd64.exe: OK' && mv l8s-windows-amd64.exe l8s.exe)
+          (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
           block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           values=deploy/chart/lemonnetes/values.yaml
@@ -1852,6 +1867,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "k3d, a server and two agents"
           REGISTRIES_YAML="$RUNNER_TEMP/registry/registries.yaml" REGISTRY_CA="$RUNNER_TEMP/registry/ca.crt" bash .github/scripts/cluster.sh k3d
+          # Kubernetes resizes no Lemonade pod past its Node's allocatable memory, the most a host's engines may need.
+          echo "::notice title=allocatable memory::$(KUBECONFIG=$HOME/.kube/k3d.yaml kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.allocatable.memory}; {end}')"
 
       - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
         run: |
@@ -1902,7 +1919,7 @@ jobs:
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh 'demo rerun'
-          secret=$(kubectl -n agents get secret -o name | grep -m1 '/l8s-key-')
+          secret=$(grep -m1 '/l8s-key-' < <(kubectl -n agents get secret -o name))
           old=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           # As before its namespace's label: with the server cordoned, Coder's pod starts on a host, with a setting
           # the demo's Helm upgrade of Coder sets back, so that upgrade itself replaces the pod. Helm sets it, so
@@ -1922,7 +1939,7 @@ jobs:
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade |
             tee "$RUNNER_TEMP/demo-rerun.log"
           # The demo's own record, from before Coder's upgrade could replace the pod, so no pod's timing decides it.
-          grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log" | grep -qF "$pod" ||
+          grep -qF "$pod" < <(grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log") ||
             { echo "::error::the demo didn't record, before Coder's upgrade, that $pod ran off the K3s server"; exit 1; }
           grep -qF "== Replacing alice's key, which a host off the K3s server could read" "$RUNNER_TEMP/demo-rerun.log" ||
             { echo "::error::the demo didn't replace alice's key"; exit 1; }
@@ -2128,7 +2145,7 @@ jobs:
           [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
           # Nor does it run anything of the release's: no Lemonade, and no engine.
           [ -z "$(kubectl -n lemonade get deploy lemonade-k3d-l8s-agent-0 --ignore-not-found -o name)" ]
-          if kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | grep -qx k3d-l8s-agent-0; then
+          if grep -qx k3d-l8s-agent-0 < <(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}'); then
             echo "::error::an engine runs on agent-0, which no cluster admin admitted"
             exit 1
           fi
@@ -2375,7 +2392,7 @@ jobs:
             grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
           done
           # zot's port stays closed on a host, which serves no registry, as the playbook's requirements say.
-          if grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt" | grep -q 30500; then echo "::error::l8s join let in zot's port, 30500, on a host"; exit 1; fi
+          if grep -q 30500 < <(grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt"); then echo "::error::l8s join let in zot's port, 30500, on a host"; exit 1; fi
           if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
 
       - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods and metrics, and logs and exec

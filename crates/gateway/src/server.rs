@@ -1129,6 +1129,34 @@ impl Gateway {
         }
     }
 
+    /// The ready engines read again for a request whose engine went, held as `ready_held` holds,
+    /// but no later than `until`, the end of its slot wait.
+    async fn reread(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        until: Instant,
+    ) -> Result<Vec<Candidate>, Refusal> {
+        match tokio::time::timeout_at(until, self.ready_held(key, model)).await {
+            Ok(Ok(ready)) => Ok(ready),
+            Ok(Err(reply)) => Err(reply.into()),
+            Err(_) => Err(self.stayed_full(model)),
+        }
+    }
+
+    /// The refusal of a request whose slot wait ran out, among however many engines.
+    fn stayed_full(&self, model: &Name) -> Refusal {
+        Refusal::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "engine_busy",
+            format!(
+                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                self.slot_wait.as_secs(),
+                self.engine_parallel
+            ),
+        )
+    }
+
     /// Admits the opened request to one of its engines, waits for that engine's slot for at most
     /// the slot wait, and dispatches it there. An upgrade may replace the engine, or it may go
     /// unready, while the request waits: the same request then goes on among the engines that stand,
@@ -1156,6 +1184,10 @@ impl Gateway {
         let until = Instant::now() + self.slot_wait;
         let mut room = None;
         loop {
+            // One slot wait in all, however many engines the request waits for.
+            if Instant::now() >= until {
+                return Err(guard.refuse(self.stayed_full(model)));
+            }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
             let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
@@ -1191,19 +1223,13 @@ impl Gateway {
                 Waited::Slot(slot) => slot,
                 Waited::Gone => {
                     drop(place);
-                    opened.candidates = match self.ready_held(key, model).await {
+                    opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
-                        Err(reply) => return Err(guard.refuse(reply.into())),
+                        Err(refusal) => return Err(guard.refuse(refusal)),
                     };
                     continue;
                 }
-                Waited::Full => {
-                    return Err(guard.refuse(busy(format!(
-                        "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
-                        self.slot_wait.as_secs(),
-                        self.engine_parallel
-                    ))));
-                }
+                Waited::Full => return Err(guard.refuse(self.stayed_full(model))),
             };
             let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
                 return Err(guard.refuse(not_ready()));
@@ -1228,9 +1254,9 @@ impl Gateway {
                     ..
                 }) => {
                     drop((place, slot));
-                    opened.candidates = match self.ready_held(key, model).await {
+                    opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
-                        Err(reply) => return Err(guard.refuse(reply.into())),
+                        Err(refusal) => return Err(guard.refuse(refusal)),
                     };
                 }
                 Err(reply) => return Err(reply.into()),
@@ -4752,10 +4778,13 @@ mod tests {
         answer(queued, socket).await;
     }
 
-    /// A gateway whose one engine's one slot a stream holds, with a `hold` of 200 ms: the stream's
-    /// engine socket, its collected body, the control, the engine's listener, its address, and the
-    /// writers of its deployments and models.
-    async fn held_by_a_stream() -> (
+    /// A gateway with `slot_wait` and `hold`, whose one engine's one slot a stream holds: the
+    /// stream's engine socket, its collected body, the control, the engine's listener, its address,
+    /// and the writers of its deployments and models.
+    async fn held_by_a_stream(
+        slot_wait: Duration,
+        hold: Duration,
+    ) -> (
         Arc<Gateway>,
         tokio::net::TcpStream,
         tokio::task::JoinHandle<Result<http_body_util::Collected<Bytes>, BoxError>>,
@@ -4771,7 +4800,8 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(
             Gateway::new(control.clone(), "lemonade-key".to_owned(), ROOMY, IDLE, 1)
-                .with_hold(Duration::from_millis(200)),
+                .with_waits(HEADERS_TIMEOUT, slot_wait)
+                .with_hold(hold),
         );
         let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
         let holder = tokio::spawn(gateway.clone().handle(chat(
@@ -4829,7 +4859,7 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let (gateway, mut first, streaming, control, engine, address, (mut deployments, mut models)) =
-                held_by_a_stream().await;
+                held_by_a_stream(SLOT_WAIT, Duration::from_millis(200)).await;
             let opened_before = audited(&logged, "request_opened");
             let mut padded =
                 br#"{"model":"Qwen3-0.6B","max_tokens":1,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}"#
@@ -4933,7 +4963,7 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let (gateway, mut first, streaming, control, _engine, address, _writers) =
-                held_by_a_stream().await;
+                held_by_a_stream(SLOT_WAIT, Duration::from_millis(200)).await;
             let mut at = logged.0.lock().unwrap().len();
             let queued = tokio::spawn(gateway.clone().handle(chat(
                 KEY,
@@ -5025,6 +5055,34 @@ mod tests {
             .await
             .unwrap();
         streaming.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_engine_goes_near_the_end_of_its_slot_wait_is_refused_when_that_ends() {
+        // A 1 s slot wait, and a hold long enough to outlast it.
+        let (gateway, mut first, streaming, control, engine, address, _writers) =
+            held_by_a_stream(Duration::from_secs(1), Duration::from_secs(10)).await;
+        let queued = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        waits_at(&gateway, "engine-finance").await;
+        // Lemonade lists the engine no more, as it restarts, so the request waits for it again.
+        control.registrations([(address.clone(), Some(BTreeSet::new()))]);
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        // After the slot wait, the stream ends and the engine is back, with its slot free.
+        first
+            .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+        streaming.await.unwrap().unwrap();
+        control.registrations([(address, Some(BTreeSet::from(["engine-finance".to_owned()])))]);
+        let refused = tokio::select! {
+            answer = queued => answer.unwrap().unwrap(),
+            _ = engine.accept() => panic!("the request went to its engine after its slot wait"),
+        };
+        assert_eq!(refusal_code(refused).await, "engine_busy");
     }
 
     #[tokio::test]

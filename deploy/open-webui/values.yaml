@@ -35,6 +35,9 @@ extraEnvVars:
   # Otherwise Open WebUI looks for Ollama at host.docker.internal when it starts.
   - name: OLLAMA_BASE_URL
     value: http://localhost:11434
+  # Memories carry what a person said in one chat into their others.
+  - name: ENABLE_MEMORIES
+    value: "false"
   # The browser loads images and frames only from Open WebUI, so neither an answer's image URL nor a preview's
   # meta refresh can carry the chat elsewhere.
   - name: CONTENT_SECURITY_POLICY
@@ -46,6 +49,9 @@ extraEnvVars:
   - name: ENABLE_TOOLS
     value: "false"
   - name: ENABLE_FUNCTIONS
+    value: "false"
+  # A tool's or function's frontmatter would otherwise pip-install packages in the pod.
+  - name: ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS
     value: "false"
   - name: ENABLE_CODE_EXECUTION
     value: "false"
@@ -73,8 +79,17 @@ podSecurityContext:
     type: RuntimeDefault
 containerSecurityContext:
   allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
   capabilities:
     drop: [ALL]
+# Beside its data volume, Open WebUI 0.14.0 writes only temporary files; it logs its failed copies into its own static/ and goes on.
+volumes:
+  - name: tmp
+    emptyDir: {}
+volumeMounts:
+  container:
+    - name: tmp
+      mountPath: /tmp
 extraResources:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

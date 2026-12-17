@@ -277,7 +277,7 @@ runs:
         kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com crd/prometheusrules.monitoring.coreos.com --timeout=1m
         # The dashboards playbook's upgrade, with the build job's CLI and this pull request's chart in place of the
         # release's; the dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
-        tr -d '\r' < docs/playbooks/dashboards.md | grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml'
+        grep -qx 'l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml' < <(tr -d '\r' < docs/playbooks/dashboards.md)
         # As the playbook makes it on a cluster that enforces restricted Pod Security by default, as K3s here does.
         python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Install Prometheus and Perses" "$RUNNER_TEMP/monitoring" \
           --language bash --containing 'kubectl create namespace monitoring' --count 1

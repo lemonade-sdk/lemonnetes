@@ -416,7 +416,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 
 A pin by hand changes with its checksum or digest. A new Rust or zig, or a new MinGW-w64 or GCC in the Dockerfile's Debian, also updates [about.hbs](../crates/about.hbs)'s versions and license texts. Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
-Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is an alpha, and that the README and the playbooks use it everywhere, such as in the chart's `--version`, the CLI's downloads, and the tag the agents demo clones.
+Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is a release's, `0.MINOR.PATCH-alpha.N` with N rising from 1, or `0.MINOR.PATCH` after the alphas, no earlier than the latest release, and that the README and the playbooks use it everywhere, such as in the chart's `--version`, the CLI's downloads, and the tag the agents demo clones.
 
 #### The catalog's push
 

@@ -186,12 +186,18 @@ pkill -P "$prometheus_forward" || true
 # On Linux, Remove it as written, with this pull request's chart in place of the release's.
 if [ "$RUNNER_OS" != Windows ]; then
   python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Remove it" "$RUNNER_TEMP/remove" --language yaml --count 1
-  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Remove it" "$RUNNER_TEMP/remove" --language bash --count 2
+  python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Remove it" "$RUNNER_TEMP/remove" --language bash --count 4
   cp "$RUNNER_TEMP/remove/1.yaml" metrics-off.yaml
   PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -euo pipefail "$RUNNER_TEMP/remove/1.sh"
-  crds=$(bash -euo pipefail "$RUNNER_TEMP/remove/2.sh")
-  echo "The Prometheus Operator's CRDs left: $(tr "\n" " " <<< "$crds")"
-  grep -qx 'customresourcedefinition.apiextensions.k8s.io/podmonitors.monitoring.coreos.com' <<< "$crds"
+  left=$(bash -euo pipefail "$RUNNER_TEMP/remove/2.sh")
+  echo "$left"
+  [ "$(sed 1d <<< "$left" | awk '{print $1}')" = configmap/kube-root-ca.crt ]
+  bash -euo pipefail "$RUNNER_TEMP/remove/3.sh"
   [ -z "$(kubectl get namespace monitoring --ignore-not-found -o name)" ]
+  crds=$(bash -euo pipefail "$RUNNER_TEMP/remove/4.sh")
+  echo "The Prometheus Operator's CRDs, and the objects of their kinds, left: $(tr "\n" " " <<< "$crds")"
+  grep -qx 'customresourcedefinition.apiextensions.k8s.io/podmonitors.monitoring.coreos.com' <<< "$crds"
+  # No object of the CRDs' kinds is left, so the playbook's next step removes them.
+  [ -z "$(grep -v '^customresourcedefinition\.' <<< "$crds" || true)" ]
   [ -z "$(kubectl -n lemonade get podmonitor,prometheusrule -o name)" ]
 fi

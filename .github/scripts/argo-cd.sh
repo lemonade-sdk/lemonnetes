@@ -127,8 +127,8 @@ sync() {
     [ "$(kubectl -n lemonade get pods -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].metadata.uid}')" = "$before" ]
   fi
   # shellcheck disable=SC2016 # The key expands in Lemonade's container.
-  kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
-    sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" http://127.0.0.1:13305/api/v1/models' | grep -q Qwen3-0.6B
+  grep -q Qwen3-0.6B < <(kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
+    sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" http://127.0.0.1:13305/api/v1/models')
 }
 
 app
