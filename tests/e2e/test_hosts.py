@@ -1213,38 +1213,45 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     models = [*values["models"], "Qwen3-Embedding-0.6B-GGUF"]
     engines = [
         *values["engines"],
+        # On agent-1 alone, by a tag only it is trusted for: agent-0's engines leave a 16 GB
+        # runner too little memory for another.
         {
             "name": "embed",
             "model": "Qwen3-Embedding-0.6B-GGUF",
-            "tags": [],
-            # Beside agent-0's engines, within a 16 GB runner's allocatable memory.
-            "ctxSize": 512,
+            "tags": ["embed"],
+            "ctxSize": 2048,
         },
     ]
-    upgrade(
-        "--set-json",
-        f"models={json.dumps(models)}",
-        "--set-json",
-        f"engines={json.dumps(engines)}",
-    )
+    kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}embed=true")
     try:
-        assert placed()["embed"] == {TRUSTED, UNTRUSTED}
-        added = [
-            name
-            for name in available()
-            if name.startswith("lemonade-qwen3-embedding-0.6b-")
-        ]
-        assert len(added) == 1, available()
-        assert (
-            available()[added[0]]["status"],
-            available()[added[0]]["reason"],
-        ) == ("True", "InRegistry")
-    finally:
         upgrade(
             "--set-json",
-            f"models={json.dumps(values['models'])}",
+            f"models={json.dumps(models)}",
             "--set-json",
-            f"engines={json.dumps(values['engines'])}",
+            f"engines={json.dumps(engines)}",
+        )
+        try:
+            assert placed()["embed"] == {UNTRUSTED}
+            added = [
+                name
+                for name in available()
+                if name.startswith("lemonade-qwen3-embedding-0.6b-")
+            ]
+            assert len(added) == 1, available()
+            assert (
+                available()[added[0]]["status"],
+                available()[added[0]]["reason"],
+            ) == ("True", "InRegistry")
+        finally:
+            upgrade(
+                "--set-json",
+                f"models={json.dumps(values['models'])}",
+                "--set-json",
+                f"engines={json.dumps(values['engines'])}",
+            )
+    finally:
+        subprocess.run(
+            ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}embed-"], check=False
         )
 
 
@@ -1260,7 +1267,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
             text=True,
         ).stdout
     )
-    legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 2048}
+    legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 512}
     kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal=true")
     try:
         upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
@@ -1408,7 +1415,7 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
                 "name": "legal-0",
                 "model": "Qwen3-0.6B",
                 "tags": ["legal"],
-                "ctxSize": 2048,
+                "ctxSize": 512,
             }
         )
         try:
