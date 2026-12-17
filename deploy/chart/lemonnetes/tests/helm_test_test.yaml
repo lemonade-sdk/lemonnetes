@@ -60,6 +60,10 @@ tests:
           of: Pod
         documentIndex: 1
       - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation
+        documentIndex: 1
+      - equal:
           path: spec.automountServiceAccountToken
           value: false
         documentIndex: 1
