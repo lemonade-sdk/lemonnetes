@@ -1424,19 +1424,25 @@ fn rollout_steps(installed: &Settings) -> [Step; 3] {
 
 /// The chart's custom resource definitions, applied before an install or upgrade, since Helm
 /// installs them only on a first install.
-fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 2] {
+fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 3] {
     let crds = installed.dirs.cache.join("crds.yaml");
-    let mut show = vec!["show".to_owned(), "crds".to_owned(), chart.to_owned()];
-    if let Some(version) = version {
-        show.extend(["--version".to_owned(), version.clone()]);
-    }
-    let mut show = helm(installed, show, &installed.namespace);
-    show.stdout = Some(crds.clone());
+    let metadata = installed.dirs.cache.join("chart.yaml");
+    let show = |what: &str, to: &Path| {
+        let mut args = vec!["show".to_owned(), what.to_owned(), chart.to_owned()];
+        if let Some(version) = version {
+            args.extend(["--version".to_owned(), version.clone()]);
+        }
+        let mut show = helm(installed, args, &installed.namespace);
+        show.stdout = Some(to.to_path_buf());
+        Step::Helm(show)
+    };
     [
-        Step::Helm(show),
+        show("crds", &crds),
+        // The chart's own version, which --version leaves out for a chart named by its path.
+        show("chart", &metadata),
         Step::Kube(Kube::Crds {
             path: crds,
-            version: version.cloned(),
+            chart: metadata,
         }),
     ]
 }

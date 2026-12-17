@@ -8,6 +8,7 @@ Plan:
   [write] /home/alice/.cache/l8s/grow-first-values.json: node, zot, and registry, as your values set them
   [kube]  create Secret lemonade/l8s-registry-tls: zot's certificate for server.example.lan and its Service, signed by the CA in /home/alice/.config/l8s, and that CA, unless it's there
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
+  [helm]  (umask 077; helm show chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/chart.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields, except those a Helm release owns
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0"}
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-first-values.json --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed
@@ -20,6 +21,7 @@ Plan:
   [kube]  label Node host-1 node-restriction.kubernetes.io/l8s-tag-finance=true
   [kube]  scale Deployment lemonade/lemonade to 0, and wait for its pods to go, for at most 5 min
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
+  [helm]  (umask 077; helm show chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --namespace lemonade > /home/alice/.cache/l8s/chart.yaml)
   [kube]  apply the custom resource definitions in /home/alice/.cache/l8s/crds.yaml server-side, as field manager helm, taking their fields, except those a Helm release owns
   [write] /home/alice/.config/l8s/config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0"}
   [helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0 --reset-then-reuse-values --timeout 30m -f /home/alice/.cache/l8s/grow-values.json -f /home/alice/.cache/l8s/grow-hosts.json -f /home/alice/hosts.yaml --namespace lemonade --labels l8s-attempt=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed

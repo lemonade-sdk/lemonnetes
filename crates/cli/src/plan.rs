@@ -320,10 +320,11 @@ pub enum Kube {
         deployment: String,
     },
     /// The custom resource definitions in the file, applied server-side as Helm's, since Helm
-    /// applies a chart's only on its first install; `version` is their chart's, when it names one.
+    /// applies a chart's only on its first install; `chart` is their chart's metadata, as helm
+    /// show chart prints it.
     Crds {
         path: PathBuf,
-        version: Option<String>,
+        chart: PathBuf,
     },
     /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
     Lemonades {
@@ -882,9 +883,7 @@ impl Kube {
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
-            Kube::Crds { path, version } => {
-                apply_definitions(client, path, version.as_deref()).await
-            }
+            Kube::Crds { path, chart } => apply_definitions(client, path, chart).await,
             Kube::Lemonades {
                 namespace,
                 selector,
@@ -1347,51 +1346,63 @@ pub fn is_ready(node: &Node) -> bool {
 }
 
 /// Applies the custom resource definitions in `path` server-side as helm, taking their fields, except
-/// those a Helm release owns, such as the CRD chart's, which must be at the chart's `version`.
-async fn apply_definitions(
-    client: Client,
-    path: &Path,
-    version: Option<&str>,
-) -> Result<(), String> {
+/// those the CRD chart's release owns, which must be at the version of the chart in `chart`'s metadata.
+async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let definitions: Vec<CustomResourceDefinition> =
         serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let version = serde_saphyr::from_str::<ChartVersion>(
+        &fs::read_to_string(chart).map_err(|e| format!("{}: {e}", chart.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", chart.display()))?
+    .version;
     let api: Api<CustomResourceDefinition> = Api::all(client);
     let apply = PatchParams::apply("helm").force();
     for definition in definitions {
         let name = definition.metadata.name.clone().unwrap_or_default();
+        let existing = match api.get_opt(&name).await {
+            Ok(existing) => existing,
+            // Whoever may not read the definitions may not apply them either, as the apply below says.
+            Err(kube::Error::Api(status)) if status.is_forbidden() => None,
+            Err(e) => return Err(format!("reading CustomResourceDefinition {name}: {e}")),
+        };
         // An apply as helm drops the ownership a Helm release's own apply wrote, which its next upgrade needs.
-        if let Ok(Some(existing)) = api.get_opt(&name).await
+        if let Some(existing) = existing
             && let Some(release) = existing
                 .metadata
                 .annotations
                 .as_ref()
                 .and_then(|a| a.get(HELM_RELEASE))
         {
-            let held = existing
+            let namespace = existing
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get("meta.helm.sh/release-namespace"))
+                .map_or("lemonade", String::as_str);
+            match existing
                 .metadata
                 .labels
                 .as_ref()
                 .and_then(|l| l.get(CHART_VERSION))
-                .map(String::as_str);
-            if let Some(version) = version
-                && held != Some(version)
             {
-                let namespace = existing
-                    .metadata
-                    .annotations
-                    .as_ref()
-                    .and_then(|a| a.get("meta.helm.sh/release-namespace"))
-                    .map_or("lemonade", String::as_str);
-                let held = held.unwrap_or("of an unknown version");
-                return Err(format!(
-                    "Helm release {release} holds CustomResourceDefinition {name} at lemonnetes-crds {held}, and this chart is {version}: run the l8s of lemonnetes-crds {held}, or move it to {version} with\n  helm upgrade {release} oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version {version} -n {namespace}"
-                ));
+                None => {
+                    return Err(format!(
+                        "Helm release {release}, in {namespace}, owns CustomResourceDefinition {name}, and isn't the CRD chart, which labels each definition with its version: move the definitions to the CRD chart as other-distributions.md says"
+                    ));
+                }
+                Some(held) if *held != version => {
+                    return Err(format!(
+                        "Helm release {release} holds CustomResourceDefinition {name} at lemonnetes-crds {held}, and this chart is {version}: run the l8s of lemonnetes-crds {held}, or move it to {version} with\n  helm upgrade --install {release} oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version {version} -n {namespace}"
+                    ));
+                }
+                Some(_) => {
+                    eprintln!(
+                        "l8s: Helm release {release} owns CustomResourceDefinition {name}, so l8s leaves it to that release"
+                    );
+                    continue;
+                }
             }
-            eprintln!(
-                "l8s: Helm release {release} owns CustomResourceDefinition {name}, so l8s leaves it to that release"
-            );
-            continue;
         }
         match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
             Ok(_) => {}
@@ -1407,6 +1418,12 @@ async fn apply_definitions(
         }
     }
     Ok(())
+}
+
+/// A chart's version, from the metadata helm show chart prints.
+#[derive(serde::Deserialize)]
+struct ChartVersion {
+    version: String,
 }
 
 /// Compares `output` with `tests/golden/<name>.txt`, with `/` as the separator on every OS; with
@@ -1958,12 +1975,11 @@ mod tests {
         assert!(!is_rolled_out(&old));
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn a_definition_a_helm_release_owns_keeps_its_ownership() {
+    /// A client of the test cluster in `L8S_KUBECONFIG`.
+    async fn test_cluster() -> Client {
         let kubeconfig = std::env::var("L8S_KUBECONFIG")
             .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let settings = Settings::resolve(
+        Settings::resolve(
             crate::config::Flags {
                 kubeconfig: Some(PathBuf::from(kubeconfig)),
                 ..crate::config::Flags::default()
@@ -1973,8 +1989,16 @@ mod tests {
                 config: PathBuf::new(),
                 cache: PathBuf::new(),
             },
-        );
-        let client = settings.client(false).await.unwrap();
+        )
+        .client(false)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_definition_a_helm_release_owns_keeps_its_ownership() {
+        let client = test_cluster().await;
         let api: Api<CustomResourceDefinition> = Api::all(client.clone());
         let name = "owneds.test.l8s.lemonade-server.ai";
         let definition: CustomResourceDefinition = serde_json::from_value(serde_json::json!({
@@ -2016,19 +2040,41 @@ mod tests {
         )
         .await
         .unwrap();
-        let path = std::env::temp_dir().join(format!("l8s-test-owned-{}.yaml", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("l8s-test-owned-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("crds.yaml");
         fs::write(&path, serde_json::to_string(&definition).unwrap()).unwrap();
-        let apply = |version: &str| Kube::Crds {
-            path: path.clone(),
-            version: Some(version.to_owned()),
+        let chart = dir.join("chart.yaml");
+        // As helm show chart prints a chart's metadata.
+        let apply = |version: &str| {
+            fs::write(
+                &chart,
+                format!("apiVersion: v2\nname: lemonnetes\nversion: {version}\n"),
+            )
+            .unwrap();
+            Kube::Crds {
+                path: path.clone(),
+                chart: chart.clone(),
+            }
         };
         let same = apply("0.1.0-alpha").run(client.clone()).await;
         let after = api.get(name).await.unwrap();
         let newer = apply("0.2.0-alpha").run(client.clone()).await;
+        // A release that owns it, but isn't the CRD chart, which labels each definition with its version.
+        let mut foreign = owned.clone();
+        foreign.metadata.labels = None;
+        api.patch(
+            name,
+            &PatchParams::apply("helm").force(),
+            &Patch::Apply(&foreign),
+        )
+        .await
+        .unwrap();
+        let unlabeled = apply("0.1.0-alpha").run(client.clone()).await;
         api.delete(name, &kube::api::DeleteParams::default())
             .await
             .unwrap();
-        fs::remove_file(&path).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         same.unwrap();
         let release = after
             .metadata
@@ -2038,7 +2084,12 @@ mod tests {
         assert_eq!(release.as_deref(), Some("lemonnetes-crds"));
         let refused = newer.unwrap_err();
         assert!(
-            refused.ends_with("\n  helm upgrade lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version 0.2.0-alpha -n lemonade"),
+            refused.ends_with("\n  helm upgrade --install lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version 0.2.0-alpha -n lemonade"),
+            "{refused}"
+        );
+        let refused = unlabeled.unwrap_err();
+        assert!(
+            refused.contains("isn't the CRD chart") && !refused.contains("helm upgrade"),
             "{refused}"
         );
     }
@@ -2046,20 +2097,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn the_chart_s_definitions_apply_over_another_manager_s_and_again() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let settings = Settings::resolve(
-            crate::config::Flags {
-                kubeconfig: Some(PathBuf::from(kubeconfig)),
-                ..crate::config::Flags::default()
-            },
-            File::default(),
-            crate::config::Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
-        );
-        let client = settings.client(false).await.unwrap();
+        let client = test_cluster().await;
         let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
         let api: Api<CustomResourceDefinition> = Api::all(client.clone());
@@ -2081,7 +2119,7 @@ mod tests {
         for _ in 0..2 {
             Kube::Crds {
                 path: crds.clone(),
-                version: None,
+                chart: crds.parent().unwrap().parent().unwrap().join("Chart.yaml"),
             }
             .run(client.clone())
             .await
