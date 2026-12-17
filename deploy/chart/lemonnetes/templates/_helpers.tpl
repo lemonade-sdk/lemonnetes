@@ -127,7 +127,8 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- end }}
 
 {{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
-but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for. */}}
+but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for, and without
+the gateway, whose clients reach every declared model, for any vLLM model. */}}
 {{- define "l8s.lemonadeImage" -}}
 {{- $root := index . 0 }}
 {{- $image := $root.Values.image }}
@@ -136,6 +137,9 @@ but image for an engine of vLLM, whose Triton compiles at runtime, which slimIma
 {{- $recipes := dict }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- $_ := set $recipes .name .recipe }}
+{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}
+{{- $image = $root.Values.image }}
+{{- end }}
 {{- end }}
 {{- range index . 1 }}
 {{- if eq (get $recipes .model) "vllm" }}
