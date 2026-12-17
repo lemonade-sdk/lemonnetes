@@ -127,7 +127,8 @@ pub struct ThisHost {
     pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
     pub registry_ca: bool,
-    /// The gateway's image archive l8s install --image-archive put where K3s imports it.
+    /// The gateway's image archive l8s install --image-archive put where K3s imports it, or
+    /// perhaps there, where l8s may not look.
     pub gateway_archive: bool,
     /// registries.yaml without l8s's entries, where `REGISTRIES_OWNED` records them, or why it
     /// can't be read, which matters only where l8s edits the file.
@@ -207,8 +208,13 @@ impl ThisHost {
             panic_unit,
             timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
+            // K3s keeps its agent directory for root alone, so one l8s can't look in may hold it:
+            // its removal through sudo does nothing if it isn't there.
             gateway_archive: os == Os::Linux
-                && root.join(GATEWAY_ARCHIVE.trim_start_matches('/')).exists(),
+                && root
+                    .join(GATEWAY_ARCHIVE.trim_start_matches('/'))
+                    .try_exists()
+                    .unwrap_or(true),
             registries,
         }
     }
@@ -1174,6 +1180,24 @@ mod tests {
         delete_namespace(client.clone(), &empty).await.unwrap();
         let going = namespaces.get_opt(&empty).await.unwrap();
         assert!(going.is_none_or(|n| n.metadata.deletion_timestamp.is_some()));
+    }
+
+    // K3s keeps its agent directory for root alone, so l8s may not see into it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_staged_image_l8s_can_t_look_for_is_removed_anyway() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = root(
+            "unreadable-images",
+            &[K3S_UNINSTALL, KERNEL_BEFORE, GATEWAY_ARCHIVE],
+        );
+        let images = root.join(GATEWAY_ARCHIVE.trim_start_matches('/'));
+        let images = images.parent().unwrap();
+        fs::set_permissions(images, fs::Permissions::from_mode(0o000)).unwrap();
+        let here = ThisHost::this(&ours(), None, &root);
+        fs::set_permissions(images, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(here.gateway_archive);
     }
 
     #[test]
