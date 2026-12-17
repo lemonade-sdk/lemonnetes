@@ -1644,9 +1644,9 @@ where
 }
 
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
-/// answer, as `data: [DONE]`, Anthropic's `message_stop`, and the Responses API's
-/// `response.completed`, `response.incomplete`, and `response.failed` do and an `error` event
-/// doesn't. Each line goes on once it's whole, naming only the model the client asked for.
+/// answer, as `data: [DONE]`, Anthropic's `message_stop`, the Responses API's `response.completed`,
+/// `response.incomplete`, and `response.failed`, and an event that reports an error do. Each line
+/// goes on once it's whole, naming only the model the client asked for.
 pub struct Events {
     /// The model as the client named it.
     model: String,
@@ -1727,10 +1727,16 @@ impl Events {
             text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
         let value = value.strip_prefix(b":").unwrap_or(value);
         let value = value.strip_prefix(b" ").unwrap_or(value);
+        let reported = if field == b"data" {
+            fields::engine_error(value)
+        } else {
+            None
+        };
         if closed && text.is_empty() {
             self.ended = self.event.take().unwrap_or(self.ended);
         } else if closed && !field.is_empty() {
             let ends = (field == b"data" && value == b"[DONE]")
+                || reported.is_some()
                 || (field == b"event"
                     && matches!(
                         value,
@@ -1749,7 +1755,7 @@ impl Events {
                 self.usage.update(usage);
             }
             if self.error.is_none() {
-                self.error = fields::engine_error(value);
+                self.error = reported;
             }
         }
         let given = if field == b"data" && value != b"[DONE]" {
@@ -6231,14 +6237,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_ends_in_an_error_otherwise() {
+    async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_cut_unless_one_ends_it_or_reports_an_error()
+     {
         let message_start = r#"event: message_start
 data: {"type":"message_start","message":{"content":[]}}
 
 "#;
-        for (frames, whole) in [
-            (vec!["data: {}\n\n", "data: [DO", "NE]\n\n"], true),
-            (vec!["data: [DONE]\r\n\r\n: ping\n\n"], true),
+        // By its frames: whether the answer is whole, and whether its client sees it cut.
+        for (frames, whole, cut) in [
+            (vec!["data: {}\n\n", "data: [DO", "NE]\n\n"], true, false),
+            (vec!["data: [DONE]\r\n\r\n: ping\n\n"], true, false),
             (
                 vec![
                     message_start,
@@ -6246,10 +6254,12 @@ data: {"type":"message_start","message":{"content":[]}}
                     "op\ndata: {\"type\":\"message_stop\"}\n\n",
                 ],
                 true,
+                false,
             ),
-            (vec!["data: {}\n\n"], false),
+            (vec!["data: {}\n\n"], false, true),
             (
                 vec!["data: {\"error\":{\"message\":\"failed\"}}\n\n"],
+                false,
                 false,
             ),
             (
@@ -6258,15 +6268,26 @@ data: {"type":"message_start","message":{"content":[]}}
                     "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}\n\n",
                 ],
                 false,
+                false,
             ),
-            (vec!["data: [DONE]\n\ndata: {}\n\n"], false),
-            (vec!["data: [DONE]\n\ndata: {}\n"], true),
-            (vec!["data: {}\n\ndata: [DONE]\n"], false),
-            (vec!["event: response.completed\ndata: {}\n\n"], true),
-            (vec!["event: response.incomplete\ndata: {}\n\n"], true),
+            (
+                vec!["data: {\"error\":{\"message\":\"failed\"}}\n\ndata: {}\n\n"],
+                false,
+                true,
+            ),
+            (vec!["data: [DONE]\n\ndata: {}\n\n"], false, true),
+            (vec!["data: [DONE]\n\ndata: {}\n"], true, false),
+            (vec!["data: {}\n\ndata: [DONE]\n"], false, true),
+            (vec!["event: response.completed\ndata: {}\n\n"], true, false),
+            (
+                vec!["event: response.incomplete\ndata: {}\n\n"],
+                true,
+                false,
+            ),
             (
                 vec!["event: response.output_text.delta\ndata: {}\n\n"],
                 false,
+                true,
             ),
         ] {
             let stream = stream::iter(
@@ -6276,7 +6297,7 @@ data: {"type":"message_start","message":{"content":[]}}
                     .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from(text)))),
             );
             let (body, ends) = tracked(StreamBody::new(stream));
-            assert_eq!(body.collect().await.is_ok(), whole, "{frames:?}");
+            assert_eq!(body.collect().await.is_err(), cut, "{frames:?}");
             assert_eq!(*ends.lock().unwrap(), [whole], "{frames:?}");
         }
     }
@@ -6851,8 +6872,7 @@ data: {"type":"message_start","message":{"content":[]}}
     }
 
     #[test]
-    fn a_streamed_answer_that_reports_an_error_before_its_last_event_ends_as_failed_with_its_kind()
-    {
+    fn an_answer_streaming_an_error_reaches_its_client_whole_and_ends_failed_with_its_kind() {
         let logged = Captured::default();
         let seen = logged.clone();
         let _logging = log_json(move || seen.clone());
@@ -6860,13 +6880,19 @@ data: {"type":"message_start","message":{"content":[]}}
             .enable_all()
             .build()
             .unwrap();
-        // As Lemonade ends a stream when it stops, and when its watchdog resets an engine.
+        // As Lemonade ends a stream when it stops, its watchdog resets, or llama-server refuses it.
         let answers = [
             (
                 "/v1/chat/completions",
                 "200 OK",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n",
                 "unavailable_error",
+            ),
+            (
+                "/v1/chat/completions",
+                "200 OK",
+                "data: {\"error\":{\"code\":400,\"message\":\"unsupported content[].type\",\"status_code\":400,\"type\":\"invalid_request_error\"}}\n\n",
+                "invalid_request_error",
             ),
             (
                 "/v1/chat/completions",
@@ -6903,16 +6929,8 @@ data: {"type":"message_start","message":{"content":[]}}
             for (path, status, answer, _) in answers {
                 let (control, _sessions, engine) = control();
                 let (gateway, engine) = gateway_and_engine(control, engine);
-                let call = tokio::spawn(
-                    gateway.handle(
-                        Request::post(path)
-                            .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                            .body(Full::new(Bytes::from_static(
-                                br#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [], "stream": true}"#,
-                            )))
-                            .unwrap(),
-                    ),
-                );
+                let body = r#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [], "stream": true}"#;
+                let call = tokio::spawn(gateway.handle(chat(KEY, path, body)));
                 let (mut socket, _) = engine.accept().await.unwrap();
                 received(&mut socket).await;
                 socket
