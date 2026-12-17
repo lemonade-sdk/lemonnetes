@@ -1992,3 +1992,64 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
     }
     cluster.delete_namespace().await;
 }
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_changes() {
+    let cluster = Cluster::connect().await;
+    let mut installed = cluster.apply(RBAC).await;
+    installed.extend(cluster.apply(ADMISSION).await);
+    let (_, _, account) = lemonade_pods(&cluster).await;
+    // 1 TiB, past any test node's allocatable memory.
+    cluster
+        .api::<ConfigMap>()
+        .patch(
+            "lemonade-defaults",
+            &PatchParams::default(),
+            &Patch::Merge(json!({
+                "metadata": {"annotations": {"l8s.lemonade-server.ai/memory-mib": "1048576"}},
+            })),
+        )
+        .await
+        .unwrap();
+    let (control, _running) = cluster
+        .control(impersonating(cluster.config.clone(), &account, &[]))
+        .await;
+    let deadline = Instant::now() + SYNC_TIMEOUT;
+    loop {
+        let pod = cluster.api::<Pod>().get("lemonade").await.unwrap();
+        let address = pod.status.and_then(|s| s.pod_ip);
+        if let Some(address) = address
+            && !control.may_resize(&address, &cluster.node, 1_048_576)
+        {
+            assert!(control.may_resize(&address, &cluster.node, 640));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "control never recorded the API server's refusal"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let requested = cluster
+        .api::<Pod>()
+        .get("lemonade")
+        .await
+        .unwrap()
+        .spec
+        .unwrap()
+        .containers[0]
+        .resources
+        .clone()
+        .unwrap()
+        .requests
+        .unwrap()["memory"]
+        .0
+        .clone();
+    assert_eq!(requested, "512Mi");
+
+    for (api, name) in installed {
+        api.delete(&name, &DeleteParams::default()).await.unwrap();
+    }
+    cluster.delete_namespace().await;
+}

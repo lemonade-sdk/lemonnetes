@@ -16,8 +16,8 @@ use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, ResourceExt};
 use serde_json::json;
 
-use crate::Control;
 use crate::watch::api_failure;
+use crate::{Control, MemoryRefusal};
 
 /// Lemonade's pods and `ConfigMaps`, by the labels the chart gives both.
 const LEMONADES: &str = "app.kubernetes.io/name=l8s,app.kubernetes.io/component=lemonade";
@@ -216,36 +216,70 @@ async fn step(
             );
         }
     }
-    let Some(wanted) = wanted else {
+    if let Some(wanted_mib) = wanted_mib {
+        resize(pods, pod, wanted_mib, draining, control).await;
+    }
+}
+
+/// Resizes `pod`'s memory request to `wanted_mib`, unless it has that, or holds more while
+/// `draining`, or the API server refused that same resize to the same Node.
+async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, control: &Control) {
+    let Some(spec) = &pod.spec else {
         return;
     };
+    // Only a pod with an address, where readiness reads a refusal, so control records each one.
+    let (Some(address), Some(node)) = (
+        pod.status.as_ref().and_then(|s| s.pod_ip.as_deref()),
+        spec.node_name.as_deref(),
+    ) else {
+        return;
+    };
+    let name = pod.name_any();
+    let wanted = quantity(wanted_mib);
     let requested = spec
         .containers
         .iter()
         .find(|c| c.name == "lemonade")
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .map(|q| q.0.as_str());
-    if requested == Some(wanted.as_str()) || (draining && requested.and_then(mib) > wanted_mib) {
+    if requested == Some(wanted.as_str()) {
+        control.resize_refused(address, node, wanted_mib, None);
+        return;
+    }
+    if (draining && requested.and_then(mib) > Some(wanted_mib))
+        || !control.may_resize(address, node, wanted_mib)
+    {
         return;
     }
     let resized = json!({"spec": {"containers": [
         {"name": "lemonade", "resources": {"requests": {"memory": wanted}}},
     ]}});
-    match pods
+    let result = pods
         .patch_subresource(
             "resize",
             &name,
             &PatchParams::default(),
             &Patch::Strategic(resized),
         )
-        .await
-    {
-        Ok(_) => tracing::info!(
+        .await;
+    let refused = result.as_ref().err().and_then(refusal);
+    if result.is_ok() || refused.is_some() {
+        control.resize_refused(address, node, wanted_mib, refused);
+    }
+    match (result, refused) {
+        (Ok(_), _) => tracing::info!(
             k8s.pod.name = name,
             memory = wanted,
             "resized Lemonade's memory request to its engines'"
         ),
-        Err(error) => tracing::event!(
+        (Err(_), Some(refused)) => tracing::warn!(
+            k8s.pod.name = name,
+            k8s.node.name = node,
+            needed_mib = refused.needed_mib,
+            allocatable_mib = refused.allocatable_mib,
+            "Kubernetes refused to resize Lemonade's memory request past its Node's allocatable memory; control asks again once its engines' need or the Node changes"
+        ),
+        (Err(error), None) => tracing::event!(
             tracing::Level::WARN,
             { error.r#type = api_failure(&error), k8s.pod.name = name },
             "resizing Lemonade's memory request failed"
@@ -253,13 +287,39 @@ async fn step(
     }
 }
 
+/// The pod's whole memory request and its Node's allocatable memory, in MiB, from the API
+/// server's refusal of a resize past the Node's allocatable memory.
+fn refusal(error: &kube::Error) -> Option<MemoryRefusal> {
+    let kube::Error::Api(status) = error else {
+        return None;
+    };
+    if status.code != 403 {
+        return None;
+    }
+    let (_, counts) = status
+        .message
+        .split_once("didn't have enough allocatable resources: memory, ")?;
+    let count = |field: &str| {
+        counts
+            .split(", ")
+            .find_map(|c| c.strip_prefix(field))
+            .and_then(mib)
+    };
+    Some(MemoryRefusal {
+        needed_mib: count("requested: ")?,
+        allocatable_mib: count("allocatable: ")?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use k8s_openapi::api::core::v1::ConfigMap;
+    use serde_json::json;
 
-    use super::{listed, mib, quantity};
+    use super::{listed, mib, quantity, refusal};
+    use crate::MemoryRefusal;
 
     #[test]
     fn the_engines_a_config_map_lists_are_its_engines_txt_s_first_words_without_user() {
@@ -302,5 +362,43 @@ mod tests {
         ] {
             assert_eq!(mib(written), read, "{written}");
         }
+    }
+
+    #[test]
+    fn a_resize_past_the_nodes_allocatable_memory_is_read_from_the_api_servers_refusal() {
+        let refused = |code: u16, message: &str| {
+            kube::Error::Api(Box::new(
+                serde_json::from_value(json!({
+                    "kind": "Status", "apiVersion": "v1", "status": "Failure",
+                    "message": message, "reason": "Forbidden", "code": code,
+                }))
+                .unwrap(),
+            ))
+        };
+        // As Kubernetes 1.37 refused agent-0's resize on a 16 GB runner.
+        assert_eq!(
+            refusal(&refused(
+                403,
+                "pods \"lemonade-k3d-l8s-agent-0-68c444b5b7-5qcvr\" is forbidden: node didn't have enough allocatable resources: memory, requested: 41976594432, allocatable: 17592185856"
+            )),
+            Some(MemoryRefusal {
+                needed_mib: 40032,
+                allocatable_mib: 16777
+            })
+        );
+        assert_eq!(
+            refusal(&refused(
+                403,
+                "pods \"lemonade\" is forbidden: ValidatingAdmissionPolicy 'lemonade-lemonade-pods' denied request: control resizes only the lemonade container's memory request"
+            )),
+            None
+        );
+        assert_eq!(
+            refusal(&refused(
+                409,
+                "node didn't have enough allocatable resources: memory, requested: 1, allocatable: 0"
+            )),
+            None
+        );
     }
 }
