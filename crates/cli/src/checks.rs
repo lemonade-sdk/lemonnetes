@@ -188,12 +188,15 @@ pub fn node_problems(nodes: &[Node]) -> Vec<Problem> {
     found
 }
 
-/// When an event happened, by whichever of its times its reporter set.
+/// When an event last happened, by whichever of its times its reporter set.
 pub fn event_time(event: &Event) -> Option<Timestamp> {
+    // A repeated event's series keeps its last time, where its eventTime stays its first.
     event
-        .last_timestamp
+        .series
         .as_ref()
+        .and_then(|s| s.last_observed_time.as_ref())
         .map(|t| t.0)
+        .or_else(|| event.last_timestamp.as_ref().map(|t| t.0))
         .or_else(|| event.event_time.as_ref().map(|t| t.0))
         .or_else(|| event.metadata.creation_timestamp.as_ref().map(|t| t.0))
 }
@@ -783,6 +786,37 @@ mod tests {
             "type": "Warning", "reason": reason, "message": message
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_repeated_warning_is_as_new_as_its_series_last_saw_it() {
+        let at = |reason: &str, first: &str, last: Option<&str>| -> Event {
+            let mut event = serde_json::json!({
+                "metadata": {"name": reason, "creationTimestamp": first},
+                "involvedObject": {"kind": "Pod", "name": "lemonade-0"},
+                "type": "Warning", "reason": reason, "message": reason,
+                "eventTime": "2026-12-16T10:00:00.000000Z"
+            });
+            if let Some(last) = last {
+                event["series"] = serde_json::json!({"count": 30, "lastObservedTime": last});
+            }
+            serde_json::from_value(event).unwrap()
+        };
+        let events = [
+            at(
+                "FailedMount",
+                "2026-12-16T10:00:00Z",
+                Some("2026-12-16T11:00:00.000000Z"),
+            ),
+            at("BackOff", "2026-12-16T10:30:00Z", None),
+        ];
+        let newest = newest_warnings(&events);
+        assert_eq!(
+            newest[&("Pod".to_owned(), "lemonade-0".to_owned())]
+                .reason
+                .as_deref(),
+            Some("FailedMount")
+        );
     }
 
     #[test]
