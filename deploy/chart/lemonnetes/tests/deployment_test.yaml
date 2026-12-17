@@ -464,14 +464,14 @@ tests:
             timeoutSeconds: 10
             failureThreshold: 30
 
-  - it: drains Lemonade's open answers, and requests still waiting for a load, before it stops, for at most drainSeconds, within a grace period that doesn't follow its engines
+  - it: drains Lemonade's open answers, and requests still waiting for a load, from the gateway or a port-forward, before it stops, for at most drainSeconds, within a grace period that doesn't follow its engines
     template: deployment.yaml
     set:
       drainSeconds: 45
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].lifecycle.preStop.exec.command[2]
-          pattern: "(?s)^sleep 2\nend=\\$\\(\\(\\$\\(date \\+%s\\) \\+ 45\\)\\).*is_busy\\}.*&&\n *perl -an -e 'exit 1 if \\$F\\[1\\] =~ /:33F9\\$/ && \\$F\\[3\\] eq \"01\" .*' /proc/net/tcp /proc/net/tcp6 2>/dev/null && break\n"
+          pattern: "(?s)^sleep 2\nend=\\$\\(\\(\\$\\(date \\+%s\\) \\+ 45\\)\\).*is_busy\\}.*&&\n *perl -an -e 'exit 1 if \\$F\\[1\\] =~ /:33F9\\$/ && \\$F\\[3\\] eq \"01\"' /proc/net/tcp /proc/net/tcp6 2>/dev/null && break\n"
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
           value: 75
@@ -1858,6 +1858,9 @@ tests:
           pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *absent=yes\n *continue\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$absent" \] \|\| return 3\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
+          pattern: 'echo "l8s: \$id''s \$role files are" \$found "but its pins list" \$pinned\n *\[ -z "\$\(printf ''%s\\n'' "\$found" \| grep -vxF "\$pinned"\)" \] &&\n *! \{ \[ -z "\$found" \] \|\| \(cd "\$root" && sha256sum --strict --quiet --ignore-missing -c "/etc/lemonade/\$pins" 2>&1\); \} \|\n *grep -q '': FAILED\$'' \|\| return 2\n *gone=yes\n *continue\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
           pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'
 
   - it: counts a model checked only when its files' tag is the same after the check as before it
@@ -1872,6 +1875,28 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'if \[ "\$result" = 0 \] && \[ "\$\(tag "\$model" "\$\{path##\*/\}"\)" = "\$checked" \]; then\n *echo "\$checked" > "\$state/checked/\$model"\n *rm -f "\$state/unverified/\$model"\n *elif \[ "\$result" = 0 \]; then\n'
+
+  - it: bounds each call the registrar makes to Lemonade, and says when Lemonade didn't answer one in time
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'curl -q -sf -[^-]'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'listed=\$\(curl -q -sf --connect-timeout 5 --max-time 30 [^\n]*"\$api/v1/models"\) &&\n *health=\$\(curl -q -sf --connect-timeout 5 --max-time 30 [^\n]*\) \|\| \{\n *\[ \$\? != 28 \] \|\| echo "l8s: Lemonade didn''t answer in 30 s, so the next pass asks again"\n *continue\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'timeout 30 lemonade import "/etc/lemonade/\$1" < /dev/null > "\$state/import" 2>&1 \|\| \{\n *\[ \$\? != 124 \] \|\| echo "l8s: Lemonade didn''t answer the import in 30 s" >> "\$state/import"\n'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '(\n|\|\| ) *lemonade (import|delete) '
 
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml

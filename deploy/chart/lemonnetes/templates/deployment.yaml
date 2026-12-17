@@ -315,8 +315,9 @@ spec:
                     while [ "$(date +%s)" -lt "$end" ]; do
                       health=$(curl -q -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health) || break
                       printf '%s' "$health" | perl -MJSON::PP -0777 -ne 'exit !!grep { $_->{is_busy} } @{decode_json($_)->{all_models_loaded} // []}' &&
-                        {{- /* A request waiting for its engine's load shows on no engine, only as its open connection. */}}
-                        perl -an -e 'exit 1 if $F[1] =~ /:33F9$/ && $F[3] eq "01" && $F[2] !~ /^(\w{6}7F|0{24}01000000|0{16}FFFF0000\w{6}7F):/' /proc/net/tcp /proc/net/tcp6 2>/dev/null && break
+                        {{- /* A request waiting for its engine's load shows on no engine, only as its open connection: from the gateway, or
+                        through a port-forward, from loopback. The gateway keeps no idle connection. */}}
+                        perl -an -e 'exit 1 if $F[1] =~ /:33F9$/ && $F[3] eq "01"' /proc/net/tcp /proc/net/tcp6 2>/dev/null && break
                       sleep 1
                     done
           securityContext:
