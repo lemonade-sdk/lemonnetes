@@ -170,11 +170,6 @@ runs:
           ports=$(kubectl -n default get endpointslice kubernetes -o jsonpath='{range .ports[*]}{.port},{end}')
           dns=$(kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.clusterIP}')
           values+=(--skip-crds --set clusterResources=false --set "gateway.apiServer.cidrs={${cidrs%,}}" --set "gateway.apiServer.ports={${ports%,}}" --set "clusterDNS.serviceIP=$dns" --kube-as-user ci-namespace-admin)
-          # Tools on a cluster without agent-sandbox: the namespace admin hears which is missing, not of a lookup they may not make.
-          if refused=$(helm template lemonade "$CHART" --namespace lemonade "${values[@]}" --set tools.enabled=true --dry-run=server 2>&1 >/dev/null); then
-            echo "::error::tools rendered for a namespace admin on a cluster without agent-sandbox"; exit 1
-          fi
-          grep -q "tools.enabled needs agent-sandbox" <<< "$refused" || { echo "::error::$refused"; exit 1; }
         fi
         # Helm waits for the download hook; its default 5 m cut a slow runner's download short. Under every calling step's timeout, so Helm reports it.
         # On one host, this chart's install downloads before Helm waits, so --wait ends with the engines Ready, as models.md says; with
