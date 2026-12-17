@@ -3,6 +3,8 @@ kind: Component
 configMapGenerator:
   - name: l8s-key-sidecar
     files: [envoy.yaml, key-sds.yaml]
+    # kustomize leaves a hashed name unrenamed in what this component's patch adds, so the name is fixed, and
+    # sidecar.yaml's annotation of the files' hash rolls the pods when they change.
     options:
       disableNameSuffixHash: true
 patches:

@@ -164,8 +164,12 @@ jobs:
           docker run --rm -v "$PWD/deploy/monitoring/tests:/tests:ro" -v "$RUNNER_TEMP/rules:/rules:ro" -w /tests --entrypoint /bin/promtool \
             "$prometheus" test rules scopes.promtool.yaml
 
-      - name: The blueprints' key sidecar's Envoy configuration loads
+      - name: The blueprints' key sidecar's Envoy configuration loads, and its pods take a change to it
         run: |
+          # The pod template names the configuration's hash, so applying a changed one rolls the sidecar's pods.
+          hash=$(cat deploy/blueprints/key-sidecar/envoy.yaml deploy/blueprints/key-sidecar/key-sds.yaml | sha256sum | cut -d' ' -f1)
+          grep -qF "l8s.lemonade-server.ai/key-sidecar-config: \"$hash\"" deploy/blueprints/key-sidecar/sidecar.yaml ||
+            { echo "::error file=deploy/blueprints/key-sidecar/sidecar.yaml::Set its l8s.lemonade-server.ai/key-sidecar-config annotation to $hash, the SHA-256 of envoy.yaml and key-sds.yaml, so the pods take the new configuration"; exit 1; }
           mkdir -p "$RUNNER_TEMP/sidecar/ca" "$RUNNER_TEMP/sidecar/key"
           cp /etc/ssl/certs/ca-certificates.crt "$RUNNER_TEMP/sidecar/ca/"
           printf l8s-test > "$RUNNER_TEMP/sidecar/key/key"

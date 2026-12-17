@@ -5,6 +5,10 @@ metadata:
   name: any
 spec:
   template:
+    metadata:
+      annotations:
+        # Envoy reads its configuration as it starts, so a change to it changes the pod template, which rolls the pods.
+        l8s.lemonade-server.ai/key-sidecar-config: "fc6b436e19004a49bc48569cb00192d3a700f483f1a104e44e3b9e69cd4c1d28"
     spec:
       initContainers:
         - name: l8s-key
