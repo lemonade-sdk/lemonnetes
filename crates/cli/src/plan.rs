@@ -1007,7 +1007,8 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     }
 }
 
-/// Runs `install` unless the cluster already runs AMD's GPU device plugin.
+/// Runs `install` unless the cluster already runs AMD's GPU device plugin; refuses to upgrade a
+/// release of its name that l8s didn't install.
 async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), String> {
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
@@ -1018,12 +1019,18 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
         .await
         .map_or_else(|_| Vec::new(), |list| list.items);
     // Helm labels the Secret that records each revision with its upgrade's labels.
-    let own = Api::<Secret>::namespaced(client, "kube-system")
-        .list(&ListParams::default().labels(&format!(
-            "owner=helm,name={DEVICE_PLUGIN_RELEASE},{INSTALLED_BY}=l8s"
-        )))
+    let revisions = Api::<Secret>::namespaced(client, "kube-system")
+        .list(&ListParams::default().labels(&format!("owner=helm,name={DEVICE_PLUGIN_RELEASE}")))
         .await
-        .is_ok_and(|list| !list.items.is_empty());
+        .map_or_else(|_| Vec::new(), |list| list.items);
+    let own = revisions.iter().any(|secret| {
+        secret
+            .metadata
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(INSTALLED_BY))
+            .is_some_and(|by| by == "l8s")
+    });
     // A list l8s may not read tells nothing, so it decides from the others; with none, it installs,
     // and Helm says why it can't.
     if let Some(found) = amd_device_plugin(&nodes, &daemon_sets, own) {
@@ -1031,6 +1038,11 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
             "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
         );
         return Ok(());
+    }
+    if !own && !revisions.is_empty() {
+        return Err(format!(
+            "kube-system already has a Helm release named {DEVICE_PLUGIN_RELEASE}, which l8s didn't install, and l8s's device plugin would upgrade it: if it's AMD's device plugin, wait until a Node offers amd.com/gpu, else rename or remove that release, and run l8s install again"
+        ));
     }
     plugin.fetch.run(None)?;
     drop(checked_read(&plugin.archive, plugin.sha256)?);

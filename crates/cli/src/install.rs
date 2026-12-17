@@ -4768,6 +4768,64 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
+    async fn no_k3s_leaves_a_release_of_the_device_plugin_s_name_that_isn_t_l8s_s() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-their-amd-gpu-{}", std::process::id()));
+        let flags = Flags {
+            kubeconfig: Some(PathBuf::from(kubeconfig)),
+            ..local_chart()
+        };
+        let settings = settings(
+            flags,
+            &dir.join("config").display().to_string(),
+            &dir.join("cache").display().to_string(),
+        );
+        let options = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
+        let (Plan(steps), installed) = plan(&linux(), &options, &settings, None).unwrap();
+        let device_plugin = Plan(
+            steps
+                .into_iter()
+                .filter(|step| matches!(step, Step::Kube(Kube::DevicePlugin(_))))
+                .collect(),
+        );
+        let kube_system = Settings {
+            namespace: "kube-system".to_owned(),
+            ..installed.clone()
+        };
+        // Another release under the name, of a chart with no objects, so no plugin runs.
+        let theirs = dir.join("theirs");
+        fs::create_dir_all(theirs.join("templates")).unwrap();
+        fs::write(
+            theirs.join("Chart.yaml"),
+            "apiVersion: v2\nname: theirs\nversion: 0.1.0\n",
+        )
+        .unwrap();
+        helm_output(
+            &kube_system,
+            &["install", "amd-gpu", &theirs.display().to_string()],
+        )
+        .unwrap();
+        let ran = device_plugin.run(&installed).await;
+        let revisions: Vec<Value> = serde_json::from_str(
+            &helm_output(&kube_system, &["history", "amd-gpu", "-o", "json"]).unwrap(),
+        )
+        .unwrap();
+        helm_output(&kube_system, &["uninstall", "amd-gpu", "--wait"]).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let refused = ran.unwrap_err();
+        assert!(
+            refused.contains("a Helm release named amd-gpu, which l8s didn't install"),
+            "{refused}"
+        );
+        assert_eq!(revisions.len(), 1, "l8s upgraded another's release");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
     async fn a_release_a_killed_helm_left_pending_install_is_named_with_how_to_free_it() {
         let kubeconfig = std::env::var("L8S_KUBECONFIG")
             .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
