@@ -20,6 +20,7 @@ use crate::call::{
 use crate::crd::{
     HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
 };
+use crate::lemonades::mib;
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -50,12 +51,10 @@ pub struct MemoryRefusal {
     pub allocatable_mib: u64,
 }
 
-/// A refused resize, with the memory request asked for and the Node's allocatable memory then,
-/// so the same resize isn't asked for again until either changes.
+/// A refused resize, with the memory request asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Refused {
     wanted_mib: u64,
-    node_allocatable: Option<String>,
     refusal: MemoryRefusal,
 }
 
@@ -1295,19 +1294,12 @@ impl Control {
         self.draining(address, listed)
     }
 
-    /// Records the outcome of resizing the memory request of the Lemonade pod at `address`, on Node
-    /// `node`, to `wanted_mib`: `None` once the resize is done or not refused as past the Node's
-    /// allocatable memory. A refusal keeps each engine it hasn't loaded from work, saying why.
-    pub fn resize_refused(
-        &self,
-        address: &str,
-        node: &str,
-        wanted_mib: u64,
-        refusal: Option<MemoryRefusal>,
-    ) {
+    /// Records the outcome of resizing the memory request of the Lemonade pod at `address` to
+    /// `wanted_mib`: `None` once the resize is done or not refused as past the Node's allocatable
+    /// memory. A refusal keeps each engine it hasn't loaded from work, saying why.
+    pub fn resize_refused(&self, address: &str, wanted_mib: u64, refusal: Option<MemoryRefusal>) {
         let now = refusal.map(|refusal| Refused {
             wanted_mib,
-            node_allocatable: self.node_allocatable(node),
             refusal,
         });
         let changed = self.inner.refused.send_if_modified(|refused| {
@@ -1326,30 +1318,24 @@ impl Control {
 
     /// Whether to ask the API server to resize the memory request of the Lemonade pod at
     /// `address`, on Node `node`, to `wanted_mib`: not while it refused that same resize, and the
-    /// Node's allocatable memory hasn't changed since.
+    /// Node's allocatable memory is still the one the refusal names, which the Node may have
+    /// changed from while the resize was in flight.
     pub fn may_resize(&self, address: &str, node: &str, wanted_mib: u64) -> bool {
+        let allocatable = self
+            .inner
+            .stores
+            .nodes
+            .get(&ObjectRef::new(node))
+            .and_then(|n| n.status.clone()?.allocatable?.get("memory").cloned())
+            .and_then(|q| mib(&q.0));
         self.inner
             .refused
             .borrow()
             .get(address)
             .is_none_or(|refused| {
                 refused.wanted_mib != wanted_mib
-                    || refused.node_allocatable != self.node_allocatable(node)
+                    || allocatable != Some(refused.refusal.allocatable_mib)
             })
-    }
-
-    /// Node `node`'s allocatable memory, as the kubelet reports it.
-    fn node_allocatable(&self, node: &str) -> Option<String> {
-        self.inner
-            .stores
-            .nodes
-            .get(&ObjectRef::new(node))?
-            .status
-            .as_ref()?
-            .allocatable
-            .as_ref()?
-            .get("memory")
-            .map(|q| q.0.clone())
     }
 
     /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds

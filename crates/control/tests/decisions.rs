@@ -1285,7 +1285,6 @@ async fn an_engine_whose_pod_kubernetes_wont_resize_past_its_node_says_how_much_
 
     world.control.resize_refused(
         ENDPOINT_ADDRESS,
-        NODE,
         17_391,
         Some(MemoryRefusal {
             needed_mib: 17_423,
@@ -1317,9 +1316,7 @@ async fn an_engine_whose_pod_kubernetes_wont_resize_past_its_node_says_how_much_
     assert_eq!(world.control.conditions(&engine)[1].2, "MemoryPastNode");
 
     // A smaller need, resized.
-    world
-        .control
-        .resize_refused(ENDPOINT_ADDRESS, NODE, 15_303, None);
+    world.control.resize_refused(ENDPOINT_ADDRESS, 15_303, None);
     assert_eq!(world.control.conditions(&engine)[1].2, "NotRegistered");
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
     world.control.memory_short(ENDPOINT_ADDRESS, false, &listed);
@@ -1337,7 +1334,7 @@ async fn control_asks_again_for_a_refused_resize_only_once_the_need_or_the_node_
     assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
     world
         .control
-        .resize_refused(ENDPOINT_ADDRESS, NODE, 17_391, Some(refusal));
+        .resize_refused(ENDPOINT_ADDRESS, 17_391, Some(refusal));
     assert!(
         !world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391),
         "the same resize, to the same Node"
@@ -1347,11 +1344,32 @@ async fn control_asks_again_for_a_refused_resize_only_once_the_need_or_the_node_
     assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
 
     // A pod gone forgets its refusal.
-    world
-        .control
-        .resize_refused(ENDPOINT_ADDRESS, NODE, 17_391, Some(refusal));
-    assert!(!world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
+    world.control.resize_refused(
+        ENDPOINT_ADDRESS,
+        40_000,
+        Some(MemoryRefusal {
+            needed_mib: 40_032,
+            allocatable_mib: 32_768,
+        }),
+    );
+    assert!(!world.control.may_resize(ENDPOINT_ADDRESS, NODE, 40_000));
     world.control.lemonade_pods(BTreeSet::new());
+    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 40_000));
+}
+
+#[tokio::test]
+async fn a_refusal_counts_the_nodes_memory_it_names_not_the_memory_seen_when_it_returns() {
+    let mut world = World::new();
+    // The Node grew while the refused resize was in flight: 16,777 MiB then, 32,768 now.
+    put(&mut world.nodes, node_with_memory("33554432Ki"));
+    world.control.resize_refused(
+        ENDPOINT_ADDRESS,
+        17_391,
+        Some(MemoryRefusal {
+            needed_mib: 17_423,
+            allocatable_mib: 16_777,
+        }),
+    );
     assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
 }
 

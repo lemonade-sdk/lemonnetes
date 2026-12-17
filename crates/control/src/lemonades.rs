@@ -243,7 +243,7 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .map(|q| q.0.as_str());
     if requested == Some(wanted.as_str()) {
-        control.resize_refused(address, node, wanted_mib, None);
+        control.resize_refused(address, wanted_mib, None);
         return;
     }
     if (draining && requested.and_then(mib) > Some(wanted_mib))
@@ -264,7 +264,7 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         .await;
     let refused = result.as_ref().err().and_then(refusal);
     if result.is_ok() || refused.is_some() {
-        control.resize_refused(address, node, wanted_mib, refused);
+        control.resize_refused(address, wanted_mib, refused);
     }
     match (result, refused) {
         (Ok(_), _) => tracing::info!(
