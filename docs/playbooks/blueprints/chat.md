@@ -167,7 +167,7 @@ When a key closes or expires, the person's next answer is an error that ends wit
 
 ## Reach it
 
-Envoy's Service is a LoadBalancer on port 443. On K3s, ServiceLB serves it at each node's address. Give the certificate's name to that address. LibreChat allows 7 sign-ins in 5 minutes from one address, so it needs each person's own. Envoy passes it on, and `externalTrafficPolicy: Local` keeps it: on kind, through the Service's node port, LibreChat logged the browser's address.
+Envoy's Service is a LoadBalancer on port 443, with `externalTrafficPolicy: Local`, so only the node that runs Envoy's pod answers on it. Give the certificate's name to that node's address, which `kubectl -n "$ns" get pod -l app.kubernetes.io/name=envoy -o wide` shows, and move the name with the pod if Kubernetes moves it to another node. LibreChat allows 7 sign-ins in 5 minutes from one address, so it needs each person's own. Envoy passes it on, and `externalTrafficPolicy: Local` keeps it: on kind, through the Service's node port, LibreChat logged the browser's address.
 
 Without a LoadBalancer, as on kind, forward Envoy's port, and open `https://localhost:8443`, with a certificate for `localhost`. On Windows, run it in a second PowerShell window, without `>/dev/null &`:
 
@@ -186,17 +186,17 @@ kubectl -n "$ns" rollout restart deployment/envoy
 
 ## Check it from the shell
 
-With `email`, `password`, and a person's `key` set, these sign in, enter the key, and ask a question, through Envoy. LibreChat's API answers only browsers, so `curl` names one. `--cacert chat.crt` trusts a self-signed certificate; drop it for one from a public CA. bash prints `2`, the policies on the page, then the answer. On Windows, the browser's steps above are the check:
+With `email`, `password`, a person's `key`, and `model`, one of the models their key reaches, set, these sign in, enter the key, and ask a question, through Envoy. The secrets go to `jq` in its environment and to `curl` as a header file, never as arguments, which other users on the host can read. LibreChat's API answers only browsers, so `curl` names one. `--cacert chat.crt` trusts a self-signed certificate; drop it for one from a public CA. bash prints `2`, the policies on the page, then the answer. On Windows, the browser's steps above are the check:
 
 ```bash
 url=https://localhost:8443
 curl -sf --retry 30 --retry-delay 2 --retry-all-errors --cacert chat.crt -D - -o /dev/null "$url/" | grep -ci '^content-security-policy:'
 ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
-token=$(jq -n --arg email "$email" --arg password "$password" '{$email, $password}' | curl -sf --cacert chat.crt -H 'Content-Type: application/json' -d @- "$url/api/auth/login" | jq -r .token)
-jq -n --arg key "$key" '{name: "Lemonnetes", value: ({apiKey: $key} | tojson), expiresAt: (now + 30 * 86400 | todate)}' | curl -sf --cacert chat.crt -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d @- "$url/api/keys"
-convo=$(jq -n '{text: "What is 7 times 6? Answer with the number only. /no_think", endpoint: "Lemonnetes", endpointType: "custom", model: "Qwen3-0.6B-GGUF", parentMessageId: "00000000-0000-0000-0000-000000000000"}' | curl -sf --cacert chat.crt -A "$ua" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d @- "$url/api/agents/chat/Lemonnetes" | jq -r .conversationId)
+token=$(email=$email password=$password jq -n '{email: env.email, password: env.password}' | curl -sf --cacert chat.crt -H 'Content-Type: application/json' -d @- "$url/api/auth/login" | jq -r .token)
+key=$key jq -n '{name: "Lemonnetes", value: ({apiKey: env.key} | tojson), expiresAt: (now + 30 * 86400 | todate)}' | curl -sf --cacert chat.crt -X PUT -H @<(printf 'Authorization: Bearer %s\n' "$token") -H 'Content-Type: application/json' -d @- "$url/api/keys"
+convo=$(jq -n --arg model "$model" '{text: "What is 7 times 6? Answer with the number only. /no_think", endpoint: "Lemonnetes", endpointType: "custom", $model, parentMessageId: "00000000-0000-0000-0000-000000000000"}' | curl -sf --cacert chat.crt -A "$ua" -H @<(printf 'Authorization: Bearer %s\n' "$token") -H 'Content-Type: application/json' -d @- "$url/api/agents/chat/Lemonnetes" | jq -r .conversationId)
 for _ in $(seq 90); do
-  answer=$(curl -sf --cacert chat.crt -A "$ua" -H "Authorization: Bearer $token" "$url/api/messages/$convo" | jq -r '[.[] | select(.isCreatedByUser | not) | .content[]?.text // empty] | join("")')
+  answer=$(curl -sf --cacert chat.crt -A "$ua" -H @<(printf 'Authorization: Bearer %s\n' "$token") "$url/api/messages/$convo" | jq -r '[.[] | select(.isCreatedByUser | not) | .content[]?.text // empty] | join("")')
   [ -n "$answer" ] && break
   sleep 2
 done

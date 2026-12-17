@@ -3,7 +3,7 @@
 # apply with kubectl -n, since kustomize sets no namespace on what helmCharts renders, so an object naming another
 # namespace, or a cluster-wide object, which would reach past the blueprint's namespace, fails the check. So does a
 # container other than the key sidecar that mounts or reads the l8s-key Secret, a NetworkPolicy that opens egress to
-# addresses, and an object Kubernetes's schema refuses.
+# addresses, a secret in a playbook command's arguments, and an object Kubernetes's schema refuses.
 set -euo pipefail
 
 kubeconform=$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)
@@ -20,10 +20,16 @@ for folder in deploy/blueprints/*/; do
   [ -f "$folder/kustomization.yaml" ] && [ "$(yq '.kind' "$folder/kustomization.yaml")" != Component ] || continue
   playbook=docs/playbooks/blueprints/$name.md
   namespace=$(yq '.namespace' "$folder/kustomization.yaml")
+  blocks=$(mktemp -d)
+  bash "$(dirname "$0")/blueprint-blocks.sh" "$name" "$blocks"
+  # A secret in a command's arguments shows in ps and /proc to everyone on the host.
+  leaks=$(grep -hE -- '--arg (password|key|token) |Bearer \$' "$blocks"/*-bash/*.sh || true)
+  if [ -n "$leaks" ]; then
+    echo "::error::$playbook puts a secret in a command's arguments, where other users on the host can read it: $leaks"
+    status=1
+  fi
   # A folder of its own manifests, with no Helm chart, has nothing to download.
   if grep -rqx 'helmCharts:' --include=kustomization.yaml "$folder"; then
-    blocks=$(mktemp -d)
-    bash "$(dirname "$0")/blueprint-blocks.sh" "$name" "$blocks"
     download=$(grep -l '^helm pull ' "$blocks"/install-bash/*.sh | head -n 1) ||
       { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
     # A reader's shell may run on past a failed command, so the checksum's failure must stop the unpack by itself.
