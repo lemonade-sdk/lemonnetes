@@ -1089,16 +1089,29 @@ jobs:
 
       - &manifests-commit
         name: Commit the release's formula, Scoop manifest, and krew plugin manifest to a branch of their own
+        id: manifests
         env:
           VERSION: ${{ needs.package.outputs.version }}
         run: |
           python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/release" --version "$VERSION" --out .
           git switch -c "manifests-v$VERSION"
           git add Formula/l8s.rb bucket/l8s.json plugins/l8s.yaml
+          # The script writes the three manifests and nothing else.
+          if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            git status --short
+            echo "::error::package-manifests.py changed files besides the three manifests"
+            exit 1
+          fi
+          # Unchanged CLIs leave some, or all, as they are.
+          if git diff --cached --quiet; then
+            echo "The manifests already point at v$VERSION's files."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -qm "Point Homebrew, Scoop, and krew at v$VERSION"
           git show --stat HEAD
-          [ "$(git diff --name-only HEAD~1 HEAD | tr '\n' ' ')" = "Formula/l8s.rb bucket/l8s.json plugins/l8s.yaml " ]
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
   crds-chart:
     name: Install the CRD chart on kind over the definitions l8s applies, upgrade it, and uninstall it, keeping them and a User
@@ -1509,6 +1522,7 @@ jobs:
       - *manifests-commit
 
       - name: Push the branch, and link the pull request to open in the run's summary
+        if: steps.manifests.outputs.changed == 'true'
         env:
           BASE: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
