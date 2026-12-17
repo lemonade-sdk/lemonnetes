@@ -87,6 +87,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Token counts in the audit line:** each request's input and output tokens, so usage adds up per person.
 - **OTLP traces:** an in-cluster collector, with Lemonade's options that hide content forced on; when a team runs one.
 - **Air-gapped installs:** K3s, images, builds, and models from a mirror the team runs; when a team's hosts have no internet.
+- **Staged downloads:** the download Job fetches a file whose pin changed beside the one Lemonade serves, checks it, and only then swaps it in, so the served file is never missing; when a request meets a missing file during a download again.
 - **Rights after their policy:** at an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace; when the chart can grant them after the policy loads.
 - **A DNS allowlist:** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review:** before Lemonnetes is more than a prototype.
