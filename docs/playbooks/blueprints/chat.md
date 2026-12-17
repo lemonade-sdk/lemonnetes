@@ -190,7 +190,7 @@ With `email`, `password`, and a person's `key` set, these sign in, enter the key
 
 ```bash
 url=https://localhost:8443
-curl -sf --cacert chat.crt -D - -o /dev/null "$url/" | grep -ci '^content-security-policy:'
+curl -sf --retry 30 --retry-delay 2 --retry-all-errors --cacert chat.crt -D - -o /dev/null "$url/" | grep -ci '^content-security-policy:'
 ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
 token=$(jq -n --arg email "$email" --arg password "$password" '{$email, $password}' | curl -sf --cacert chat.crt -H 'Content-Type: application/json' -d @- "$url/api/auth/login" | jq -r .token)
 jq -n --arg key "$key" '{name: "Lemonnetes", value: ({apiKey: $key} | tojson), expiresAt: (now + 30 * 86400 | todate)}' | curl -sf --cacert chat.crt -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d @- "$url/api/keys"
