@@ -818,6 +818,68 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_docs_say_what_lemonade_asks_for_on_an_l8s_install_on_the_cpu() {
+        let playbook = include_str!("../../../docs/playbooks/lemonade-on-kubernetes.md");
+        let first_hour = include_str!("../../../docs/playbooks/first-hour.md");
+        let parallel = format!("engineParallel={}", crate::install::CPU_ENGINE_PARALLEL);
+        for (doc, section, before, after, models) in [
+            (
+                playbook,
+                None,
+                "MiB: ",
+                " for Lemonade",
+                r#"models=["Qwen3-4B-Instruct-2507-GGUF"]"#,
+            ),
+            (
+                playbook,
+                Some("## Give each person a key"),
+                "Lemonade's pod asks Kubernetes for ",
+                " MiB of memory for the two",
+                r#"models=["Qwen3-4B-Instruct-2507-GGUF"]"#,
+            ),
+            (
+                first_hour,
+                Some("## 5. Give bob a key with a label"),
+                "Lemonade's pod then asks for ",
+                " MiB of memory",
+                r#"models=["Qwen3-4B-Instruct-2507-GGUF","Qwen3-0.6B-GGUF"]"#,
+            ),
+        ] {
+            let doc = doc.replace('\r', "");
+            let (_, said) = doc.split_once(before).unwrap();
+            let (said, _) = said.split_once(after).unwrap();
+            let said: f64 = said.replace(',', "").parse().unwrap();
+            let mut set = vec!["--set", &parallel, "--set-json", models];
+            let engines = section.map(|section| {
+                let (_, block) = doc.split_once(section).unwrap();
+                let (head, block) = block.split_once("```yaml\n").unwrap();
+                let indent = head.len() - head.trim_end_matches(' ').len();
+                let (block, _) = block.split_once("```").unwrap();
+                let block = block
+                    .lines()
+                    .map(|line| line.get(indent..).unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let values: Value = serde_saphyr::from_str(&block).unwrap();
+                format!("engines={}", values["engines"])
+            });
+            if let Some(engines) = &engines {
+                set.extend(["--set-json", engines]);
+            }
+            // The docs count Lemonade's container, which control resizes; its pod's other is 32 MiB.
+            assert_eq!(
+                lemonade_requests(&rendered(&chart(), &set))
+                    .into_iter()
+                    .map(|(name, requested, _)| (name, requested))
+                    .collect::<Vec<_>>(),
+                vec![("lemonade".to_owned(), (said + 32.0) * 1024.0 * 1024.0)],
+                "{before}{said}{after}"
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn df_says_the_free_disk_under_the_nearest_directory_that_exists() {

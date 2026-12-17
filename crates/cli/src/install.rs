@@ -82,7 +82,7 @@ pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
 /// Each engine's slots on the CPU, where every slot holds its full `ctxSize` of KV cache: 2 serve a
 /// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
 /// chart's 4 for the default model.
-const CPU_ENGINE_PARALLEL: u32 = 2;
+pub(crate) const CPU_ENGINE_PARALLEL: u32 = 2;
 /// The oldest Kubernetes the chart's `kubeVersion` takes.
 pub const KUBERNETES_MINIMUM: (u64, u64) = (1, 36);
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
