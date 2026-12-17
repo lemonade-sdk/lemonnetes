@@ -1296,16 +1296,17 @@ pub fn device_plugin_steps(installed: &Settings) -> Vec<Step> {
     ]
 }
 
-/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, or off
-/// x86-64, which Lemonade's image needs; and settings for a K3s l8s doesn't install here.
+/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, Rancher
+/// Desktop off x86-64, K3s off x86-64 but on the CPU, since Lemonade's GPU builds are x86-64 only;
+/// and settings for a K3s l8s doesn't install here.
 fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String> {
     let k3s = !options.no_k3s && host.os == Os::Linux;
     if host.os == Os::Other && !options.no_k3s {
         return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
     }
-    if !options.no_k3s && host.arch != "x86_64" {
+    if !options.no_k3s && host.arch != "x86_64" && !(host.os == Os::Linux && options.cpu) {
         return Err(format!(
-            "Lemonade's image is x86-64 only, so l8s installs K3s or Rancher Desktop only on an x86-64 host, not {}; here, pass --no-k3s to install on an x86-64 cluster your kubeconfig reaches",
+            "l8s installs Rancher Desktop only on an x86-64 host, and K3s on another, such as this {} one, only with --cpu, since Lemonade's GPU builds are x86-64 only; or pass --no-k3s to install on the cluster your kubeconfig reaches",
             host.arch
         ));
     }
@@ -3628,7 +3629,15 @@ mod tests {
     }
 
     #[test]
-    fn only_an_x86_64_host_installs_k3s_or_rancher_desktop_since_lemonade_s_image_is_x86_64_only() {
+    fn an_arm_host_installs_k3s_on_the_cpu_alone_and_rancher_desktop_not_at_all() {
+        let on_cpu = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        let elsewhere = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
         for os in [Os::Linux, Os::Windows] {
             let arm = Host {
                 os,
@@ -3643,14 +3652,14 @@ mod tests {
             )
             .unwrap_err();
             assert!(
-                refused.contains("x86-64 only") && refused.contains("--no-k3s"),
+                refused.contains("x86-64 only")
+                    && refused.contains("--cpu")
+                    && refused.contains("--no-k3s"),
                 "{refused}"
             );
-            let elsewhere = Options {
-                no_k3s: true,
-                ..Options::default()
-            };
             assert!(plan(&arm, &elsewhere, &linux_settings(local_chart()), None).is_ok());
+            let cpu = plan(&arm, &on_cpu, &linux_settings(local_chart()), None);
+            assert_eq!(cpu.is_ok(), os == Os::Linux, "{os:?}: {:?}", cpu.err());
         }
     }
 
