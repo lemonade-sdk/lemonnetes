@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
 use crate::fits::{Fits, K3S_STORAGE};
 use crate::models;
-use crate::plan::{Input, Kube, Plan, Run, Step};
+use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
 use crate::status;
 
@@ -1374,43 +1374,47 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
         .dirs
         .cache
         .join(format!("amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"));
-    vec![
-        Step::Run(Run::new([
-            "curl".to_owned(),
-            "-fsSL".to_owned(),
-            "--create-dirs".to_owned(),
-            "-o".to_owned(),
+    let fetch = Run::new([
+        "curl".to_owned(),
+        "-fsSL".to_owned(),
+        "--create-dirs".to_owned(),
+        "-o".to_owned(),
+        archive.display().to_string(),
+        format!(
+            "https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-{DEVICE_PLUGIN_VERSION}/amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"
+        ),
+    ]);
+    let install = helm(
+        installed,
+        [
+            "upgrade".to_owned(),
+            "--install".to_owned(),
+            DEVICE_PLUGIN_RELEASE.to_owned(),
             archive.display().to_string(),
-            format!(
-                "https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-{DEVICE_PLUGIN_VERSION}/amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"
-            ),
-        ])),
+            "--set".to_owned(),
+            format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
+            "--labels".to_owned(),
+            format!("{INSTALLED_BY}=l8s"),
+        ],
+        "kube-system",
+    );
+    // A cluster l8s didn't make may run its own plugin, which a second would contend with, so l8s
+    // decides before it fetches anything.
+    if no_k3s {
+        return vec![Step::Kube(Kube::DevicePlugin(Box::new(DevicePlugin {
+            fetch,
+            archive,
+            sha256: DEVICE_PLUGIN_CHART_SHA256,
+            install,
+        })))];
+    }
+    vec![
+        Step::Run(fetch),
         Step::Check {
-            path: archive.clone(),
+            path: archive,
             sha256: DEVICE_PLUGIN_CHART_SHA256,
         },
-        {
-            let install = helm(
-                installed,
-                [
-                    "upgrade".to_owned(),
-                    "--install".to_owned(),
-                    DEVICE_PLUGIN_RELEASE.to_owned(),
-                    archive.display().to_string(),
-                    "--set".to_owned(),
-                    format!("dp.image.tag={DEVICE_PLUGIN_IMAGE_TAG}"),
-                    "--labels".to_owned(),
-                    format!("{INSTALLED_BY}=l8s"),
-                ],
-                "kube-system",
-            );
-            // A cluster l8s didn't make may run its own plugin, which a second would contend with.
-            if no_k3s {
-                Step::Kube(Kube::DevicePlugin(install))
-            } else {
-                Step::Helm(install)
-            }
-        },
+        Step::Helm(install),
     ]
 }
 
@@ -3998,12 +4002,17 @@ mod tests {
             namespace: Some("ai".to_owned()),
             ..local_chart()
         };
-        golden(
-            "install-no-k3s",
-            &plan(&linux(), &options, &linux_settings(flags), None)
-                .unwrap()
-                .0,
-        );
+        let planned = plan(&linux(), &options, &linux_settings(flags), None)
+            .unwrap()
+            .0;
+        golden("install-no-k3s", &planned);
+        // Where a plugin already runs, l8s neither downloads nor checks the chart of its own.
+        let fetches = planned.0.iter().any(|step| match step {
+            Step::Run(run) => run.argv.iter().any(|a| a.contains("k8s-device-plugin")),
+            Step::Check { path, .. } => path.display().to_string().contains("amd-gpu-"),
+            _ => false,
+        });
+        assert!(!fetches, "{planned}");
     }
 
     #[test]

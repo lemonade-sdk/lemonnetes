@@ -368,9 +368,9 @@ pub enum Kube {
     /// Stops unless the API server runs Kubernetes `KUBERNETES_MINIMUM` or later, before any step
     /// changes the cluster.
     KubernetesVersion,
-    /// Runs the command, Helm installing AMD's GPU device plugin, unless the cluster already runs
-    /// that plugin.
-    DevicePlugin(Run),
+    /// Fetches and checks AMD's GPU device plugin's chart, then installs it, unless the cluster
+    /// already runs that plugin.
+    DevicePlugin(Box<DevicePlugin>),
     /// Creates or updates the namespace, enforcing the restricted Pod Security Standard.
     Namespace(String),
     /// Waits for the Deployment to roll out, if the release has it, as one without its gateway
@@ -448,6 +448,15 @@ pub enum Kube {
     },
 }
 
+/// AMD's GPU device plugin's chart, fetched to `archive`, checked against `sha256`, and installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevicePlugin {
+    pub fetch: Run,
+    pub archive: PathBuf,
+    pub sha256: &'static str,
+    pub install: Run,
+}
+
 impl fmt::Display for Kube {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -463,9 +472,13 @@ impl fmt::Display for Kube {
                     "stop unless the cluster runs Kubernetes {major}.{minor} or later, which the chart needs"
                 )
             }
-            Kube::DevicePlugin(install) => write!(
+            Kube::DevicePlugin(plugin) => write!(
                 f,
-                "{install}, unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu"
+                "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
+                plugin.fetch,
+                plugin.archive.display(),
+                plugin.sha256,
+                plugin.install
             ),
             Kube::ProxySecret {
                 namespace, name, ..
@@ -995,7 +1008,7 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
 }
 
 /// Runs `install` unless the cluster already runs AMD's GPU device plugin.
-async fn device_plugin(client: Client, install: &Run) -> Result<(), String> {
+async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), String> {
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
         .await
@@ -1019,7 +1032,9 @@ async fn device_plugin(client: Client, install: &Run) -> Result<(), String> {
         );
         return Ok(());
     }
-    install.run(None)
+    plugin.fetch.run(None)?;
+    drop(checked_read(&plugin.archive, plugin.sha256)?);
+    plugin.install.run(None)
 }
 
 /// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
@@ -1108,7 +1123,7 @@ impl Kube {
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
-            Kube::DevicePlugin(install) => device_plugin(client, install).await,
+            Kube::DevicePlugin(plugin) => device_plugin(client, plugin).await,
             Kube::Crds(path) => apply_crds(client, path).await,
             Kube::Lemonades {
                 namespace,
