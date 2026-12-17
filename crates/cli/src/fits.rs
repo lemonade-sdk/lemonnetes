@@ -1,6 +1,7 @@
 //! Before Helm's upgrade downloads models: what the download fetches, and whether the models fit
 //! their volume and the disk under it, and Lemonade's memory request a Node.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -411,10 +412,9 @@ fn shown(bytes: f64) -> String {
     progress::bytes(bytes as u64)
 }
 
-/// Helm's rendered objects, from its release, `json`, which `helm upgrade -o json` prints, hooks
-/// included, the values it renders them with, and its chart, as Helm's history names it, such as
-/// `lemonnetes-0.1.0`.
-pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value, Option<String>), String> {
+/// Helm's rendered objects, from its release, `json`, which `helm upgrade -o json` and `helm
+/// status -o json` print, hooks included, and the values it renders them with.
+pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
     let release: Value =
         serde_json::from_slice(json).map_err(|e| format!("reading Helm's release: {e}"))?;
     let texts = std::iter::once(release.get("manifest"))
@@ -437,50 +437,67 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value, Option<String>), Stri
                 .filter(|m| !m.is_null()),
         );
     }
-    let chart = release.pointer("/chart/metadata").and_then(|meta| {
-        Some(format!(
-            "{}-{}",
-            meta.get("name")?.as_str()?,
-            meta.get("version")?.as_str()?
-        ))
-    });
     Ok((
         manifests,
         release.get("config").cloned().unwrap_or(Value::Null),
-        chart,
     ))
 }
 
-/// The bytes of the models `now`, a release's values, declare that the volume may not hold from
-/// `deployed`, the values of its last revision Helm deployed, where it has one of the same chart,
-/// else null: each model whose checkpoints differ from the deployed one's, as a changed checkpoint
-/// or pin under the same name, and with no such revision, as after a failed download, every one.
-/// `catalog` sizes a catalog name.
-pub fn adding(now: &Value, deployed: &Value, catalog: &models::Catalog) -> u64 {
-    let entries = |values: &Value| {
-        values
-            .get("models")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
-    // What names a model's files: its name, and for a full entry, its checkpoints and their pins,
-    // not its sampling or other settings.
-    let files = |entry: &Value| match entry {
-        Value::Object(fields) => (
-            fields.get("name").cloned(),
-            fields.get("checkpoints").cloned(),
-        ),
-        name => (Some(name.clone()), None),
-    };
-    let had: Vec<_> = entries(deployed).iter().map(files).collect();
-    let new: Vec<Value> = entries(now)
-        .into_iter()
-        .filter(|entry| !had.contains(&files(entry)))
-        .collect();
-    declared(&serde_json::json!({ "models": new }), catalog)
+/// Each model's files in `manifests`, Helm's rendered objects, from the `ConfigMap`s Lemonade and
+/// its download read: the model's name, and its checkpoints and pins, which name the files it fetches,
+/// as the catalog or values resolve them.
+pub fn files(manifests: &[Value]) -> BTreeSet<(String, String)> {
+    let mut files = BTreeSet::new();
+    for data in manifests
         .iter()
-        .filter_map(|m| m.mib)
+        .filter(|m| m.get("kind").and_then(Value::as_str) == Some("ConfigMap"))
+        .filter_map(|m| m.get("data")?.as_object())
+        .filter(|data| data.contains_key("models.txt"))
+    {
+        for (key, text) in data {
+            let Some(index) = key
+                .strip_prefix("model-")
+                .and_then(|k| k.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let Some(model) = text
+                .as_str()
+                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            else {
+                continue;
+            };
+            let Some(name) = model.get("model_name").and_then(Value::as_str) else {
+                continue;
+            };
+            let prefix = format!("model-{index}-");
+            let pins: BTreeSet<&str> = data
+                .iter()
+                .filter(|(k, _)| k.starts_with(&prefix) && k.ends_with(".sha256"))
+                .filter_map(|(_, pins)| pins.as_str())
+                .collect();
+            files.insert((
+                name.strip_prefix("user.").unwrap_or(name).to_owned(),
+                format!(
+                    "{}\n{}",
+                    model.get("checkpoints").unwrap_or(&Value::Null),
+                    pins.into_iter().collect::<String>()
+                ),
+            ));
+        }
+    }
+    files
+}
+
+/// The bytes of `now`'s files, each model's from `files`, that `deployed`'s, those of the release's
+/// last deployed revision, don't hold, by each model's size in `sizes`, in MiB.
+pub fn adding(
+    now: &BTreeSet<(String, String)>,
+    deployed: &BTreeSet<(String, String)>,
+    sizes: &BTreeMap<String, u64>,
+) -> u64 {
+    now.difference(deployed)
+        .filter_map(|(name, _)| sizes.get(name))
         .sum::<u64>()
         << 20
 }
@@ -501,20 +518,12 @@ impl Fits {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        let (manifests, values, chart) = rendered(&output.stdout)?;
+        let (manifests, values) = rendered(&output.stdout)?;
         let catalog = models::catalog(settings)?;
         let declared = declared(&values, &catalog);
         eprintln!("l8s: {}", fetch_line(&declared));
-        let now = (&values, chart.as_deref());
-        self.check_disk(
-            client.clone(),
-            settings,
-            &manifests,
-            &declared,
-            now,
-            &catalog,
-        )
-        .await?;
+        self.check_disk(client.clone(), settings, &manifests, &declared, &catalog)
+            .await?;
         let nodes = Api::<Node>::all(client)
             .list(&ListParams::default())
             .await
@@ -531,15 +540,14 @@ impl Fits {
 
     /// Refuses `declared`, the models, past the models' volume, the one there or the one in
     /// `manifests`, where its storage class holds it to its size, or past the free disk under
-    /// `disk`, counting only those the upgrade adds to the release's; `catalog` sizes the
-    /// release's own.
+    /// `disk`, counting only the files the upgrade adds to the release's last deployed revision's;
+    /// `catalog` sizes that revision's models.
     async fn check_disk(
         &self,
         client: Client,
         settings: &Settings,
         manifests: &[Value],
         declared: &[Declared],
-        (values, chart): (&Value, Option<&str>),
         catalog: &models::Catalog,
     ) -> Result<(), String> {
         let total = declared.iter().filter_map(|m| m.mib).sum::<u64>() << 20;
@@ -583,16 +591,24 @@ impl Fits {
         let adding = if existing.is_none() {
             Some(total)
         } else {
-            deployed_values(settings, chart)?.map(|deployed| adding(values, &deployed, catalog))
+            deployed_release(settings)?.map(|(deployed, values)| {
+                let sizes: BTreeMap<String, u64> = declared
+                    .iter()
+                    .chain(&self::declared(&values, catalog))
+                    .filter_map(|m| Some((m.name.clone(), m.mib?)))
+                    .collect();
+                adding(&files(manifests), &files(&deployed), &sizes)
+            })
         };
         eprintln!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?);
         Ok(())
     }
 }
 
-/// The values of the release's last revision Helm deployed, where its chart is `chart`: `None` for
-/// a release Helm doesn't know, whose volume stays from before; null with no such revision.
-fn deployed_values(settings: &Settings, chart: Option<&str>) -> Result<Option<Value>, String> {
+/// The rendered objects and values of the release's last revision Helm deployed: `None` for a
+/// release Helm doesn't know, whose volume stays from before; none with no such revision, as after
+/// a failed first download.
+fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value)>, String> {
     let history = match helm_output(settings, &["history", &settings.release, "-o", "json"]) {
         Ok(history) => history,
         Err(e) if e.contains("release: not found") => return Ok(None),
@@ -602,17 +618,15 @@ fn deployed_values(settings: &Settings, chart: Option<&str>) -> Result<Option<Va
     let Some(revision) = history
         .iter()
         .filter(|r| r.get("status").and_then(Value::as_str) == Some("deployed"))
-        .filter(|r| chart.is_some() && r.get("chart").and_then(Value::as_str) == chart)
         .filter_map(|r| r.get("revision").and_then(Value::as_u64))
         .max()
     else {
-        return Ok(Some(Value::Null));
+        return Ok(Some((Vec::new(), Value::Null)));
     };
-    let values = helm_output(
+    let release = helm_output(
         settings,
         &[
-            "get",
-            "values",
+            "status",
             &settings.release,
             "--revision",
             &revision.to_string(),
@@ -620,9 +634,7 @@ fn deployed_values(settings: &Settings, chart: Option<&str>) -> Result<Option<Va
             "json",
         ],
     )?;
-    serde_json::from_str(&values)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    rendered(release.as_bytes()).map(Some)
 }
 
 /// The provisioner of storage class `class`, or of the cluster's default class without one, where
@@ -653,6 +665,7 @@ mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
     use crate::test_support::FORK;
+    use std::fs;
 
     fn chart() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes")
@@ -688,14 +701,14 @@ mod tests {
         );
     }
 
-    /// The chart's objects as Helm renders them for a CPU install of a catalog model, with `set`.
+    /// `chart`'s objects as Helm renders them for a CPU install of a catalog model, with `set`.
     #[cfg(unix)]
-    fn rendered(set: &[&str]) -> Vec<Value> {
+    fn rendered(chart: &Path, set: &[&str]) -> Vec<Value> {
         let output = {
             let _fork = FORK.lock().unwrap();
             Command::new("helm")
                 .args(["template", "lemonade"])
-                .arg(chart())
+                .arg(chart)
                 .args([
                     "--kube-version",
                     "1.36.0",
@@ -733,7 +746,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn lemonade_s_memory_request_and_the_volume_come_from_the_chart_as_helm_renders_it() {
-        let manifests = rendered(&[]);
+        let manifests = rendered(&chart(), &[]);
         let requests = lemonade_requests(&manifests);
         let [(name, requested, _)] = requests.as_slice() else {
             panic!("{requests:?}")
@@ -747,12 +760,15 @@ mod tests {
             Some(100.0 * 1024f64.powi(3))
         );
         assert_eq!(volume_request(&manifests, "other"), None);
-        let set = rendered(&[
-            "--set",
-            "resources.requests.memory=3Gi",
-            "--set",
-            "storage.size=20Gi",
-        ]);
+        let set = rendered(
+            &chart(),
+            &[
+                "--set",
+                "resources.requests.memory=3Gi",
+                "--set",
+                "storage.size=20Gi",
+            ],
+        );
         let sized = |manifests: &[Value]| {
             lemonade_requests(manifests)
                 .into_iter()
@@ -772,7 +788,7 @@ mod tests {
             Some(20.0 * 1024f64.powi(3))
         );
         // A memory limit alone, which Kubernetes takes as the request too.
-        let limited = rendered(&["--set", "resources.limits.memory=4Gi"]);
+        let limited = rendered(&chart(), &["--set", "resources.limits.memory=4Gi"]);
         assert_eq!(
             sized(&limited),
             vec![(
@@ -860,8 +876,9 @@ mod tests {
         assert_eq!(local_disk(None, Some("rancher.io/local-path")), None);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn an_upgrade_adds_each_model_whose_entry_changed_since_the_last_deployed_revision() {
+    fn an_upgrade_adds_the_files_its_models_resolve_to_that_the_deployed_revision_didnt() {
         let settings = Settings::resolve(
             Flags {
                 chart: Some(chart().display().to_string()),
@@ -874,25 +891,99 @@ mod tests {
             },
         );
         let catalog = models::catalog(&settings).unwrap();
-        let mine = |checkpoint: &str| {
+        let mine = |file: &str, sampling: f64| {
             serde_json::json!({"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": 365,
-                "checkpoints": {"main": {"checkpoint": checkpoint}}})
+                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0,
+                "sampling": {"temperature": sampling},
+                "checkpoints": {"main": {"checkpoint": format!("org/mine-GGUF:{file}"),
+                    "files": {file: "c".repeat(64)}}}})
         };
-        let deployed = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q4_0")]});
-        let same = deployed.clone();
-        assert_eq!(adding(&same, &deployed, &catalog), 0);
-        // A changed checkpoint under the same name downloads again.
-        let changed = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q8_0")]});
-        assert_eq!(adding(&changed, &deployed, &catalog), 365 << 20);
-        let more = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q4_0"), "Qwen3-1.7B-GGUF"]});
-        assert_eq!(adding(&more, &deployed, &catalog), 1008 << 20);
-        // Sampling, or any field but the checkpoints, leaves the files as they are.
-        let mut sampled = mine("org/mine-GGUF:Q4_0");
-        sampled["sampling"] = serde_json::json!({"temperature": 0.2});
-        let resampled = serde_json::json!({"models": ["Whisper-Tiny", sampled]});
-        assert_eq!(adding(&resampled, &deployed, &catalog), 0);
-        // With no deployed revision of this chart, as after a failed download, every model counts.
-        assert_eq!(adding(&same, &Value::Null, &catalog), (75 + 365) << 20);
+        let held = |chart: &Path, entries: Value| {
+            let set = format!("models={entries}");
+            (
+                files(&rendered(chart, &["--set-json", &set])),
+                serde_json::json!({ "models": entries }),
+            )
+        };
+        let added = |(now, values): &(BTreeSet<(String, String)>, Value),
+                     (deployed, before): &(BTreeSet<(String, String)>, Value)| {
+            let sizes: BTreeMap<String, u64> = declared(values, &catalog)
+                .into_iter()
+                .chain(declared(before, &catalog))
+                .filter_map(|m| Some((m.name, m.mib?)))
+                .collect();
+            adding(now, deployed, &sizes) >> 20
+        };
+        let entries = serde_json::json!([
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Whisper-Tiny",
+            mine("mine-Q4_0.gguf", 0.7)
+        ]);
+        let deployed = held(&chart(), entries.clone());
+        assert_eq!(deployed.0.len(), 3, "{:?}", deployed.0);
+
+        // Another chart version that resolves every model to the same files adds none.
+        let dir = std::env::temp_dir().join(format!("l8s-fits-charts-{}", std::process::id()));
+        let copy = |name: &str, edit: &dyn Fn(&Path)| {
+            let to = dir.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let copied = {
+                let _fork = FORK.lock().unwrap();
+                Command::new("cp")
+                    .arg("-R")
+                    .arg(chart())
+                    .arg(&to)
+                    .status()
+                    .unwrap()
+            };
+            assert!(copied.success());
+            edit(&to);
+            to
+        };
+        let edited = |path: &Path, from: &str, to: &str| {
+            let text = fs::read_to_string(path).unwrap();
+            assert!(text.contains(from), "{}", path.display());
+            fs::write(path, text.replacen(from, to, 1)).unwrap();
+        };
+        let bumped = copy("bumped", &|c| {
+            edited(&c.join("Chart.yaml"), "\nversion: ", "\nversion: 9.9.9-");
+        });
+        assert_eq!(added(&held(&bumped, entries.clone()), &deployed), 0);
+        // The same version with a catalog model's pin changed downloads that model again.
+        let repinned = copy("repinned", &|c| {
+            edited(
+                &c.join("catalog.yaml"),
+                "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            );
+        });
+        let repinning = added(&held(&repinned, entries.clone()), &deployed);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(repinning, 2382);
+
+        // A changed checkpoint in values, under the same name, downloads again; sampling doesn't.
+        let changed = serde_json::json!([
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Whisper-Tiny",
+            mine("mine-Q8_0.gguf", 0.7)
+        ]);
+        assert_eq!(added(&held(&chart(), changed), &deployed), 365);
+        let resampled = serde_json::json!([
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Whisper-Tiny",
+            mine("mine-Q4_0.gguf", 0.2)
+        ]);
+        assert_eq!(added(&held(&chart(), resampled), &deployed), 0);
+        let more = serde_json::json!([
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Whisper-Tiny",
+            mine("mine-Q4_0.gguf", 0.7),
+            "Whisper-Base"
+        ]);
+        assert_eq!(added(&held(&chart(), more), &deployed), 142);
+        // With no deployed revision, as after a failed first download, every model counts.
+        let none = (BTreeSet::new(), Value::Null);
+        assert_eq!(added(&held(&chart(), entries), &none), 2382 + 75 + 365);
     }
 
     #[test]
@@ -952,7 +1043,7 @@ mod tests {
     #[test]
     fn memory_counts_only_the_nodes_lemonade_s_pod_may_run_on() {
         // The chart pins Lemonade to node, host-1, by name, and to amd64 Nodes.
-        let requests = lemonade_requests(&rendered(&[]));
+        let requests = lemonade_requests(&rendered(&chart(), &[]));
         let small = node("host-1", "7.0.0-42-generic", "4Gi");
         let big = node("host-2", "7.0.0-42-generic", "32Gi");
         let refused = memory_verdict(&requests, Ok(&[small, big.clone()])).unwrap_err();
