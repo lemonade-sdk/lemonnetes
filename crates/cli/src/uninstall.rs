@@ -245,9 +245,20 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             false,
         ),
         K3s::Agent { present: true } => (Run::root([K3S_AGENT_UNINSTALL]), true),
-        K3s::Agent { present: false } | K3s::Left => {
-            (Run::root(["rm", "-f", TOKEN_FILE, K3S_PROXY_ENV]), true)
-        }
+        K3s::Agent { present: false } => (Run::root(["rm", "-f", TOKEN_FILE, K3S_PROXY_ENV]), true),
+        // An install or join that stopped before K3s started: the server's files too, as an
+        // install writes them before K3s's installer runs.
+        K3s::Left => (
+            Run::root([
+                "rm",
+                "-f",
+                TOKEN_FILE,
+                K3S_PROXY_ENV,
+                K3S_AUDIT_POLICY,
+                K3S_ADMISSION,
+            ]),
+            true,
+        ),
     };
     steps.push(Step::Run(k3s));
     if let (false, Some(registries)) = (present, &here.registries) {
@@ -265,7 +276,6 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
     }
-    steps.push(Step::Kernel);
     if joined {
         steps.push(Step::JoinFirewall);
         if here.timesyncd {
@@ -275,6 +285,9 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             ]);
         }
     }
+    // Last, since its record can be the last file that shows l8s set this host up: a run that
+    // stops before it finds the host's cleanup still to finish.
+    steps.push(Step::Kernel);
     if here.registry_ca && !matches!(here.k3s, K3s::Agent { .. }) {
         steps.push(Step::Run(Run::new(
             ["rm".to_owned(), "-f".to_owned()].into_iter().chain(
