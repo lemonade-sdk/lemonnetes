@@ -6,7 +6,7 @@
 set -euo pipefail
 
 name=${1:?usage: docker-network.sh NAME}
-if subnet=$(docker network inspect -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' "$name" 2>/dev/null | grep -m1 '^198\.19\.'); then
+if subnet=$(grep -m1 '^198\.19\.' < <(docker network inspect -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' "$name" 2>/dev/null)); then
   IFS=. read -r _ _ third _ <<< "$subnet"
   if [ "$third" -ge 128 ]; then
     echo "$subnet"

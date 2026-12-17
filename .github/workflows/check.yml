@@ -207,10 +207,10 @@ jobs:
           # A file whose first line is a shebang runs on Linux, in an image or a container, so it's LF in the index and
           # in every checkout, a Windows one too.
           git grep -I -l -e '^#!/' -- . | while read -r file; do
-            head -n 1 "$file" | grep -q '^#!/' || continue
+            grep -q '^#!/' < <(head -n 1 "$file") || continue
             [ "$(git check-attr eol -- "$file" | sed 's/.*: //')" = lf ] ||
               { echo "::error file=$file::$file starts with a shebang, so .gitattributes needs eol=lf for it"; exit 1; }
-            git ls-files --eol -- "$file" | grep -q '^i/lf ' || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
+            grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
           done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
             "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
@@ -243,7 +243,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             git fetch --no-tags origin "$BASE_REF"
             if git diff --quiet "origin/$BASE_REF...HEAD" -- .github/scripts/catalog.py .github/scripts/catalog-inputs.json &&
-              ! git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml | grep -q '^[-+]image: '; then
+              ! grep -q '^[-+]image: ' < <(git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml); then
               echo "This pull request changes neither Lemonade's image nor the catalog's script or record."
               exit 0
             fi
@@ -706,7 +706,7 @@ jobs:
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh "demo again"
-          secret=$(kubectl -n agents get secrets -o name | grep -m1 '^secret/l8s-key-')
+          secret=$(grep -m1 '^secret/l8s-key-' < <(kubectl -n agents get secrets -o name))
           key_id() { kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1; }
           old=$(key_id)
           # A finalizer keeps the Session as it closes, as one can stay a while after it closes or expires.
@@ -765,7 +765,8 @@ jobs:
           echo "Open WebUI's answer, streamed through the gateway: $answer"
           grep -q 42 <<< "$answer"
           # Browsers load images and frames only from Open WebUI, sign-up closes with the first account, and the admin can't export others' chats.
-          curl -sf -D - -o /dev/null http://localhost:8080/ | grep -qiF "content-security-policy: img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:;"
+          headers=$(curl -sf -D - -o /dev/null http://localhost:8080/)
+          grep -qiF "content-security-policy: img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:;" <<< "$headers"
           signup=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
             -d '{"name": "Bob", "email": "bob@example.com", "password": "ci-password"}' http://localhost:8080/api/v1/auths/signup)
           exported=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o /dev/null -w '%{http_code}' -H @- http://localhost:8080/api/v1/chats/all/db)
@@ -1665,7 +1666,7 @@ jobs:
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 3 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
           curl -fsSL --retry 3 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
-          (cd "$work" && sha256sum -c SHA256SUMS --ignore-missing | grep -qx 'l8s-windows-amd64.exe: OK' && mv l8s-windows-amd64.exe l8s.exe)
+          (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
           block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           values=deploy/chart/lemonnetes/values.yaml
@@ -1915,7 +1916,7 @@ jobs:
         timeout-minutes: 25
         run: |
           source .github/scripts/annotate-failures.sh 'demo rerun'
-          secret=$(kubectl -n agents get secret -o name | grep -m1 '/l8s-key-')
+          secret=$(grep -m1 '/l8s-key-' < <(kubectl -n agents get secret -o name))
           old=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           # As before its namespace's label: with the server cordoned, Coder's pod starts on a host, with a setting
           # the demo's Helm upgrade of Coder sets back, so that upgrade itself replaces the pod. Helm sets it, so
@@ -1935,7 +1936,7 @@ jobs:
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade |
             tee "$RUNNER_TEMP/demo-rerun.log"
           # The demo's own record, from before Coder's upgrade could replace the pod, so no pod's timing decides it.
-          grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log" | grep -qF "$pod" ||
+          grep -qF "$pod" < <(grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log") ||
             { echo "::error::the demo didn't record, before Coder's upgrade, that $pod ran off the K3s server"; exit 1; }
           grep -qF "== Replacing alice's key, which a host off the K3s server could read" "$RUNNER_TEMP/demo-rerun.log" ||
             { echo "::error::the demo didn't replace alice's key"; exit 1; }
@@ -2141,7 +2142,7 @@ jobs:
           [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
           # Nor does it run anything of the release's: no Lemonade, and no engine.
           [ -z "$(kubectl -n lemonade get deploy lemonade-k3d-l8s-agent-0 --ignore-not-found -o name)" ]
-          if kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | grep -qx k3d-l8s-agent-0; then
+          if grep -qx k3d-l8s-agent-0 < <(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}'); then
             echo "::error::an engine runs on agent-0, which no cluster admin admitted"
             exit 1
           fi
@@ -2388,7 +2389,7 @@ jobs:
             grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
           done
           # zot's port stays closed on a host, which serves no registry, as the playbook's requirements say.
-          if grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt" | grep -q 30500; then echo "::error::l8s join let in zot's port, 30500, on a host"; exit 1; fi
+          if grep -q 30500 < <(grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt"); then echo "::error::l8s join let in zot's port, 30500, on a host"; exit 1; fi
           if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
 
       - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods and metrics, and logs and exec
