@@ -1,5 +1,6 @@
 Steps that need root (each runs through sudo):
   sudo /usr/local/bin/k3s-uninstall.sh
+  sudo rm -f /etc/rancher/node/password
   sudo systemctl disable --now l8s-no-panic-reboot.service
   sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   sudo systemctl daemon-reload
@@ -7,6 +8,7 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [sudo]  sudo /usr/local/bin/k3s-uninstall.sh
+  [sudo]  sudo rm -f /etc/rancher/node/password
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   [sudo]  sudo systemctl daemon-reload

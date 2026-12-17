@@ -45,6 +45,9 @@ use crate::registry::{
 
 const K3S_UNINSTALL: &str = "/usr/local/bin/k3s-uninstall.sh";
 const K3S_AGENT_UNINSTALL: &str = "/usr/local/bin/k3s-agent-uninstall.sh";
+/// K3s's node password, which its uninstall scripts keep, so an agent can join again while its Node
+/// and the password's hash stay on the server; a server's hash goes with its datastore.
+const K3S_NODE_PASSWORD: &str = "/etc/rancher/node/password";
 /// The registry's CA, which l8s install makes in its config directory for the hosts that join.
 const REGISTRY_CA_FILES: [&str; 2] = ["registry-ca.key", "registry-ca.crt"];
 /// The label the several-hosts playbook puts on the server's Node, so K3s's load balancer keeps
@@ -292,7 +295,14 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         K3s::Elsewhere => return Plan(steps),
         K3s::Server { present: true } => (Run::root([K3S_UNINSTALL]), false),
         K3s::Server { present: false } => (
-            Run::root(["rm", "-f", K3S_PROXY_ENV, K3S_AUDIT_POLICY, K3S_ADMISSION]),
+            Run::root([
+                "rm",
+                "-f",
+                K3S_PROXY_ENV,
+                K3S_AUDIT_POLICY,
+                K3S_ADMISSION,
+                K3S_NODE_PASSWORD,
+            ]),
             false,
         ),
         K3s::Agent { present: true } => (Run::root([K3S_AGENT_UNINSTALL]), true),
@@ -312,6 +322,9 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         ),
     };
     steps.push(Step::Run(k3s));
+    if here.k3s == (K3s::Server { present: true }) {
+        steps.push(Step::Run(Run::root(["rm", "-f", K3S_NODE_PASSWORD])));
+    }
     // K3s's own uninstall deletes its images directory with the rest.
     if here.gateway_archive && !present {
         steps.push(archive);
