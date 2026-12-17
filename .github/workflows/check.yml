@@ -506,7 +506,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The README and the playbooks use the chart's version, an alpha no older than the latest release
+      - name: release-version.py orders versions as SemVer does, by its tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_release_version.py
+
+      - name: The README and the playbooks use the chart's version, a release's no older than the latest release
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # A released CLI installs its own release's chart, so the CLI the README downloads picks the chart.
@@ -516,7 +522,7 @@ jobs:
           fi
           # Each link on its own, since a line can hold several.
           escaped=${version//./\\.}
-          if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha' \
+          if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?' \
             README.md docs/playbooks/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$"; then
             echo "::error::The README and the playbooks must install the released chart and CLI, clone the release's tag, and name the release, all of version $version, the version in Chart.yaml"
             exit 1
@@ -525,14 +531,10 @@ jobs:
             echo "::error::The README and the playbooks must install and upgrade the released chart from ghcr.io, not deploy/chart, which readers without a clone don't have"
             exit 1
           fi
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
-          if [[ ! $version =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha$ ]]; then
-            echo "::error::$version isn't 0.MINOR.PATCH-alpha"
-            exit 1
-          fi
-          if [[ -n $latest ]] && ! printf '%s\n' "${latest%-alpha}" "${version%-alpha}" | sort -V -C; then
-            echo "::error::$version is older than the latest release, $latest"
-            exit 1
+          python3 -I .github/scripts/release-version.py check "$version"
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          if [[ -n $latest ]]; then
+            python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
           fi
 
   e2e-cpu:
@@ -1595,14 +1597,15 @@ jobs:
       - name: The latest release, and whether the upgrade playbook's title names it
         id: base
         run: |
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
             echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
             exit 0
           fi
-          # A playbook that names another release would turn the upgrade's test off silently, so it fails.
-          if ! grep -qx "# Upgrade from v${latest%-alpha}" docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%-alpha}, the latest release: upgrade from it, or remove the playbook"
+          # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
+          # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
+          if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
             exit 1
           fi
           echo "version=$latest" >> "$GITHUB_OUTPUT"
