@@ -486,8 +486,18 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "download_change: a download test of a change Lemonade takes without a restart, or of its pin checks; CI runs "
-        "these in another",
+        "download_change: a download test of a file, model, or build change Lemonade takes, or of its pin checks; CI "
+        "runs these in another",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_removal: the download test of an engine removed while it answers, whose long answers fill a job of "
+        "their own",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_rollout: a download test of an engine or settings change, or a rollback, rolled out while engines "
+        "answer; CI runs these in a fourth job",
     )
 
 

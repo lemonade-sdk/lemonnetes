@@ -1381,7 +1381,7 @@ def loaded(model_name: str) -> bool:
     )
 
 
-@pytest.mark.download_change
+@pytest.mark.download_removal
 # Past the long answers' own 900 s timeout, which a busy 4-core runner's 5 t/s nearly fills.
 @pytest.mark.timeout(960, method="thread")
 def test_removing_an_engine_waits_for_its_answers(
@@ -1444,7 +1444,7 @@ def test_removing_an_engine_waits_for_its_answers(
         roll_back(revision)
 
 
-@pytest.mark.download_change
+@pytest.mark.download_rollout
 def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
@@ -1482,7 +1482,7 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
         roll_back(revision)
 
 
-@pytest.mark.download_change
+@pytest.mark.download_rollout
 def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
     tmp_path, gateway, finance_key, settled
 ):
@@ -1543,7 +1543,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
             roll_back(revision)
 
 
-@pytest.mark.download_change
+@pytest.mark.download_rollout
 def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
