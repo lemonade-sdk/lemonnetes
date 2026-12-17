@@ -15,6 +15,10 @@ cluster=${CLUSTER:-l8s}
 connect=${CONNECT:-}
 pwsh=${PWSH:-pwsh}
 dir=$(mktemp -d)
+# The playbook's port-forwards run in the background, holding the caller's output open, as when a tee reads it, so each
+# script records its background jobs as it exits, and they stop when this script does.
+: > "$dir/background"
+trap 'xargs -r kill < "$dir/background" 2>/dev/null || true' EXIT
 bash "$(dirname "$0")/blueprint-blocks.sh" "$name" "$dir/blocks"
 namespace=$(yq .namespace "deploy/blueprints/$name/kustomization.yaml")
 
@@ -65,7 +69,9 @@ if [ "$shell" = bash ]; then
     done
   } > "$script"
   [ "$only" = steps ] || sed -i "1i ns=$namespace" "$script"
-  exec bash -euo pipefail "$script"
+  sed -i "1i trap 'jobs -p >> \"$dir/background\"' EXIT" "$script"
+  bash -euo pipefail "$script"
+  exit
 fi
 
 # PowerShell: consecutive pwsh parts run as one script, each started with the namespace, and bash parts in between.
@@ -73,7 +79,7 @@ segment=0
 start_segment() {
   segment=$((segment + 1))
   current=$dir/$segment.$1
-  if [ "$1" = ps1 ]; then printf '$ErrorActionPreference = "Stop"\n$ns = "%s"\n' "$namespace" > "$current"; else printf 'ns=%s\n' "$namespace" > "$current"; fi
+  if [ "$1" = ps1 ]; then printf '$ErrorActionPreference = "Stop"\n$ns = "%s"\n' "$namespace" > "$current"; else printf 'trap '\''jobs -p >> "%s/background"'\'' EXIT\nns=%s\n' "$dir" "$namespace" > "$current"; fi
 }
 add() { # kind file
   [ -n "${current:-}" ] && [ "${current##*.}" = "$1" ] || start_segment "$1"
