@@ -546,8 +546,8 @@ runs:
           echo "::error::helm test passed while the gateway was down"
           exit 1
         fi
-        # A failed test's pod and NetworkPolicy stay, for its logs.
-        kubectl delete pod,networkpolicy lemonade-test --namespace lemonade
+        # A failed test's pod stays, for its logs; Helm may have deleted its NetworkPolicy already.
+        kubectl delete pod,networkpolicy lemonade-test --namespace lemonade --ignore-not-found
         kubectl scale deployment lemonade-gateway --namespace lemonade --replicas 1
         kubectl rollout status deployment lemonade-gateway --namespace lemonade --timeout 5m
 
