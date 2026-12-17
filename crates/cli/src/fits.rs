@@ -195,7 +195,7 @@ pub fn may_run_on(pod: &PodSpec, node: &Node) -> bool {
         });
     selected
         && required.is_none_or(|required| {
-            // Terms are ORed, each one's requirements ANDed; a term with none matches no Node.
+            // A Node takes the pod if it meets every requirement of any one term; a term with none, no Node.
             required.node_selector_terms.iter().any(|term| {
                 let expressions = term.match_expressions.as_deref().unwrap_or_default();
                 let fields = term.match_fields.as_deref().unwrap_or_default();
