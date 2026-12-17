@@ -3032,8 +3032,11 @@ jobs:
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > analysis.json'
             values: .llm.model
             model: Gemma-3-4b-it-GGUF
-            # The prompt's last section, so a report cut off at the app's 2,048 tokens fails.
-            check: jq -e '.state == "done" and (.result.report | test("Technical Quality") and test("brain"; "i"))' analysis.json
+            # The prompt's last section, so a report cut off at the app's 2,048 tokens fails, and the scan's subject, which
+            # Gemma-3-4b named "brain" in some runs and only "head" in another.
+            check: >-
+              jq -e '.state == "done" and (.result.report | test("Technical Quality")
+              and test("\\b(brain|head|skull|cerebral|cranial)\\b"; "i"))' analysis.json
             summary: jq -r '"a report of \(.result.report | length) characters"' analysis.json
           - playbook: agentic-rag
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $answer > answer.json'
