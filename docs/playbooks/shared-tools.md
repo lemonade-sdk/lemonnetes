@@ -10,7 +10,7 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
 1. Install agent-sandbox v1.0.12 once, as a cluster admin, in Git Bash on Windows. Download and check its release manifest:
 
    ```bash
-   curl -fsSL -O https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
+   curl -fsSL --retry 5 --retry-all-errors -O https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
    echo "1fe83dff2536a643edf7d001c4585d77155176f6d570204f408159d9ac9d0fe5  sandbox-with-extensions.yaml" | sha256sum -c
    ```
 
