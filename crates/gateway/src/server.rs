@@ -1645,8 +1645,8 @@ where
 
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
 /// answer, as `data: [DONE]`, Anthropic's `message_stop`, and the Responses API's
-/// `response.completed` and `response.incomplete` do and an `error` event doesn't. Each line goes
-/// on once it's whole, naming only the model the client asked for.
+/// `response.completed`, `response.incomplete`, and `response.failed` do and an `error` event
+/// doesn't. Each line goes on once it's whole, naming only the model the client asked for.
 pub struct Events {
     /// The model as the client named it.
     model: String,
@@ -1734,7 +1734,10 @@ impl Events {
                 || (field == b"event"
                     && matches!(
                         value,
-                        b"message_stop" | b"response.completed" | b"response.incomplete"
+                        b"message_stop"
+                            | b"response.completed"
+                            | b"response.incomplete"
+                            | b"response.failed"
                     ));
             self.event = Some(self.event.unwrap_or(false) || ends);
         }
@@ -6887,6 +6890,12 @@ data: {"type":"message_start","message":{"content":[]}}
                 "/v1/responses",
                 "200 OK",
                 "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"error\":null}}\n\n",
+                "server_error",
+            ),
+            (
+                "/v1/responses",
+                "200 OK",
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\n",
                 "server_error",
             ),
         ];
