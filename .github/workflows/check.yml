@@ -430,12 +430,12 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
             https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz
           echo "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
             cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny
-          curl -fsSL -o "$RUNNER_TEMP/cargo-about.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-about.tar.gz" \
             https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz
           echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/cargo-about.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
@@ -491,7 +491,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/check_comment_slop.py" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/check_comment_slop.py" \
             https://raw.githubusercontent.com/lemonade-sdk/lemonade/371f38cc1489fe3d5dbd1df86f2773139f07619d/tools/check_comment_slop.py
           echo "fd8a1e7fd76df08cd01a51239680cb998af9523322058a70a51380bff686d089  $RUNNER_TEMP/check_comment_slop.py" | sha256sum -c -
           git fetch --no-tags origin "$BASE_REF"
@@ -1138,6 +1138,18 @@ jobs:
             --output "type=local,dest=$out" crates
           echo "::notice title=timing::build took $SECONDS s"
 
+      # The images the chart's scan leaves out, since the repository builds them, as each pull request does.
+      - &scan
+        name: No HIGH or CRITICAL vulnerability with a fix in the images, by Trivy, skipping what trivyignore.yaml lists until it expires
+        run: |
+          failed=
+          for image in "$RUNNER_TEMP"/build/*.tar; do
+            docker run --rm -v "$image:/image.tar:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
+              "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" image --quiet --scanners vuln --severity HIGH,CRITICAL \
+              --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 --input /image.tar || failed+=" ${image##*/}"
+          done
+          [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix in:$failed"; exit 1; }
+
       - name: This build's cache, in place of the one it read
         if: env.SAVE_CACHE == 'true'
         run: |
@@ -1238,7 +1250,7 @@ jobs:
           # tar reads D: as a host, so the paths are relative.
           (
             cd "$RUNNER_TEMP"
-            curl -fsSL -o claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz"
+            curl -fsSL --retry 5 --retry-all-errors -o claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz"
             echo "$CLAUDE_CODE_SHA256  claude.tgz" | sha256sum -c
             tar -xzf claude.tgz -C bin --strip-components=1 package/claude.exe
           )
@@ -1367,7 +1379,7 @@ jobs:
         name: Download Rancher Desktop
         run: |
           source .github/scripts/annotate-failures.sh "Download Rancher Desktop"
-          curl -fsSL -o rancher-desktop.msi \
+          curl -fsSL --retry 5 --retry-all-errors -o rancher-desktop.msi \
             https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop.Setup.1.25.0.msi
           echo "4d75ded96424bcf0429fa310cbf61fb057fbd7860f6376eecbc20ed2623372a393f5fb242efd6767ccb4b0091b096ee77e62c07097011864cc4be30014275ff0  rancher-desktop.msi" |
             sha512sum -c -
@@ -1839,7 +1851,7 @@ jobs:
           CERT_MANAGER_SHA256: c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74
         run: |
           source .github/scripts/annotate-failures.sh "cert-manager on kind"
-          curl -fsSL -o "$RUNNER_TEMP/cert-manager.yaml" "$CERT_MANAGER"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cert-manager.yaml" "$CERT_MANAGER"
           echo "$CERT_MANAGER_SHA256  $RUNNER_TEMP/cert-manager.yaml" | sha256sum -c
           kubectl apply -f "$RUNNER_TEMP/cert-manager.yaml"
           kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=3m
@@ -1930,6 +1942,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "k3d, a server and two agents"
           REGISTRIES_YAML="$RUNNER_TEMP/registry/registries.yaml" REGISTRY_CA="$RUNNER_TEMP/registry/ca.crt" bash .github/scripts/cluster.sh k3d
+          # Kubernetes resizes no Lemonade pod past its Node's allocatable memory, the most a host's engines may need.
+          echo "::notice title=allocatable memory::$(KUBECONFIG=$HOME/.kube/k3d.yaml kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.allocatable.memory}; {end}')"
 
       - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
         run: |
@@ -2274,9 +2288,9 @@ jobs:
           old=$(git show v0.1.0-alpha:crates/cli/src/install.rs | tr -d '\r\n')
           pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$old" | cut -d'"' -f2; }
           exec=$(grep -o 'INSTALL_K3S_EXEC=[^"]*' <<< "$old")
-          curl -fsSL -o "$RUNNER_TEMP/k3s-install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/k3s-install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
           echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install.sh" | sha256sum -c -
-          sudo env INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "$exec" sh "$RUNNER_TEMP/k3s-install.sh"
+          sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "$exec" sh "$RUNNER_TEMP/k3s-install.sh"
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
           before=$(sudo sha256sum /etc/systemd/system/k3s.service)
           if "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes 2> "$RUNNER_TEMP/refused.txt"; then
@@ -2295,9 +2309,9 @@ jobs:
           source .github/scripts/annotate-failures.sh "l8s install over K3s on its networks"
           new=$(tr -d '\r\n' < crates/cli/src/install.rs)
           pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$new" | cut -d'"' -f2; }
-          curl -fsSL -o "$RUNNER_TEMP/k3s-install-new.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/k3s-install-new.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
           echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install-new.sh" | sha256sum -c -
-          sudo env INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
+          sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
             sh "$RUNNER_TEMP/k3s-install-new.sh"
           k() { sudo k3s kubectl "$@"; }
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
@@ -2579,7 +2593,7 @@ jobs:
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "kube-bench and the audit log"
-          curl -fsSL -o "$RUNNER_TEMP/kube-bench.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/kube-bench.tar.gz" \
             https://github.com/aquasecurity/kube-bench/releases/download/v0.17.0/kube-bench_0.17.0_linux_amd64.tar.gz
           echo "6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff  $RUNNER_TEMP/kube-bench.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/kube-bench"
@@ -3023,7 +3037,7 @@ jobs:
         run: |
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL -o "$RUNNER_TEMP/cargo-fuzz.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-fuzz.tar.gz" \
             https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
           echo "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  $RUNNER_TEMP/cargo-fuzz.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$RUNNER_TEMP/bin" cargo-fuzz
@@ -3072,6 +3086,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "The workspace image and Lemonade"
           docker build -t l8s-claude-code deploy/coder/claude-code
+          mkdir "$RUNNER_TEMP/build"
+          docker save -o "$RUNNER_TEMP/build/claude-code.tar" l8s-claude-code
           bash .github/scripts/docker-network.sh l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
@@ -3079,6 +3095,8 @@ jobs:
           docker exec lemonade lemonade config set ctx_size=32768
           docker exec lemonade lemonade backends install llamacpp:cpu
           docker exec lemonade lemonade pull "$MODEL"
+
+      - *scan
 
       - name: Managed settings and agentic.json
         timeout-minutes: 30

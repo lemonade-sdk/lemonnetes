@@ -192,3 +192,105 @@ tests:
       # 2,382 of weights, 144 KiB × 1,000 × 4 = 562.5 MiB of KV cache rounded up to 563, 4 of per-slot buffers, and 1,536.
       - failedTemplate:
           errorPattern: "take 4485 MiB of GPU memory, more than its gpuMemoryMiB, 1: qwen 4485 MiB,"
+
+  - it: fits Lemonade's pod at its Node's allocatable memory
+    template: deployment.yaml
+    set: &cpu
+      backend: cpu
+      devices: {amd.com/gpu: 0}
+      deviceGroups: null
+      models: [Qwen3-0.6B-GGUF]
+    kubernetesProvider: &node
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            # 3,098 MiB for Lemonade and the engine, and 32 for its registrar: 3,130 MiB.
+            allocatable: {memory: 3205120Ki}
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: refuses Lemonade's pod past its Node's allocatable memory, which Kubernetes won't resize it beyond
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            allocatable: {memory: 3205119Ki}
+    asserts:
+      - failedTemplate:
+          errorMessage: "the engines on host host-1 need Lemonade's pod to request 3130 MiB of memory, more than the Node's allocatable 3129 MiB, past which Kubernetes refuses to resize it, so none would load. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Lemonade's host memory"
+
+  - it: reads no Node for a namespace admin, who can't
+    template: deployment.yaml
+    set:
+      <<: *cpu
+      clusterResources: false
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            allocatable: {memory: 3205119Ki}
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: reads a Node's allocatable memory in each unit a quantity may have
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            # 3,040 MiB.
+            allocatable: {memory: 0.0029Ti}
+    asserts:
+      - failedTemplate:
+          errorPattern: "need Lemonade's pod to request 3130 MiB of memory, more than the Node's allocatable 3040 MiB,"
+
+  - it: reads a decimal unit's allocatable memory
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            # 3,051 MiB.
+            allocatable: {memory: 3.2G}
+    asserts:
+      - failedTemplate:
+          errorPattern: "more than the Node's allocatable 3051 MiB,"
+
+  - it: fits Lemonade's pod at its Node's allocatable memory in bytes
+    template: deployment.yaml
+    set: *cpu
+    kubernetesProvider:
+      <<: *node
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: host-1}
+          status:
+            allocatable: {memory: "3282042880"}
+    asserts:
+      - hasDocuments:
+          count: 1
