@@ -1,4 +1,5 @@
-# Only scan.yml's pull-request gate reads this; the weekly scan still reports every entry.
+# Only the pull-request gates read this: scan.yml's, and check.yml's on the images the repository builds. The weekly
+# scan still reports every entry.
 vulnerabilities:
   - id: CVE-2026-136270
     purls: ["pkg:deb/debian/libc6"]
@@ -15,6 +16,8 @@ vulnerabilities:
       unchanged. Go's IDNA conversion takes excessive CPU on a long, invalid hostname. At most a denial of service of
       zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits: registry.clients and
       the chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4 and x/net v0.62.0, and helm-unittest 1.3.0, on Go 1.26.11 and
+      x/net v0.60.0, each its newest release, which run the agent's offline chart checks.
     expired_at: 2027-01-15
   - id: CVE-2026-97047
     purls: ["pkg:golang/stdlib", "pkg:golang/golang.org/x/net"]
@@ -24,6 +27,8 @@ vulnerabilities:
       unchanged. net/http's ReverseProxy deduplicates a malicious backend's many trailers slowly. At most a denial of
       service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
       registry.clients and the chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4 and x/net v0.62.0, and helm-unittest 1.3.0, on Go 1.26.11 and
+      x/net v0.60.0, each its newest release, which run the agent's offline chart checks.
     expired_at: 2027-01-15
   - id: CVE-2026-97048
     purls: ["pkg:golang/stdlib"]
@@ -33,6 +38,8 @@ vulnerabilities:
       Content-Disposition header makes net/http's and mime/multipart's parsing allocate excessively. At most a denial of
       service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
       registry.clients and the chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4, and helm-unittest 1.3.0, on Go 1.26.11, each its newest
+      release, which run the agent's offline chart checks.
     expired_at: 2027-01-15
   - id: CVE-2026-97049
     purls: ["pkg:golang/stdlib"]
@@ -42,11 +49,24 @@ vulnerabilities:
       stays in memory while only its names count against parsing limits. At most a denial of service of zot's own
       process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits: registry.clients and the
       chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4, and helm-unittest 1.3.0, on Go 1.26.11, each its newest
+      release, which run the agent's offline chart checks.
     expired_at: 2027-01-15
   - id: CVE-2026-97053
     purls: ["pkg:golang/stdlib"]
     statement: >-
       ghcr.io/project-zot/zot-minimal:v2.1.24, Go 1.27.4's standard library, fixed in Go 1.26.12 and 1.27.5. Checked
       2026-12-16: v2.1.24 is zot's newest release, and its tag's digest is unchanged. An https:// proxy can see a
-      net/http client's later requests; the chart gives zot no proxy.
+      net/http client's later requests; the chart gives zot no proxy. Also the agents workspace's Helm 4.3.3, on Go
+      1.27.4, and helm-unittest 1.3.0, on Go 1.26.11, each its newest release, which run the agent's offline chart checks;
+      the agents template gives the workspace no proxy.
+    expired_at: 2027-01-15
+  - id: CVE-2026-78661
+    purls: ["pkg:golang/golang.org/x/net"]
+    paths: ["usr/local/share/helm/plugins/unittest/untt-linux-amd64"]
+    statement: >-
+      The agents workspace's helm-unittest 1.3.0, golang.org/x/net v0.60.0, fixed in 0.62.0. Checked 2026-12-16: 1.3.0 is
+      helm-unittest's newest release, and docker.io/helmunittest/helm-unittest:4.3.2-1.3.0's digest is unchanged.
+      Crafted HTML makes x/net/html's parser take excessive CPU: at most a slow helm unittest run in the agent's own
+      workspace.
     expired_at: 2027-01-15

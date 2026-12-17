@@ -1087,6 +1087,18 @@ jobs:
             --output "type=local,dest=$out" crates
           echo "::notice title=timing::build took $SECONDS s"
 
+      # The images the chart's scan leaves out, since the repository builds them, as each pull request does.
+      - &scan
+        name: No HIGH or CRITICAL vulnerability with a fix in the images, by Trivy, skipping what trivyignore.yaml lists until it expires
+        run: |
+          failed=
+          for image in "$RUNNER_TEMP"/build/*.tar; do
+            docker run --rm -v "$image:/image.tar:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
+              "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" image --quiet --scanners vuln --severity HIGH,CRITICAL \
+              --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 --input /image.tar || failed+=" ${image##*/}"
+          done
+          [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix in:$failed"; exit 1; }
+
       - name: This build's cache, in place of the one it read
         if: env.SAVE_CACHE == 'true'
         run: |
@@ -2957,6 +2969,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "The workspace image and Lemonade"
           docker build -t l8s-claude-code deploy/coder/claude-code
+          mkdir "$RUNNER_TEMP/build"
+          docker save -o "$RUNNER_TEMP/build/claude-code.tar" l8s-claude-code
           bash .github/scripts/docker-network.sh l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
@@ -2964,6 +2978,8 @@ jobs:
           docker exec lemonade lemonade config set ctx_size=32768
           docker exec lemonade lemonade backends install llamacpp:cpu
           docker exec lemonade lemonade pull "$MODEL"
+
+      - *scan
 
       - name: Managed settings and agentic.json
         timeout-minutes: 30
