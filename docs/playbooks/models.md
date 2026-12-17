@@ -79,7 +79,7 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
   curl -s "https://huggingface.co/api/models/unsloth/Qwen3-0.6B-GGUF" | jq -r .sha
   ```
 
-- **When Hugging Face's `main` moves,** a model pinned to its old revision or files fails its next download, and the upgrade with it, while Lemonade keeps serving what it served. Read the new revision and the files' pins from Hugging Face's API, as above, check what changed in the repository, and install with the new ones.
+- **When Hugging Face's `main` moves,** a model pinned to its old revision or files fails its next download, and the upgrade with it, while Lemonade keeps serving what it served. Read the new revision and the files' pins from Hugging Face's API, as above, check what changed in the repository, and install with the new ones; with a new revision, the download Job downloads that repository's models again.
 - **Cost of the checks:** hashing runs at about 1.9 GB/s on a Strix Halo's local NVMe. So a 20 GB model adds about 10 seconds to each Job run, and to each check in Lemonade's pod: at each start, and whenever its files change. Network storage takes longer.
 - **A file that differs from its pin** at download fails the Job and the upgrade at once. Lemonade keeps serving what it served, and `l8s logs download` shows a `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't fetch an older revision. `helm -n lemonade rollback lemonade <revision>`, with the revision before the failed one from `helm -n lemonade history lemonade`, restores the previous models.
 

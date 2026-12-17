@@ -232,12 +232,13 @@ spec:
                 sort -u > /var/lib/lemonade/l8s/models.new
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
               {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin moves aside
-              instead, and the import downloads it again. Lemonade may be serving it, so if this run fails, each moves
-              back, and a failed replacement leaves the volume as it was. */}}
+              instead, and the import downloads it again. Its import keeps a snapshot it finds complete, so a repository
+              whose snapshot isn't the pinned revision moves aside whole. Lemonade may be serving it, so if this run
+              fails, each moves back, and a failed replacement leaves the volume as it was. */}}
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
-                while IFS='|' read -r file kept; do mv -f "$kept" "$file"; done < "$aside.txt"
+                while IFS='|' read -r file kept; do rm -rf "$file" && mv "$kept" "$file"; done < "$aside.txt"
                 rm -rf "$aside" "$aside.txt"
                 echo "l8s: put back the files this run had moved aside to download again"
               }
@@ -249,13 +250,19 @@ spec:
                 listed=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
                   grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
                 root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)\(/.*\)\{0,1\}$|\1|p')
-                [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') |
-                  while read -r file; do
-                    {{- /* A missing shard fails its check too, with nothing to move. */}}
-                    [ -e "$root/$file" ] || [ -L "$root/$file" ] || continue
-                    kept=$aside/$(wc -l < "$aside.txt")
-                    mv "$root/$file" "$kept" && echo "$root/$file|$kept" >> "$aside.txt"
-                  done
+                [ -n "$root" ] || continue
+                revision=/etc/lemonade/${pins%.sha256}.revision
+                if [ -e "$revision" ] && [ "${root##*/}" != "$(cat "$revision")" ]; then
+                  stale=${root%/snapshots/*}
+                else
+                  stale=$( (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
+                fi
+                printf '%s\n' "$stale" | while read -r path; do
+                  {{- /* A missing shard fails its check too, with nothing to move. */}}
+                  [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; } || continue
+                  kept=$aside/$(wc -l < "$aside.txt")
+                  mv "$path" "$kept" && echo "$path|$kept" >> "$aside.txt"
+                done
               done < /etc/lemonade/models.txt
               for model in /etc/lemonade/model-*.json; do
                 id=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model")

@@ -864,6 +864,57 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     )
 
 
+@pytest.mark.download_change
+def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_same_files(
+    tmp_path, declared
+):
+    files = declared[0]["checkpoints"]["main"]["files"]
+    pinned = next(iter(files))
+    listed = kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
+        f'"http://127.0.0.1:13305/v1/models/user.{declared[0]["name"]}/files?include_paths=true"',
+    )
+    (path,) = [
+        file["path"]
+        for file in json.loads(listed)["files"]
+        if file["path"].endswith(f"/{pinned}")
+    ]
+    repository, revision = path.removesuffix(f"/{pinned}").split("/snapshots/")
+    older = "1" * 40
+    # The same files under an older commit, as the volume holds them once Hugging Face's main moves by a file no pin names.
+    on_the_volume(
+        "sh",
+        "-c",
+        'mv "$1/snapshots/$2" "$1/snapshots/$3" && printf %s "$3" > "$1/refs/main"',
+        "sh",
+        repository,
+        revision,
+        older,
+    )
+    pinning = copy.deepcopy(declared)
+    pinning[0]["checkpoints"]["main"]["revision"] = revision
+    engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
+        "engines"
+    ]
+    try:
+        upgraded = upgrade_models(tmp_path, pinning)
+        assert upgraded.returncode == 0, upgraded.stderr
+        checked = kubectl(
+            "exec", "deploy/lemonade", "-c", "lemonade", "--", "sha256sum", path
+        )
+        assert checked.split()[0] == files[pinned], checked
+    finally:
+        roll_back()
+    until_ready({e["name"]: ("True", "EngineReady") for e in engines})
+
+
 def lemonade_ready() -> bool:
     """Whether Lemonade's pod is ready, as its Service's endpoints follow it."""
     (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
