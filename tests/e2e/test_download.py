@@ -1566,9 +1566,32 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
             f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
         )
     assert not any(loaded(engine) for engine in engines), engines
-    # Lemonade's own pre-stop drain, run without stopping it: the answer, sent during the drain's
-    # first pause, still waits for its engine's load when the drain first looks.
+    shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
+    assert script.startswith("sleep 2\n"), script
+    ended = []
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        answer = pool.submit(asked, gateway, finance_key, model)
+        answer.add_done_callback(ended.append)
+        time.sleep(0.5)
+        health = kubectl(
+            "exec",
+            name,
+            "-c",
+            "lemonade",
+            "--",
+            "sh",
+            "-c",
+            'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health',
+        )
+        held = {
+            m["model_name"].removeprefix("user.")
+            for m in json.loads(health)["all_models_loaded"]
+        }
+        assert not answer.done() and not held & set(engines), (
+            "the answer didn't wait for its engine's load"
+        )
+        # Lemonade's own pre-stop drain, run without stopping it, and without its first pause, so it
+        # first looks while the answer still waits for the load.
         drain = pool.submit(
             kubectl,
             "exec",
@@ -1576,15 +1599,11 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
             "-c",
             "lemonade",
             "--",
-            *container["lifecycle"]["preStop"]["exec"]["command"],
+            shell,
+            flag,
+            script.removeprefix("sleep 2\n"),
         )
-        time.sleep(1.5)
-        answer = pool.submit(asked, gateway, finance_key, model)
-        first, _ = concurrent.futures.wait(
-            [drain, answer], return_when=concurrent.futures.FIRST_COMPLETED
-        )
-        assert first == {answer}, (
-            drain.exception() or "the drain ended while an answer waited for a load"
-        )
+        drain.add_done_callback(ended.append)
         answer.result()
         drain.result()
+    assert ended == [answer, drain], "the drain ended while an answer waited for a load"
