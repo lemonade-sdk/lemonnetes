@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use common::{
@@ -13,8 +13,12 @@ use common::{
     session, user, user_with_uid,
 };
 use control::crd::{HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
-use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
+use control::{
+    Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, MemoryRefusal, STALE_AFTER,
+};
+use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::discovery::v1::EndpointPort;
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::watcher;
@@ -1254,6 +1258,121 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
     assert_eq!(unready, Vec::<String>::new());
 }
 
+/// Node `NODE`, Ready, with `memory` allocatable, as the kubelet reports it.
+fn node_with_memory(memory: &str) -> Node {
+    let mut found = node(NODE, &format!("uid-{NODE}"), true, false);
+    if let Some(status) = found.status.as_mut() {
+        status.allocatable = Some(BTreeMap::from([(
+            "memory".to_owned(),
+            Quantity(memory.to_owned()),
+        )]));
+    }
+    found
+}
+
+#[tokio::test]
+async fn an_engine_whose_pod_kubernetes_wont_resize_past_its_node_says_how_much_it_needs() {
+    let mut world = World::new();
+    put(&mut world.nodes, node_with_memory("17179869Ki"));
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    world.control.loads([(
+        ENDPOINT.to_owned(),
+        Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])),
+    )]);
+    world.control.memory_short(ENDPOINT_ADDRESS, true, &listed);
+    let engine = deployment(DEPLOYMENT, NODE, &["finance"]);
+    assert_eq!(world.control.conditions(&engine)[1].2, "WaitingForMemory");
+
+    world.control.resize_refused(
+        ENDPOINT_ADDRESS,
+        17_391,
+        Some(MemoryRefusal {
+            needed_mib: 17_423,
+            allocatable_mib: 16_777,
+        }),
+    );
+    assert_eq!(
+        world.control.conditions(&engine)[1],
+        (
+            "Ready",
+            false,
+            "MemoryPastNode",
+            format!(
+                "the Lemonade at {ENDPOINT} needs its pod to request 17423 MiB of memory for its engines, which Kubernetes refuses as past its Node's allocatable 16777 MiB, so it starts none it hasn't loaded: serve fewer engines on {NODE}, give them a smaller ctxSize, or lower engineParallel"
+            )
+        )
+    );
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned()],
+            vec![DEPLOYMENT.to_owned()]
+        ),
+        "the engine already loaded still takes work"
+    );
+
+    // A new pod's registrar registers an engine only once the pod has the memory.
+    world.register(&[OTHER_DEPLOYMENT]);
+    assert_eq!(world.control.conditions(&engine)[1].2, "MemoryPastNode");
+
+    // A smaller need, resized.
+    world.control.resize_refused(ENDPOINT_ADDRESS, 15_303, None);
+    assert_eq!(world.control.conditions(&engine)[1].2, "NotRegistered");
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    world.control.memory_short(ENDPOINT_ADDRESS, false, &listed);
+    assert_eq!(world.control.conditions(&engine)[1].2, "EngineReady");
+}
+
+#[tokio::test]
+async fn control_asks_again_for_a_refused_resize_only_once_the_need_or_the_node_changes() {
+    let mut world = World::new();
+    put(&mut world.nodes, node_with_memory("17179869Ki"));
+    let refusal = MemoryRefusal {
+        needed_mib: 17_423,
+        allocatable_mib: 16_777,
+    };
+    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
+    world
+        .control
+        .resize_refused(ENDPOINT_ADDRESS, 17_391, Some(refusal));
+    assert!(
+        !world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391),
+        "the same resize, to the same Node"
+    );
+    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 15_303));
+    put(&mut world.nodes, node_with_memory("33554432Ki"));
+    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
+
+    // A pod gone forgets its refusal.
+    world.control.resize_refused(
+        ENDPOINT_ADDRESS,
+        40_000,
+        Some(MemoryRefusal {
+            needed_mib: 40_032,
+            allocatable_mib: 32_768,
+        }),
+    );
+    assert!(!world.control.may_resize(ENDPOINT_ADDRESS, NODE, 40_000));
+    world.control.lemonade_pods(BTreeSet::new());
+    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 40_000));
+}
+
+#[tokio::test]
+async fn a_refusal_counts_the_nodes_memory_it_names_not_the_memory_seen_when_it_returns() {
+    let mut world = World::new();
+    // The Node grew while the refused resize was in flight: 16,777 MiB then, 32,768 now.
+    put(&mut world.nodes, node_with_memory("33554432Ki"));
+    world.control.resize_refused(
+        ENDPOINT_ADDRESS,
+        17_391,
+        Some(MemoryRefusal {
+            needed_mib: 17_423,
+            allocatable_mib: 16_777,
+        }),
+    );
+    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
+}
+
 #[tokio::test]
 async fn a_models_own_registration_loaded_by_a_direct_request_holds_back_no_engine() {
     let world = World::new();
@@ -1276,6 +1395,67 @@ async fn a_models_own_registration_loaded_by_a_direct_request_holds_back_no_engi
             Vec::<String>::new()
         ),
         "the engine not yet loaded takes work too"
+    );
+}
+
+#[tokio::test]
+async fn an_engine_held_until_the_gateway_reads_its_lemonade_takes_work_as_soon_as_it_does() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    world
+        .control
+        .lemonade_pods(BTreeSet::from([ENDPOINT.to_owned()]));
+    // A new Lemonade pod with the memory its engines need, which the gateway hasn't read yet.
+    assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        code(
+            world
+                .control
+                .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        ),
+        ErrorCode::NotReady
+    );
+    // The gateway reads it, with nothing loaded; nothing else happens to the pod.
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned(), DEPLOYMENT.to_owned()],
+            Vec::<String>::new()
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_engine_its_lemonade_no_longer_lists_takes_no_work_while_its_deployment_stands() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
+    // An upgrade dropped OTHER_DEPLOYMENT from Lemonade's list, and hasn't yet deleted its
+    // deployment; Lemonade keeps its registration, so the gateway would load it again.
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned()]);
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![DEPLOYMENT.to_owned()],
+            vec![OTHER_DEPLOYMENT.to_owned()]
+        ),
+        "only the engine its Lemonade lists takes work"
+    );
+    assert!(
+        world
+            .control
+            .ready_engines()
+            .unwrap()
+            .iter()
+            .all(|(engine, _)| engine != OTHER_DEPLOYMENT),
+        "and the gateway loads no other ahead"
     );
 }
 
