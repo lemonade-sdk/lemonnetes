@@ -1068,7 +1068,7 @@ jobs:
               grep -vxE 'persistentvolumeclaim/lemonade-models|secret/lemonade-gateway-tls|configmap/kube-root-ca.crt|serviceaccount/default|(user|session)\.l8s\.lemonade-server\.ai/.*' || true
           } )
           [ -z "$left" ] || { echo "::error::l8s uninstall --keep-k3s left $(paste -sd ' ' <<< "$left")"; exit 1; }
-          ! kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding -o name | grep -qF lemonade-pods-first ||
+          ! grep -qF lemonade-pods-first < <(kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding -o name) ||
             { echo "::error::l8s uninstall --keep-k3s left the hook's copy of the policy on Lemonade's pods"; exit 1; }
           [ -z "$(kubectl get nodes -l svccontroller.k3s.cattle.io/enablelb -o name)" ] ||
             { echo "::error::l8s uninstall --keep-k3s left the load balancer's label on the server's Node"; exit 1; }
@@ -2642,8 +2642,8 @@ jobs:
           for path in /usr/local/bin/k3s /usr/local/bin/k3s-agent-uninstall.sh /etc/rancher/k3s /etc/sysctl.d/90-kubelet.conf /etc/sysctl.d/90-kubelet.conf.before; do
             if docker exec l8s-join-host-3 test -e "$path"; then echo "::error::$path is still on host-3"; exit 1; fi
           done
-          if docker exec l8s-join-host-3 ufw status | grep -q '# K3s'; then echo "::error::l8s join's ufw rules are still on host-3"; exit 1; fi
-          docker exec l8s-join-host-3 ufw status | grep -qF 'Status: active'
+          if grep -q '# K3s' < <(docker exec l8s-join-host-3 ufw status); then echo "::error::l8s join's ufw rules are still on host-3"; exit 1; fi
+          grep -qF 'Status: active' < <(docker exec l8s-join-host-3 ufw status)
           docker exec l8s-join-server k3s kubectl delete node host-3
           server l8s uninstall --force-agents
           for path in /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh /etc/rancher/k3s; do
