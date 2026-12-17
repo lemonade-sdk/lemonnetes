@@ -3016,7 +3016,14 @@ jobs:
           - playbook: ai-report-generator
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > report.json'
             values: .llm.model
-            model: Qwen3-4B-Instruct-2507-GGUF
+            # Qwen3-4B took 32 minutes for one shell's report on a runner's 4 cores. The introduction reads the whole draft,
+            # and one of 4,340 tokens failed at the CPU's default ctxSize of 4,096.
+            model: Qwen3-0.6B-GGUF
+            install: |
+              models: [Qwen3-0.6B-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 16384}
             check: >-
               jq -e '(.sections | length > 1) and all(.sections[].content; length > 0 and (startswith("*Content generation failed") | not))
               and (.final_report | test("EPYC") and test("Instinct"))' report.json

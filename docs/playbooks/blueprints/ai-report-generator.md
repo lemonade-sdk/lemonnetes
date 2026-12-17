@@ -16,10 +16,11 @@ The prompts carry the topic, the structure, the bundled sources, and, for the in
 
 ## Models
 
-It needs a chat model that follows instructions and returns JSON when asked. [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. Qwen3-30B-A3B-Instruct-2507-GGUF did, under [Measured](#measured), and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install.
+It needs a chat model that follows instructions and returns JSON when asked. [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. Qwen3-30B-A3B-Instruct-2507-GGUF did, under [Measured](#measured), and CI runs Qwen3-0.6B-GGUF on the CPU. To use another, change `llm.model` there before you install.
 
 - **Models that think first** work, but slowly. The blueprint sets no token limit, and the answer comes apart from the thinking, so its JSON parses. With Qwen3.6-35B-A3B, a report took 17 minutes 18 seconds, against about 2 minutes with Qwen3-30B-A3B-Instruct-2507 under [Measured](#measured), and one section took 7 minutes 26 seconds. gpt-oss-20b, the blueprint's own default, thinks first too, and wasn't tried.
-- **On the CPU,** Qwen3-4B-Instruct-2507 wrote reports of 4 sections in 9 minutes 4 seconds and 4 minutes 42 seconds, on a 32-core host shared with other work.
+- **On the CPU,** Qwen3-4B-Instruct-2507 wrote reports of 4 sections in 9 minutes 4 seconds and 4 minutes 42 seconds, on a 32-core host shared with other work. On 4 of that host's cores, at `engineParallel` 1 and a `ctxSize` of 16,384, Qwen3-4B-Instruct-2507 wrote one of 4 sections in 9 minutes 47 seconds, and Qwen3-0.6B one of 5 sections in 3 minutes 43 seconds.
+- **Give it a `ctxSize` of 16,384.** The introduction and summary read the whole draft: at the CPU's default of 4,096, a request of 4,340 tokens failed, and the introduction read "Content generation failed for this section."
 
 ## Install it
 
