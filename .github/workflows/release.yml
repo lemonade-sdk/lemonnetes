@@ -1047,7 +1047,9 @@ jobs:
           git -C $bucket -c user.name=ci -c user.email=ci@example.com commit -qm manifest
           $server = Start-Process python -ArgumentList '-m', 'http.server', '8000', '--bind', '127.0.0.1', '--directory', (Join-Path $env:RUNNER_TEMP 'release') -PassThru -WindowStyle Hidden
           try {
-            scoop bucket add lemonnetes $bucket
+            # Scoop takes a bucket by its Git URL, which a Windows path isn't.
+            scoop bucket add lemonnetes ([System.Uri]$bucket).AbsoluteUri
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             scoop install lemonnetes/l8s
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           } finally {
