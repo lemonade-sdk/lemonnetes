@@ -2224,7 +2224,7 @@ jobs:
           exec=$(grep -o 'INSTALL_K3S_EXEC=[^"]*' <<< "$old")
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/k3s-install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
           echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install.sh" | sha256sum -c -
-          sudo env INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "$exec" sh "$RUNNER_TEMP/k3s-install.sh"
+          sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "$exec" sh "$RUNNER_TEMP/k3s-install.sh"
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
           before=$(sudo sha256sum /etc/systemd/system/k3s.service)
           if "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes 2> "$RUNNER_TEMP/refused.txt"; then
@@ -2245,7 +2245,7 @@ jobs:
           pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$new" | cut -d'"' -f2; }
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/k3s-install-new.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
           echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install-new.sh" | sha256sum -c -
-          sudo env INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
+          sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
             sh "$RUNNER_TEMP/k3s-install-new.sh"
           k() { sudo k3s kubectl "$@"; }
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
