@@ -1522,7 +1522,6 @@ async fn engines_ready(
     waiting: &Waiting,
 ) -> Result<(), String> {
     let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
-    let mut said = Vec::new();
     let started = Instant::now();
     loop {
         let engines = match api.list(&ListParams::default().labels(selector)).await {
@@ -1531,14 +1530,13 @@ async fn engines_ready(
             Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
             Err(e) => return Err(format!("listing ModelDeployments: {e}")),
         };
-        let unready_engines = unready(&engines);
-        if unready_engines.is_empty() {
+        let said = unready(&engines);
+        if said.is_empty() {
             return Ok(());
         }
-        if unready_engines != said {
-            waiting.update(&engines_waiting(&unready_engines));
-            said = unready_engines;
-        }
+        // Each poll, so the waiting line throttles, says a change late, and says the same once a
+        // minute.
+        waiting.update(&engines_waiting(&said));
         if started.elapsed() >= ROLLOUT_TIMEOUT {
             return Err(format!(
                 "{} weren't Ready in {}; l8s status says why",
@@ -1946,6 +1944,78 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let crds = std::env::temp_dir().join(format!("l8s-plan-crds-{}.yaml", std::process::id()));
+        fs::write(
+            &crds,
+            include_str!("../../../deploy/chart/lemonnetes/crds/l8s.yaml"),
+        )
+        .unwrap();
+        apply_crds(client.clone(), &crds).await.unwrap();
+        fs::remove_file(&crds).unwrap();
+        let namespace = "l8s-plan-test-engines";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        // An engine no gateway reads, so its reason stays the same.
+        let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "ModelDeployment",
+            "metadata": {"name": "waits", "labels": {"l8s-test": "engines"}},
+            "spec": {"node": "node-a", "model": "m", "trustedFor": []}
+        }))
+        .unwrap();
+        let api: Api<ModelDeployment> = Api::namespaced(client.clone(), namespace);
+        // The definitions may take a moment to serve.
+        for _ in 0..30 {
+            if api
+                .patch(
+                    "waits",
+                    &PatchParams::apply("l8s-plan-test").force(),
+                    &Patch::Apply(&engine),
+                )
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let written = Written::default();
+        let waiting = Waiting::lines(
+            "waiting for the release's engines".to_owned(),
+            Box::new(written.clone()),
+        );
+        let waited = tokio::time::timeout(
+            Duration::from_secs(70),
+            engines_ready(client.clone(), namespace, "l8s-test=engines", &waiting),
+        )
+        .await;
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        assert!(waited.is_err(), "the wait ended: {waited:?}");
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        let said = text
+            .lines()
+            .filter(|line| line.ends_with(": engine waits, not yet seen by the gateway"))
+            .count();
+        assert_eq!(said, 2, "{text}");
     }
 
     #[tokio::test(flavor = "current_thread")]
