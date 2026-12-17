@@ -17,15 +17,15 @@ use k8s_openapi::NamespaceResourceScope;
 use k8s_openapi::api::admissionregistration::v1::{
     ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
 };
-use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
-use k8s_openapi::api::batch::v1::{CronJob, Job};
+use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{
-    ConfigMap, Namespace, Node, PersistentVolumeClaim, Pod, Secret, Service, ServiceAccount,
+    ConfigMap, Namespace, Node, PersistentVolumeClaim, Pod, Secret, ServiceAccount,
 };
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams};
+use kube::api::{DeleteParams, DynamicObject, ListParams, Patch, PatchParams};
+use kube::discovery::{Discovery, Scope, verbs};
 use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -842,38 +842,44 @@ pub async fn delete_keys(client: Client, namespace: &str, release: &str) -> Resu
 /// Deletes Namespace `name`, if it's there and holds nothing but what Kubernetes puts in each:
 /// its root CA's config map and its default service account.
 pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> {
+    // Every kind the cluster serves in a namespace, so anything of anyone's keeps it; one that
+    // can't be listed keeps it too.
+    let discovery = Discovery::new(client.clone()).run().await.map_err(|e| {
+        format!("finding the kinds the cluster serves, to tell whether {name} is empty: {e}")
+    })?;
     let mut left = Vec::new();
-    for kind in [
-        ApiResource::erase::<Pod>(&()),
-        ApiResource::erase::<Deployment>(&()),
-        ApiResource::erase::<StatefulSet>(&()),
-        ApiResource::erase::<DaemonSet>(&()),
-        ApiResource::erase::<Job>(&()),
-        ApiResource::erase::<CronJob>(&()),
-        ApiResource::erase::<Service>(&()),
-        ApiResource::erase::<PersistentVolumeClaim>(&()),
-        ApiResource::erase::<Secret>(&()),
-        ApiResource::erase::<ConfigMap>(&()),
-        ApiResource::erase::<ServiceAccount>(&()),
-    ] {
-        let listed = Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
-            .list(&ListParams::default())
-            .await
-            .map_err(|e| format!("listing the {}s in {name}: {e}", kind.kind))?;
-        left.extend(
-            listed
-                .items
-                .into_iter()
-                .filter(|object| object.metadata.deletion_timestamp.is_none())
-                .filter_map(|object| object.metadata.name)
-                .filter(|object| {
-                    !matches!(
-                        (kind.kind.as_str(), object.as_str()),
-                        ("ConfigMap", "kube-root-ca.crt") | ("ServiceAccount", "default")
+    for group in discovery.groups() {
+        for (kind, capabilities) in group.recommended_resources() {
+            if capabilities.scope != Scope::Namespaced
+                || !capabilities.supports_operation(verbs::LIST)
+                || kind.kind == "Event"
+            {
+                continue;
+            }
+            let listed = Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
+                .list(&ListParams::default())
+                .await
+                .map_err(|e| {
+                    format!(
+                        "listing the {}s in {name}, to tell whether it's empty: {e}",
+                        kind.kind
                     )
-                })
-                .map(|object| format!("{} {object}", kind.kind)),
-        );
+                })?;
+            left.extend(
+                listed
+                    .items
+                    .into_iter()
+                    .filter(|object| object.metadata.deletion_timestamp.is_none())
+                    .filter_map(|object| object.metadata.name)
+                    .filter(|object| {
+                        !matches!(
+                            (kind.kind.as_str(), object.as_str()),
+                            ("ConfigMap", "kube-root-ca.crt") | ("ServiceAccount", "default")
+                        )
+                    })
+                    .map(|object| format!("{} {object}", kind.kind)),
+            );
+        }
     }
     if !left.is_empty() {
         eprintln!(
@@ -1073,6 +1079,60 @@ mod tests {
         assert!(here.registries.is_err());
         assert!(!here.edits_registries(KeepK3s::No));
         assert!(here.edits_registries(KeepK3s::Yes));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_namespace_holding_anything_else_stays_whatever_its_kind() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let name = format!("l8s-uninstall-test-{}", std::process::id());
+        let namespaces: Api<Namespace> = Api::all(client.clone());
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        // A kind no fixed list of l8s's names: someone else's policy.
+        Api::<NetworkPolicy>::namespaced(client.clone(), &name)
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({
+                    "metadata": {"name": "theirs"},
+                    "spec": {"podSelector": {}}
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        delete_namespace(client.clone(), &name).await.unwrap();
+        let kept = namespaces.get(&name).await.unwrap();
+        namespaces
+            .delete(&name, &DeleteParams::default())
+            .await
+            .unwrap();
+        assert_eq!(kept.metadata.deletion_timestamp, None);
+        // With nothing but what Kubernetes puts in every namespace, it goes.
+        let empty = format!("{name}-empty");
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({"metadata": {"name": empty}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        delete_namespace(client.clone(), &empty).await.unwrap();
+        let going = namespaces.get_opt(&empty).await.unwrap();
+        assert!(going.is_none_or(|n| n.metadata.deletion_timestamp.is_some()));
     }
 
     #[test]
