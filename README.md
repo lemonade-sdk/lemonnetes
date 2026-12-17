@@ -21,7 +21,7 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 
 - **A key per person,** over HTTPS, that apps for OpenAI's and Anthropic's APIs already accept.
 - **Data kept apart by label:** a key labeled, say, `research` reaches only engines of exactly that label, which share no process or cache with another's.
-- **One URL, from one host to several:** start on one Linux or Windows computer, and join more Linux hosts as you grow; the gateway spreads the load.
+- **One URL, from one host to several:** start on Linux, and join more Linux hosts as you grow; the gateway spreads the load.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
