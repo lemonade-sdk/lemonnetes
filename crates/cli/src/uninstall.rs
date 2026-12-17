@@ -32,7 +32,7 @@ use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::config::Settings;
+use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
     GATEWAY_ARCHIVE, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV, KERNEL_BEFORE,
     KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm,
@@ -74,6 +74,8 @@ const PODS_END: Duration = Duration::from_mins(5);
 pub struct Options {
     pub remove_models: bool,
     pub keep_k3s: KeepK3s,
+    /// Remove the K3s server `l8s install` found running here too.
+    pub remove_k3s: bool,
     pub force_agents: bool,
     pub keys: Keys,
 }
@@ -126,6 +128,8 @@ pub enum K3s {
 pub struct ThisHost {
     pub os: Os,
     pub k3s: K3s,
+    /// `l8s install` found K3s's server running here, as config.json records.
+    pub adopted: bool,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
     /// The time server l8s join set for timesyncd.
@@ -212,6 +216,7 @@ impl ThisHost {
         Self {
             os,
             k3s,
+            adopted: settings.file.k3s == Some(K3sOrigin::Adopted),
             panic_unit,
             timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
@@ -358,6 +363,14 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
     // Last, since its record can be the last file that shows l8s set this host up: a run that
     // stops before it finds the host's cleanup still to finish.
     steps.push(Step::Kernel);
+    steps.extend(config_steps(here, settings));
+    Plan(steps)
+}
+
+/// The files `l8s uninstall` removes from l8s's config directory on `here`: the registry's CA, but
+/// on a joined host, and once K3s's server goes, config.json's record of it.
+fn config_steps(here: &ThisHost, settings: &Settings) -> Vec<Step> {
+    let mut steps = Vec::new();
     if here.registry_ca && !matches!(here.k3s, K3s::Agent { .. }) {
         steps.push(Step::Run(Run::new(
             ["rm".to_owned(), "-f".to_owned()].into_iter().chain(
@@ -367,7 +380,17 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             ),
         )));
     }
-    Plan(steps)
+    // With K3s gone, the record would claim a K3s someone installs here later.
+    if matches!(here.k3s, K3s::Server { .. }) && settings.file.k3s.is_some() {
+        steps.push(Step::Write {
+            path: settings.dirs.file(),
+            file: Box::new(File {
+                k3s: None,
+                ..settings.file.clone()
+            }),
+        });
+    }
+    steps
 }
 
 /// On a cluster l8s didn't install, or with K3s kept, the steps that uninstall the release and its
@@ -411,6 +434,20 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
 }
 
 impl Options {
+    /// These options on `here`: a K3s server `l8s install` found running stays, as with
+    /// `--keep-k3s`, unless `--remove-k3s` asks.
+    pub fn on(self, here: &ThisHost) -> Self {
+        let adopted = matches!(here.k3s, K3s::Server { .. }) && here.adopted;
+        if adopted && self.keep_k3s == KeepK3s::No && !self.remove_k3s {
+            Self {
+                keep_k3s: KeepK3s::Yes,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
     /// Uninstalls, or with `dry_run`, prints how; then says what stays.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let here = ThisHost::this(
@@ -418,15 +455,16 @@ impl Options {
             env::var_os("KUBECONFIG").as_deref(),
             Path::new("/"),
         );
-        if here.edits_registries(self.keep_k3s) {
+        let options = self.on(&here);
+        if here.edits_registries(options.keep_k3s) {
             here.registries.clone()?;
         }
-        let plan = plan(&here, *self, settings);
+        let plan = plan(&here, options, settings);
         if dry_run {
             print!("{plan}");
             return Ok(());
         }
-        if self.keys == Keys::Remove
+        if options.keys == Keys::Remove
             && plan
                 .0
                 .iter()
@@ -438,8 +476,8 @@ impl Options {
             }))?;
         }
         if here.k3s == (K3s::Server { present: true })
-            && self.keep_k3s == KeepK3s::No
-            && !self.force_agents
+            && options.keep_k3s == KeepK3s::No
+            && !options.force_agents
         {
             let nodes = async {
                 Api::<Node>::all(settings.client(false).await?)
@@ -473,7 +511,7 @@ impl Options {
             }
         }
         plan.run(settings).await?;
-        let sandbox = if here.has_release(self.keep_k3s) {
+        let sandbox = if here.has_release(options.keep_k3s) {
             match Api::<Namespace>::all(settings.client(false).await?)
                 .get_opt(AGENT_SANDBOX)
                 .await
@@ -486,7 +524,7 @@ impl Options {
         } else {
             false
         };
-        eprintln!("{}", kept(&here, *self, settings, sandbox));
+        eprintln!("{}", kept(&here, options, settings, sandbox));
         Ok(())
     }
 }
@@ -592,10 +630,12 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         ));
     }
     if let K3s::Server { .. } = here.k3s {
-        kept.push(
+        kept.push(if here.adopted {
+            "K3s, which l8s install found running here, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall --remove-k3s removes them, with all K3s stored"
+        } else {
             "K3s, as --keep-k3s asks, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
-                .to_owned(),
-        );
+        }
+        .to_owned());
     } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT)
     {
         kept.push(
@@ -1024,6 +1064,7 @@ mod tests {
             panic_unit,
             timesyncd: true,
             registry_ca: true,
+            adopted: false,
             registries: Ok(None),
             systemd: true,
             gateway_archive: false,
@@ -1155,6 +1196,50 @@ mod tests {
         assert_eq!(other, K3s::Elsewhere);
         assert_eq!(several, K3s::Elsewhere);
         assert_eq!(no_k3s, K3s::Elsewhere);
+    }
+
+    // Only Linux finds K3s.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_k3s_l8s_install_found_running_stays_unless_remove_k3s_asks() {
+        let root = root("origin", &[K3S_UNINSTALL, KERNEL_BEFORE]);
+        let removes = |origin: Option<K3sOrigin>, remove_k3s: bool| {
+            let mut settings = ours();
+            settings.file.k3s = origin;
+            let here = ThisHost::this(&settings, None, &root);
+            let options = Options {
+                remove_k3s,
+                ..Options::default()
+            }
+            .on(&here);
+            let planned = plan(&here, options, &settings);
+            let said = kept(&here, options, &settings, false);
+            let forgotten = planned.0.contains(&Step::Write {
+                path: settings.dirs.file(),
+                file: Box::new(File {
+                    k3s: None,
+                    ..settings.file.clone()
+                }),
+            });
+            let removed = planned.0.contains(&Step::Run(Run::root([K3S_UNINSTALL])));
+            assert_eq!(forgotten, removed && origin.is_some(), "{origin:?}");
+            (removed, said)
+        };
+        // A fresh install's K3s, and one from before config.json recorded it, go with no flag.
+        let (created, _) = removes(Some(K3sOrigin::Created), false);
+        let (unrecorded, _) = removes(None, false);
+        let (adopted, said) = removes(Some(K3sOrigin::Adopted), false);
+        let (asked, _) = removes(Some(K3sOrigin::Adopted), true);
+        fs::remove_dir_all(&root).unwrap();
+        assert!(created);
+        assert!(unrecorded);
+        assert!(!adopted);
+        assert!(
+            said.contains("K3s, which l8s install found running here")
+                && said.contains("l8s uninstall --remove-k3s removes them"),
+            "{said}"
+        );
+        assert!(asked);
     }
 
     // A broken registries.yaml record matters only where l8s edits the file, not where K3s's
@@ -1458,6 +1543,7 @@ mod tests {
         let options = Options {
             remove_models: true,
             keep_k3s: KeepK3s::Yes,
+            remove_k3s: false,
             force_agents: false,
             keys: Keys::Remove,
         };
@@ -1696,6 +1782,7 @@ mod tests {
         let windows = ThisHost {
             os: Os::Windows,
             k3s: K3s::Elsewhere,
+            adopted: false,
             panic_unit: false,
             timesyncd: false,
             registry_ca: false,

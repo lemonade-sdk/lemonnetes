@@ -17,7 +17,7 @@ use kube::api::ListParams;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
 use crate::models;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
@@ -405,6 +405,15 @@ pub enum K3sHere {
 }
 
 impl K3sHere {
+    /// How the K3s server l8s install sets up from this came to be, by config.json's `recorded`
+    /// origin: created where there was none, else as recorded, or adopted with no record.
+    fn origin(self, recorded: Option<K3sOrigin>) -> K3sOrigin {
+        match self {
+            Self::None => K3sOrigin::Created,
+            Self::Server | Self::NoServer => recorded.unwrap_or(K3sOrigin::Adopted),
+        }
+    }
+
     pub fn this() -> Self {
         if Path::new(K3S_KUBECONFIG).exists() {
             Self::Server
@@ -1214,6 +1223,7 @@ pub fn plan(
     let mut file = File {
         kubeconfig,
         context: settings.context.clone(),
+        k3s: k3s.then(|| host.k3s.origin(settings.file.k3s)),
         namespace: Some(settings.namespace.clone()),
         release: Some(settings.release.clone()),
         chart: named.then(|| chart.clone()),
@@ -3106,6 +3116,30 @@ mod tests {
         );
         let agent = plan_on(K3sHere::NoServer).unwrap_err();
         assert!(agent.contains("l8s install --no-k3s"), "{agent}");
+        // config.json records whether l8s created K3s, and a rerun on its own K3s keeps that.
+        let recorded = |steps: &[Step]| {
+            steps.iter().find_map(|step| match step {
+                Step::Write { file, .. } => Some(file.k3s),
+                _ => None,
+            })
+        };
+        assert_eq!(recorded(&fresh), Some(Some(K3sOrigin::Created)));
+        assert_eq!(recorded(&steps), Some(Some(K3sOrigin::Adopted)));
+        for origin in [K3sOrigin::Created, K3sOrigin::Adopted] {
+            let mut settings = linux_settings(local_chart());
+            settings.file.k3s = Some(origin);
+            let (Plan(rerun), _) = plan(
+                &Host {
+                    k3s: K3sHere::Server,
+                    ..linux()
+                },
+                &Options::default(),
+                &settings,
+                None,
+            )
+            .unwrap();
+            assert_eq!(recorded(&rerun), Some(Some(origin)));
+        }
     }
 
     #[test]
