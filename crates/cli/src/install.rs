@@ -4646,14 +4646,14 @@ mod tests {
             ..Options::default()
         };
         let (Plan(steps), installed) = plan(&linux(), &options, &settings, None).unwrap();
-        // The device plugin's steps alone: its chart's download, its check, and its install.
+        // The device plugin's step alone, which fetches, checks, and installs its chart.
         let device_plugin = Plan(
             steps
                 .into_iter()
-                .skip_while(|step| !matches!(step, Step::Run(run) if run.argv[0] == "curl"))
-                .take(3)
+                .filter(|step| matches!(step, Step::Kube(Kube::DevicePlugin(_))))
                 .collect(),
         );
+        assert_eq!(device_plugin.0.len(), 1, "{device_plugin}");
         let client = installed.client(false).await.unwrap();
         let ours = || async {
             Api::<DaemonSet>::namespaced(client.clone(), "kube-system")
