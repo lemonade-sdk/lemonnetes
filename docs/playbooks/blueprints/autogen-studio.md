@@ -103,7 +103,7 @@ run = call("/runs/", {"session_id": session, "user_id": user})["run_id"]
 messages = []
 async def main():
     async with websockets.connect(f"ws://127.0.0.1:8081/api/ws/runs/{run}") as ws:
-        await ws.send(json.dumps({"type": "start", "task": "What is 1234 times 5678? Use the calculator.", "team_config": team}))
+        await ws.send(json.dumps({"type": "start", "task": "What is 1234 * 5678? Use the calculator.", "team_config": team}))
         async for raw in ws:
             messages.append(json.loads(raw))
             if messages[-1]["type"] in ("result", "completion", "error"):
@@ -129,7 +129,7 @@ run = call("/runs/", {"session_id": session, "user_id": user})["run_id"]
 messages = []
 async def main():
     async with websockets.connect(f"ws://127.0.0.1:8081/api/ws/runs/{run}") as ws:
-        await ws.send(json.dumps({"type": "start", "task": "What is 1234 times 5678? Use the calculator.", "team_config": team}))
+        await ws.send(json.dumps({"type": "start", "task": "What is 1234 * 5678? Use the calculator.", "team_config": team}))
         async for raw in ws:
             messages.append(json.loads(raw))
             if messages[-1]["type"] in ("result", "completion", "error"):
@@ -153,8 +153,9 @@ $team.messages | Where-Object type -eq "message" | ForEach-Object { $_.data | Se
 
 On kind on the CPU, on a 32-core host shared with other work, with an engine of Qwen3-4B-Instruct-2507 for keys with no tags, at `engineParallel` 1 and a `ctxSize` of 32,768, with bob's key, the shell's team above:
 
-- **Time:** 6 seconds, from the run's start to its result.
-- **Requests:** 4 from bob's key, one at a time, of 284 to 418 tokens. The model first called the calculator with `multiply`, which it refuses, then with `*`, and answered 7,006,652, as in two runs before.
+- **Requests:** 4 from bob's key, one at a time, of 284 to 418 tokens, in a run that asked for `1234 times 5678`.
+- **The calculator:** in 10 runs of the shell's team, the model's first call named the operator `multiply` 6 times and `乘` 4 times, which the calculator refuses, then `*`, and all 10 answered 7,006,652. Asked for `1234 times 5678` instead, its first call named `times` in 4 of 10 runs, and none of those 4 got 7,006,652 from the calculator.
+- **Time:** 3 to 5 seconds a run, from `kubectl exec` to the result, in those 10 runs.
 - **Memory:** at most 312 MiB in AutoGen Studio's container, and 17 MiB in the key sidecar, sampled every 10 seconds.
 - **The image:** step 3 under [Install it](#install-it).
 
