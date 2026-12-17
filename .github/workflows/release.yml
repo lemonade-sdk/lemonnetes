@@ -463,15 +463,21 @@ jobs:
           [ "$(tail -1 "$RUNNER_TEMP/mac.log")" = "l8s $version" ]
           [ "$(command -v l8s)" = /usr/local/bin/l8s ]
 
-      - name: bash loads the CLI's completions
+      - name: bash, and macOS's own bash 3.2, load the CLI's completions
         if: runner.os != 'Windows'
         env:
           FILE: ${{ matrix.file }}
         run: |
           "$RUNNER_TEMP/cli/$FILE" completions bash > "$RUNNER_TEMP/l8s.bash"
-          # shellcheck disable=SC2016 # Expanded by the inner bash.
-          registered=$(bash -c 'source "$1" && complete -p l8s' bash "$RUNNER_TEMP/l8s.bash")
-          [[ $registered == "complete -F _l8s "*" l8s" ]]
+          for shell in bash /bin/bash; do
+            # shellcheck disable=SC2016 # Expanded by the inner bash.
+            registered=$("$shell" -c 'source "$1" && complete -p l8s' bash "$RUNNER_TEMP/l8s.bash")
+            # bash prints the -o options before -F.
+            if [[ $registered != "complete "*"-F _l8s "*"l8s" ]]; then
+              echo "::error::$shell registered '$registered', not -F _l8s for l8s"
+              exit 1
+            fi
+          done
 
       - name: zsh parses the CLI's completions, and registers them after compinit
         if: runner.os == 'macOS'
