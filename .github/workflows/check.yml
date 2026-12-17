@@ -3141,7 +3141,8 @@ jobs:
               # alice's key is issued as a member of l8s:operators, as the admission policy requires.
               printf 'L8S_AS=ci-operator\nL8S_AS_GROUPS=l8s:operators\n' >> "$GITHUB_ENV"
             # The policies on the page, then the answer, which Check it from the shell prints.
-            check: grep -qx 2 leg.log && grep -qx 42 leg.log
+            # The answer's last number, as "42" or "7 × 6 = 42.", and not a timestamp, which ends in Z.
+            check: grep -qx 2 leg.log && grep -qE '(^|[ =])42\.?$' leg.log
             summary: echo "an answer through LibreChat, at finance"
     env: &blueprint-env
       PLAYBOOK: docs/playbooks/blueprints/${{ matrix.playbook }}.md
