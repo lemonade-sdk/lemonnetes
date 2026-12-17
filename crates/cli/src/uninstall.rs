@@ -264,17 +264,18 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         }
         if let (true, Some(registries)) = (present, unmerged) {
             steps.extend(unmerged_steps(registries));
-            if options.keep_k3s == KeepK3s::Restarted {
-                steps.push(Step::Run(Run::root([
-                    "systemctl",
-                    "restart",
-                    if let K3s::Agent { .. } = here.k3s {
-                        "k3s-agent"
-                    } else {
-                        "k3s"
-                    },
-                ])));
-            }
+        }
+        // Whatever changed, as a run after one whose restart failed changes nothing.
+        if present && options.keep_k3s == KeepK3s::Restarted {
+            steps.push(Step::Run(Run::root([
+                "systemctl",
+                "restart",
+                if let K3s::Agent { .. } = here.k3s {
+                    "k3s-agent"
+                } else {
+                    "k3s"
+                },
+            ])));
         }
         return Plan(steps);
     }
@@ -1198,6 +1199,27 @@ mod tests {
         fs::set_permissions(images, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert!(here.gateway_archive);
+    }
+
+    #[test]
+    fn a_restart_asked_for_comes_whether_or_not_registries_yaml_changes() {
+        let restarted = Options {
+            keep_k3s: KeepK3s::Restarted,
+            ..Options::default()
+        };
+        // As on a second run, once the first took l8s's entries out and the restart failed.
+        let argvs: Vec<String> = plan(&host(SERVER, false), restarted, &ours())
+            .0
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run(run) => Some(run.argv.join(" ")),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            argvs.contains(&"systemctl restart k3s".to_owned()),
+            "{argvs:?}"
+        );
     }
 
     #[test]
