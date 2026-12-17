@@ -1679,12 +1679,13 @@ timeoutSeconds: 6
 
 {{- /* With hostKinds, the images the download Job packs and hosts mount, as JSON: one per Hugging Face
 repository, holding every pinned file of it that a model declares, at the cache's layout and
-tagged by those files' pins, and one per build a host mounts, by recipe and backend, or with ROCm,
-by recipe and GPU family, tagged by Lemonade's image and any release the recipe's settings name;
-l8s.lemonades refuses the other settings that change a build. A ROCm family's builds share one
-image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
+tagged by those files' pins and any revision pinned, and one per build a host mounts, by recipe
+and backend, or with ROCm, by recipe and GPU family, tagged by Lemonade's image and any release
+the recipe's settings name; l8s.lemonades refuses the other settings that change a build. A ROCm
+family's builds share one image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- define "l8s.images" -}}
 {{- $repos := dict }}
+{{- $revisions := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- range $role, $checkpoint := .checkpoints }}
 {{- $repo := first (splitList ":" $checkpoint.checkpoint) }}
@@ -1693,6 +1694,9 @@ image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- $_ := set $files $path $sha256 }}
 {{- end }}
 {{- $_ := set $repos $repo $files }}
+{{- with $checkpoint.revision }}
+{{- $_ := set $revisions $repo (append (get $revisions $repo | default list) (printf "%s\n" .)) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $models := dict }}
@@ -1701,7 +1705,8 @@ image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- range $path, $sha256 := $files }}
 {{- $pins = append $pins (printf "%s  %s\n" $sha256 $path) }}
 {{- end }}
-{{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum (join "" $pins)) }}
+{{- $tag := concat $pins (get $revisions $repo | default list | uniq | sortAlpha) | join "" }}
+{{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum $tag) }}
 {{- $_ := set $models $repo (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
 {{- end }}
 {{- $sections := dict "llamacpp" "llamacpp" "whispercpp" "whispercpp" "sd-cpp" "sdcpp" "kokoro" "kokoro" }}
