@@ -299,22 +299,36 @@ const ENFORCED: [&str; 11] = [
     "kubernetes.io/rbd",
 ];
 
-/// What `total` bytes of models mean for a models' volume of `volume` bytes, whose storage class's
-/// provisioner is `provisioner`, where l8s could read it: a refusal where the provisioner holds a
-/// volume to its size, else a note where they outgrow it.
+/// What `total` bytes of models, beside `kept` bytes of the last deployed revision's files, which
+/// the download deletes only at the next upgrade, mean for a models' volume of `volume` bytes,
+/// whose storage class's provisioner is `provisioner`, where l8s could read it: a refusal where the
+/// provisioner holds a volume to its size, else a note where they outgrow it.
 pub fn volume_verdict(
     total: u64,
+    kept: u64,
     volume: f64,
     provisioner: Option<&str>,
 ) -> Result<Option<String>, String> {
     #[allow(clippy::cast_precision_loss)]
-    if total as f64 <= volume {
+    if (total + kept) as f64 <= volume {
         return Ok(None);
     }
-    let (total, volume) = (progress::bytes(total), shown(volume));
+    let (fix, total) = if kept == 0 {
+        ("declare fewer models", progress::bytes(total))
+    } else {
+        (
+            "upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads",
+            format!(
+                "{}, and the volume keeps {} of the last deployed revision's files while the download runs",
+                progress::bytes(total),
+                progress::bytes(kept)
+            ),
+        )
+    };
+    let volume = shown(volume);
     match provisioner {
         Some(p) if ENFORCED.contains(&p) => Err(format!(
-            "the models take {total}, more than the models' volume, {volume}, which {p} holds it to: declare fewer models, or give the volume more, where its storage class lets it grow"
+            "the models take {total}, more than the models' volume, {volume}, which {p} holds it to: {fix}, or give the volume more, where its storage class lets it grow"
         )),
         Some(p) => Ok(Some(format!(
             "the models take {total}, more than the models' volume asks for, {volume}; {p} isn't one l8s knows holds a volume to its size, as local-path and hostPath storage don't, so the disk under it decides"
@@ -577,8 +591,26 @@ impl Fits {
                     .map(str::to_owned)
             });
         let provisioner = provisioner(client, class.as_deref()).await;
+        // What the upgrade adds to the volume, and what the volume keeps of the last deployed
+        // revision's meanwhile, its files this upgrade doesn't declare, where l8s can read them.
+        let (adding, kept) = if existing.is_none() {
+            (Some(total), 0)
+        } else if let Some((deployed, values)) = deployed_release(settings)? {
+            let sizes: BTreeMap<String, u64> = declared
+                .iter()
+                .chain(&self::declared(&values, catalog))
+                .filter_map(|m| Some((m.name.clone(), m.mib?)))
+                .collect();
+            let (now, before) = (files(manifests), files(&deployed));
+            (
+                Some(adding(&now, &before, &sizes)),
+                adding(&before, &now, &sizes),
+            )
+        } else {
+            (None, 0)
+        };
         if let Some(volume) = volume
-            && let Some(note) = volume_verdict(total, volume, provisioner.as_deref())?
+            && let Some(note) = volume_verdict(total, kept, volume, provisioner.as_deref())?
         {
             eprintln!("l8s: {note}");
         }
@@ -587,18 +619,6 @@ impl Fits {
                 "l8s: the cluster doesn't report the free disk under the models' volume, so l8s can't check it"
             );
             return Ok(());
-        };
-        let adding = if existing.is_none() {
-            Some(total)
-        } else {
-            deployed_release(settings)?.map(|(deployed, values)| {
-                let sizes: BTreeMap<String, u64> = declared
-                    .iter()
-                    .chain(&self::declared(&values, catalog))
-                    .filter_map(|m| Some((m.name.clone(), m.mib?)))
-                    .collect();
-                adding(&files(manifests), &files(&deployed), &sizes)
-            })
         };
         eprintln!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?);
         Ok(())
@@ -833,11 +853,11 @@ mod tests {
         let gib = |n: u64| n << 30;
         let volume = 100.0 * 1024f64.powi(3);
         assert_eq!(
-            volume_verdict(gib(100), volume, Some("ebs.csi.aws.com")),
+            volume_verdict(gib(100), 0, volume, Some("ebs.csi.aws.com")),
             Ok(None)
         );
         assert_eq!(
-            volume_verdict(gib(135), volume, Some("ebs.csi.aws.com")),
+            volume_verdict(gib(135), 0, volume, Some("ebs.csi.aws.com")),
             Err("the models take 135.0 GiB, more than the models' volume, 100.0 GiB, which ebs.csi.aws.com holds it to: declare fewer models, or give the volume more, where its storage class lets it grow".to_owned())
         );
         // K3s's local-path, l8s install's, and the like keep files past a volume's size.
@@ -848,17 +868,51 @@ mod tests {
             "docker.io/hostpath",
         ] {
             assert_eq!(
-                volume_verdict(gib(135), volume, Some(p)),
+                volume_verdict(gib(135), 0, volume, Some(p)),
                 Ok(Some(format!(
                     "the models take 135.0 GiB, more than the models' volume asks for, 100.0 GiB; {p} isn't one l8s knows holds a volume to its size, as local-path and hostPath storage don't, so the disk under it decides"
                 )))
             );
         }
         assert!(
-            volume_verdict(gib(135), volume, None)
+            volume_verdict(gib(135), 0, volume, None)
                 .unwrap()
                 .unwrap()
                 .ends_with("l8s can't read whether its storage class holds it to that")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_model_s_files_count_against_the_volume_while_the_download_runs() {
+        let models = |name: &str| {
+            let set = format!(r#"models=["{name}"]"#);
+            files(&rendered(&chart(), &["--set-json", &set]))
+        };
+        let (before, now) = (
+            models("Qwen3-4B-Instruct-2507-GGUF"),
+            models("Qwen3-0.6B-GGUF"),
+        );
+        let sizes = BTreeMap::from([
+            ("Qwen3-4B-Instruct-2507-GGUF".to_owned(), 2382),
+            ("Qwen3-0.6B-GGUF".to_owned(), 365),
+        ]);
+        let kept = adding(&before, &now, &sizes);
+        assert_eq!(kept, 2382 << 20);
+        let volume = 2.5 * 1024f64.powi(3);
+        assert_eq!(
+            volume_verdict(365 << 20, kept, volume, Some("ebs.csi.aws.com")),
+            Err("the models take 365.0 MiB, and the volume keeps 2.3 GiB of the last deployed revision's files while the download runs, more than the models' volume, 2.5 GiB, which ebs.csi.aws.com holds it to: upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads, or give the volume more, where its storage class lets it grow".to_owned())
+        );
+        // Once an upgrade without the replaced model is the last deployed, the volume holds it.
+        assert_eq!(
+            volume_verdict(
+                365 << 20,
+                adding(&BTreeSet::new(), &now, &sizes),
+                volume,
+                Some("ebs.csi.aws.com")
+            ),
+            Ok(None)
         );
     }
 
