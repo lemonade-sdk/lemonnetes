@@ -1462,22 +1462,25 @@ fn chart_steps(
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
     // The version, a release Helm holds pending, and the namespace's Pod Security first, so a
-    // cluster l8s refuses gets nothing.
+    // cluster l8s refuses gets nothing; then the namespace and definitions the upgrade's dry run
+    // needs, and only once it fits, the device plugin and the proxy's Secret.
     let mut steps = vec![
         Step::Kube(Kube::WaitNode),
         Step::Kube(Kube::KubernetesVersion),
         Step::Release,
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
     ];
-    if device_groups.is_some() {
-        steps.extend(device_plugin_steps(installed, options.no_k3s));
-    }
     steps.extend(crd_steps(
         installed,
         &chart,
         installed.chart_version.as_ref(),
     ));
-    steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
+    let mut fitted = if device_groups.is_some() {
+        device_plugin_steps(installed, options.no_k3s)
+    } else {
+        Vec::new()
+    };
+    fitted.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
@@ -1536,6 +1539,7 @@ fn chart_steps(
         &upgrade,
         local_disk(installed),
     ))));
+    steps.extend(fitted);
     steps.push(Step::Helm(upgrade));
     steps.extend(rollout_steps(installed));
     steps
@@ -2528,6 +2532,43 @@ mod tests {
             let release = planned.0.iter().position(|s| matches!(s, Step::Release));
             let change = planned.0.iter().position(changes);
             assert!(release.is_some() && release < change, "{planned}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn models_memory_and_prerequisites_are_checked_before_the_device_plugin_and_the_proxy_s_secret()
+    {
+        let host = Host {
+            proxy: Some(proxy()),
+            ..linux()
+        };
+        for no_k3s in [false, true] {
+            let options = Options {
+                no_k3s,
+                ..Options::default()
+            };
+            let (planned, _) = plan(&host, &options, &linux_settings(local_chart()), None).unwrap();
+            let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
+            let fits = at(&|s| matches!(s, Step::Fits(_)));
+            // The dry run renders into the namespace, with the chart's kinds defined.
+            let needed = [
+                at(&|s| matches!(s, Step::Kube(Kube::Namespace(_)))),
+                at(&|s| matches!(s, Step::Kube(Kube::Crds(_)))),
+            ];
+            let after = [
+                at(&|s| {
+                    matches!(s, Step::Kube(Kube::DevicePlugin(_)))
+                        || matches!(s, Step::Helm(run) if run.argv.iter().any(|a| a == DEVICE_PLUGIN_RELEASE))
+                }),
+                at(&|s| matches!(s, Step::Kube(Kube::ProxySecret { .. }))),
+            ];
+            assert!(
+                fits.is_some()
+                    && needed.iter().all(|n| n.is_some() && *n < fits)
+                    && after.iter().all(|a| a.is_some() && *a > fits),
+                "{planned}"
+            );
         }
     }
 
