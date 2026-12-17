@@ -1622,8 +1622,9 @@ where
 }
 
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
-/// answer, as `data: [DONE]` and Anthropic's `message_stop` do and an `error` event doesn't. Each
-/// line goes on once it's whole, naming only the model the client asked for.
+/// answer, as `data: [DONE]`, Anthropic's `message_stop`, and the Responses API's
+/// `response.completed` and `response.incomplete` do and an `error` event doesn't. Each line goes
+/// on once it's whole, naming only the model the client asked for.
 pub struct Events {
     /// The model as the client named it.
     model: String,
@@ -1705,7 +1706,11 @@ impl Events {
             self.ended = self.event.take().unwrap_or(self.ended);
         } else if closed && !field.is_empty() {
             let ends = (field == b"data" && value == b"[DONE]")
-                || (field == b"event" && value == b"message_stop");
+                || (field == b"event"
+                    && matches!(
+                        value,
+                        b"message_stop" | b"response.completed" | b"response.incomplete"
+                    ));
             self.event = Some(self.event.unwrap_or(false) || ends);
         }
         if field == b"data" {
@@ -1738,8 +1743,10 @@ impl Events {
 /// An engine's streamed answer, passed on line by line as each is whole, naming only the model the
 /// client asked for. `end` learns, once, its usage, when its first output went on, and whether it
 /// was whole: yes at its end if its last event ends an answer; no otherwise, on an error, after
-/// `idle_timeout` of silence, or if the client went away first. With `ping`, a ping event goes out
-/// each `PING_EVERY` the engine is silent between events, though not as the engine's output.
+/// `idle_timeout` of silence, or if the client went away first. An answer that ends without that
+/// last event ends in an error, so its client sees it cut off rather than whole. With `ping`, a ping
+/// event goes out each `PING_EVERY` the engine is silent between events, though not as the engine's
+/// output.
 struct Tracked<B> {
     inner: B,
     end: Option<End>,
@@ -1789,8 +1796,13 @@ where
                 Poll::Ready(None) => {
                     self.finish(true);
                     let rest = self.events.rest();
+                    if !rest.is_empty() {
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from(rest)))));
+                    }
                     return Poll::Ready(
-                        (!rest.is_empty()).then(|| Ok(Frame::data(Bytes::from(rest)))),
+                        (!self.events.ended).then(|| {
+                            Err("the engine ended its answer before its last event".into())
+                        }),
                     );
                 }
                 Poll::Ready(Some(Ok(frame))) => {
@@ -1850,7 +1862,8 @@ where
     }
 
     fn is_end_stream(&self) -> bool {
-        self.end.is_none() && self.inner.is_end_stream()
+        // An unfinished answer is polled once more, for its error.
+        self.end.is_none() && self.inner.is_end_stream() && self.events.ended
     }
 }
 
@@ -3650,6 +3663,66 @@ mod tests {
                 .replace(gguf, "Qwen3-0.6B")
                 .replace("user.engine-finance", "Qwen3-0.6B");
             assert_eq!(String::from_utf8_lossy(&body), expected, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_streamed_answer_its_engine_ends_cleanly_before_its_last_event_reaches_its_client_cut()
+     {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        for (path, event) in [
+            (
+                "/v1/chat/completions",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n",
+            ),
+            (
+                "/v1/messages",
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"4\"}}\n\n",
+            ),
+            (
+                "/v1/responses",
+                "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"4\"}\n\n",
+            ),
+        ] {
+            let call = tokio::spawn(
+                gateway.clone().handle(
+                    Request::post(path)
+                        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                        .body(Full::new(Bytes::from_static(
+                            br#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [], "stream": true}"#,
+                        )))
+                        .unwrap(),
+                ),
+            );
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{event}\r\n0\r\n\r\n",
+                        event.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let mut body = response.into_body();
+            let mut passed = Vec::new();
+            let mut cut = false;
+            while let Some(frame) = body.frame().await {
+                let Ok(frame) = frame else {
+                    cut = true;
+                    break;
+                };
+                passed.extend_from_slice(&frame.into_data().unwrap());
+            }
+            let passed =
+                String::from_utf8_lossy(&passed).replace(std::str::from_utf8(PING).unwrap(), "");
+            assert_eq!(passed, event, "{path}");
+            assert!(cut, "{path}: the answer ended as if whole");
         }
     }
 
@@ -6107,7 +6180,7 @@ mod tests {
     async fn an_empty_answer_is_not_whole() {
         let (mut body, ends) = tracked(Empty::<Bytes>::new());
         assert!(!http_body::Body::is_end_stream(&body));
-        assert!(body.frame().await.is_none());
+        assert!(matches!(body.frame().await, Some(Err(_))));
         assert_eq!(*ends.lock().unwrap(), [false]);
     }
 
@@ -6126,7 +6199,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_is_whole_only_if_its_last_event_ends_it() {
+    async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_ends_in_an_error_otherwise() {
         let message_start = r#"event: message_start
 data: {"type":"message_start","message":{"content":[]}}
 
@@ -6157,6 +6230,12 @@ data: {"type":"message_start","message":{"content":[]}}
             (vec!["data: [DONE]\n\ndata: {}\n\n"], false),
             (vec!["data: [DONE]\n\ndata: {}\n"], true),
             (vec!["data: {}\n\ndata: [DONE]\n"], false),
+            (vec!["event: response.completed\ndata: {}\n\n"], true),
+            (vec!["event: response.incomplete\ndata: {}\n\n"], true),
+            (
+                vec!["event: response.output_text.delta\ndata: {}\n\n"],
+                false,
+            ),
         ] {
             let stream = stream::iter(
                 frames
@@ -6165,7 +6244,7 @@ data: {"type":"message_start","message":{"content":[]}}
                     .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from(text)))),
             );
             let (body, ends) = tracked(StreamBody::new(stream));
-            body.collect().await.unwrap();
+            assert_eq!(body.collect().await.is_ok(), whole, "{frames:?}");
             assert_eq!(*ends.lock().unwrap(), [whole], "{frames:?}");
         }
     }
@@ -6207,11 +6286,16 @@ data: {"type":"message_start","message":{"content":[]}}
             );
             let (mut body, ends) = tracked(StreamBody::new(stream));
             let mut received = Vec::new();
+            let mut cut = false;
             while let Some(frame) = body.frame().await {
-                received
-                    .push(String::from_utf8(frame.unwrap().into_data().unwrap().to_vec()).unwrap());
+                let Ok(frame) = frame else {
+                    cut = true;
+                    break;
+                };
+                received.push(String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap());
             }
             assert_eq!(received, out, "{frames:?}");
+            assert_eq!(cut, !whole, "{frames:?}");
             assert_eq!(*ends.lock().unwrap(), [whole], "{frames:?}");
         }
         let long = Bytes::from(vec![b'x'; MAX_ANSWER + 1]);
