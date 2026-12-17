@@ -399,14 +399,41 @@ affinity:
               values: [{{ .Values.node | quote }}]
 {{- end }}
 
+{{- /* "amd64" when the release runs anything with no arm64 build: Lemonade's own image, without slim or for a
+vLLM model, any recipe but llamacpp, or ROCm's build of it, which Lemonade has for x86-64 alone; else nothing, as the
+slim image is built for amd64 and arm64. */}}
+{{- define "l8s.arch" -}}
+{{- $amd64 := not .Values.slim }}
+{{- if eq (toString .Values.backend) "rocm" }}
+{{- $amd64 = true }}
+{{- end }}
+{{- range $kind := .Values.hostKinds | default dict }}
+{{- if eq (toString $kind.backend) "rocm" }}
+{{- $amd64 = true }}
+{{- end }}
+{{- end }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- if or (ne .recipe "llamacpp") (eq (get (.recipeOptions | default dict) "llamacpp_backend" | toString) "rocm") }}
+{{- $amd64 = true }}
+{{- end }}
+{{- end }}
+{{- ternary "amd64" "" $amd64 }}
+{{- end }}
+
 {{- /* Where a pod runs, pinned to a node: Lemonade's on its host, and the download Job's on the node that holds the volume. */}}
 {{- define "l8s.placement" -}}
 {{- $node := index . 1 }}
 {{- with index . 0 }}
-{{- /* Lemonade's image is amd64 only; nodeSelector's own kubernetes.io/arch, as for an image of your
-own, takes its place. */}}
+{{- /* On amd64 when the release needs it; nodeSelector's own kubernetes.io/arch, as for an image of your own, takes
+its place. */}}
+{{- $selector := deepCopy (.Values.nodeSelector | default dict) }}
+{{- with include "l8s.arch" . }}
+{{- $selector = merge $selector (dict "kubernetes.io/arch" .) }}
+{{- end }}
+{{- with $selector }}
 nodeSelector:
-  {{- merge (deepCopy (.Values.nodeSelector | default dict)) (dict "kubernetes.io/arch" "amd64") | toYaml | nindent 2 }}
+  {{- toYaml . | nindent 2 }}
+{{- end }}
 {{- with .Values.tolerations }}
 tolerations:
   {{- toYaml . | nindent 2 }}

@@ -342,9 +342,18 @@ tests:
           path: spec.template.spec.automountServiceAccountToken
           value: false
 
-  - it: runs only on amd64 nodes, as Lemonade's image does
+  - it: runs on any node with the slim image, built for amd64 and arm64
     template: download.yaml
     documentIndex: 2
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  - it: runs only on amd64 nodes with Lemonade's own image, as Lemonade does
+    template: download.yaml
+    documentIndex: 2
+    set:
+      slim: false
     asserts:
       - equal:
           path: spec.template.spec.nodeSelector
