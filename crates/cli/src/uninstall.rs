@@ -394,11 +394,6 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
         models: options.remove_models,
     }));
     if let K3s::Server { .. } = here.k3s {
-        steps.push(Step::Helm(helm(
-            settings,
-            ["uninstall", "amd-gpu", "--ignore-not-found"],
-            "kube-system",
-        )));
         steps.push(Step::Kube(Kube::ServiceLb));
     }
     if options.keys != Keys::Keep {
@@ -596,7 +591,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
     }
     if let K3s::Server { .. } = here.k3s {
         kept.push(
-            "K3s, as --keep-k3s asks, with the files l8s wrote for it, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
+            "K3s, as --keep-k3s asks, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
                 .to_owned(),
         );
     } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT)
@@ -1337,7 +1332,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn keeping_k3s_it_removes_the_device_plugin_and_the_service_lb_label_and_no_host_file() {
+    fn keeping_k3s_it_keeps_the_device_plugin_and_removes_the_service_lb_label_and_no_host_file() {
         let options = Options {
             remove_models: true,
             keep_k3s: KeepK3s::Yes,
