@@ -24,7 +24,9 @@ use k8s_openapi::api::core::v1::{
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{DeleteParams, DynamicObject, ListParams, Patch, PatchParams};
+use kube::api::{
+    ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams,
+};
 use kube::discovery::{Discovery, Scope, verbs};
 use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
@@ -858,11 +860,30 @@ where
         })
 }
 
-/// Deletes the gateway's certificate in `namespace`, and Lemonnetes's custom resource definitions,
-/// and so every User and key on the cluster.
-pub async fn delete_keys(client: Client, namespace: &str, release: &str) -> Result<(), String> {
-    let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
+/// Deletes the gateway's certificate in `namespace`: cert-manager's CA Certificate, which the chart
+/// keeps through an uninstall, then the TLS and CA Secrets.
+async fn delete_certificate(client: Client, namespace: &str, release: &str) -> Result<(), String> {
     let background = DeleteParams::background();
+    let certificate = format!("{release}-gateway-ca");
+    let certificates = Api::<DynamicObject>::namespaced_with(
+        client.clone(),
+        namespace,
+        &ApiResource::from_gvk(&GroupVersionKind::gvk(
+            "cert-manager.io",
+            "v1",
+            "Certificate",
+        )),
+    );
+    // First, so cert-manager can't issue its Secret again; a 404 also means no cert-manager.
+    gone(
+        certificates
+            .delete(&certificate, &background)
+            .await
+            .map(drop),
+        "Certificate",
+        &certificate,
+    )?;
+    let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
     for name in [
         format!("{release}-gateway-tls"),
         format!("{release}-gateway-ca"),
@@ -873,6 +894,14 @@ pub async fn delete_keys(client: Client, namespace: &str, release: &str) -> Resu
             &name,
         )?;
     }
+    Ok(())
+}
+
+/// Deletes the gateway's certificate in `namespace`, and Lemonnetes's custom resource definitions,
+/// and so every User and key on the cluster.
+pub async fn delete_keys(client: Client, namespace: &str, release: &str) -> Result<(), String> {
+    delete_certificate(client.clone(), namespace, release).await?;
+    let background = DeleteParams::background();
     let definitions = Api::<CustomResourceDefinition>::all(client);
     let listed = definitions
         .list(&ListParams::default())
@@ -1200,6 +1229,99 @@ mod tests {
         delete_namespace(client.clone(), &empty).await.unwrap();
         let going = namespaces.get_opt(&empty).await.unwrap();
         assert!(going.is_none_or(|n| n.metadata.deletion_timestamp.is_some()));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn the_gateway_s_certificate_goes_with_cert_manager_s_kept_ca_certificate_or_without_cert_manager()
+     {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let name = format!("l8s-certificate-test-{}", std::process::id());
+        let namespaces: Api<Namespace> = Api::all(client.clone());
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        let secrets = Api::<Secret>::namespaced(client.clone(), &name);
+        for secret in ["lemonade-gateway-tls", "lemonade-gateway-ca"] {
+            secrets
+                .create(
+                    &kube::api::PostParams::default(),
+                    &serde_json::from_value(serde_json::json!({"metadata": {"name": secret}}))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        let certificates = Api::<DynamicObject>::namespaced_with(
+            client.clone(),
+            &name,
+            &ApiResource::from_gvk(&GroupVersionKind::gvk(
+                "cert-manager.io",
+                "v1",
+                "Certificate",
+            )),
+        );
+        // As the chart leaves it after an uninstall, where the cluster has cert-manager.
+        let made = certificates
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({
+                    "apiVersion": "cert-manager.io/v1",
+                    "kind": "Certificate",
+                    "metadata": {"name": "lemonade-gateway-ca"},
+                    "spec": {
+                        "isCA": true,
+                        "commonName": "Lemonnetes lemonade CA",
+                        "secretName": "lemonade-gateway-ca",
+                        "issuerRef": {"name": "lemonade-gateway-selfsigned", "kind": "Issuer"}
+                    }
+                }))
+                .unwrap(),
+            )
+            .await;
+        let cert_manager = match made {
+            Ok(_) => true,
+            Err(kube::Error::Api(status)) if status.code == 404 => false,
+            Err(e) => panic!("{e}"),
+        };
+        delete_certificate(client.clone(), &name, "lemonade")
+            .await
+            .unwrap();
+        let left = [
+            secrets
+                .get_opt("lemonade-gateway-tls")
+                .await
+                .unwrap()
+                .is_some(),
+            secrets
+                .get_opt("lemonade-gateway-ca")
+                .await
+                .unwrap()
+                .is_some(),
+            cert_manager
+                && certificates
+                    .get_opt("lemonade-gateway-ca")
+                    .await
+                    .unwrap()
+                    .is_some_and(|c| c.metadata.deletion_timestamp.is_none()),
+        ];
+        namespaces
+            .delete(&name, &DeleteParams::default())
+            .await
+            .unwrap();
+        assert_eq!(left, [false; 3], "cert-manager: {cert_manager}");
     }
 
     // K3s keeps its agent directory for root alone, so l8s may not see into it.
