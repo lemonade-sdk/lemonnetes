@@ -210,11 +210,13 @@ pub fn body_limit(headers: &HeaderMap, max: usize) -> Option<usize> {
 /// Told once how an engine's streamed answer ended.
 type End = Box<dyn FnOnce(Ended) + Send + Sync>;
 
-/// Whether a streamed answer was whole, the usage it reported, and when its first output went on.
+/// Whether a streamed answer was whole, the usage it reported, when its first output went on, and
+/// the kind of error it reported, if any.
 struct Ended {
     whole: bool,
     usage: Usage,
     first_output: Option<Instant>,
+    error: Option<String>,
 }
 
 pub struct Gateway {
@@ -471,6 +473,14 @@ impl Opened {
         refusal.audited()
     }
 
+    /// Ends the request as failed, with the kind of `error` its engine reported, if it reported one.
+    fn fail(mut self, error: Option<&str>) {
+        self.open = false;
+        if let Err(reply) = self.control.fail_request(&self.key, self.request, error) {
+            tracing::debug!(code = ?reply.code, "a failed request was already ended");
+        }
+    }
+
     /// Ends the request, whose `answer` is sent or held, and refuses if its session may no longer
     /// use what it ran on.
     fn complete(mut self, answer: Answer) -> Result<(), Refusal> {
@@ -484,7 +494,7 @@ impl Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         if self.open
-            && let Err(reply) = self.control.fail_request(&self.key, self.request)
+            && let Err(reply) = self.control.fail_request(&self.key, self.request, None)
         {
             tracing::debug!(code = ?reply.code, "a failed request was already ended");
         }
@@ -1467,7 +1477,15 @@ impl Gateway {
                 }
                 let (outcome, passed) = match (succeeded, ended.whole) {
                     (false, _) => ("engine_error", Ok(())),
-                    (true, false) => ("cut", Ok(())),
+                    (true, false) => {
+                        guard.fail(ended.error.as_deref());
+                        let outcome = if ended.error.is_some() {
+                            "engine_error"
+                        } else {
+                            "cut"
+                        };
+                        (outcome, Ok(()))
+                    }
                     (true, true) => match guard.complete(Answer::Sent) {
                         Ok(()) => ("ok", Ok(())),
                         Err(refusal) => {
@@ -1499,6 +1517,7 @@ impl Gateway {
                         whole,
                         usage: Usage::default(),
                         first_output: None,
+                        error: None,
                     })
                     .map_err(BoxError::from)
                 });
@@ -1640,6 +1659,8 @@ pub struct Events {
     pub usage: Usage,
     /// When the first event that carries generated output went on.
     pub first_output: Option<Instant>,
+    /// The kind of error the first event that reports one gave, as `fields::engine_error` reads it.
+    pub error: Option<String>,
 }
 
 impl Events {
@@ -1653,6 +1674,7 @@ impl Events {
             ended: false,
             usage: Usage::default(),
             first_output: None,
+            error: None,
         }
     }
 
@@ -1720,6 +1742,9 @@ impl Events {
             if let Some(usage) = fields::usage(value) {
                 self.usage.update(usage);
             }
+            if self.error.is_none() {
+                self.error = fields::engine_error(value);
+            }
         }
         let given = if field == b"data" && value != b"[DONE]" {
             fields::for_client(value, &self.model)?
@@ -1741,12 +1766,12 @@ impl Events {
 }
 
 /// An engine's streamed answer, passed on line by line as each is whole, naming only the model the
-/// client asked for. `end` learns, once, its usage, when its first output went on, and whether it
-/// was whole: yes at its end if its last event ends an answer; no otherwise, on an error, after
-/// `idle_timeout` of silence, or if the client went away first. An answer that ends without that
-/// last event ends in an error, so its client sees it cut off rather than whole. With `ping`, a ping
-/// event goes out each `PING_EVERY` the engine is silent between events, though not as the engine's
-/// output.
+/// client asked for. `end` learns, once, its usage, when its first output went on, the kind of error
+/// it reported, and whether it was whole: yes at its end if its last event ends an answer and none
+/// reported an error; no otherwise, on an error, after `idle_timeout` of silence, or if the client
+/// went away first. An answer that ends without that last event ends in an error, so its client sees
+/// it cut off rather than whole. With `ping`, a ping event goes out each `PING_EVERY` the engine is
+/// silent between events, though not as the engine's output.
 struct Tracked<B> {
     inner: B,
     end: Option<End>,
@@ -1771,9 +1796,10 @@ impl<B> Tracked<B> {
     fn finish(&mut self, whole: bool) {
         if let Some(end) = self.end.take() {
             end(Ended {
-                whole: whole && self.events.ended,
+                whole: whole && self.events.ended && self.events.error.is_none(),
                 usage: self.events.usage,
                 first_output: self.events.first_output,
+                error: self.events.error.take(),
             });
         }
     }
@@ -2501,7 +2527,7 @@ mod tests {
         assert!(call.await.unwrap_err().is_cancelled());
         assert_eq!(
             control
-                .fail_request(&KeyHash::of(KEY), 0)
+                .fail_request(&KeyHash::of(KEY), 0, None)
                 .unwrap_err()
                 .denial,
             Some(Denial::UnknownRequest)
@@ -3048,7 +3074,7 @@ mod tests {
         assert!(body == sent, "{} bytes of {}", body.len(), sent.len());
         assert_eq!(
             control
-                .fail_request(&KeyHash::of(KEY), 0)
+                .fail_request(&KeyHash::of(KEY), 0, None)
                 .unwrap_err()
                 .denial,
             Some(Denial::UnknownRequest),
@@ -6816,6 +6842,91 @@ data: {"type":"message_start","message":{"content":[]}}
                 .all(|l| l["fields"]["l8s.decision"] != "forbid"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_streamed_answer_that_reports_an_error_before_its_last_event_ends_as_failed_with_its_kind()
+    {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // As Lemonade ends a stream when it stops, and when its watchdog resets an engine.
+        let answers = [
+            (
+                "/v1/chat/completions",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n",
+                "unavailable_error",
+            ),
+            (
+                "/v1/messages",
+                "event: error\ndata: {\"error\":{\"message\":\"llama-server was unresponsive\",\"type\":\"api_error\"},\"type\":\"error\"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                "api_error",
+            ),
+            (
+                "/v1/responses",
+                "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"server is shutting down\"}\n\ndata: [DONE]\n\n",
+                "server_error",
+            ),
+            (
+                "/v1/responses",
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"error\":null}}\n\n",
+                "server_error",
+            ),
+        ];
+        runtime.block_on(async {
+            for (path, answer, _) in answers {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let call = tokio::spawn(
+                    gateway.handle(
+                        Request::post(path)
+                            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                            .body(Full::new(Bytes::from_static(
+                                br#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [], "stream": true}"#,
+                            )))
+                            .unwrap(),
+                    ),
+                );
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{answer}\r\n0\r\n\r\n",
+                            answer.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let response = call.await.unwrap().unwrap();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                let body = String::from_utf8_lossy(&body)
+                    .replace(std::str::from_utf8(PING).unwrap(), "");
+                assert_eq!(body, answer, "{path}");
+            }
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let ended: Vec<(Value, Value)> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .map(|l| {
+                (
+                    l["fields"]["l8s.action"].clone(),
+                    l["fields"]["error.type"].clone(),
+                )
+            })
+            .filter(|(action, _)| action == "request_completed" || action == "request_failed")
+            .collect();
+        let expected: Vec<(Value, Value)> = answers
+            .iter()
+            .map(|(_, _, kind)| (json!("request_failed"), json!(kind)))
+            .collect();
+        assert_eq!(ended, expected, "{text}");
     }
 
     #[tokio::test(start_paused = true)]

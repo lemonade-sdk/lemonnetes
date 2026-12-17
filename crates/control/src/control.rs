@@ -1031,9 +1031,15 @@ impl Control {
     }
 
     /// Ends a request opened under `key` that didn't complete, started or not, without checking
-    /// it again, and whatever has become of its session.
-    pub fn fail_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
-        self.end_unfinished(key, request, "request_failed", None)
+    /// it again, and whatever has become of its session, with the kind of `error` its engine
+    /// reported, if it reported one.
+    pub fn fail_request(
+        &self,
+        key: &KeyHash,
+        request: u64,
+        error: Option<&str>,
+    ) -> Result<(), ErrorReply> {
+        self.end_unfinished(key, request, "request_failed", None, error)
     }
 
     /// Ends a request opened under `key` that the gateway refused for `code` once it had opened,
@@ -1044,7 +1050,7 @@ impl Control {
         request: u64,
         code: &'static str,
     ) -> Result<(), ErrorReply> {
-        self.end_unfinished(key, request, "request_refused", Some(code))
+        self.end_unfinished(key, request, "request_refused", Some(code), None)
     }
 
     fn end_unfinished(
@@ -1053,6 +1059,7 @@ impl Control {
         request: u64,
         action: &'static str,
         reason: Option<&str>,
+        error: Option<&str>,
     ) -> Result<(), ErrorReply> {
         let mut requests = self.inner.requests.lock();
         if requests
@@ -1063,7 +1070,11 @@ impl Control {
             return Err(Denial::UnknownRequest.into());
         }
         if let Some(ended) = requests.open.remove(&request) {
-            Audit::ended(action, request, &ended).write_reason(reason);
+            Audit {
+                error,
+                ..Audit::ended(action, request, &ended)
+            }
+            .write_reason(reason);
         }
         Ok(())
     }
@@ -1396,6 +1407,8 @@ struct Audit<'a> {
     node: Option<&'a str>,
     tool: Option<&'a str>,
     answer: Option<&'static str>,
+    /// The kind of error the engine reported, for a request that failed.
+    error: Option<&'a str>,
 }
 
 impl<'a> Audit<'a> {
@@ -1449,6 +1462,7 @@ impl<'a> Audit<'a> {
                 k8s.node.name = self.node,
                 gen_ai.tool.name = self.tool,
                 l8s.answer = self.answer,
+                error.type = self.error,
             }
         );
     }
