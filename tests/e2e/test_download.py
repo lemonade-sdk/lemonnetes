@@ -20,13 +20,6 @@ from conftest import Lemonade, Load, endings, kubectl
 pytestmark = pytest.mark.upgrades
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
-# How often the gateway looks at each Lemonade's engines, loading each ready one once per Lemonade, from its source.
-(PRELOAD_EVERY,) = re.findall(
-    r"const PRELOAD_EVERY: Duration = Duration::from_secs\((\d+)\);",
-    (
-        pathlib.Path(__file__).parents[2] / "crates/gateway/src/server/preload.rs"
-    ).read_text(encoding="utf-8"),
-)
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
@@ -1750,22 +1743,42 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     # A Lemonade the test before restarted takes work once the gateway reads its registrations; until
     # then an answer waits in the gateway, not on a load.
     until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
-    # The gateway then loads each engine ahead, once per Lemonade, at its next look, so after a second unload past
-    # that look the engines stay unloaded, whether or not an earlier run had it load them.
-    for pause in (int(PRELOAD_EVERY) + 1, 0):
-        for engine in engines:
-            kubectl(
-                "exec",
-                name,
-                "-c",
-                "lemonade",
-                "--",
-                "sh",
-                "-c",
-                'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-                f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
+    # The gateway then loads each engine ahead, once per Lemonade, and logs how each load went; Lemonade runs the
+    # loads one at a time, seconds each on a slow runner. Once all have ended, an engine unloaded stays unloaded.
+    deadline = time.monotonic() + 300
+    while True:
+        logged = kubectl(
+            "logs",
+            "deploy/lemonade-gateway",
+            f"--since-time={pod['status']['startTime']}",
+        ).splitlines()
+        waiting = [
+            engine
+            for engine in engines
+            if not any(
+                f'"deployment":"{engine}"' in line and "first request" in line
+                for line in logged
             )
-        time.sleep(pause)
+        ]
+        if not waiting:
+            break
+        assert time.monotonic() < deadline, (
+            f"the gateway logged no load ahead of a first request for {waiting} in 300 s; if its preload's log "
+            'lines no longer carry "first request" and "deployment", this test must read their new form'
+        )
+        time.sleep(2)
+    for engine in engines:
+        kubectl(
+            "exec",
+            name,
+            "-c",
+            "lemonade",
+            "--",
+            "sh",
+            "-c",
+            'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
+            f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
+        )
     assert not any(loaded(engine) for engine in engines), engines
     shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
     assert script.startswith("sleep 2\n"), script
