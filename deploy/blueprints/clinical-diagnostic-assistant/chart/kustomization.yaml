@@ -12,9 +12,19 @@ images:
   - name: registry-1.docker.io/amdenterpriseai/image-aimsb-clinical-diagnostic-assistant-embedding
     newName: l8s-bp-clinical-diagnostic-assistant-embedding
     newTag: "0.2.3"
+# The UI mounts nginx's settings by subPath, which a changed ConfigMap never reaches, so they're generated, named by
+# their hash, and a change rolls the pod. The chart's own ConfigMap, of the same name, goes.
+configMapGenerator:
+  - name: aimsb-cda-clinical-ui-nginx
+    files: [ui.conf]
 patches:
-  - path: ui-nginx.yaml
-    target: {kind: ConfigMap, name: aimsb-cda-clinical-ui-nginx}
+  - target: {kind: ConfigMap, name: aimsb-cda-clinical-ui-nginx, labelSelector: app.kubernetes.io/managed-by=Helm}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: any
   - target: {kind: Deployment, name: aimsb-cda-clinical-orchestrator}
     patch: |-
       - op: add
