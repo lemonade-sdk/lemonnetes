@@ -89,9 +89,9 @@ l8s models catalog
 Among its lines:
 
 ```text
-NAME                                        RECIPE      FILES     ON THE CPU    ON A GPU       LEMONADE LABELS
-Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   2.6 GiB       7.4 GiB        chat, reasoning
-Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   7.1 GiB       11.4 GiB       chat, tool-calling
+NAME                                        RECIPE      FILES     ON THE CPU    ON A GPU    LEMONADE LABELS
+Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   1.7 GiB       8.9 GiB     chat, reasoning
+Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   5.9 GiB       12.9 GiB    chat, tool-calling
 ```
 
 Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downloads. Once the command returns, a request for the new model waits at the gateway until Lemonade has registered it:
