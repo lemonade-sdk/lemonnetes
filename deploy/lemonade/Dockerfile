@@ -1,19 +1,32 @@
 # Lemonade's server, from the release values.yaml pins, without the compiler and the rest of Ubuntu its image holds:
 # docker build -t l8s-lemonade deploy/lemonade
-# Lemonade's lemond, its CLI, and its resources, on Debian with what Lemonade runs (sh, tar, unzip, xz, and lscpu), what
-# the chart's scripts run (curl, Perl's JSON::PP, awk, and coreutils), GCC's libatomic, which whisper.cpp's ROCm build
-# loads, and the Vulkan loader and Mesa's AMD driver, which llama.cpp's Vulkan builds load. Engines arrive as the builds
-# the download Job installs, so none is here.
+# For amd64 and arm64: Lemonade's lemond, its CLI, and its resources, on Debian with what Lemonade runs (sh, tar, unzip,
+# xz, and lscpu), what the chart's scripts run (curl, Perl's JSON::PP, awk, and coreutils), GCC's libatomic, which
+# whisper.cpp's ROCm build loads, and the Vulkan loader and Mesa's AMD driver, which llama.cpp's Vulkan builds load.
+# Engines arrive as the builds the download Job installs, so none is here.
 # One moment of Debian's snapshot archive, for both stages below.
 ARG SNAPSHOT=20261216T000000Z
 
+# Lemonade's image is amd64 only; its resources are the same files on every architecture.
 FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
+
+# lemond and its CLI for each architecture, from the same release's embeddable archives, which Lemonade's release
+# builds from the tag, as it builds its image.
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS lemond
+ADD --checksum=sha256:56deab304c058da23d435bb090baa3ea5af731d76d72b9e68b3798479e357909 \
+    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-x64.tar.gz /src/amd64.tar.gz
+ADD --checksum=sha256:e7304dfcfcd21ae0256ed6d3e6d3ad642817adca9b16200b11aea59d9ca4d4d7 \
+    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-arm64.tar.gz /src/arm64.tar.gz
+ARG TARGETARCH
+RUN mkdir /out && \
+    tar -xzf "/src/$TARGETARCH.tar.gz" -C /out --strip-components=1 --wildcards '*/lemond' '*/lemonade' && \
+    touch -d @0 /out/lemond /out/lemonade
 
 # RADV, Mesa's Vulkan driver for AMD GPUs, at the Mesa version Lemonade's image has, from Debian's source of it, with
 # Debian's patches and hardening flags, but without LLVM, which Debian's build links for a fallback to RADV's own
 # compiler, ACO, and without window-system support, which llama.cpp's compute doesn't use. Debian 13's own Mesa is
 # older, so the image takes only this driver and its manifest, not Debian's mesa-vulkan-drivers.
-FROM --platform=linux/amd64 docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS radv
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS radv
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG SNAPSHOT
 RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/$SNAPSHOT|" \
@@ -33,21 +46,22 @@ RUN cd /src; \
     dpkg-source --no-check -x mesa_25.2.8-2.dsc mesa; \
     cd mesa; \
     eval "$(dpkg-buildflags --export=sh)"; \
-    meson setup build --buildtype=plain --prefix=/usr --libdir=lib/x86_64-linux-gnu -Db_ndebug=true \
+    lib=usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH); \
+    icd=radeon_icd.$(uname -m).json; \
+    meson setup build --buildtype=plain --prefix=/usr --libdir="${lib#usr/}" -Db_ndebug=true \
       -Dvulkan-drivers=amd -Dgallium-drivers= -Dplatforms= -Dllvm=disabled -Dopengl=false -Dgles1=disabled \
       -Dgles2=disabled -Degl=disabled -Dgbm=disabled -Dglx=disabled -Dvideo-codecs= -Dvulkan-layers= -Dtools= \
       -Dbuild-tests=false -Dzstd=enabled -Dexpat=enabled; \
-    ninja -C build src/amd/vulkan/libvulkan_radeon.so src/amd/vulkan/radeon_icd.x86_64.json; \
-    install -D -m 644 build/src/amd/vulkan/libvulkan_radeon.so /out/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so; \
-    install -D -m 644 build/src/amd/vulkan/radeon_icd.x86_64.json /out/usr/share/vulkan/icd.d/radeon_icd.x86_64.json; \
+    ninja -C build src/amd/vulkan/libvulkan_radeon.so "src/amd/vulkan/$icd"; \
+    install -D -m 644 build/src/amd/vulkan/libvulkan_radeon.so "/out/$lib/libvulkan_radeon.so"; \
+    install -D -m 644 "build/src/amd/vulkan/$icd" "/out/usr/share/vulkan/icd.d/$icd"; \
     # Mesa's licenses, as Debian's packages of it carry them.
     install -D -m 644 debian/copyright /out/usr/share/doc/mesa/copyright; \
     # Stripped, as Debian ships it, and at a fixed time, so a build from the cache matches one without it.
-    strip --strip-unneeded /out/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so; \
+    strip --strip-unneeded "/out/$lib/libvulkan_radeon.so"; \
     find /out -exec touch -h -d @0 {} +
 
-# amd64 only, as Lemonade's image is, so an Arm host builds it under emulation rather than failing.
-FROM --platform=linux/amd64 docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature. Then
@@ -81,7 +95,7 @@ RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.deb
     rm -rf /etc/apt /var/cache/apt /var/lib/apt /var/cache/ldconfig/aux-cache /var/cache/debconf/*-old /var/log/apt \
       /var/log/alternatives.log /var/log/dpkg.log
 COPY --from=radv /out/ /
-COPY --from=lemonade /opt/lemonade/lemond /opt/lemonade/lemonade /opt/lemonade/
+COPY --from=lemond /out/lemond /out/lemonade /opt/lemonade/
 COPY --from=lemonade /opt/lemonade/resources /opt/lemonade/resources
 # Lemonade's license, which its image doesn't carry, from its repository at the release's tag.
 ADD --checksum=sha256:dd5babd1918bf0e410747a1a2c4e77ec95273c8a5e128274468e05af26bacd18 \

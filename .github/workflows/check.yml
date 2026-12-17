@@ -62,13 +62,22 @@ jobs:
       - name: Python format
         run: ruff format --check
 
-      - name: Lemonnetes's Lemonade image builds from the image values.yaml pins, as Dependabot bumps both
+      - name: Lemonnetes's Lemonade image builds from the image values.yaml pins, as Dependabot bumps both, and lemond from that release
         run: |
           pinned=$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)
           from=$(sed -n 's/^FROM --platform=linux\/amd64 \(ghcr.io\/lemonade-sdk\/lemonade-server:[^ ]*\) AS lemonade$/\1/p' deploy/lemonade/Dockerfile)
           echo "Lemonade: $pinned in values.yaml, $from in deploy/lemonade/Dockerfile"
           [ -n "$pinned" ] && [ "$pinned" = "$from" ] ||
             { echo "::error::deploy/lemonade/Dockerfile builds from $from, not values.yaml's image, $pinned; name the same in both"; exit 1; }
+          # Dependabot moves the image alone, so lemond's archives, by hand, must name its release.
+          tag=${pinned#*:}
+          tag=${tag%@*}
+          archives=$(grep -o 'lemonade/releases/download/[^/]*/lemonade-embeddable-[^ ]*' deploy/lemonade/Dockerfile)
+          echo "lemond's archives: $archives"
+          if [ "$(grep -c . <<< "$archives")" != 2 ] || grep -v "/download/$tag/lemonade-embeddable-${tag#v}-" <<< "$archives"; then
+            echo "::error::deploy/lemonade/Dockerfile takes lemond from other releases than $tag; name $tag's embeddable archives, with their SHA-256"
+            exit 1
+          fi
 
       - name: Every bash and PowerShell block in the docs runs in a job, or is exempt with its reason
         run: python3 .github/scripts/docs-blocks.py check
