@@ -160,10 +160,12 @@ fn api_key(bytes: &[u8]) -> Option<(usize, String)> {
         return None;
     }
     at += 3;
-    let quote = |b: Option<&u8>| matches!(b, Some(b'"' | b'\''));
-    if quote(bytes.get(at)) {
-        at += 1;
-    }
+    // A quote, escaped too, as in JSON within a JSON string.
+    let quoted = |at: usize| {
+        let slashes = bytes.get(at..).map_or(0, |rest| run(rest, |b| b == b'\\'));
+        matches!(bytes.get(at + slashes), Some(b'"' | b'\'')).then_some(slashes + 1)
+    };
+    at += quoted(at).unwrap_or(0);
     at += run(bytes.get(at..)?, |b| is_space(char::from(b)));
     if !matches!(bytes.get(at), Some(b':' | b'=')) {
         return None;
@@ -173,14 +175,13 @@ fn api_key(bytes: &[u8]) -> Option<(usize, String)> {
     let value = |from: usize| {
         bytes.get(from..).map_or(0, |rest| {
             run(rest, |b| {
-                !matches!(b, b'"' | b'\'' | b',' | b'}' | b'\n') && !is_space(char::from(b))
+                !matches!(b, b'"' | b'\'' | b'\\' | b',' | b'}' | b'\n') && !is_space(char::from(b))
             })
         })
     };
-    let start = if quote(bytes.get(at)) && value(at + 1) > 0 {
-        at + 1
-    } else {
-        at
+    let start = match quoted(at) {
+        Some(taken) if value(at + taken) > 0 => at + taken,
+        _ => at,
     };
     let length = value(start);
     (length > 0).then(|| {
@@ -323,6 +324,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_api_key_in_escaped_json_goes() {
+        let line = r#"body {\"api_key\":\"sk-demo-value\"} sent"#;
+        assert!(!redact(line).contains("sk-demo-value"), "{}", redact(line));
     }
 
     #[test]
