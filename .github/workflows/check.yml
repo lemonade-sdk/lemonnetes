@@ -584,21 +584,27 @@ jobs:
           source .github/scripts/annotate-failures.sh "CoreDNS's query log"
           python3 .github/scripts/dns-leaks.py log
 
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
       - name: Base chart, the latest release's
         id: base
         env:
           CHART: deploy/chart/lemonnetes
         run: |
           source .github/scripts/annotate-failures.sh "base chart"
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [ -z "$latest" ]; then
             echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
             exit 0
           fi
+          # The chart as released, with the images its tag's source leaves for CI to set.
+          helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$RUNNER_TEMP/base/${CHART%/*}"
           git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
-          mkdir "$RUNNER_TEMP/base"
-          # The release's own test models, which its chart's schema takes.
-          git archive "v$latest" "$CHART" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
+          # The release's test models, which its chart's schema takes, and its every value, which the package leaves out.
+          git archive "v$latest" "$CHART/tests/all-values.yaml" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
           echo "chart=$RUNNER_TEMP/base/$CHART" >> "$GITHUB_OUTPUT"
 
       - &download-build
