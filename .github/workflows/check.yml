@@ -670,6 +670,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/theirs/templates"
           printf 'apiVersion: v2\nname: coder\nversion: 0.1.0\n' > "$RUNNER_TEMP/theirs/Chart.yaml"
           helm install coder "$RUNNER_TEMP/theirs" --namespace coder --create-namespace
+          # A Secret of the name the demo's database has, which another Coder may have too.
+          kubectl -n coder create secret generic coder-db --from-literal=url=postgres://elsewhere
           if refused=$(bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade 2>&1); then
             echo "::error::demo.sh went ahead over a Coder it didn't install"; exit 1
           fi
