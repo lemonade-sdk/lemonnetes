@@ -900,7 +900,7 @@ jobs:
           docker save "$busybox" -o l8s-bp-check.tar
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$RUNNER_TEMP/k3s-import" --language bash --containing 'k3s ctr images import' --count 1 --replace '<name>' check
           bash -euo pipefail "$RUNNER_TEMP/k3s-import/1.sh"
-          sudo k3s ctr images ls -q | grep -q '^docker.io/library/busybox'
+          grep -q '^docker.io/library/busybox' < <(sudo k3s ctr images ls -q)
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
@@ -3100,7 +3100,7 @@ jobs:
               jq -se 'any(.event == "axis.toolcall" and .decision == "allow" and (.command.argv_redacted[2] | test("ROCM_OK")))
               and any(.event == "llm.request" and .result.status == 200 and .routing.tier == "local" and .routing.upstream == "http://127.0.0.1:13309")' audit.ndjson &&
               grep -q '^502 frontier .*fetch failed' escalate.txt &&
-              kubectl -n bp-deskside exec deploy/deskside -c agent -- cat /data/work/ok.txt | grep -qx ROCM_OK &&
+              grep -qx ROCM_OK < <(kubectl -n bp-deskside exec deploy/deskside -c agent -- cat /data/work/ok.txt) &&
               grep -q 'refused: the audit database /nowhere/audit.db' failclosed.txt &&
               grep -q '^ls: cannot access .unrecorded.txt.' failclosed.txt &&
               grep -q '^503 ' failclosed.txt &&
@@ -3278,7 +3278,7 @@ jobs:
             check: >-
               jq -e '.status == "completed"' status.json &&
               jq -e '.steps[] | select(.step_name == "final_json") | .response | fromjson | .dialogue | length > 3 and all(.[]; .text | length > 0)' transcript.json &&
-              file podcast.mp3 | grep -q "MPEG ADTS, layer III"
+              grep -q "MPEG ADTS, layer III" < <(file podcast.mp3)
             summary: jq -r '.steps[] | select(.step_name == "final_json") | .response | fromjson | "\(.dialogue | length) lines of dialogue"' transcript.json
     env: *blueprint-env
     steps: *blueprint-steps

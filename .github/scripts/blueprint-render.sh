@@ -27,7 +27,7 @@ for folder in deploy/blueprints/*/; do
     download=$(grep -l '^helm pull ' "$blocks"/install-bash/*.sh | head -n 1) ||
       { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
     # A reader's shell may run on past a failed command, so the checksum's failure must stop the unpack by itself.
-    if grep -h 'sha256sum -c' "$download" | grep -vqE 'sha256sum -c\)? &&'; then
+    if grep -vqE 'sha256sum -c\)? &&' < <(grep -h 'sha256sum -c' "$download"); then
       echo "::error::$playbook unpacks its chart even when the checksum fails, in a shell without errexit: join them with &&"
       status=1
     fi

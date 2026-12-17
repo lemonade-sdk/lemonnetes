@@ -32,7 +32,7 @@ print(f"the key sidecar lists {model} alone at /m/{model}/v1/models, and passes 
 kubectl -n "$namespace" exec "deploy/$deployment" -c "$container" -- test ! -e /etc/l8s-key ||
   { echo "the app container $container mounts /etc/l8s-key"; exit 1; }
 key=$(kubectl -n "$namespace" get secret l8s-key -o go-template='{{.data.key | base64decode}}')
-if kubectl -n "$namespace" exec "deploy/$deployment" -c "$container" -- cat /proc/1/environ | tr '\0' '\n' | grep -qF -- "$key"; then
+if grep -qF -- "$key" < <(kubectl -n "$namespace" exec "deploy/$deployment" -c "$container" -- cat /proc/1/environ | tr '\0' '\n'); then
   echo "the app container $container has the key in its environment"
   exit 1
 fi

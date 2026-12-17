@@ -77,7 +77,7 @@ echo "the sidecar puts $user's key on each request, answers /health, lists $mode
 
 key=$(kubectl -n "$ns" get secret l8s-key -o go-template='{{.data.key | base64decode}}')
 kubectl -n "$ns" exec deploy/client -c client -- test ! -e /etc/l8s-key || { echo "the curl container mounts /etc/l8s-key"; exit 1; }
-if kubectl -n "$ns" exec deploy/client -c client -- cat /proc/1/environ | tr '\0' '\n' | grep -qF -- "$key"; then
+if grep -qF -- "$key" < <(kubectl -n "$ns" exec deploy/client -c client -- cat /proc/1/environ | tr '\0' '\n'); then
   echo "the curl container has the key in its environment"
   exit 1
 fi
