@@ -70,3 +70,13 @@ vulnerabilities:
       Crafted HTML makes x/net/html's parser take excessive CPU: at most a slow helm unittest run in the agent's own
       workspace.
     expired_at: 2027-01-15
+  - id: CVE-2026-97050
+    purls: ["pkg:golang/stdlib"]
+    paths: ["usr/local/bin/zot-linux-amd64-minimal", "usr/local/bin/helm"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24 and the agents workspace's Helm 4.3.3, Go 1.27.4's standard library, fixed in
+      Go 1.27.5. Checked 2026-12-17: v2.1.24 is zot's newest release, with its tag's digest unchanged, and 4.3.3 is
+      Helm's newest. With encoding/json's legacy error semantics, crafted JSON makes decoding build many error values. At most a
+      denial of service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
+      registry.clients and the chart's Jobs; and of a Helm command in the agent's own workspace.
+    expired_at: 2027-01-16
