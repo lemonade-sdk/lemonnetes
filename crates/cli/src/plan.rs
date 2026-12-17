@@ -1173,7 +1173,14 @@ impl Kube {
             Kube::Engines {
                 namespace,
                 selector,
-            } => engines_ready(client, namespace, selector).await,
+            } => {
+                let waiting = Waiting::start(format!(
+                    "waiting for the release's engines in {namespace} to be Ready"
+                ));
+                engines_ready(client, namespace, selector, &waiting).await?;
+                waiting.done(&format!("the release's engines in {namespace} are Ready"));
+                Ok(())
+            }
         }
     }
 }
@@ -1507,8 +1514,13 @@ async fn rollout(
 }
 
 /// Waits for every `ModelDeployment` in `namespace` that `selector` picks to be Ready, for at most
-/// `ROLLOUT_TIMEOUT`, saying which it waits for and why, each time that changes.
-async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Result<(), String> {
+/// `ROLLOUT_TIMEOUT`, saying through `waiting` which it waits for and why.
+async fn engines_ready(
+    client: Client,
+    namespace: &str,
+    selector: &str,
+    waiting: &Waiting,
+) -> Result<(), String> {
     let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
     let mut said = Vec::new();
     let started = Instant::now();
@@ -1519,15 +1531,13 @@ async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Resul
             Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
             Err(e) => return Err(format!("listing ModelDeployments: {e}")),
         };
-        let waiting = unready(&engines);
-        if waiting.is_empty() {
+        let unready_engines = unready(&engines);
+        if unready_engines.is_empty() {
             return Ok(());
         }
-        if waiting != said {
-            for (engine, why) in &waiting {
-                eprintln!("l8s: waiting for engine {engine}, {why}");
-            }
-            said = waiting;
+        if unready_engines != said {
+            waiting.update(&engines_waiting(&unready_engines));
+            said = unready_engines;
         }
         if started.elapsed() >= ROLLOUT_TIMEOUT {
             return Err(format!(
@@ -1541,6 +1551,15 @@ async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Resul
         }
         tokio::time::sleep(ENGINES_POLL).await;
     }
+}
+
+/// What a wait for `unready` engines says: each with its reason.
+pub fn engines_waiting(unready: &[(String, String)]) -> String {
+    unready
+        .iter()
+        .map(|(engine, why)| format!("engine {engine}, {why}"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Each of `engines` that isn't Ready, with its `Ready` condition's reason; `l8s status` gives the
@@ -2350,6 +2369,10 @@ mod tests {
             ]
         );
         assert_eq!(unready(&engines[..1]), []);
+        assert_eq!(
+            engines_waiting(&unready(&engines)),
+            "engine registering, NotRegistered; engine new, not yet seen by the gateway"
+        );
     }
 
     #[test]
