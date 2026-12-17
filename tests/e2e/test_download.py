@@ -1704,6 +1704,9 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
             "max_tokens": 8,
         }
     )
+    since = kubectl(
+        "exec", name, "-c", "lemonade", "--", "date", "-u", "+%Y-%m-%dT%H:%M:%S.%NZ"
+    ).strip()
     ended = []
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         if through == "gateway":
@@ -1722,7 +1725,20 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
                 f"-d '{body}' http://127.0.0.1:13305/api/v1/chat/completions",
             )
         answer.add_done_callback(ended.append)
-        time.sleep(0.5)
+        # On its way through the gateway, the answer can take seconds to reach Lemonade, as on Windows; the drain
+        # can only see it once Lemonade has it.
+        deadline = time.monotonic() + 60
+        while not any(
+            f"Auto-loading model: user.{engine}" in line
+            for line in kubectl(
+                "logs", name, "-c", "lemonade", f"--since-time={since}"
+            ).splitlines()
+            for engine in engines
+        ):
+            assert not answer.done() and time.monotonic() < deadline, (
+                "the answer didn't start its engine's load"
+            )
+            time.sleep(0.2)
         health = kubectl(
             "exec",
             name,
