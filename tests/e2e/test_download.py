@@ -1418,6 +1418,28 @@ def long_answer(
         }
 
 
+# How long a long answer holds its connection open: past the upgrade or rollback that changes its engine, 49 s on the
+# slowest runner measured, with margin, and well inside the gateway's headers timeout for an answer not streamed.
+HOLD_SECONDS = 120
+
+
+def held_tokens(gateway: Lemonade, key: str, model: str) -> tuple[float, int]:
+    """Measures an engine's rate on a short stream, and sizes a long answer to hold its connection for `HOLD_SECONDS`.
+
+    Args:
+        gateway: The gateway.
+        key: The key to ask with.
+        model: The model to ask.
+
+    Returns:
+        The rate in tokens a second, and the tokens a long answer takes at it, at most 3,000.
+    """
+    times = []
+    long_answer(gateway, key, model, True, 64, times)
+    rate = (len(times) - 1) / (times[-1] - times[0])
+    return rate, min(3000, int(rate * HOLD_SECONDS))
+
+
 def loaded(model_name: str) -> bool:
     """Whether Lemonade has an engine loaded, by its registration's name."""
     health = kubectl(
@@ -1464,21 +1486,7 @@ def test_removing_an_engine_waits_for_its_answers(
             Load(gateway, finance_key, model, threads=4, name="remove") as load,
             concurrent.futures.ThreadPoolExecutor(3) as pool,
         ):
-            # The gateway gives an answer that isn't streamed its headers timeout to be generated whole, and the test
-            # gives the stream its own timeout, so both answers' length comes from this runner's rate, measured on a
-            # short stream, to end within a third of the headers timeout.
-            times = []
-            long_answer(gateway, legal_key, model, True, 64, times)
-            rate = (len(times) - 1) / (times[-1] - times[0])
-            headers = int(
-                kubectl(
-                    "get",
-                    "deploy/lemonade-gateway",
-                    "-o",
-                    'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="L8S_HEADERS_TIMEOUT_SECONDS")].value}',
-                )
-            )
-            tokens = min(3000, int(rate * headers / 3))
+            rate, tokens = held_tokens(gateway, legal_key, model)
             streamed = pool.submit(long_answer, gateway, legal_key, model, True, tokens)
             unstreamed = pool.submit(
                 long_answer, gateway, legal_key, model, False, tokens
@@ -1495,7 +1503,7 @@ def test_removing_an_engine_waits_for_its_answers(
                 time.sleep(0.5)
             measured = (
                 f"{rate:.1f} tokens/s on a short stream, {tokens} tokens each, the deployment deleted "
-                f"{time.monotonic() - started:.0f} s into the upgrade, headers timeout {headers} s"
+                f"{time.monotonic() - started:.0f} s into the upgrade"
             )
             assert not streamed.done() and not unstreamed.done(), (
                 f"an answer ended before the upgrade deleted its engine's deployment: {measured}"
@@ -1589,9 +1597,10 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     retired = old - now
     assert new and retired, (old, new)
     try:
+        rate, tokens = held_tokens(gateway, finance_key, model)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             answers = [
-                pool.submit(long_answer, gateway, finance_key, model, True)
+                pool.submit(long_answer, gateway, finance_key, model, True, tokens)
                 for _ in range(2)
             ]
             deadline = time.monotonic() + 120
@@ -1600,7 +1609,12 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 time.sleep(1)
             # Lemonade kept the old engines' registrations, so the rollback lists them again while the
             # changed ones still answer.
+            started = time.monotonic()
             roll_back(revision)
+            assert not any(answer.done() for answer in answers), (
+                f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
+                f"each, the rollback {time.monotonic() - started:.0f} s"
+            )
             deadline = time.monotonic() + 900
             while any(loaded(name) for name in new):
                 assert not any(loaded(name) for name in retired), (
