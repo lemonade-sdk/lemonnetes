@@ -1866,6 +1866,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "k3d, a server and two agents"
           REGISTRIES_YAML="$RUNNER_TEMP/registry/registries.yaml" REGISTRY_CA="$RUNNER_TEMP/registry/ca.crt" bash .github/scripts/cluster.sh k3d
+          # Kubernetes resizes no Lemonade pod past its Node's allocatable memory, the most a host's engines may need.
+          echo "::notice title=allocatable memory::$(KUBECONFIG=$HOME/.kube/k3d.yaml kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.allocatable.memory}; {end}')"
 
       - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
         run: |

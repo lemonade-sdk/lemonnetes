@@ -401,8 +401,9 @@ def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_i
                 "-c",
                 "lemonade",
                 "--",
-                "curl",
-                "-sf",
+                "sh",
+                "-c",
+                'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
                 "http://127.0.0.1:13305/api/v1/system-info",
             )
         )["recipes"]
@@ -448,9 +449,10 @@ def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = f"{os.urandom(8).hex()} {filler}Say yes."
     _, on = ask(gateway, second, prompt)
+    since = datetime.datetime.now(datetime.UTC)
     _, again_on = ask(gateway, second, prompt)
     assert again_on == on
-    prompt_tokens, cached = engine_cache(grants()[-1]["l8s.deployment"])
+    prompt_tokens, cached = engine_cache(grants(since)[0]["l8s.deployment"])
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
     assert cached == prompt_tokens - 1, (prompt_tokens, cached)
 
@@ -1198,7 +1200,7 @@ def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
         scale(node, 1)
 
 
-@pytest.mark.timeout(UPGRADE_TIMEOUT, method="thread")
+@pytest.mark.timeout(2 * UPGRADE_TIMEOUT, method="thread")
 def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     values = json.loads(
         subprocess.run(
@@ -1211,30 +1213,46 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     models = [*values["models"], "Qwen3-Embedding-0.6B-GGUF"]
     engines = [
         *values["engines"],
+        # On agent-1 alone, by a tag only it is trusted for: agent-0's engines leave a 16 GB
+        # runner too little memory for another.
         {
             "name": "embed",
             "model": "Qwen3-Embedding-0.6B-GGUF",
-            "tags": [],
+            "tags": ["embed"],
             "ctxSize": 2048,
         },
     ]
-    upgrade(
-        "--set-json",
-        f"models={json.dumps(models)}",
-        "--set-json",
-        f"engines={json.dumps(engines)}",
-    )
-    assert placed()["embed"] == {TRUSTED, UNTRUSTED}
-    added = [
-        name
-        for name in available()
-        if name.startswith("lemonade-qwen3-embedding-0.6b-")
-    ]
-    assert len(added) == 1, available()
-    assert (available()[added[0]]["status"], available()[added[0]]["reason"]) == (
-        "True",
-        "InRegistry",
-    )
+    kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}embed=true")
+    try:
+        upgrade(
+            "--set-json",
+            f"models={json.dumps(models)}",
+            "--set-json",
+            f"engines={json.dumps(engines)}",
+        )
+        try:
+            assert placed()["embed"] == {UNTRUSTED}
+            added = [
+                name
+                for name in available()
+                if name.startswith("lemonade-qwen3-embedding-0.6b-")
+            ]
+            assert len(added) == 1, available()
+            assert (
+                available()[added[0]]["status"],
+                available()[added[0]]["reason"],
+            ) == ("True", "InRegistry")
+        finally:
+            upgrade(
+                "--set-json",
+                f"models={json.dumps(values['models'])}",
+                "--set-json",
+                f"engines={json.dumps(values['engines'])}",
+            )
+    finally:
+        subprocess.run(
+            ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}embed-"], check=False
+        )
 
 
 @pytest.mark.timeout(3 * UPGRADE_TIMEOUT, method="thread")
@@ -1249,7 +1267,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
             text=True,
         ).stdout
     )
-    legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 2048}
+    legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 512}
     kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal=true")
     try:
         upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
@@ -1397,7 +1415,7 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
                 "name": "legal-0",
                 "model": "Qwen3-0.6B",
                 "tags": ["legal"],
-                "ctxSize": 2048,
+                "ctxSize": 512,
             }
         )
         try:

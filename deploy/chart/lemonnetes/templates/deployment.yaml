@@ -41,6 +41,21 @@ engines never restarts it. */}}
 {{- if $sized }}
 {{- $_ := set $requests "memory" "512Mi" }}
 {{- end }}
+{{- $registerMiB := 32 }}
+{{- /* Kubernetes refuses to resize a pod past its Node's allocatable memory, so those engines would never load. A
+namespace admin, who installs with clusterResources=false, can't read Nodes. */}}
+{{- with and $sized .Values.clusterResources (lookup "v1" "Node" "" $lemonade.node) }}
+{{- $allocatable := dig "status" "allocatable" "memory" "" . }}
+{{- $number := regexFind "^[0-9]+([.][0-9]+)?" $allocatable }}
+{{- $units := dict "" 1 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 "Pi" 1125899906842624 "Ei" 1152921504606846976 "k" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "P" 1000000000000000 "E" 1000000000000000000 }}
+{{- with and $number (get $units (trimPrefix $number $allocatable)) }}
+{{- $allocatableMiB := floor (divf (mulf (float64 $number) .) 1048576) }}
+{{- $podMiB := add $sized $registerMiB }}
+{{- if gt (int64 $podMiB) (int64 $allocatableMiB) }}
+{{- fail (printf "the engines on host %s need Lemonade's pod to request %d MiB of memory, more than the Node's allocatable %d MiB, past which Kubernetes refuses to resize it, so none would load. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Lemonade's host memory" $lemonade.node (int64 $podMiB) (int64 $allocatableMiB)) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* With the gateway, a CPU request lifts Lemonade's CPU weight off the minimum that pods without one share. */}}
 {{- if and .Values.gateway.enabled (not (hasKey $requests "cpu")) (not (hasKey $limits "cpu")) }}
 {{- $_ := set $requests "cpu" "500m" }}
@@ -360,7 +375,7 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 32Mi
+              memory: {{ $registerMiB }}Mi
             limits:
               memory: 128Mi
           {{- /* The files Lemonade resolves, read-only, and the ConfigMap whole, so the kubelet delivers its changes. */}}
