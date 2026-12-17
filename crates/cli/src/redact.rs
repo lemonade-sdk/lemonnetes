@@ -4,8 +4,8 @@
 const CREDENTIAL_LINE: &str = "<a line naming a credential, redacted>";
 const REDACTED: &str = "<redacted>";
 
-/// `text` with each line naming a credential replaced, as `auth`, `token`, `password`, or
-/// `secret` before a colon or an equals sign, in any case and in JSON, escaped JSON, or
+/// `text` with each line naming a credential replaced, as `auth`, `authorization`, `token`,
+/// `password`, or `secret` before a colon or an equals sign, in any case and in JSON, escaped JSON, or
 /// JavaScript's printed objects; and masked: keys, `l8s-` or `l8s_` and 8 or more hex digits;
 /// JSON Web Tokens; Hugging Face tokens; what follows a bearer, a basic, or an `api_key`; a URL's
 /// user and password, as a proxy's URL holds them; and runs of 16 or more hex digits with a
@@ -40,19 +40,21 @@ pub fn redact(text: &str) -> String {
 }
 
 /// Whether `line` names a credential, as redact-credentials.sh finds one and more: `auth`,
-/// `token`, `password`, or `secret`, in any case, then any backslashes, a quote, and spaces,
-/// then a colon or an equals sign.
+/// `authorization`, as an HTTP header, whatever its scheme, `token`, `password`, or `secret`, in
+/// any case, then any backslashes, a quote, and spaces, then a colon or an equals sign.
 fn names_a_credential(line: &str) -> bool {
     // ASCII's lowercase keeps every byte where it was.
     let lower = line.to_ascii_lowercase();
-    ["auth", "token", "password", "secret"].iter().any(|word| {
-        lower.match_indices(word).any(|(at, _)| {
-            let rest = lower.get(at + word.len()..).unwrap_or_default();
-            let rest = rest.trim_start_matches('\\');
-            let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
-            rest.trim_start_matches(is_space).starts_with([':', '='])
+    ["auth", "authorization", "token", "password", "secret"]
+        .iter()
+        .any(|word| {
+            lower.match_indices(word).any(|(at, _)| {
+                let rest = lower.get(at + word.len()..).unwrap_or_default();
+                let rest = rest.trim_start_matches('\\');
+                let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
+                rest.trim_start_matches(is_space).starts_with([':', '='])
+            })
         })
-    })
 }
 
 /// A space within a line, as sed's `[[:space:]]` matches one.
@@ -217,8 +219,8 @@ fn hugging_face(bytes: &[u8]) -> Option<(usize, String)> {
     (taken >= 30).then(|| (3 + taken, REDACTED.to_owned()))
 }
 
-/// What follows a basic, as in `Proxy-Authorization: Basic` and a user and password in base64,
-/// which holds a digit, `+`, `/`, or `=`, as words such as "authentication" don't.
+/// What follows a basic outside a header line, which goes whole: a user and password in base64
+/// that holds a digit, `+`, `/`, or `=`, as words such as "authentication" don't.
 fn basic(bytes: &[u8]) -> Option<(usize, String)> {
     let word = bytes
         .get(..5)
@@ -262,7 +264,7 @@ mod tests {
         assert_eq!(
             redact(&log),
             "issued <redacted> to the pod\n\
-             Authorization: Bearer <redacted>\n\
+             <a line naming a credential, redacted>\n\
              token <redacted> expired\n\
              x-api-key: <redacted>, api_key=\"<redacted>\"\n\
              <a line naming a credential, redacted>\n\
@@ -296,8 +298,8 @@ mod tests {
             assert_eq!(redact(line), CREDENTIAL_LINE, "{line}");
         }
         assert_eq!(
-            redact("sent Proxy-Authorization: Basic YWxpY2U6aHVudGVyMg== upstream"),
-            "sent Proxy-Authorization: Basic <redacted> upstream"
+            redact("sent with Basic YWxpY2U6aHVudGVyMg== upstream"),
+            "sent with Basic <redacted> upstream"
         );
         assert_eq!(redact(&format!("HF {token} set")), "HF <redacted> set");
         for kept in [
@@ -306,6 +308,20 @@ mod tests {
             "volume \"x\": secret \"lemonade-api-key\" not found",
         ] {
             assert_eq!(redact(kept), kept);
+        }
+    }
+
+    #[test]
+    fn an_authorization_header_s_value_goes_however_short() {
+        // a:b and aaa:bbbcc in base64, which hold no digit and may be short.
+        for value in ["Basic YTpi", "Basic YWFhOmJiYmNj", "Digest username=\"a\""] {
+            for header in ["Authorization", "Proxy-Authorization", "authorization"] {
+                let line = format!("> {header}: {value}");
+                assert!(
+                    !redact(&line).contains(value.split_once(' ').unwrap().1),
+                    "{line}"
+                );
+            }
         }
     }
 
