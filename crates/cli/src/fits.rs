@@ -388,10 +388,9 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value, Option<String>), Stri
 
 /// The bytes of the models `now`, a release's values, declare that the volume may not hold from
 /// `deployed`, the values of its last revision Helm deployed, where it has one of the same chart,
-/// else null:
-/// each model whose entry differs from the deployed one's, as a changed checkpoint or pin under
-/// the same name, and with no such revision, as after a failed download, every one. `catalog`
-/// sizes a catalog name.
+/// else null: each model whose checkpoints differ from the deployed one's, as a changed checkpoint
+/// or pin under the same name, and with no such revision, as after a failed download, every one.
+/// `catalog` sizes a catalog name.
 pub fn adding(now: &Value, deployed: &Value, catalog: &models::Catalog) -> u64 {
     let entries = |values: &Value| {
         values
@@ -400,10 +399,19 @@ pub fn adding(now: &Value, deployed: &Value, catalog: &models::Catalog) -> u64 {
             .cloned()
             .unwrap_or_default()
     };
-    let had = entries(deployed);
+    // What names a model's files: its name, and for a full entry, its checkpoints and their pins,
+    // not its sampling or other settings.
+    let files = |entry: &Value| match entry {
+        Value::Object(fields) => (
+            fields.get("name").cloned(),
+            fields.get("checkpoints").cloned(),
+        ),
+        name => (Some(name.clone()), None),
+    };
+    let had: Vec<_> = entries(deployed).iter().map(files).collect();
     let new: Vec<Value> = entries(now)
         .into_iter()
-        .filter(|entry| !had.contains(entry))
+        .filter(|entry| !had.contains(&files(entry)))
         .collect();
     declared(&serde_json::json!({ "models": new }), catalog)
         .iter()
@@ -807,6 +815,11 @@ mod tests {
         assert_eq!(adding(&changed, &deployed, &catalog), 365 << 20);
         let more = serde_json::json!({"models": ["Whisper-Tiny", mine("org/mine-GGUF:Q4_0"), "Qwen3-1.7B-GGUF"]});
         assert_eq!(adding(&more, &deployed, &catalog), 1008 << 20);
+        // Sampling, or any field but the checkpoints, leaves the files as they are.
+        let mut sampled = mine("org/mine-GGUF:Q4_0");
+        sampled["sampling"] = serde_json::json!({"temperature": 0.2});
+        let resampled = serde_json::json!({"models": ["Whisper-Tiny", sampled]});
+        assert_eq!(adding(&resampled, &deployed, &catalog), 0);
         // With no deployed revision of this chart, as after a failed download, every model counts.
         assert_eq!(adding(&same, &Value::Null, &catalog), (75 + 365) << 20);
     }
