@@ -41,7 +41,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    cd deploy/blueprints/ai-report-generator/chart
    mkdir -p charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-ai-report-generator --version 0.3.0 -d charts
-   echo "0e7e798cb3ee6a24fffda741e2ce17112937e2ea76f2f5a75b9aac92c03721fd  charts/aimsb-ai-report-generator-0.3.0.tgz" | sha256sum -c
+   echo "0e7e798cb3ee6a24fffda741e2ce17112937e2ea76f2f5a75b9aac92c03721fd  charts/aimsb-ai-report-generator-0.3.0.tgz" | sha256sum -c &&
    tar -xzf charts/aimsb-ai-report-generator-0.3.0.tgz -C charts
    cd - >/dev/null
    ```

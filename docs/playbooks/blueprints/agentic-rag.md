@@ -40,7 +40,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    cd deploy/blueprints/agentic-rag/chart
    mkdir -p charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-rag --version 0.7.1 -d charts
-   echo "98880c3e735a416aac5797b07afaa426d94fc5058d58ba50cffc31e37e96a3fc  charts/aimsb-agentic-rag-0.7.1.tgz" | sha256sum -c
+   echo "98880c3e735a416aac5797b07afaa426d94fc5058d58ba50cffc31e37e96a3fc  charts/aimsb-agentic-rag-0.7.1.tgz" | sha256sum -c &&
    tar -xzf charts/aimsb-agentic-rag-0.7.1.tgz -C charts
    cd - >/dev/null
    ```

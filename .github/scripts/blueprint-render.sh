@@ -26,6 +26,11 @@ for folder in deploy/blueprints/*/; do
     bash "$(dirname "$0")/blueprint-blocks.sh" "$name" "$blocks"
     download=$(grep -l '^helm pull ' "$blocks"/install-bash/*.sh | head -n 1) ||
       { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
+    # A reader's shell may run on past a failed command, so the checksum's failure must stop the unpack by itself.
+    if grep -h 'sha256sum -c' "$download" | grep -vqE 'sha256sum -c\)? &&'; then
+      echo "::error::$playbook unpacks its chart even when the checksum fails, in a shell without errexit: join them with &&"
+      status=1
+    fi
     # Docker Hub and ghcr.io refuse a pull now and then.
     for attempt in 1 2 3; do
       bash -euo pipefail "$download" && break

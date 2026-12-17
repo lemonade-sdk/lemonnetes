@@ -48,7 +48,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    cd deploy/blueprints/financial-stock-intelligence/chart
    mkdir -p charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1 -d charts
-   echo "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10  charts/aimsb-financial-stock-intelligence-0.6.1.tgz" | sha256sum -c
+   echo "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10  charts/aimsb-financial-stock-intelligence-0.6.1.tgz" | sha256sum -c &&
    tar -xzf charts/aimsb-financial-stock-intelligence-0.6.1.tgz -C charts
    cd - >/dev/null
    ```

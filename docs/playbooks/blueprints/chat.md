@@ -66,7 +66,7 @@ These install LibreChat. You need `kubectl`, Helm, `jq`, and the `l8s` CLI, and 
    ```bash
    mkdir -p deploy/blueprints/chat/chart/charts
    helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat --version 3.2.4 -d deploy/blueprints/chat/chart/charts
-   (cd deploy/blueprints/chat/chart/charts && echo "3962f6e6caea1683ad2c66cfce230c2eb4a46986bbdd9dd3af8944ec1270e291  librechat-3.2.4.tgz" | sha256sum -c)
+   (cd deploy/blueprints/chat/chart/charts && echo "3962f6e6caea1683ad2c66cfce230c2eb4a46986bbdd9dd3af8944ec1270e291  librechat-3.2.4.tgz" | sha256sum -c) &&
    tar -xzf deploy/blueprints/chat/chart/charts/librechat-3.2.4.tgz -C deploy/blueprints/chat/chart/charts
    ```
 

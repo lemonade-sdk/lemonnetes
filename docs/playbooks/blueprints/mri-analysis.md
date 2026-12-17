@@ -42,7 +42,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    cd deploy/blueprints/mri-analysis/chart
    mkdir -p charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1 -d charts
-   echo "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d  charts/aimsb-mri-analysis-0.4.1.tgz" | sha256sum -c
+   echo "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d  charts/aimsb-mri-analysis-0.4.1.tgz" | sha256sum -c &&
    tar -xzf charts/aimsb-mri-analysis-0.4.1.tgz -C charts
    cd - >/dev/null
    ```

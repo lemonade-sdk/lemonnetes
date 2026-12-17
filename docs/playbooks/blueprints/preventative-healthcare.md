@@ -41,7 +41,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    cd deploy/blueprints/preventative-healthcare/chart
    mkdir -p charts
    helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1 -d charts
-   echo "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126  charts/aimsb-preventative-healthcare-0.3.1.tgz" | sha256sum -c
+   echo "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126  charts/aimsb-preventative-healthcare-0.3.1.tgz" | sha256sum -c &&
    tar -xzf charts/aimsb-preventative-healthcare-0.3.1.tgz -C charts
    cd - >/dev/null
    ```
