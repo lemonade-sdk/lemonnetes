@@ -3044,10 +3044,69 @@ jobs:
         if: failure()
         run: docker logs --tail 200 lemonade 2>&1 | cut -c 1-500
 
+  e2e-arm64:
+    name: End-to-end on arm64, on K3s on the CPU, with the images built there
+    needs: [lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: BuildKit, as the Release workflow runs it
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI, for arm64, where the end-to-end action finds the build job's
+        run: |
+          out=$RUNNER_TEMP/build
+          mkdir -p "$out"
+          docker buildx build -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
+          docker buildx build -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+          docker buildx build -t l8s-lemonade:ci --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
+          docker buildx build --target cli --output "type=local,dest=$out" crates
+          file "$out/l8s" | grep -q 'ARM aarch64'
+          echo "::notice title=timing::build took $SECONDS s"
+
+      - name: No compiler, linker, or apt in the slim Lemonade image on arm64, as the Release workflow checks on amd64
+        run: |
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          found=$(docker run --rm l8s-lemonade:ci sh -c \
+            'uname -m; for tool in cc gcc c++ g++ clang ld as make apt apt-get; do command -v "$tool"; done; true')
+          [ "$(head -n 1 <<< "$found")" = aarch64 ]
+          if [ -n "$(tail -n +2 <<< "$found")" ]; then
+            echo "::error::The slim Lemonade image has $(tail -n +2 <<< "$found" | paste -sd ' ')"
+            exit 1
+          fi
+
+      - name: K3s
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh k3s
+
+      - name: Install Lemonnetes on arm64 and run the end-to-end smoke tests
+        uses: ./.github/actions/e2e-cpu # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
+        timeout-minutes: 45
+        # llama.cpp's engines alone: whisper.cpp, Kokoro, and stable-diffusion.cpp have no arm64 build.
+        with:
+          flavor: k3s
+          engines: finance finance-legal embeddings rerank
+          suites: smoke
+
+      - name: Lemonade's pods run on the arm64 node, unpinned to amd64
+        run: |
+          kubectl get nodes -o jsonpath='{.items[*].metadata.labels.kubernetes\.io/arch}' | grep -qx arm64
+          [ -z "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].spec.template.spec.nodeSelector.kubernetes\.io/arch}')" ]
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: bash .github/scripts/cluster-state.sh k3s
+
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
