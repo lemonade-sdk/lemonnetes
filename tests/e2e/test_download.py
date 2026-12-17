@@ -1361,14 +1361,23 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
         roll_back(revision)
 
 
-def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
-    """Asks for an answer of 3,000 tokens, as an open answer during an upgrade.
+def long_answer(
+    gateway: Lemonade,
+    key: str,
+    model: str,
+    stream: bool,
+    tokens: int = 3000,
+    times: list[float] | None = None,
+) -> dict:
+    """Asks for a long answer, as an open answer during an upgrade.
 
     Args:
         gateway: The gateway.
         key: The key to ask with.
         model: The model to ask.
         stream: Whether to stream it.
+        tokens: How many tokens it is.
+        times: For a stream, gets when each of its events arrived, as they arrive.
 
     Returns:
         The status, the error code if any, and for a stream, whether it ended whole and when.
@@ -1376,7 +1385,7 @@ def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
     body = {
         "model": model,
         "messages": [{"role": "user", "content": "Write a long story."}],
-        "max_tokens": 3000,
+        "max_tokens": tokens,
         "ignore_eos": True,
         "enable_thinking": False,
         "stream": stream,
@@ -1404,6 +1413,8 @@ def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
             if event == b"[DONE]":
                 done = True
                 continue
+            if times is not None:
+                times.append(time.monotonic())
             finished |= any(
                 c.get("finish_reason") for c in json.loads(event).get("choices", [])
             )
@@ -1433,7 +1444,7 @@ def loaded(model_name: str) -> bool:
 
 
 @pytest.mark.download_change
-# Past the long answers' own 900 s timeout, which a busy 4-core runner's 5 t/s nearly fills.
+# Past the long answers' own 900 s timeout.
 @pytest.mark.timeout(960, method="thread")
 def test_removing_an_engine_waits_for_its_answers(
     tmp_path, gateway, finance_key, legal_key, settled
@@ -1460,8 +1471,25 @@ def test_removing_an_engine_waits_for_its_answers(
             Load(gateway, finance_key, model, threads=4, name="remove") as load,
             concurrent.futures.ThreadPoolExecutor(3) as pool,
         ):
-            streamed = pool.submit(long_answer, gateway, legal_key, model, True)
-            unstreamed = pool.submit(long_answer, gateway, legal_key, model, False)
+            # The gateway gives an answer that isn't streamed its headers timeout to be generated whole, and the test
+            # gives the stream its own timeout, so both answers' length comes from this runner's rate, measured on a
+            # short stream, to end within a third of the headers timeout.
+            times = []
+            long_answer(gateway, legal_key, model, True, 64, times)
+            rate = (len(times) - 1) / (times[-1] - times[0])
+            headers = int(
+                kubectl(
+                    "get",
+                    "deploy/lemonade-gateway",
+                    "-o",
+                    'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="L8S_HEADERS_TIMEOUT_SECONDS")].value}',
+                )
+            )
+            tokens = min(3000, int(rate * headers / 3))
+            streamed = pool.submit(long_answer, gateway, legal_key, model, True, tokens)
+            unstreamed = pool.submit(
+                long_answer, gateway, legal_key, model, False, tokens
+            )
             time.sleep(5)
             started = time.monotonic()
             upgrading = pool.submit(
@@ -1472,8 +1500,12 @@ def test_removing_an_engine_waits_for_its_answers(
             ):
                 assert not upgrading.done(), upgrading.result().stderr
                 time.sleep(0.5)
+            measured = (
+                f"{rate:.1f} tokens/s on a short stream, {tokens} tokens each, the deployment deleted "
+                f"{time.monotonic() - started:.0f} s into the upgrade, headers timeout {headers} s"
+            )
             assert not streamed.done() and not unstreamed.done(), (
-                "an answer ended before the upgrade deleted its engine's deployment"
+                f"an answer ended before the upgrade deleted its engine's deployment: {measured}"
             )
             cut = upgrading.result()
             assert cut.returncode == 0, cut.stderr
@@ -1481,7 +1513,7 @@ def test_removing_an_engine_waits_for_its_answers(
             assert stream["status"] == 200 and stream["whole"], stream
             # A removal isn't a revocation: an answer not yet streamed finishes too.
             whole = unstreamed.result()
-            assert whole["whole"], whole
+            assert whole["whole"], (whole, measured)
             deadline = max(stream["ended"], whole["ended"]) + 10
             while loaded(removed):
                 assert time.monotonic() < deadline, (
