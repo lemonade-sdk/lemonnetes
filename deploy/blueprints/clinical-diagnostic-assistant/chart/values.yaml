@@ -15,18 +15,19 @@ storage:
     storageClassName: local-path
     size: 4Gi
 corsOrigins: http://localhost:8080
-# Requests near each container's measured peak, limits with headroom, and no CPU limit.
+# Memory requests near each container's measured peak, and limits with headroom. 100m of CPU each, as the other
+# blueprints ask, with no CPU limit, so the blueprint fits beside Lemonnetes on a 4-core node.
 ner:
   resources:
-    requests: {cpu: "1", memory: 3Gi}
+    requests: {cpu: 100m, memory: 3Gi}
     limits: {cpu: null, memory: 5Gi}
 embedding:
   resources:
-    requests: {cpu: "1", memory: 384Mi}
+    requests: {cpu: 100m, memory: 384Mi}
     limits: {cpu: null, memory: 1Gi}
 orchestrator:
   resources:
-    requests: {cpu: 500m, memory: 384Mi}
+    requests: {cpu: 100m, memory: 384Mi}
     limits: {cpu: null, memory: 1Gi}
 ui:
   resources:
