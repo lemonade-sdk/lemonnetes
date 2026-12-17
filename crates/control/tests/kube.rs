@@ -238,6 +238,7 @@ impl Cluster {
             .args(["--show-only", "templates/cluster.yaml"])
             .args(["--show-only", "templates/operator.yaml"])
             .args(["--set", "gateway.image=example.com/l8s-gateway:test"])
+            .args(["--set", "slimImage=example.com/l8s-lemonade:test"])
             .args(["--set", "node=node-a", "--set", "tools.enabled=true"])
             .args(["--set", "devices=null", "--set", "backend=cpu"])
             .args(["--set", "clusterDNS.serviceIP=10.96.0.10"])
