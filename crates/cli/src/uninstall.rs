@@ -160,10 +160,12 @@ impl ThisHost {
                 .as_deref()
                 .or_else(|| kubeconfig_env.map(Path::new))
                 == Some(copy.as_path());
-        let k3s = if ours {
-            K3s::Server { present: server }
-        } else if token || (agent && (before || panic_unit)) {
+        // Join's token first: config.json can outlast a server l8s uninstalled on a host since
+        // joined to another.
+        let k3s = if token || (agent && (before || panic_unit)) {
             K3s::Agent { present: agent }
+        } else if ours {
+            K3s::Server { present: server }
         } else if (before || panic_unit) && !server && !agent {
             K3s::Left
         } else {
@@ -1033,6 +1035,13 @@ mod tests {
                 &[KERNEL_BEFORE][..],
                 &ours(),
                 K3s::Server { present: false },
+            ),
+            // A server l8s uninstalled, its config.json left, then joined to another cluster.
+            (
+                "joined-after-a-server",
+                &[K3S_AGENT_UNINSTALL, TOKEN_FILE, KERNEL_BEFORE][..],
+                &ours(),
+                K3s::Agent { present: true },
             ),
             (
                 "server-other-cluster",
