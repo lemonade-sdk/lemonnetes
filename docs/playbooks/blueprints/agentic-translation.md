@@ -99,6 +99,7 @@ jq -r 'select(.agent == "judge") | .content' translation.ndjson
 
 ```powershell
 $body = '{"context": {"source_language": "English", "target_language": "French", "source_text": "Alice and Bob share a small garden behind their house. Every spring they plant tomatoes, beans, and basil, and every summer they argue about who watered the plants last."}}'
+curl.exe -s --retry 30 --retry-delay 2 --retry-all-errors -o NUL http://localhost:5000/
 $turns = (Invoke-RestMethod -Method Post -ContentType "application/json" -Body $body http://localhost:5000/translate) -split "`n" | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }
 ($turns | Where-Object agent -eq "action" | Select-Object -Last 1).content
 ($turns | Where-Object agent -eq "judge").content

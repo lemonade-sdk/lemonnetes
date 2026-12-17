@@ -123,6 +123,7 @@ jq -r '.[1][-1].content[0].text' chat.json
 
 ```powershell
 $analysis = '{"data": ["AMD", "2025-12-01", "2026-11-30", "Moderate"], "session_hash": "shell"}'
+curl.exe -s --retry 30 --retry-delay 2 --retry-all-errors -o NUL http://localhost:7860/
 $id = (Invoke-RestMethod -Method Post -ContentType application/json -Body $analysis http://localhost:7860/gradio_api/call/run_analysis).event_id
 $report = (curl.exe -sfN "http://localhost:7860/gradio_api/call/run_analysis/$id" | Select-String "^data: " | Select-Object -Last 1).Line.Substring(6) | ConvertFrom-Json
 $report[0]

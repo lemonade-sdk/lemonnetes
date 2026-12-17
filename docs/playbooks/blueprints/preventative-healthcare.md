@@ -96,7 +96,7 @@ jq -r '.emails[0].content' campaign.json
 ```
 
 ```powershell
-$id = (curl.exe -sf -F "screening_task=Colonoscopy screening" -F "provider_name=Bob's clinic" -F "provider_email=bob@example.com" -F "provider_phone=555-0100" -F use_default_dataset=true http://localhost:8501/api/campaigns | ConvertFrom-Json).campaign_id
+$id = (curl.exe -sf --retry 30 --retry-delay 2 --retry-all-errors -F "screening_task=Colonoscopy screening" -F "provider_name=Bob's clinic" -F "provider_email=bob@example.com" -F "provider_phone=555-0100" -F use_default_dataset=true http://localhost:8501/api/campaigns | ConvertFrom-Json).campaign_id
 $tries = 0
 do { Start-Sleep 10; $run = Invoke-RestMethod "http://localhost:8501/api/campaigns/$id"; $tries++ } while ($run.status -eq "processing" -and $tries -lt 180)
 $run | Select-Object status, error, criteria, summary | ConvertTo-Json
