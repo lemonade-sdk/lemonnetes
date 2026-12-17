@@ -33,6 +33,9 @@ const SKEW_SECONDS: i64 = 30;
 const EXPIRY_WARNING_DAYS: i64 = 30;
 const CERT_MANAGER_WARNING_DAYS: i64 = 7;
 
+/// What to do when Lemonade's own container runs out of memory, the one container that loads models.
+const LEMONADE_OOM: &str = "its container ran out of memory, as when Lemonade sizes a model's context past the pod's limit: set a smaller one (docs/playbooks/troubleshooting.md, \"The pod restarts when it loads a model\")";
+
 /// What a pod's reasons and messages, or its events, say, and what to do; the first that matches
 /// is given. Never matched against a log, whose words are an app's own.
 const ADVICE: [(&str, &str); 11] = [
@@ -50,7 +53,7 @@ const ADVICE: [(&str, &str); 11] = [
     ),
     (
         "OOMKilled",
-        "its container ran out of memory, as when Lemonade sizes a model's context past the pod's limit: set a smaller one (docs/playbooks/troubleshooting.md, \"The pod restarts when it loads a model\")",
+        "its container ran out of memory, past its memory limit or its host's: raise the limit in the release's values, or free memory on the host",
     ),
     (
         "UnexpectedAdmissionError",
@@ -329,6 +332,25 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
             ),
         }
     };
+    let lemonade_oom = pod
+        .labels()
+        .get("app.kubernetes.io/component")
+        .map(String::as_str)
+        == Some("lemonade")
+        && status.container_statuses.iter().flatten().any(|c| {
+            c.name == "lemonade"
+                && c.last_state
+                    .as_ref()
+                    .and_then(|s| s.terminated.as_ref())
+                    .and_then(|t| t.reason.as_deref())
+                    == Some("OOMKilled")
+        });
+    if lemonade_oom {
+        return Some(Problem::new(format!(
+            "{}; {LEMONADE_OOM}",
+            text.trim_end_matches('.')
+        )));
+    }
     Some(Problem::new(with_advice(&text, namespace, Some(logs))))
 }
 
@@ -878,28 +900,47 @@ mod tests {
 
     #[test]
     fn a_crashing_container_points_at_its_log_or_its_fix() {
-        let crashing = |last: &str| {
+        let crashing = |component: &str, container: &str, last: &str| {
             pod(serde_json::json!({
-                "metadata": {"name": "lemonade-gateway-1", "labels": {"app.kubernetes.io/component": "gateway"}},
+                "metadata": {"name": format!("lemonade-{component}-1"), "labels": {"app.kubernetes.io/component": component}},
                 "status": {"phase": "Running", "containerStatuses": [{
-                    "name": "gateway", "ready": false, "restartCount": 3, "image": "i", "imageID": "",
+                    "name": container, "ready": false, "restartCount": 3, "image": "i", "imageID": "",
                     "state": {"waiting": {"reason": "CrashLoopBackOff", "message": "back-off 40s"}},
                     "lastState": {"terminated": {"exitCode": 137, "reason": last}}
                 }]}
             }))
         };
         assert_eq!(
-            pod_problem(&crashing("Error"), None, "lemonade")
+            pod_problem(&crashing("gateway", "gateway", "Error"), None, "lemonade")
                 .unwrap()
                 .text,
             "Pod lemonade-gateway-1: gateway CrashLoopBackOff, last ended Error: back-off 40s; l8s logs gateway says why"
         );
-        assert!(
-            pod_problem(&crashing("OOMKilled"), None, "lemonade")
-                .unwrap()
-                .text
-                .ends_with("set a smaller one (docs/playbooks/troubleshooting.md, \"The pod restarts when it loads a model\")")
+        // Only Lemonade loads models, so only its own container's OOM points at a model's context.
+        assert_eq!(
+            pod_problem(
+                &crashing("lemonade", "lemonade", "OOMKilled"),
+                None,
+                "lemonade"
+            )
+            .unwrap()
+            .text,
+            "Pod lemonade-lemonade-1: lemonade CrashLoopBackOff, last ended OOMKilled: back-off 40s; its container ran out of memory, as when Lemonade sizes a model's context past the pod's limit: set a smaller one (docs/playbooks/troubleshooting.md, \"The pod restarts when it loads a model\")"
         );
+        for (component, container) in [("gateway", "gateway"), ("lemonade", "register")] {
+            assert_eq!(
+                pod_problem(
+                    &crashing(component, container, "OOMKilled"),
+                    None,
+                    "lemonade"
+                )
+                .unwrap()
+                .text,
+                format!(
+                    "Pod lemonade-{component}-1: {container} CrashLoopBackOff, last ended OOMKilled: back-off 40s; its container ran out of memory, past its memory limit or its host's: raise the limit in the release's values, or free memory on the host"
+                )
+            );
+        }
     }
 
     #[test]
