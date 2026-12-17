@@ -1648,7 +1648,8 @@ jobs:
       - *rancher-desktop-download
       - *rancher-desktop-install
 
-      # The upgraded install requests 7,826 MiB before system pods, past WSL's default of half the runner's 16 GB.
+      # The upgraded install requests 7,858 MiB before system pods: Lemonade's pod at the chart's 4 slots, which the base
+      # release's values keep, and the gateway's. A Node under WSL's default of half the runner's 16 GB allocates 7,775.
       - *wsl-memory
 
       - *rancher-desktop-start
