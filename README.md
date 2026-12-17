@@ -20,39 +20,30 @@
 One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale. It's for a group sharing AI on its own computers, such as a family, a class, a lab, or a team at work.
 
 - **A key per person,** over HTTPS, that apps for OpenAI's and Anthropic's APIs already accept.
-- **Data kept apart by label:** give a key a label, such as `research`, and its conversations run only on engines of exactly that label, which share no process and no cache with another label's.
+- **Data kept apart by label:** a key labeled, say, `research` reaches only engines of exactly that label, which share no process or cache with another's.
 - **One URL, from one host to several:** start on one Linux or Windows computer, and join more Linux hosts as you grow; the gateway spreads the load.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
-Its engines are Lemonade's: on a Strix Halo's GPU, with the engine alone, Qwen3-30B-A3B writes 80.00 tokens a second after a 1,995-token prompt ([findings](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)). With 62.5 GiB for its GPU, a Strix Halo fits 7 engines of Qwen3-4B-Instruct-2507, or 3 of Qwen3-30B-A3B-Instruct-2507, at a `ctxSize`, the tokens one request may hold, of 8,192, and 4 slots each, as the chart's [memory check](docs/playbooks/models.md#size-engines) counts them.
+Its engines are Lemonade's. On a Strix Halo's GPU, Qwen3-30B-A3B writes 80 tokens a second, one request at a time ([measured](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
+
+With 62.5 GiB for its GPU, a Strix Halo fits 7 engines of Qwen3-4B-Instruct-2507, or 3 of Qwen3-30B-A3B-Instruct-2507, at 8,192 tokens and 4 slots each, by the chart's [memory check](docs/playbooks/models.md#size-engines).
 
 <!-- A terminal capture: l8s install through the first reply, recorded headless on the release's build. -->
 
 ## How it fits together
 
 ```mermaid
-flowchart TB
-  clients["Apps on people's computers: curl, the OpenAI SDKs, Goose, Continue, Claude Code"]
-  browsers["People's browsers"]
-  subgraph host["A host, or several in one K3s cluster"]
-    gateway["Gateway, with control in its process"]
-    lemonade["Lemonade: an engine per label and model, each its own process"]
-    openwebui["Open WebUI: a chat app per person, reaching only the gateway"]
-    tools["Tools through /mcp: agentgateway, the code runner, and the docs fetcher"]
-    coder["Coder's control plane and PostgreSQL"]
-    workspaces["Workspaces: a restricted pod per person, reaching only the gateway and Coder"]
-  end
-  clients -->|"HTTPS on 13308, a key per person"| gateway
-  openwebui -->|"HTTPS on 13308, a person's key"| gateway
-  workspaces -->|"HTTPS on 13308, the person's key"| gateway
-  gateway -->|"/mcp"| tools
-  browsers --> openwebui
-  gateway -->|"exact label"| lemonade
-  workspaces -->|"Coder's workspace agent connects out"| coder
-  browsers --> coder
-  lemonade --- gpu["GPU"]
+flowchart LR
+  apps["Apps"] -->|"a key per person"| gateway["Gateway"]
+  webui["Open WebUI"] --> gateway
+  workspaces["Agents' workspaces"] --> gateway
+  gateway --> tools["Tools"]
+  gateway -->|"exact label"| lemonade["Lemonade engines"]
+  lemonade --> gpu["GPU"]
 ```
+
+[design.md](docs/design.md#what-the-first-release-does) has the full picture.
 
 <!-- A dashboard screenshot, recorded headless on the release's build. -->
 
@@ -164,15 +155,24 @@ A request sent before the model finishes loading waits for it. Any OpenAI-compat
 
 ## How it compares
 
-Other projects' cells come from their own docs; a dash marks what we didn't find there. [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus), also from lemonade-sdk, is a self-hosted mesh VPN that connects machines over an encrypted private network; Lemonnetes joins machines into one Kubernetes cluster that places engines and issues keys. [Spur](https://github.com/ROCm/spur), from ROCm, is a job scheduler in Rust, compatible with Slurm's CLI, REST API, and C FFI, with WireGuard mesh networking and GPU-first scheduling, and a binary per component; where Lemonnetes uses Kubernetes, through K3s, to place engines and issue keys, Spur schedules jobs, as Slurm does. [llm-d](https://github.com/llm-d/llm-d), a CNCF sandbox project, is a Kubernetes-native distributed inference serving stack that sits above model servers such as vLLM and SGLang and routes requests across their replicas by prefix cache and load; Lemonnetes runs Lemonade's engines instead, behind a gateway that gives each person a key and each set of data tags engines of its own. Sandbox projects sit a layer below: [E2B](https://github.com/e2b-dev/E2B) runs AI-generated code in isolated sandboxes in its cloud, or on infrastructure you deploy with Terraform, and [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox), a Kubernetes SIG Apps project that Lemonnetes's code runner uses, manages isolated pods and leaves isolation to runtimes such as gVisor or Kata Containers. [LLMKube](https://github.com/defilantech/LLMKube), an Apache-2.0 Kubernetes operator with a pre-1.0 API, deploys local models on NVIDIA, AMD, Intel, and Apple Silicon hosts from one spec, running a Mac's as native processes that its Metal Agent registers with the cluster behind an ordinary Service; Lemonnetes runs on Linux and Windows hosts, and adds a key per person and engines per set of data tags.
+How Lemonnetes compares with other ways to serve local models to a group. Other projects' cells come from their own docs; a dash marks what we didn't find there.
 
 | | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM | Lemonade Nexus |
 | --- | --- | --- | --- | --- | --- |
-| **Keys** | One per person, with a label and an expiry | Two for the whole server: a regular key and an admin key | Open WebUI: one per account, acting as that person; Ollama's local API takes none | LiteLLM: virtual keys per person or team, with budgets and expiry; vLLM: server-wide keys | An Ed25519 identity for every server and client, with passkeys |
-| **Who may use which model** | A key reaches only the engines of exactly its label | — | Open WebUI: private models shared with chosen groups or people | LiteLLM: each key's list of models | — |
-| **Several machines, one URL** | Hosts join one cluster, and the gateway spreads requests | — | Open WebUI: several Ollama servers, one picked at random per request | vLLM: data parallel across nodes behind one entry point; LiteLLM: load balancing across a model's deployments | An encrypted mesh between machines, peer to peer, with relays |
-| **Hardware** | Lemonade's; tested on AMD GPUs, with Vulkan or ROCm, and the CPU | llama.cpp on the CPU, Vulkan, ROCm, CUDA, and Metal; FastFlowLM on the NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs | A packaged Linux server, with AMD SEV-SNP for its top tier; clients on desktops, iOS, and Android |
-| **Agents and tools** | A Coder workspace per person, running Claude Code under managed settings, reaching only the gateway and Coder; MCP tools at the key's label, each code run in a new sandbox with no network, and internet tools for public keys only | `lemonade launch claude` runs Claude Code on your computer; `/mcp` offers Lemonade's models as tools, behind the server's key when one is set | Ollama: `ollama launch` runs Claude Code, Codex, and others on your computer; Open WebUI: tools and MCP, with workspace tools running in its own server unless its Tool Sandbox is on, and a container per person only through its enterprise Terminals | LiteLLM: an MCP gateway, with servers allowed by key, team, or organization; vLLM: tool calling | — |
+| **Keys** | One per person, with a label and expiry | Two per server: regular and admin | Open WebUI: one per account; Ollama: none | LiteLLM: per person or team, with budgets | An Ed25519 identity per server and client |
+| **Who may use which model** | Only engines of exactly the key's label | — | Open WebUI: models shared with groups or people | LiteLLM: a model list per key | — |
+| **Several machines, one URL** | Hosts join one cluster; the gateway spreads requests | — | Open WebUI: several Ollama servers, picked at random | vLLM: data parallel; LiteLLM: load balancing | An encrypted peer-to-peer mesh, with relays |
+| **Hardware** | Lemonade's; tested on AMD GPUs and CPUs | CPU, Vulkan, ROCm, CUDA, Metal, and NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs | Linux servers; clients on desktop and mobile |
+| **Agents and tools** | Claude Code workspaces; sandboxed MCP tools per label | `lemonade launch claude`; models as MCP tools | `ollama launch`; Open WebUI's tools and MCP | LiteLLM: an MCP gateway per key; vLLM: tool calling | — |
+
+Related projects:
+
+- [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus): lemonade-sdk's self-hosted mesh VPN; Lemonnetes joins machines into one Kubernetes cluster instead.
+- [Spur](https://github.com/ROCm/spur): ROCm's Slurm-compatible job scheduler in Rust; Lemonnetes serves models through Kubernetes, not jobs.
+- [llm-d](https://github.com/llm-d/llm-d): a CNCF sandbox stack routing requests across vLLM and SGLang replicas; Lemonnetes runs Lemonade's engines.
+- [E2B](https://github.com/e2b-dev/E2B): sandboxes for AI-generated code, in its cloud or yours; a layer below Lemonnetes's tools.
+- [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox): Kubernetes SIG Apps' isolated pods for agents, which Lemonnetes's code runner uses.
+- [LLMKube](https://github.com/defilantech/LLMKube): a Kubernetes operator deploying local models, Macs included; Lemonnetes adds a key per person and engines per label.
 
 ## Learn more
 
