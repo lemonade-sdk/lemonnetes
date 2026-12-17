@@ -47,7 +47,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 fi
 
 fetch() {
-  curl -fsSL -o "$3" "$1"
+  curl -fsSL --retry 5 --retry-all-errors -o "$3" "$1"
   echo "$2  $3" | sha256sum -c -
 }
 
@@ -60,7 +60,7 @@ case "$flavor" in
     sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
     sudo install -m 600 "$k3s/audit.yaml" "$(k3s_file audit-policy-file)"
     sudo install -m 600 "$k3s/psa.yaml" "$(k3s_file admission-control-config-file)"
-    INSTALL_K3S_VERSION="$version" INSTALL_K3S_SYMLINK=force \
+    CURL_HOME=$(cd "$(dirname "$0")/../curl" && pwd) INSTALL_K3S_VERSION="$version" INSTALL_K3S_SYMLINK=force \
       INSTALL_K3S_EXEC="$(tr '\n' ' ' < "$k3s/server.args")$(tr '\n' ' ' < "$k3s/kubelet.args")$(cli_pin K3S_NETWORKS)" sh "$RUNNER_TEMP/k3s-install.sh"
     (umask 077 && sudo k3s kubectl config view --raw | tee "$kubeconfig" >/dev/null)
     ;;

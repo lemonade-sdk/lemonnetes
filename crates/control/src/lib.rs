@@ -25,7 +25,9 @@ pub use call::{
     Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
     ThinkingSwitch,
 };
-pub use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, STALE_AFTER, Stores, TAGS_HEADER};
+pub use control::{
+    Control, DEFAULT_MAX_SESSION_LIFETIME, MemoryRefusal, STALE_AFTER, Stores, TAGS_HEADER,
+};
 pub use watch::Agentgateway;
 pub use wire::{KeyHash, Name, WireError};
 
