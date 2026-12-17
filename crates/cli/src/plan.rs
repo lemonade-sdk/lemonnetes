@@ -24,7 +24,7 @@ use kube::{Api, Client};
 use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
-use crate::fits::Fits;
+use crate::fits::{Fits, may_run_on};
 use crate::install::{
     self, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, INSTALLED_BY, KUBERNETES_MINIMUM,
     RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, amd_device_plugin, check_helm,
@@ -495,7 +495,7 @@ impl fmt::Display for Kube {
                 deployment,
             } => write!(
                 f,
-                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
+                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::RegistryTls {
@@ -532,7 +532,7 @@ impl fmt::Display for Kube {
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
-                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node has",
+                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Crds(path) => write!(
@@ -1596,7 +1596,7 @@ pub fn unready(engines: &[ModelDeployment]) -> Vec<(String, String)> {
 /// A pod the scheduler found no Node with free memory for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ShortOfMemory {
-    /// It requests more than any Node's allocatable memory, so it can't ever start.
+    /// It requests more than the allocatable memory of any Node it may run on, so it can't ever start.
     Never(String),
     /// Some Node could hold it once memory frees, as when an upgrade's old pod ends or an
     /// autoscaler adds a Node.
@@ -1628,8 +1628,9 @@ pub fn bytes(quantity: &str) -> Option<f64> {
 }
 
 /// Whether one of `pods` waits because the scheduler found no Node with the memory it requests, and
-/// whether any of `nodes` could ever hold it, which only a Node's allocatable memory, read, can rule
-/// out; with how to give WSL more where a Node runs in it, as Rancher Desktop's on Windows does.
+/// whether any of `nodes` it may run on could ever hold it, which only a Node's allocatable memory,
+/// read, can rule out; with how to give WSL more where a Node runs in it, as Rancher Desktop's on
+/// Windows does.
 pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let (pod, message) = pods.iter().find_map(|pod| {
         pod.status
@@ -1658,6 +1659,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let requested = requests.iter().filter_map(|q| bytes(q)).sum::<f64>();
     let largest = nodes
         .iter()
+        .filter(|n| pod.spec.as_ref().is_none_or(|spec| may_run_on(spec, n)))
         .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
         .reduce(f64::max);
     let fix = memory_fix(nodes);
@@ -1666,7 +1668,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let message = message.trim();
     Some(if largest.is_some_and(|largest| requested > largest) {
         ShortOfMemory::Never(format!(
-            "{name}'s pod requests {requested_text} of memory, more than any Node's allocatable memory: {message} To fit it, {fix}"
+            "{name}'s pod requests {requested_text} of memory, more than the allocatable memory of any Node it may run on: {message} To fit it, {fix}"
         ))
     } else {
         ShortOfMemory::ForNow(format!(
@@ -1888,7 +1890,7 @@ mod tests {
         // Other tests may add Nodes to the cluster meanwhile, so only the memory counts.
         assert!(
             refused.contains(
-                "'s pod requests 1000Ti of memory, more than any Node's allocatable memory: "
+                "'s pod requests 1000Ti of memory, more than the allocatable memory of any Node it may run on: "
             ) && refused.contains("Insufficient memory"),
             "{refused}"
         );
@@ -2179,7 +2181,7 @@ mod tests {
             panic!("a request past every Node's allocatable memory should stop the wait")
         };
         assert!(
-            never.starts_with("too-big-6f7c9d's pod requests 1000Ti of memory, more than any Node's allocatable memory:"),
+            never.starts_with("too-big-6f7c9d's pod requests 1000Ti of memory, more than the allocatable memory of any Node it may run on:"),
             "{never}"
         );
         assert!(
@@ -2216,6 +2218,45 @@ mod tests {
         assert_eq!(bytes("16314040Ki"), Some(16_314_040.0 * 1024.0));
         assert_eq!(bytes("1000Ti"), Some(1000.0 * 1024f64.powi(4)));
         assert_eq!(bytes("500m"), Some(0.5));
+    }
+
+    #[test]
+    fn a_rollout_stops_for_a_pod_past_the_memory_of_the_node_it_s_pinned_to() {
+        // Pinned to host-a by name, as the chart pins Lemonade, however large host-b is.
+        let pinned: Pod = serde_json::from_value(serde_json::json!({
+            "metadata": {"name": "pinned-6f7c9d"},
+            "spec": {
+                "containers": [{"name": "lemonade", "resources": {"requests": {"memory": "8Gi"}}}],
+                "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+                    {"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["host-a"]}]}]}}}
+            },
+            "status": {"phase": "Pending", "conditions": [{
+                "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                "message": "0/2 nodes are available: 1 Insufficient memory, 1 node(s) didn't match Pod's node affinity/selector."
+            }]}
+        }))
+        .unwrap();
+        let node = |name: &str, allocatable: &str| -> Node {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": name},
+                "status": {"allocatable": {"memory": allocatable}}
+            }))
+            .unwrap()
+        };
+        let Some(ShortOfMemory::Never(never)) = short_of_memory(
+            std::slice::from_ref(&pinned),
+            &[node("host-a", "4Gi"), node("host-b", "32Gi")],
+        ) else {
+            panic!("a pod past the memory of the one Node it may run on should stop the wait")
+        };
+        assert!(
+            never.starts_with("pinned-6f7c9d's pod requests 8Gi of memory, more than the allocatable memory of any Node it may run on:"),
+            "{never}"
+        );
+        assert!(matches!(
+            short_of_memory(&[pinned], &[node("host-a", "16Gi"), node("host-b", "32Gi")]),
+            Some(ShortOfMemory::ForNow(_))
+        ));
     }
 
     #[test]
