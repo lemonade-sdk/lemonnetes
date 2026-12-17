@@ -146,9 +146,11 @@ impl ThisHost {
         ]
         .map(|path| os == Os::Linux && root.join(path.trim_start_matches('/')).exists());
         // l8s install records its kubeconfig in config.json; the several-hosts playbook, without
-        // it, has KUBECONFIG name l8s's copy of K3s's.
+        // it, has KUBECONFIG name l8s's copy of K3s's. A context, as l8s install --no-k3s records,
+        // names another cluster, as install's own check takes it.
         let copy = settings.dirs.config.join("kubeconfig");
         let ours = os == Os::Linux
+            && settings.context.is_none()
             && settings
                 .kubeconfig
                 .as_deref()
@@ -1007,12 +1009,21 @@ mod tests {
                 .k3s
         };
         let playbook = found("/home/alice/.config/l8s/kubeconfig");
+        // l8s install --no-k3s records a context, even at l8s's own kubeconfig's path.
+        let no_k3s = ThisHost::this(
+            &settings(Some("/home/alice/.config/l8s/kubeconfig"), Some("work")),
+            None,
+            &root,
+        )
+        .unwrap()
+        .k3s;
         let other = found("/home/alice/.kube/config");
         let several = found("/home/alice/.config/l8s/kubeconfig:/home/alice/.kube/config");
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(playbook, SERVER);
         assert_eq!(other, K3s::Elsewhere);
         assert_eq!(several, K3s::Elsewhere);
+        assert_eq!(no_k3s, K3s::Elsewhere);
     }
 
     #[test]
