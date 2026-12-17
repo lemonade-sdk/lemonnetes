@@ -1162,6 +1162,7 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade
     assert available() == before
 
 
+@pytest.mark.upgrades
 def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
     node = "k3d-l8s-agent-0"
     upgrade = ["helm", "-n", "lemonade", "upgrade", "lemonade", str(CHART)]
@@ -1200,6 +1201,7 @@ def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
         scale(node, 1)
 
 
+@pytest.mark.upgrades
 @pytest.mark.timeout(2 * UPGRADE_TIMEOUT, method="thread")
 def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     values = json.loads(
@@ -1255,6 +1257,7 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
         )
 
 
+@pytest.mark.upgrades
 @pytest.mark.timeout(3 * UPGRADE_TIMEOUT, method="thread")
 def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and_one_removed_takes_them_off(
     gateway,
@@ -1401,6 +1404,7 @@ def rolled_back(revision: int) -> None:
         kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
 
 
+@pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
 def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
     legal = os.environ.get("KEY_LEGAL")
@@ -1444,6 +1448,7 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
     )
 
 
+@pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
 def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
     gateway, keys

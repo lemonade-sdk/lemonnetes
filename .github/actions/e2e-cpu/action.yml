@@ -29,11 +29,11 @@ inputs:
   suites:
     description: >-
       What to run once Lemonnetes is installed: all; smoke, the tests marked smoke and the NetworkPolicy check; read, the suites
-      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download-upgrade,
-      the download tests of failed upgrades, their recovery, and rollbacks; download-change, the download tests of file, model,
-      and build changes, and of Lemonade's pin checks; download-removal, the download test of an engine removed while it
-      answers; download-rollout, the download tests of engine and settings changes and rollbacks while engines answer; or none,
-      for a job whose own steps come next.
+      that leave the install as it is; upgrade, the NetworkPolicy check and the tests that upgrade, the gateway's, or with hosts
+      the hosts'; download-upgrade, the download tests of failed upgrades, their recovery, and rollbacks; download-change, the
+      download tests of file, model, and build changes, and of Lemonade's pin checks; download-removal, the download test of an
+      engine removed while it answers; download-rollout, the download tests of engine and settings changes and rollbacks while
+      engines answer; or none, for a job whose own steps come next.
     default: all
   engines:
     description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, hosts.yaml's engines replace them. A test marked with engines the install doesn't declare is deselected.
@@ -475,6 +475,7 @@ runs:
             tools=()
             options+=(--upgrades)
             markers="upgrades${markers:+ and $markers}"
+            [ "$HOSTS" != true ] || files=(tests/e2e/test_hosts.py)
             ;;
         esac
         # The tools' tests reach neither Lemonade nor its engines, and an upgrade restarts only Lemonade, so they run
