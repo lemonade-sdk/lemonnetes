@@ -1536,3 +1536,55 @@ def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
         assert version.strip() == "b12972", version
     finally:
         roll_back(revision)
+
+
+@pytest.mark.download_change
+def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
+    gateway, finance_key
+):
+    model = values()["models"][0]["name"]
+    pod = lemonade_pod()
+    name = pod["metadata"]["name"]
+    (container,) = [c for c in pod["spec"]["containers"] if c["name"] == "lemonade"]
+    engines = [
+        item["metadata"]["name"]
+        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+            "items"
+        ]
+        if "finance" in item["spec"]["trustedFor"]
+    ]
+    for engine in engines:
+        kubectl(
+            "exec",
+            name,
+            "-c",
+            "lemonade",
+            "--",
+            "sh",
+            "-c",
+            'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
+            f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
+        )
+    assert not any(loaded(engine) for engine in engines), engines
+    # Lemonade's own pre-stop drain, run without stopping it: the answer, sent during the drain's
+    # first pause, still waits for its engine's load when the drain first looks.
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        drain = pool.submit(
+            kubectl,
+            "exec",
+            name,
+            "-c",
+            "lemonade",
+            "--",
+            *container["lifecycle"]["preStop"]["exec"]["command"],
+        )
+        time.sleep(1.5)
+        answer = pool.submit(asked, gateway, finance_key, model)
+        first, _ = concurrent.futures.wait(
+            [drain, answer], return_when=concurrent.futures.FIRST_COMPLETED
+        )
+        assert first == {answer}, (
+            drain.exception() or "the drain ended while an answer waited for a load"
+        )
+        answer.result()
+        drain.result()
