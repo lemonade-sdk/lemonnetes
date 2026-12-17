@@ -2252,7 +2252,7 @@ jobs:
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2325,6 +2325,29 @@ jobs:
           [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].restartCount}')" = 0 ]
           refused=$(k run privileged --image=busybox --privileged --restart=Never --dry-run=server -- true 2>&1 || true)
           grep -q 'violates PodSecurity "restricted:latest"' <<< "$refused"
+
+      - name: l8s uninstall keeps the K3s l8s install found running, with the pod and Secret from before it, and removes Lemonnetes; then --remove-k3s removes K3s
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh "l8s uninstall over K3s it found running"
+          k() { sudo k3s kubectl "$@"; }
+          [ "$(jq -r .k3s ~/.config/l8s/config.json)" = adopted ]
+          container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
+          "$RUNNER_TEMP/l8s" uninstall 2> "$RUNNER_TEMP/uninstall.txt"
+          cat "$RUNNER_TEMP/uninstall.txt"
+          grep -qF 'K3s, which l8s install found running here' "$RUNNER_TEMP/uninstall.txt"
+          systemctl is-active --quiet k3s || { echo "::error::l8s uninstall stopped the K3s l8s install found running"; exit 1; }
+          [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')" = "$container" ] ||
+            { echo "::error::l8s uninstall took the pod that ran before l8s install"; exit 1; }
+          [ "$(k -n kube-system get secret kept -o jsonpath='{.data.value}' | base64 -d)" = l8s-kept-value ] ||
+            { echo "::error::l8s uninstall took the Secret from before l8s install"; exit 1; }
+          [ -z "$(helm --kubeconfig ~/.config/l8s/kubeconfig -n lemonade list -aq)" ]
+          [ -z "$(k get deployment,statefulset,job -A -l app.kubernetes.io/instance=lemonade -o name)" ]
+          "$RUNNER_TEMP/l8s" uninstall --remove-k3s
+          if systemctl is-active --quiet k3s || [ -e /usr/local/bin/k3s ] || sudo test -e /var/lib/rancher/k3s; then
+            echo "::error::l8s uninstall --remove-k3s left K3s"; exit 1
+          fi
+          [ "$(jq -r '.k3s // "none"' ~/.config/l8s/config.json)" = none ]
 
       - name: Cluster state
         if: ${{ !success() }}
