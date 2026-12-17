@@ -88,11 +88,20 @@ def checked(lines, path, first):
     """
     out = []
     depth = 0
+    here = None
     for number, line in enumerate(lines, first):
         out.append(line)
+        # A here-string's lines are its text, up to the line that starts with its closing "@ or '@.
+        if here:
+            if not line.startswith(here):
+                continue
+            here = None
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         depth += sum(line.count(c) for c in "({") - sum(line.count(c) for c in ")}")
+        if line.rstrip().endswith(('@"', "@'")):
+            here = line.rstrip()[-1] + "@"
+            continue
         if depth == 0 and not line.rstrip().endswith(("|", "`")):
             text = line.strip().replace("'", "''")
             out.append(
