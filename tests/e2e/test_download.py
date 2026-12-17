@@ -1645,7 +1645,8 @@ def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
 def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     through, gateway, finance_key
 ):
-    model = values()["models"][0]["name"]
+    installed = values()
+    model = installed["models"][0]["name"]
     pod = lemonade_pod()
     name = pod["metadata"]["name"]
     (container,) = [c for c in pod["spec"]["containers"] if c["name"] == "lemonade"]
@@ -1656,6 +1657,14 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         ]
         if "finance" in item["spec"]["trustedFor"]
     ]
+    # A Lemonade the test before restarted takes work once the gateway reads its registrations; until
+    # then an answer waits in the gateway, not on a load.
+    until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
+    # The gateway then loads each engine ahead, which would load one again after the unload below.
+    deadline = time.monotonic() + 300
+    while not all(loaded(engine) for engine in engines):
+        assert time.monotonic() < deadline, engines
+        time.sleep(2)
     for engine in engines:
         kubectl(
             "exec",
