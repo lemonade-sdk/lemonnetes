@@ -127,6 +127,14 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\n *revision=/etc/lemonade/\$\{pins%\.sha256\}\.revision\n *if \[ -e "\$revision" \] && \[ "\$\{root##\*/\}" != "\$\(cat "\$revision"\)" \]; then\n *stale=\$\{root%/snapshots/\*\}\n'
 
+  - it: moves a repository aside whole when a file in its listed snapshot directory differs, since Lemonade counts a standing directory as downloaded
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *\[ -z "\$stale" \] \|\| \[ ! -d "\$listed" \] \|\| stale=\$\{root%/snapshots/\*\}\n *fi\n'
+
   - it: fails at once on a snapshot from another Hugging Face revision than its pin, naming both, before it reads the files
     template: download.yaml
     documentIndex: 2
@@ -196,7 +204,7 @@ tests:
           pattern: '\nrestore\(\) \{\n *\[ -s "\$aside\.txt" \] \|\| return 0\n *while IFS=''\|'' read -r file kept; do rm -rf "\$file" && mv "\$kept" "\$file"; done < "\$aside\.txt"\n(.*\n){2}\}\nrestore\ntrap restore EXIT\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -n "\$root" \] \|\| continue\n(.*\n){4} *stale=\$\( \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \| sed "s\|\^\|\$root/\|"\)\n(.*\n){1} *printf ''%s\\n'' "\$stale" \| while read -r path; do\n *\[ -n "\$path" \] && \{ \[ -e "\$path" \] \|\| \[ -L "\$path" \]; \} \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$path" "\$kept" && echo "\$path\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -n "\$root" \] \|\| continue\n(.*\n){4} *stale=\$\( \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \| sed "s\|\^\|\$root/\|"\)\n(.*\n){2} *printf ''%s\\n'' "\$stale" \| while read -r path; do\n *\[ -n "\$path" \] && \{ \[ -e "\$path" \] \|\| \[ -L "\$path" \]; \} \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$path" "\$kept" && echo "\$path\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
 
   - it: records, before its imports, what it may still delete and what it declares, so a failed run can't lose track
     template: download.yaml
