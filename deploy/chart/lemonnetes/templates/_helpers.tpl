@@ -1274,6 +1274,8 @@ precheck() {
       grep -v ': OK$' "$state/sums" >> "$state/differ"
       [ "$snapshot" != "$served" ] || grep -q ': FAILED$' "$state/sums" || missing=$snapshot
     done
+    {{- /* A served snapshot gone whole, as when the download Job moves its repository aside for a new revision. */}}
+    [ -n "$missing" ] || [ -z "$served" ] || [ -e "$served" ] || missing=$served
     [ -n "$passed" ] || {
       cat "$state/differ"
       {{- /* As while the download Job moves them aside to download them again; the served snapshot stays on record.

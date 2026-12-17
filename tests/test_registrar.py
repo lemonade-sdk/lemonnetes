@@ -216,3 +216,12 @@ def test_a_model_whose_roles_are_all_only_missing_is_missing(tmp_path, rendered)
     status, said = precheck(tmp_path, rendered, "a-served", mmproj=True)
     assert status == 3, said
     assert f"l8s: {MODEL}'s mmproj files are missing" in said
+
+
+def test_a_served_snapshot_gone_whole_is_missing(tmp_path, rendered):
+    status, said = precheck(tmp_path, rendered, "a-served")
+    assert status == 3, said
+    assert (
+        f"l8s: {MODEL}'s main files are missing from {tmp_path}/hub/{REPO}/snapshots/a-served"
+        in said
+    )

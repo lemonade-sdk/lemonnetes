@@ -999,12 +999,12 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     assert pod["metadata"]["uid"] == before, "Lemonade restarted"
 
 
-@pytest.mark.download_change
-def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
-    declared, gateway, finance_key
-):
-    name = declared[0]["name"]
-    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+def serving_loaded(name: str) -> None:
+    """Waits until Lemonade serves a declared model's engines, then loads each of them.
+
+    Args:
+        name: The model's name in values.
+    """
     serving()
     until_ready(
         {
@@ -1013,9 +1013,7 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
             if e["model"] == name
         }
     )
-    path = pinned_path(declared[0])
-    before = lemonade_pod()["metadata"]["uid"]
-    # A load that fails while the file is gone can evict every engine Lemonade holds, so each starts loaded.
+    # A load that fails while a file is gone can evict every engine Lemonade holds, so each starts loaded.
     kubectl(
         "exec",
         "deploy/lemonade",
@@ -1028,6 +1026,44 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
         'curl -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
         '-d "{\\"model_name\\": \\"$engine\\"}" http://127.0.0.1:13305/api/v1/load || exit 1; done',
     )
+
+
+@pytest.mark.download_change
+def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
+    declared, gateway, finance_key
+):
+    name = declared[0]["name"]
+    serving_loaded(name)
+    snapshot = pinned_path(declared[0]).rsplit("/", 1)[0]
+    before = lemonade_pod()["metadata"]["uid"]
+    missing = f"l8s: user.{name}'s main files are missing from {snapshot}"
+    unloaded = f"l8s: user.{name}'s files changed since their check"
+    log = kubectl("logs", "deploy/lemonade", "-c", "register")
+    # As the download Job moves a repository aside whole when its revision pin changes, for longer than a pass.
+    moved = (
+        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; '
+        'mv "$0" "$aside" && sleep 20'
+    )
+    with Load(gateway, finance_key, name, threads=2, name="repository-aside") as load:
+        started = time.monotonic()
+        on_the_volume("sh", "-c", moved, snapshot.split("/snapshots/")[0])
+        ended = time.monotonic()
+    after = kubectl("logs", "deploy/lemonade", "-c", "register")
+    assert after.count(missing) > log.count(missing), after
+    assert after.count(unloaded) == log.count(unloaded), after
+    assert_whole(load.between(started, ended), name)
+    assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
+
+
+@pytest.mark.download_change
+def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
+    declared, gateway, finance_key
+):
+    name = declared[0]["name"]
+    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+    serving_loaded(name)
+    path = pinned_path(declared[0])
+    before = lemonade_pod()["metadata"]["uid"]
     gone = f"l8s: user.{name}'s main files are but its pins list {pinned}"
     unloaded = f"l8s: user.{name}'s files changed since their check"
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
