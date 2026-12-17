@@ -59,16 +59,16 @@ You need `kubectl`, Helm, and the `l8s` CLI. Run these in a clone of the reposit
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-testing.tar,rewrite-timestamp=true,name=l8s-bp-agentic-testing:0.5.4 deploy/blueprints/agentic-testing/image
-   tar -xOf l8s-bp-agentic-testing.tar index.json | jq -e '.manifests[0].digest == "sha256:8acc90f9a0b8dc48980c4b7b3b3cccfc9e83f79c1b0590b8490eb9e315b8da05"'
+   tar -xOf l8s-bp-agentic-testing.tar index.json | jq -e '.manifests[0].digest == "sha256:38ddd481a2384998517b47aa6b85b8c177d2150f17e5dea87ca395b34136b1ff"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-testing.tar,rewrite-timestamp=true,name=l8s-bp-agentic-testing:0.5.4 deploy/blueprints/agentic-testing/image
-   if ((tar -xOf l8s-bp-agentic-testing.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:8acc90f9a0b8dc48980c4b7b3b3cccfc9e83f79c1b0590b8490eb9e315b8da05") { throw "l8s-bp-agentic-testing.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-agentic-testing.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:38ddd481a2384998517b47aa6b85b8c177d2150f17e5dea87ca395b34136b1ff") { throw "l8s-bp-agentic-testing.tar isn't the image this playbook names" }
    ```
 
-   The first build downloads about 165 MiB: the 41 MiB `python:3.13-slim` and 123 MiB of Python packages. It writes a 161 MiB archive, and took 39 seconds here.
+   The first build downloads about 185 MiB: the 41 MiB `python:3.13-slim`, 123 MiB of Python packages, and 20 MB of Debian's package lists and updates. It writes a 167 MiB archive, and took 71 seconds here.
 
 4. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
@@ -83,7 +83,8 @@ You need `kubectl`, Helm, and the `l8s` CLI. Run these in a clone of the reposit
 [The kustomization](../../../deploy/blueprints/agentic-testing/chart/kustomization.yaml) and [its values](../../../deploy/blueprints/agentic-testing/chart/values.yaml) set:
 
 - **The model server:** the UI points at the key sidecar, `http://127.0.0.1:13309`, which adds bob's key to every request, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. The UI holds no key.
-- **The UI's image,** `l8s-bp-agentic-testing:0.5.4`, which step 3 builds: `python:3.13-slim`, by digest, with `imagePullPolicy: Never`, so Kubernetes never pulls it, and with the packages the chart installs from PyPI as it starts, pinned by hash. So the chart's `pip install` finds them all and downloads nothing. It has Pillow 13.0.0, which fixes critical vulnerabilities in the 12.3.0 that Streamlit 1.61.0 asks for.
+- **The UI's image,** `l8s-bp-agentic-testing:0.5.4`, which step 3 builds: `python:3.13-slim`, by digest, with `imagePullPolicy: Never`, so Kubernetes never pulls it, and with the packages the chart installs from PyPI as it starts, pinned by hash, and Debian's updates. It has no pip, whose vendored setuptools 70.3.0 Trivy flags. It has Pillow 13.0.0, which fixes critical vulnerabilities in the 12.3.0 that Streamlit 1.61.0 asks for.
+- **A start command without `pip install`.** The chart's runs it first, for the packages the image already holds. The kustomization starts the UI alone.
 - **The browser's image,** Playwright's MCP server, by digest. The chart names both images by tag alone.
 - **No usage statistics:** `STREAMLIT_BROWSER_GATHER_USAGE_STATS=false`, so the page sends none from your browser.
 - **Probes for the browser's server,** which the chart has none of: it gets traffic once its port answers, and restarts after its port misses 3 checks 20 seconds apart.

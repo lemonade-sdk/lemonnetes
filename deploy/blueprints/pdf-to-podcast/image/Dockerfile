@@ -16,7 +16,7 @@ FROM docker.io/amdenterpriseai/image-aimsb-pdf-to-podcast-application:0.3.0@sha2
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one Debian snapshot, with its security fixes, so a rebuild installs the same versions, and apt
 # checks the snapshot's signature. Move the date when a scan finds a fixed vulnerability.
-RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T000000Z|' \
+RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T160000Z|' \
       /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot \
   && apt-get update \
@@ -36,5 +36,7 @@ RUN sed -i 's/^    timeout: float = 150\.0$/    timeout: float = 900.0/' /app/ag
 # torch names its cache after the user, by getpwuid, and fails on importing docling's models without a passwd entry.
 RUN echo 'app:x:1000:1000::/tmp:/usr/sbin/nologin' >> /etc/passwd \
   && echo 'app:x:1000:' >> /etc/group
+# pip's vendored setuptools 70.3.0 fails the scan, and nothing runs pip once the image is built.
+RUN pip uninstall -y --root-user-action=ignore pip
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 USER 1000:1000

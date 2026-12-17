@@ -49,13 +49,13 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-translation.tar,rewrite-timestamp=true,name=l8s-bp-agentic-translation:0.8.10 deploy/blueprints/agentic-translation/image
-   tar -xOf l8s-bp-agentic-translation.tar index.json | jq -e '.manifests[0].digest == "sha256:0c4fce153ae814f30c587b1d39f73587119bd89358f5f7e9966f6afa9aace89c"'
+   tar -xOf l8s-bp-agentic-translation.tar index.json | jq -e '.manifests[0].digest == "sha256:32bf3790f77f914725f3c35035492a1d0753de8ecdd96a4ba3fb43b4bfc086b5"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-translation.tar,rewrite-timestamp=true,name=l8s-bp-agentic-translation:0.8.10 deploy/blueprints/agentic-translation/image
-   if ((tar -xOf l8s-bp-agentic-translation.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:0c4fce153ae814f30c587b1d39f73587119bd89358f5f7e9966f6afa9aace89c") { throw "l8s-bp-agentic-translation.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-agentic-translation.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:32bf3790f77f914725f3c35035492a1d0753de8ecdd96a4ba3fb43b4bfc086b5") { throw "l8s-bp-agentic-translation.tar isn't the image this playbook names" }
    ```
 
    The first build downloads about 350 MiB: AMD's 216 MiB image, 97 MiB of Python packages, and 36 MB of Debian packages. It writes a 331 MiB archive, and took 1 minute 29 seconds here.
@@ -73,7 +73,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 [The blueprint's folder](../../../deploy/blueprints/agentic-translation) sets, in [chart/values.yaml](../../../deploy/blueprints/agentic-translation/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/agentic-translation/chart/kustomization.yaml):
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key, so the app's container never holds the key.
-- **The image,** `l8s-bp-agentic-translation:0.8.10`, which step 3 builds from AMD's, by digest, with `imagePullPolicy: Never`, so Kubernetes never pulls it: a node without it shows `ErrImageNeverPull`. It adds tiktoken's `cl100k_base` encoding, which the app downloads otherwise to count and split the text, and fixes for the vulnerabilities a scan finds in AMD's image: Debian's updates, and newer Python packages, among them LangChain 1.7.0 and Transformers 5.27.1.
+- **The image,** `l8s-bp-agentic-translation:0.8.10`, which step 3 builds from AMD's, by digest, with `imagePullPolicy: Never`, so Kubernetes never pulls it: a node without it shows `ErrImageNeverPull`. It adds tiktoken's `cl100k_base` encoding, which the app downloads otherwise to count and split the text, and fixes for the vulnerabilities a scan finds in AMD's image: Debian's updates, and newer Python packages, among them LangChain 1.7.0 and Transformers 5.27.1. It removes pip, which the app doesn't run, and whose vendored setuptools 70.3.0 Trivy flags.
 - **Memory:** 256 MiB requested, and 1 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and a CPU, which it reserves whether the app uses them or not. The app's peak under [Measured](#measured) was 207 MiB.
 - **`HF_HUB_OFFLINE=1`,** so the app's look-up of the model's tokenizer on Hugging Face fails at once, and it counts with `cl100k_base` instead.
 - **The volume** from `local-path`, K3s's storage class. The chart's default class, `mlstorage`, is AMD's own.

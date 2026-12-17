@@ -24,5 +24,7 @@ RUN pip install --no-cache-dir --no-compile --disable-pip-version-check --root-u
 ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken PYTHONDONTWRITEBYTECODE=1
 # tiktoken checks the file against the SHA-256 it carries for cl100k_base.
 RUN python3 -c 'import tiktoken; tiktoken.get_encoding("cl100k_base")'
+# pip's vendored setuptools 70.3.0 fails the scan, and nothing runs pip once the image is built.
+RUN pip uninstall -y --root-user-action=ignore pip
 ENV HOME=/tmp
 USER 1000:1000

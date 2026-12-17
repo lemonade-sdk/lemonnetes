@@ -23,6 +23,13 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+      # The chart's start script runs pip install first, for the packages the image already holds, without pip.
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value:
+          - |
+            cd /app && \
+            streamlit run testing_ui.py --server.port=8501 --server.address=0.0.0.0
   - target:
       kind: Deployment
       name: aimsb-agentic-testing-at-playwright-mcp

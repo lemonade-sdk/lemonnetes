@@ -55,16 +55,16 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-pdf-to-podcast.tar,rewrite-timestamp=true,name=l8s-bp-pdf-to-podcast:0.3.0 deploy/blueprints/pdf-to-podcast/image
-   tar -xOf l8s-bp-pdf-to-podcast.tar index.json | jq -e '.manifests[0].digest == "sha256:855bb95b250df33b46f338b4d436db6e6fb6cf7fe277ca94d4b9849f0aa3e55f"'
+   tar -xOf l8s-bp-pdf-to-podcast.tar index.json | jq -e '.manifests[0].digest == "sha256:692f6f471df17338649bbbf7f332ce8816df8ff4cbd6ec604159a88ba3dae57a"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-pdf-to-podcast.tar,rewrite-timestamp=true,name=l8s-bp-pdf-to-podcast:0.3.0 deploy/blueprints/pdf-to-podcast/image
-   if ((tar -xOf l8s-bp-pdf-to-podcast.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:855bb95b250df33b46f338b4d436db6e6fb6cf7fe277ca94d4b9849f0aa3e55f") { throw "l8s-bp-pdf-to-podcast.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-pdf-to-podcast.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:692f6f471df17338649bbbf7f332ce8816df8ff4cbd6ec604159a88ba3dae57a") { throw "l8s-bp-pdf-to-podcast.tar isn't the image this playbook names" }
    ```
 
-   The first build downloads about 1,080 MiB: AMD's 841 MiB image, 219 MiB of Python packages, and 17 MiB of Debian packages. It writes a 1,073 MiB archive, and took 161 seconds here.
+   The first build downloads about 1,080 MiB: AMD's 841 MiB image, 219 MiB of Python packages, and 17 MiB of Debian packages. It writes a 1,073 MiB archive, and took 128 seconds here.
 
 4. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
@@ -93,7 +93,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 - **The model server:** the chat and speech services point at the key sidecar, `http://127.0.0.1:13309`, which adds bob's key to every request, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. The app holds only a placeholder key. Its `wait-for-tts` init container asks for `/v1/models` without a key, and gets it through the sidecar.
 - **The voices and speech model:** `APP_TTS_MODEL`, `APP_TTS_VOICE_1_DEFAULT`, and `APP_TTS_VOICE_2_DEFAULT` on the app, and `DEFAULT_VOICE_SPEAKER_1` and `_2` on the page.
 - **The worker, without a key:** it only converts PDFs, so the kustomization removes its init containers, which wait for the model, and it gets no sidecar.
-- **The app's and worker's image,** `l8s-bp-pdf-to-podcast:0.3.0`, which you build in step 3, by its tag, never pulled: AMD's, with two changes. Its chat client's limit of 150 seconds a request is 900, the gateway's 300 seconds' wait for a slot and 600 for the answer: the app sends a request again 5 times, then fails the podcast. And its Debian and Python packages are past the versions with a HIGH or CRITICAL vulnerability that has a fix, by Trivy, among them docling 2.142.0 in place of 2.64.1, and torch 2.10.0 in place of 2.9.1.
+- **The app's and worker's image,** `l8s-bp-pdf-to-podcast:0.3.0`, which you build in step 3, by its tag, never pulled: AMD's, with three changes. Its chat client's limit of 150 seconds a request is 900, the gateway's 300 seconds' wait for a slot and 600 for the answer: the app sends a request again 5 times, then fails the podcast. And its Debian and Python packages are past the versions with a HIGH or CRITICAL vulnerability that has a fix, by Trivy, among them docling 2.142.0 in place of 2.64.1, and torch 2.10.0 in place of 2.9.1. And it has no pip, which neither runs, and whose vendored setuptools 70.3.0 Trivy flags.
 - **AMD's other images,** by digest, pulled once. The chart names them by tag alone, pulled at every start.
 - **The volumes** from `local-path`, K3s's storage class, and the app's volume as `ReadWriteOnce`. The chart's defaults, `mlstorage` and `ReadWriteMany`, are AMD's own NFS. `ReadWriteOnce` serves the app and the worker on one host.
 - **Memory:** the app 512 MiB requested and 1 GiB at most, the worker 2.5 GiB and 6 GiB, the page 128 MiB and 512 MiB, and Redis 32 MiB and 256 MiB, each near its peak under [Measured](#measured), with no CPU limit. The chart asks for 2 GiB each for the app and the page, 8 GiB for the worker, and limits their CPU. The worker's peak came from converting a 4-page PDF: a longer one takes more.

@@ -29,6 +29,9 @@ RUN apt-get update \
   && playwright install-deps chromium \
   && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/alternatives.log /var/log/dpkg.log /var/cache/ldconfig/aux-cache /var/cache/fontconfig/* \
   && install -d -o 1000 -g 1000 /app
+# pip's vendored setuptools 70.3.0 fails the scan, and nothing runs pip once the image is built.
+RUN pip check \
+  && pip uninstall -y --root-user-action=ignore pip
 ENV HOME=/tmp
 USER 1000:1000
 # Fails the build if the copied revisions aren't the ones this Playwright runs.
