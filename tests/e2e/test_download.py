@@ -997,6 +997,34 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
+@pytest.mark.download_change
+def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared):
+    serving()
+    until_ready(
+        {
+            e["name"]: ("True", "EngineReady")
+            for e in values()["engines"]
+            if e["model"] == declared[0]["name"]
+        }
+    )
+    path = pinned_path(declared[0])
+    said = "l8s: Lemonade didn't answer in 30 s, so the next pass asks again"
+    log = kubectl("logs", "deploy/lemonade", "-c", "register")
+    # Lemonade reads each model file's header to list its models, so a pipe in the file's place holds every such
+    # call unanswered, until something opens the pipe to write, as this does after 60 s, before it puts the file back.
+    held = (
+        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -p "$0" ] || { exec 3<>"$0"; rm "$0"; }; '
+        '[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; mv "$0" "$aside" && mkfifo "$0" && sleep 60'
+    )
+    on_the_volume("sh", "-c", held, path)
+    after = kubectl("logs", "deploy/lemonade", "-c", "register")
+    assert after.count(said) > log.count(said), after
+    deadline = time.monotonic() + 120
+    while not lemonade_ready():
+        assert time.monotonic() < deadline, "Lemonade didn't come back into rotation"
+        time.sleep(1)
+
+
 def registered(name: str) -> bool:
     """Asks Lemonade whether it has registered a declared model.
 

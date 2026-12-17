@@ -1204,11 +1204,13 @@ trap 'exit 0' TERM INT
 {{ include "l8s.checkPins" . }}
 {{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them. */}}
 register() {
-  lemonade import "/etc/lemonade/$1" < /dev/null > "$state/import" 2>&1 ||
+  timeout 30 lemonade import "/etc/lemonade/$1" < /dev/null > "$state/import" 2>&1 || {
+    [ $? != 124 ] || echo "l8s: Lemonade didn't answer the import in 30 s" >> "$state/import"
     grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" "$state/import" || {
-    cat "$state/import"
-    echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "/etc/lemonade/$1") didn't register, for the reason Lemonade gives above"
-    return 1
+      cat "$state/import"
+      echo "l8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "/etc/lemonade/$1") didn't register, for the reason Lemonade gives above"
+      return 1
+    }
   }
 }
 {{- /* Each role of a model file and its repository's directory in Lemonade's cache, named as Lemonade names a Hugging Face
@@ -1231,7 +1233,7 @@ tag() {
         find -L "$hub/$repo" -type f -exec stat -L -c '%n %i %s %.9Y %.9Z' {} + 2>/dev/null
       done < "$state/tagged"
     else
-      curl -q -sf -H "$key" "$api/v1/models/$1/files?include_paths=true" | grep -o '"path":"[^"]*"' | cut -d'"' -f4 |
+      curl -q -sf --connect-timeout 5 --max-time 30 -H "$key" "$api/v1/models/$1/files?include_paths=true" | grep -o '"path":"[^"]*"' | cut -d'"' -f4 |
         while read -r path; do find -L "$path" -type f -exec stat -L -c '%n %i %s %.9Y %.9Z' {} + 2>/dev/null; done
     fi
   } | sha256sum | cut -c1-16
@@ -1292,8 +1294,13 @@ while :; do
   last=$stamp
   pending=yes
   work=
-  listed=$(curl -q -sf -H "$key" "$api/v1/models") || continue
-  health=$(curl -q -sf -H "$key" "$api/api/v1/health") || continue
+  {{- /* Each call to Lemonade answers from its state within seconds, and an unload Lemonade finishes though the call
+  ends, so a bound keeps a request Lemonade never answers from holding up every pass after it. */}}
+  listed=$(curl -q -sf --connect-timeout 5 --max-time 30 -H "$key" "$api/v1/models") &&
+    health=$(curl -q -sf --connect-timeout 5 --max-time 30 -H "$key" "$api/api/v1/health") || {
+    [ $? != 28 ] || echo "l8s: Lemonade didn't answer in 30 s, so the next pass asks again"
+    continue
+  }
   {{- /* Lemonade names a user model without its user. prefix, unless another model has the name. */}}
   registered=$(printf '%s' "$listed" | perl -MJSON::PP -0777 -ne 'for (@{decode_json($_)->{data}}) { $n = $_->{id}; $n = "user.$n" unless $n =~ /^user\./; print "$n\n" }')
   loaded=$(printf '%s' "$health" | perl -MJSON::PP -0777 -ne 'for (@{decode_json($_)->{all_models_loaded}}) { $n = $_->{model_name}; $n = "user.$n" unless $n =~ /^user\./; print "$n ", ($_->{is_busy} ? 1 : 0), "\n" }')
@@ -1304,7 +1311,7 @@ while :; do
   if [ -n "$desired" ]; then
     held=$(( $(printf '%s\n' "$desired" | grep -c .) + $(printf '%s' "$draining" | grep -c .) ))
     if [ "$held" != "$(cat "$state/held" 2>/dev/null)" ]; then
-      if curl -q -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" -H 'Content-Type: application/json' \
+      if curl -q -sf --connect-timeout 5 --max-time 30 -o /dev/null -H "Authorization: Bearer $LEMONADE_ADMIN_API_KEY" -H 'Content-Type: application/json' \
         -d "{\"max_loaded_models\": $held}" "$api/internal/set"; then
         echo "$held" > "$state/held"
       else
@@ -1314,7 +1321,7 @@ while :; do
   fi
   printf '%s\n' "$draining" | while read -r name busy; do
     [ "$busy" = 0 ] || continue
-    curl -q -sf -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$name\"}" "$api/api/v1/unload" &&
+    curl -q -sf --connect-timeout 5 --max-time 30 -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$name\"}" "$api/api/v1/unload" &&
       echo "l8s: unloaded $name, which values no longer list, once its answers ended"
   done
   {{- /* Each engine it registered while Lemonade keeps its registration, so a dropped engine loaded again after it unloaded
@@ -1333,12 +1340,12 @@ while :; do
     rm -f "$state/checked/$model" "$state/failed/$model"
     {{- /* Lemonade refuses a changed recipe or checkpoint under a name it has registered, so the old registration goes
     first, as in the download Job. */}}
-    if had=$(curl -q -sf -H "$key" "$api/v1/models/$model"); then
+    if had=$(curl -q -sf --connect-timeout 5 --max-time 30 -H "$key" "$api/v1/models/$model"); then
       printf '%s' "$had" | MODEL=$path perl -MJSON::PP -0777 -e '
         my $had = decode_json(<STDIN>); open my $file, "<", $ENV{MODEL} or die; my $want = decode_json(do { local $/; <$file> });
         my $json = JSON::PP->new->canonical;
         exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
-        lemonade delete "$model" < /dev/null
+        timeout 30 lemonade delete "$model" < /dev/null
     fi
     {{- /* 2 for files that differ from their pins, 3 for files missing, and 1 when Lemonade didn't register or answer,
     which the next pass tries again, since only the others can't pass unchanged. */}}
@@ -1367,7 +1374,7 @@ while :; do
       if [ -n "$serving" ] && [ "$result" = 2 ]; then
         touch "$state/unverified/$model"
         for engine in $serving; do
-          curl -q -sf -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$engine\"}" "$api/api/v1/unload"
+          curl -q -sf --connect-timeout 5 --max-time 30 -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$engine\"}" "$api/api/v1/unload"
         done
         echo "l8s: $model's files changed since their check, so Lemonade takes no requests until they match their pins again"
       elif [ -n "$serving" ]; then
@@ -1423,7 +1430,7 @@ check_pins() {
   gone=
   while read -r id role scope pins; do
     [ -z "$1" ] || [ "$id" = "$1" ] || continue
-    files=$(curl -q -sf -H "Authorization: Bearer ${LEMONADE_API_KEY:-none}" "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true") || {
+    files=$(curl -q -sf --connect-timeout 5 --max-time 30 -H "Authorization: Bearer ${LEMONADE_API_KEY:-none}" "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true") || {
       echo "l8s: Lemonade didn't list $id's files"
       return 1
     }
