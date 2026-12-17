@@ -54,6 +54,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 - **Engines as their own pods:** scaled to zero by KEDA; when a host's engines don't fit its GPU's memory, or labels mustn't trust each other's engines ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32), [proposal](docs/proposals/engine-pods.md)).
 - **GPU memory that Kubernetes counts:** when Kubernetes places an engine, or a host spills ([proposal](docs/proposals/gpu-memory-ledger.md)).
+- **Serving the engines that fit:** control grants a host's memory to its engines in a fixed order until the Node is full, and marks the rest `MemoryPastNode`; when a user asks for it.
 - **A prompt cache per Session:** when an engine takes a per-request cache key (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Lemonade's router within a label:** when a team asks.
 - **Lemonade's other recipes:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`, each once it passes the chart's recipe checks; Loom first, for the Strix Halo and the R9700.
