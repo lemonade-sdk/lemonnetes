@@ -1539,8 +1539,9 @@ def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
 
 
 @pytest.mark.download_change
+@pytest.mark.parametrize("through", ["gateway", "loopback"])
 def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
-    gateway, finance_key
+    through, gateway, finance_key
 ):
     model = values()["models"][0]["name"]
     pod = lemonade_pod()
@@ -1568,9 +1569,41 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     assert not any(loaded(engine) for engine in engines), engines
     shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
     assert script.startswith("sleep 2\n"), script
+    # Through the gateway, or to Lemonade's port from inside its pod, as through a port-forward.
+    (engine, *_) = kubectl(
+        "exec",
+        name,
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        f"awk '$3 == \"user.{model}\" {{ print $1 }}' /etc/lemonade/engines.txt",
+    ).split()
+    body = json.dumps(
+        {
+            "model": engine,
+            "messages": [{"role": "user", "content": "Say yes."}],
+            "max_tokens": 8,
+        }
+    )
     ended = []
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        answer = pool.submit(asked, gateway, finance_key, model)
+        if through == "gateway":
+            answer = pool.submit(asked, gateway, finance_key, model)
+        else:
+            answer = pool.submit(
+                kubectl,
+                "exec",
+                name,
+                "-c",
+                "lemonade",
+                "--",
+                "sh",
+                "-c",
+                'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
+                f"-d '{body}' http://127.0.0.1:13305/api/v1/chat/completions",
+            )
         answer.add_done_callback(ended.append)
         time.sleep(0.5)
         health = kubectl(
@@ -1604,6 +1637,8 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
             script.removeprefix("sleep 2\n"),
         )
         drain.add_done_callback(ended.append)
-        answer.result()
+        answered = answer.result()
         drain.result()
     assert ended == [answer, drain], "the drain ended while an answer waited for a load"
+    if through == "loopback":
+        assert json.loads(answered)["choices"], answered
