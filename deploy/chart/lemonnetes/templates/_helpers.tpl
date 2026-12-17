@@ -1412,13 +1412,15 @@ done
 {{- end }}
 
 {{- /* check_pins, which checks each pinned role's files of the model it names, or of every model, as the Lemonade on
-127.0.0.1:13305 resolves them, against their pins, and returns 2 if any differ: in the download Job, and in Lemonade's
-pod before it registers a model's engines. */}}
+127.0.0.1:13305 resolves them, against their pins, and returns 2 if any differ, or 3 if some are only missing: in the
+download Job, and in Lemonade's pod before it registers a model's engines. */}}
 {{- define "l8s.checkPins" -}}
 {{- /* check_pins [id] [checked]: each model's files as Lemonade resolves them, or only id's, against their pins. A role
 whose snapshot directory checked, a file of "role root" lines, names was hashed already, so only its file list is compared.
-It returns 2 for files that differ from their pins, and 1 when Lemonade didn't answer, which may pass. */}}
+It returns 2 for files that differ from their pins, 3 for files only missing, and 1 when Lemonade didn't answer, which may
+pass. */}}
 check_pins() {
+  gone=
   while read -r id role scope pins; do
     [ -z "$1" ] || [ "$id" = "$1" ] || continue
     files=$(curl -q -sf -H "Authorization: Bearer ${LEMONADE_API_KEY:-none}" "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true") || {
@@ -1435,7 +1437,12 @@ check_pins() {
     pinned=$(sed 's/^[0-9a-f]*  //' "/etc/lemonade/$pins" | sort)
     [ -n "$root" ] && [ "$found" = "$pinned" ] || {
       echo "l8s: $id's $role files are" $found "but its pins list" $pinned
-      return 2
+      {{- /* Only missing, as while the download Job moves them aside; a file that differs in another role counts first. */}}
+      [ -z "$(printf '%s\n' "$found" | grep -vxF "$pinned")" ] &&
+        ! { [ -z "$found" ] || (cd "$root" && sha256sum --strict --quiet --ignore-missing -c "/etc/lemonade/$pins" 2>&1); } |
+        grep -q ': FAILED$' || return 2
+      gone=yes
+      continue
     }
     [ -z "${2:-}" ] || ! grep -qxF "$role $root" "$2" || continue
     (cd "$root" && sha256sum --strict --quiet -c "/etc/lemonade/$pins") || {
@@ -1443,6 +1450,7 @@ check_pins() {
       return 2
     }
   done < /etc/lemonade/models.txt
+  [ -z "$gone" ] || return 3
 }
 {{- end }}
 

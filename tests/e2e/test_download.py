@@ -23,6 +23,17 @@ CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
+# Touches a file, then moves it aside once a reader has held it open for 0.1 s, as the registrar's hash of it does and
+# Lemonade's reads of its header don't, through inotify's opens (0x20) and closes (0x10).
+MOVE_WHILE_HASHED = (
+    'require "syscall.ph"; my ($file, $aside) = @ARGV; alarm 120; my $fd = syscall(&SYS_inotify_init1, 0); '
+    '$fd >= 0 or die "inotify: $!"; open my $events, "<&=", $fd or die $!; '
+    'syscall(&SYS_inotify_add_watch, $fd, $file, 0x30) >= 0 or die "watch: $!"; utime undef, undef, $file or die $!; '
+    "my $open = 0; while (1) { my $in = ''; vec($in, $fd, 1) = 1; "
+    "if (!select($in, undef, undef, $open > 0 ? 0.1 : undef)) { rename $file, $aside or die $!; last } "
+    "sysread $events, my $read, 4096 or die $!; while (length $read >= 16) { my (undef, $mask, undef, $len) = unpack 'iIII', $read; "
+    "$open += $mask & 0x20 ? 1 : -1; substr($read, 0, 16 + $len) = '' } $open = 0 if $open < 0 }"
+)
 
 
 def helm(*args: str) -> subprocess.CompletedProcess:
@@ -873,12 +884,17 @@ def lemonade_ready() -> bool:
     )
 
 
-@pytest.mark.download_change
-def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_matches_again(
-    declared,
-):
-    name = declared[0]["name"]
-    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+def pinned_path(model: dict) -> str:
+    """The path Lemonade resolves a declared model's first pinned main file to.
+
+    Args:
+        model: The model, as values declare it.
+
+    Returns:
+        The file's path in Lemonade's pod.
+    """
+    name = model["name"]
+    pinned = next(iter(model["checkpoints"]["main"]["files"]))
     listed = kubectl(
         "exec",
         "deploy/lemonade",
@@ -895,6 +911,15 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
         for file in json.loads(listed)["files"]
         if file["path"].endswith(f"/{pinned}")
     ]
+    return path
+
+
+@pytest.mark.download_change
+def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_matches_again(
+    declared,
+):
+    name = declared[0]["name"]
+    path = pinned_path(declared[0])
     before = lemonade_pod()["metadata"]["uid"]
     # Checked once already: Lemonade serves the model's engines.
     assert lemonade_ready()
@@ -921,6 +946,55 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
         time.sleep(1)
     pod = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"][0]
     assert pod["metadata"]["uid"] == before, "Lemonade restarted"
+
+
+@pytest.mark.download_change
+def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
+    declared, gateway, finance_key
+):
+    name = declared[0]["name"]
+    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+    serving()
+    until_ready(
+        {
+            e["name"]: ("True", "EngineReady")
+            for e in values()["engines"]
+            if e["model"] == name
+        }
+    )
+    path = pinned_path(declared[0])
+    before = lemonade_pod()["metadata"]["uid"]
+    # A load that fails while the file is gone can evict every engine Lemonade holds, so each starts loaded.
+    kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        f"awk '$3 == \"user.{name}\" {{ print $1 }}' /etc/lemonade/engines.txt | while read -r engine; do "
+        'curl -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
+        '-d "{\\"model_name\\": \\"$engine\\"}" http://127.0.0.1:13305/api/v1/load || exit 1; done',
+    )
+    gone = f"l8s: user.{name}'s main files are but its pins list {pinned}"
+    unloaded = f"l8s: user.{name}'s files changed since their check"
+    log = kubectl("logs", "deploy/lemonade", "-c", "register")
+    # Moved aside while the registrar hashes it in its check of the snapshot, the file is gone by its check of the
+    # files Lemonade resolves, as when the download Job moves it aside between the two.
+    moved = (
+        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; '
+        'perl -e "$1" "$0" "$aside" && sleep 15'
+    )
+    with Load(gateway, finance_key, name, threads=2, name="moved-aside") as load:
+        started = time.monotonic()
+        on_the_volume("sh", "-c", moved, path, MOVE_WHILE_HASHED)
+        ended = time.monotonic()
+    after = kubectl("logs", "deploy/lemonade", "-c", "register")
+    assert after.count(gone) > log.count(gone), after
+    assert after.count(unloaded) == log.count(unloaded), after
+    assert_whole(load.between(started, ended), name)
+    assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
 def registered(name: str) -> bool:

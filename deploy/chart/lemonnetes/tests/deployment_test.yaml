@@ -1858,6 +1858,9 @@ tests:
           pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *absent=yes\n *continue\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$absent" \] \|\| return 3\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
+          pattern: 'echo "l8s: \$id''s \$role files are" \$found "but its pins list" \$pinned\n *\[ -z "\$\(printf ''%s\\n'' "\$found" \| grep -vxF "\$pinned"\)" \] &&\n *! \{ \[ -z "\$found" \] \|\| \(cd "\$root" && sha256sum --strict --quiet --ignore-missing -c "/etc/lemonade/\$pins" 2>&1\); \} \|\n *grep -q '': FAILED\$'' \|\| return 2\n *gone=yes\n *continue\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
           pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'
 
   - it: counts a model checked only when its files' tag is the same after the check as before it
