@@ -37,7 +37,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if ! git diff "$BASE_SHA...HEAD" -- deploy/chart/lemonnetes/values.yaml | grep -q '^[-+]image: '; then
+          if ! grep -q '^[-+]image: ' < <(git diff "$BASE_SHA...HEAD" -- deploy/chart/lemonnetes/values.yaml); then
             echo "The pull request leaves Lemonade's image as it is."
             exit 0
           fi
