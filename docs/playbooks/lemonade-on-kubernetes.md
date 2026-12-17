@@ -128,7 +128,7 @@ The gateway serves HTTPS on port 13308 to any computer that reaches the host. Ea
        tags: []
    ```
 
-   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 12,502 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
 
 2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines, which l8s otherwise refuses to remove:
 
