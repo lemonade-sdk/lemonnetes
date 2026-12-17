@@ -213,11 +213,27 @@ metrics:
 ```bash
 l8s install --no-k3s --values metrics-off.yaml
 helm -n monitoring uninstall perses kube-prometheus-stack
+```
+
+Helm leaves the `monitoring` namespace and the Prometheus Operator's CRDs. Remove each only if this playbook made it. Deleting the namespace deletes everything in it, and deleting a CRD deletes every object of its kind in the cluster. So if `monitoring`, or a Prometheus Operator, was there before, such as for a Prometheus of your own, keep it.
+
+If the playbook made `monitoring`, list what's left in it:
+
+```bash
+kubectl -n monitoring get deployments,statefulsets,daemonsets,services,configmaps,secrets,persistentvolumeclaims
+```
+
+When it lists only `kube-root-ca.crt`, the ConfigMap Kubernetes puts in every namespace, delete the namespace:
+
+```bash
 kubectl delete namespace monitoring
 ```
 
-Helm leaves the Prometheus Operator's CRDs. List them, then remove each with `kubectl delete`:
+If no Prometheus Operator ran before the playbook, list its CRDs, and every object left of their kinds, which should be none:
 
 ```bash
 kubectl get crd -o name | grep monitoring.coreos.com
+kubectl get alertmanagerconfigs,alertmanagers,podmonitors,probes,prometheusagents,prometheuses,prometheusrules,scrapeconfigs,servicemonitors,thanosrulers --all-namespaces
 ```
+
+When no object is left, remove each CRD with `kubectl delete`. An object listed belongs to something else that uses the CRDs, so keep them.
