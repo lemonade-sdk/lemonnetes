@@ -485,7 +485,7 @@ runs:
           python -m pytest "${tools[@]}" "${options[@]}" -m "${markers:+$markers and }not alone" >"$RUNNER_TEMP/tools-tests.log" 2>&1 &
           tools_pid=$!
         fi
-        python -m pytest "${files[@]}" "${options[@]}" -m "$markers" || status=$?
+        python -m pytest "${files[@]}" "${options[@]}" -m "$markers" --durations=20 || status=$?
         echo "::notice title=timing::the gateway's tests ended at $SECONDS s"
         if [ ${#tools[@]} -gt 0 ]; then
           wait "$tools_pid" || status=$?
@@ -531,7 +531,7 @@ runs:
         # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
         markers=()
         [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
-        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}"
+        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}" --durations=20
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()
