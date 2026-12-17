@@ -464,14 +464,14 @@ tests:
             timeoutSeconds: 10
             failureThreshold: 30
 
-  - it: drains Lemonade's open answers before it stops, for at most drainSeconds, within a grace period that doesn't follow its engines
+  - it: drains Lemonade's open answers, and requests still waiting for a load, before it stops, for at most drainSeconds, within a grace period that doesn't follow its engines
     template: deployment.yaml
     set:
       drainSeconds: 45
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].lifecycle.preStop.exec.command[2]
-          pattern: "(?s)^sleep 2\nend=\\$\\(\\(\\$\\(date \\+%s\\) \\+ 45\\)\\).*is_busy"
+          pattern: "(?s)^sleep 2\nend=\\$\\(\\(\\$\\(date \\+%s\\) \\+ 45\\)\\).*is_busy\\}.*&&\n *perl -an -e 'exit 1 if \\$F\\[1\\] =~ /:33F9\\$/ && \\$F\\[3\\] eq \"01\" .*' /proc/net/tcp /proc/net/tcp6 2>/dev/null && break\n"
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
           value: 75
@@ -1904,6 +1904,22 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'if register "\$engine_file"; then\n *echo "\$engine" >> "\$state/mine"\n *echo "l8s: registered \$engine"\n *else\n *pending=yes\n *fi\n'
+
+  - it: has the registrar keep each engine it registered on its record while Lemonade keeps its registration, so a dropped engine loaded again unloads again
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\n *printf ''%s\\n'' "\$registered" \| grep -xFf "\$state/mine" \| sort -u > "\$state/mine\.new"\n *mv "\$state/mine\.new" "\$state/mine"\n'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'printf ''%s\\n'' "\$loaded" \| cut -d'' '' -f1; \} \| grep -xFf "\$state/mine"'
 
   - it: with the gateway, is unready while the registrar finds a registered model's files changed since their check, by the registrar's own probe, and Lemonade's is HTTP
     template: deployment.yaml

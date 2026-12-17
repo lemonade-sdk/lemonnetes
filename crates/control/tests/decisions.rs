@@ -1280,6 +1280,67 @@ async fn a_models_own_registration_loaded_by_a_direct_request_holds_back_no_engi
 }
 
 #[tokio::test]
+async fn an_engine_held_until_the_gateway_reads_its_lemonade_takes_work_as_soon_as_it_does() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    world
+        .control
+        .lemonade_pods(BTreeSet::from([ENDPOINT.to_owned()]));
+    // A new Lemonade pod with the memory its engines need, which the gateway hasn't read yet.
+    assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        code(
+            world
+                .control
+                .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        ),
+        ErrorCode::NotReady
+    );
+    // The gateway reads it, with nothing loaded; nothing else happens to the pod.
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned(), DEPLOYMENT.to_owned()],
+            Vec::<String>::new()
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_engine_its_lemonade_no_longer_lists_takes_no_work_while_its_deployment_stands() {
+    let world = World::new();
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::new()))]);
+    // An upgrade dropped OTHER_DEPLOYMENT from Lemonade's list, and hasn't yet deleted its
+    // deployment; Lemonade keeps its registration, so the gateway would load it again.
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned()]);
+    assert!(!world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![DEPLOYMENT.to_owned()],
+            vec![OTHER_DEPLOYMENT.to_owned()]
+        ),
+        "only the engine its Lemonade lists takes work"
+    );
+    assert!(
+        world
+            .control
+            .ready_engines()
+            .unwrap()
+            .iter()
+            .all(|(engine, _)| engine != OTHER_DEPLOYMENT),
+        "and the gateway loads no other ahead"
+    );
+}
+
+#[tokio::test]
 async fn an_engine_a_rollback_lists_again_waits_while_lemonade_holds_one_the_list_dropped() {
     let world = World::new();
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);

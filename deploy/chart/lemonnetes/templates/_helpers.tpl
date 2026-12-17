@@ -1317,7 +1317,9 @@ while :; do
     curl -q -sf -o /dev/null -H "$key" -H 'Content-Type: application/json' -d "{\"model_name\": \"$name\"}" "$api/api/v1/unload" &&
       echo "l8s: unloaded $name, which values no longer list, once its answers ended"
   done
-  { printf '%s\n' "$desired"; printf '%s\n' "$loaded" | cut -d' ' -f1; } | grep -xFf "$state/mine" | sort -u > "$state/mine.new"
+  {{- /* Each engine it registered while Lemonade keeps its registration, so a dropped engine loaded again after it unloaded
+  it, as by a request made to Lemonade directly, unloads again. */}}
+  printf '%s\n' "$registered" | grep -xFf "$state/mine" | sort -u > "$state/mine.new"
   mv "$state/mine.new" "$state/mine"
   {{- /* A new engine waits for those to unload; pin checks go on meanwhile. */}}
   adding=yes
