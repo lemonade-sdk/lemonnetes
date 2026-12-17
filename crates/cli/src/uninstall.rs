@@ -127,6 +127,8 @@ pub struct ThisHost {
     pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
     pub registry_ca: bool,
+    /// systemd runs this host, rather than `OpenRC`, as K3s's install script supports both.
+    pub systemd: bool,
     /// The gateway's image archive l8s install --image-archive put where K3s imports it, or
     /// perhaps there, where l8s may not look.
     pub gateway_archive: bool,
@@ -208,6 +210,7 @@ impl ThisHost {
             panic_unit,
             timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
+            systemd: root.join("run/systemd/system").exists(),
             // K3s keeps its agent directory for root alone, so one l8s can't look in may hold it:
             // its removal through sudo does nothing if it isn't there.
             gateway_archive: os == Os::Linux
@@ -216,6 +219,20 @@ impl ThisHost {
                     .try_exists()
                     .unwrap_or(true),
             registries,
+        }
+    }
+
+    /// The command that restarts K3s's service here, by the host's init system.
+    fn restart(&self) -> [&'static str; 3] {
+        let service = if let K3s::Agent { .. } = self.k3s {
+            "k3s-agent"
+        } else {
+            "k3s"
+        };
+        if self.systemd {
+            ["systemctl", "restart", service]
+        } else {
+            ["rc-service", service, "restart"]
         }
     }
 
@@ -267,15 +284,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         }
         // Whatever changed, as a run after one whose restart failed changes nothing.
         if present && options.keep_k3s == KeepK3s::Restarted {
-            steps.push(Step::Run(Run::root([
-                "systemctl",
-                "restart",
-                if let K3s::Agent { .. } = here.k3s {
-                    "k3s-agent"
-                } else {
-                    "k3s"
-                },
-            ])));
+            steps.push(Step::Run(Run::root(here.restart())));
         }
         return Plan(steps);
     }
@@ -507,6 +516,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
     } else {
         ""
     };
+    let restart = here.restart().join(" ");
     let service = if let K3s::Agent { .. } = here.k3s {
         "k3s-agent"
     } else {
@@ -521,7 +531,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         here.registries.as_ref().ok().and_then(Option::as_ref),
     ) {
         (KeepK3s::Yes, Some(_)) if present => format!(
-            "\nl8s: took its entries out of registries.yaml, with the registry's CA they name, which K3s reads as it starts: sudo systemctl restart {service} applies that now."
+            "\nl8s: took its entries out of registries.yaml, with the registry's CA they name, which K3s reads as it starts: sudo {restart} applies that now."
         ),
         (KeepK3s::Restarted, Some(_)) if present => format!(
             "\nl8s: took its entries out of registries.yaml, with the registry's CA they name, and restarted {service}, which reads it."
@@ -978,6 +988,7 @@ mod tests {
             timesyncd: true,
             registry_ca: true,
             registries: Ok(None),
+            systemd: true,
             gateway_archive: false,
         }
     }
@@ -1218,6 +1229,30 @@ mod tests {
             .collect();
         assert!(
             argvs.contains(&"systemctl restart k3s".to_owned()),
+            "{argvs:?}"
+        );
+    }
+
+    #[test]
+    fn under_openrc_k3s_restarts_with_rc_service() {
+        let restarted = Options {
+            keep_k3s: KeepK3s::Restarted,
+            ..Options::default()
+        };
+        let openrc = ThisHost {
+            systemd: false,
+            ..host(K3s::Agent { present: true }, false)
+        };
+        let argvs: Vec<String> = plan(&openrc, restarted, &ours())
+            .0
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run(run) => Some(run.argv.join(" ")),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            argvs.contains(&"rc-service k3s-agent restart".to_owned()),
             "{argvs:?}"
         );
     }
@@ -1535,6 +1570,7 @@ mod tests {
             timesyncd: false,
             registry_ca: false,
             registries: Ok(None),
+            systemd: true,
             gateway_archive: false,
         };
         let rancher = settings(None, Some(RANCHER_DESKTOP_CONTEXT));
