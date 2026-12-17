@@ -152,7 +152,12 @@ pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64)> {
                 .as_array()?
                 .iter()
                 .filter_map(|c| {
-                    let request = bytes(c.pointer("/resources/requests/memory")?.as_str()?)?;
+                    // Kubernetes takes a memory limit alone as the request too.
+                    let request = c
+                        .pointer("/resources/requests/memory")
+                        .or_else(|| c.pointer("/resources/limits/memory"))?
+                        .as_str()
+                        .and_then(bytes)?;
                     Some(match engines {
                         Some(engines)
                             if c.get("name").and_then(Value::as_str) == Some("lemonade") =>
@@ -686,6 +691,15 @@ mod tests {
         assert_eq!(
             volume_request(&set, "lemonade"),
             Some(20.0 * 1024f64.powi(3))
+        );
+        // A memory limit alone, which Kubernetes takes as the request too.
+        let limited = rendered(&["--set", "resources.limits.memory=4Gi"]);
+        assert_eq!(
+            lemonade_requests(&limited),
+            vec![(
+                "lemonade".to_owned(),
+                4.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2)
+            )]
         );
     }
 
