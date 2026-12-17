@@ -80,3 +80,12 @@ vulnerabilities:
       denial of service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
       registry.clients and the chart's Jobs; and of a Helm command in the agent's own workspace.
     expired_at: 2027-01-16
+  - id: CVE-2026-150246
+    purls: ["pkg:deb/ubuntu/login", "pkg:deb/ubuntu/passwd"]
+    statement: >-
+      shadow-utils, fixed in Ubuntu's 1:4.13+dfsg1-4ubuntu3.4 but not yet in ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10,
+      whose login and passwd are 1:4.13+dfsg1-4ubuntu3.2. Checked 2026-12-17: v2026.50.10 is Lemonade's newest released
+      image, and latest points to its digest. A privileged process that passes an attacker's string to usermod can be made
+      to overwrite the password file. Every container the chart runs from the image runs as uid 10001 with
+      allowPrivilegeEscalation false, every capability dropped, and a read-only root filesystem, and none runs usermod.
+    expired_at: 2027-01-16
