@@ -196,6 +196,14 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
 
 /// Where K3s's installer reads the proxy from, and so K3s and its containerd, as K3s's docs say.
 const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
+
+/// The `CURL_HOME` of K3s's install script, whose `.curlrc` holds `CURL_RETRIES`: root's own, so no
+/// other process of yours can change what root's curl does.
+const K3S_CURL_HOME: &str = "/etc/rancher/k3s/l8s-curl";
+
+/// curl's retries for a download that GitHub, say, fails for a while, which K3s's install script
+/// doesn't ask for itself.
+const CURL_RETRIES: &str = "retry = 5\nretry-all-errors\nconnect-timeout = 20\n";
 /// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
 const PROXY_SECRET: &str = "l8s-proxy";
 /// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
@@ -2206,15 +2214,32 @@ pub fn k3s_steps(
     proxy: Option<(&Proxy, &[&str])>,
 ) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
-    let mut steps = vec![Step::Run(Run::new([
-        "curl".to_owned(),
-        "-fsSL".to_owned(),
-        "--create-dirs".to_owned(),
-        "-o".to_owned(),
-        script.display().to_string(),
-        format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
-    ]))];
+    let mut steps = vec![Step::Run(Run::new(
+        [
+            "curl",
+            "-fsSL",
+            "--retry",
+            "5",
+            "--retry-all-errors",
+            "--connect-timeout",
+            "20",
+            "--create-dirs",
+            "-o",
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .chain([
+            script.display().to_string(),
+            format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
+        ]),
+    ))];
     steps.extend(before);
+    steps.push(root_file(
+        &format!("{K3S_CURL_HOME}/.curlrc"),
+        "0644",
+        CURL_RETRIES,
+        "curl's retries for K3s's install script: 5, after any error, each connect at most 20 s",
+    ));
     let shell = match proxy {
         Some((proxy, direct)) => {
             steps.push(proxy.k3s_env(direct));
@@ -2228,10 +2253,14 @@ pub fn k3s_steps(
         None => ["sh", "-s", "-"].map(str::to_owned).to_vec(),
     };
     let mut run = Run::root(
-        ["env".to_owned(), format!("INSTALL_K3S_VERSION={version}")]
-            .into_iter()
-            .chain(variables.iter().cloned())
-            .chain(shell),
+        [
+            "env".to_owned(),
+            format!("CURL_HOME={K3S_CURL_HOME}"),
+            format!("INSTALL_K3S_VERSION={version}"),
+        ]
+        .into_iter()
+        .chain(variables.iter().cloned())
+        .chain(shell),
     );
     run.stdin = Some(Input::File(script));
     run.stdin_sha256 = Some(K3S_INSTALL_SH_SHA256);
@@ -2987,6 +3016,82 @@ mod tests {
             written.1,
             "HTTPS_PROXY='http://alice:s3cret@proxy.example.lan:3128'\nNO_PROXY='localhost,127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,198.18.0.0/15,.svc,.cluster.local,192.0.2.10,corp.example'\n"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn k3s_s_installer_s_downloads_retry_an_answer_that_failed() {
+        use std::io::{BufRead as _, Write as _};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // As GitHub did for 14 minutes on 2026-12-16: a 504, then the file.
+        let server = std::thread::spawn(move || {
+            for (status, body) in [("504 Gateway Timeout", ""), ("200 OK", "k3s")] {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("l8s-curl-home-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let steps = k3s_steps(
+            &linux_settings(local_chart()),
+            K3S_VERSION,
+            [],
+            &[],
+            None,
+            None,
+        );
+        let runs: Vec<&Run> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run(run) => Some(run),
+                _ => None,
+            })
+            .collect();
+        let curlrc = format!("{K3S_CURL_HOME}/.curlrc");
+        if let Some(Input::Bytes { bytes, .. }) = runs
+            .iter()
+            .find(|run| run.root && run.argv.last() == Some(&curlrc))
+            .and_then(|run| run.stdin.as_ref())
+        {
+            fs::write(dir.join(".curlrc"), bytes).unwrap();
+        }
+        let installer = runs.iter().find(|run| run.stdin_sha256.is_some()).unwrap();
+        let argv: Vec<String> = installer
+            .argv
+            .iter()
+            .map(|arg| arg.replace(K3S_CURL_HOME, dir.to_str().unwrap()))
+            .collect();
+        let mut script = Command::new(&argv[0])
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // How the install script downloads its hash file and K3s: curl -o $1 -sfL $2.
+        script
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("curl -o /dev/stdout -sfL http://127.0.0.1:{port}/k3s").as_bytes())
+            .unwrap();
+        let output = script.wait_with_output().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"k3s");
+        server.join().unwrap();
     }
 
     #[cfg(unix)]

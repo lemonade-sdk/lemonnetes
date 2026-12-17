@@ -134,7 +134,7 @@ fn assert_k3s_proxied(plan: &str, shown: &str) {
     );
     assert!(
         plan.lines().any(|line| line.starts_with("  [sudo]  sudo ")
-            && line.contains(" env INSTALL_K3S_VERSION=")
+            && line.contains(" env CURL_HOME=/etc/rancher/k3s/l8s-curl INSTALL_K3S_VERSION=")
             && line.contains(
                 " sh -c 'set -a && . /etc/rancher/k3s/l8s-proxy.env && set +a && exec sh -s -' < "
             )),
