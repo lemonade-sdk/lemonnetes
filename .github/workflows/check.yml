@@ -3070,6 +3070,10 @@ jobs:
               jq -e '.results[0].status == "completed" and (.pytest | test("def test_"))' testing.json &&
               grep -q 'Page Title: AMD - Wikipedia' testing.log
             summary: jq -r '"\(.results[0].iterations) steps, verdict \(.results[0].result | split("\n")[0])"' testing.json
+            # What the agent and the browser saw, when the browser opened no page.
+            diagnose: >-
+              grep -i -e error -e 'Page URL' -e 'Page Title' testing.log | tail -n 40;
+              kubectl -n bp-testing logs deploy/aimsb-agentic-testing-at-playwright-mcp --tail 100
           - playbook: autogen-studio
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
@@ -3158,6 +3162,7 @@ jobs:
       PS_SAVE: ${{ matrix.ps-save }}
       PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
+      DIAGNOSE: ${{ matrix.diagnose }}
     steps: &blueprint-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3245,6 +3250,10 @@ jobs:
           bash -euo pipefail -xc "$PS_CHECK"
           bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
+      - name: What the playbook's run left, in the shell that failed
+        if: ${{ failure() && matrix.diagnose }}
+        run: bash -c "$DIAGNOSE"
+
       - name: Cluster state
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
@@ -3266,6 +3275,7 @@ jobs:
             # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
             before: ""
             ps-check: ""
+            diagnose: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its speech model needs an engine of its own, and its longest request was 5,727 tokens.
