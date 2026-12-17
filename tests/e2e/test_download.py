@@ -20,6 +20,13 @@ from conftest import Lemonade, Load, endings, kubectl
 pytestmark = pytest.mark.upgrades
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
+# How often the gateway looks at each Lemonade's engines, loading each ready one once per Lemonade, from its source.
+(PRELOAD_EVERY,) = re.findall(
+    r"const PRELOAD_EVERY: Duration = Duration::from_secs\((\d+)\);",
+    (
+        pathlib.Path(__file__).parents[2] / "crates/gateway/src/server/preload.rs"
+    ).read_text(encoding="utf-8"),
+)
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
@@ -1660,23 +1667,22 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     # A Lemonade the test before restarted takes work once the gateway reads its registrations; until
     # then an answer waits in the gateway, not on a load.
     until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
-    # The gateway then loads each engine ahead, which would load one again after the unload below.
-    deadline = time.monotonic() + 300
-    while not all(loaded(engine) for engine in engines):
-        assert time.monotonic() < deadline, engines
-        time.sleep(2)
-    for engine in engines:
-        kubectl(
-            "exec",
-            name,
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-            f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
-        )
+    # The gateway then loads each engine ahead, once per Lemonade, at its next look, so after a second unload past
+    # that look the engines stay unloaded, whether or not an earlier run had it load them.
+    for pause in (int(PRELOAD_EVERY) + 1, 0):
+        for engine in engines:
+            kubectl(
+                "exec",
+                name,
+                "-c",
+                "lemonade",
+                "--",
+                "sh",
+                "-c",
+                'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
+                f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
+            )
+        time.sleep(pause)
     assert not any(loaded(engine) for engine in engines), engines
     shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
     assert script.startswith("sleep 2\n"), script
