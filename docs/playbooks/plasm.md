@@ -109,6 +109,9 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 - **No prompt cache:** each request starts from an empty context, so each turn of a conversation reads it all again, and a request's time to first token doesn't show whether someone sent its prompt before.
 - **A context fixed at build,** 16,384 positions, of which a request, prompt and answer together, gets 16,380; a longer one gets Plasm's 400.
 - **An answer runs to its end:** Plasm can't cancel one, so after a client leaves, the engine goes on until its answer reaches `max_tokens`, and the gateway holds its slot until then, so the next request waits in the gateway, not inside Plasm.
+- **Stop strings can leak:** Plasm's front sends each piece as it decodes it, so a stop string that spans two pieces can leave its first part in the answer.
+- **Its errors carry a number as their code:** a context too long for the build, and any other request Plasm refuses, answers 400 with `error.code` 400; its message says which.
+- **Health:** nothing answers while the model loads, so the pod is unready then; once loaded, `/health` stays healthy if the engine process dies while idle, and the next request restarts it, and fails.
 - **A failed start:** Plasm's README reports that some engine starts fail on gfx1151 with exit status 3, which we haven't measured; Kubernetes starts the container again.
 - **A rollout waits:** each change stops the pod, after `drainSeconds` for its open answers, then loads the model again; requests wait up to `gateway.holdSeconds` meanwhile.
 - **Linux, x86-64, one host, the whole GPU,** so one Plasm engine, and so one label, per Strix Halo.
