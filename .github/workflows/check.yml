@@ -181,15 +181,20 @@ jobs:
           docker run --rm -v "$PWD/deploy/monitoring/tests:/tests:ro" -v "$RUNNER_TEMP/rules:/rules:ro" -w /tests --entrypoint /bin/promtool \
             "$prometheus" test rules scopes.promtool.yaml
 
-      - name: The agents workspace's Helm, and the README's, are the version CI runs, with the same SHA-256
+      - name: The agents workspace's Helm, and the README's, are the version CI runs, with the same SHA-256, and the README's arm64 Helm has Helm's own
         run: |
           for file in deploy/coder/claude-code/Dockerfile README.md; do
-            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$file")
+            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
             echo "Helm: $helm in $file, $HELM_VERSION in CI"
             [ -n "$helm" ]
             [ "$helm" = "$HELM_VERSION" ]
             grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
           done
+          # No job downloads the arm64 archive, so its SHA-256 is checked against the one Helm publishes.
+          arm64=$(curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-arm64.tar.gz.sha256sum" | cut -d' ' -f1)
+          echo "Helm's arm64 SHA-256: $arm64"
+          grep -qF "arm64) sum=$arm64 " README.md ||
+            { echo "::error file=README.md::Try it's arm64 Helm doesn't have Helm's SHA-256 for $HELM_VERSION, $arm64"; exit 1; }
 
       - name: Checks needs every other job, so a job that fails fails the required check
         run: |
