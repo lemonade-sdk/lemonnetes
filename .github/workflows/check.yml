@@ -1245,7 +1245,9 @@ jobs:
                 mkdir -p "$RUNNER_TEMP/base"
                 git archive HEAD^1 "${context[$name]}" | tar -x -C "$RUNNER_TEMP/base"
                 base=$RUNNER_TEMP/base/$name.tar
-                docker buildx build --output "type=docker,dest=$base" "$RUNNER_TEMP/base/${context[$name]}"
+                # From main's build cache, which the build job restores; where there's none, buildx warns and builds it all.
+                docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$name" --output "type=docker,dest=$base" \
+                  "$RUNNER_TEMP/base/${context[$name]}"
               fi
             fi
             .github/scripts/new-findings.sh "$image" ${base:+"$base"} || failed+=" $name"
