@@ -9,8 +9,10 @@ import os
 import pathlib
 import queue
 import re
+import signal
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -316,12 +318,16 @@ def kubectl(*args: str) -> str:
     Returns:
         Its standard output.
     """
-    return subprocess.run(
-        ["kubectl", "-n", "lemonade", *args],
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-    ).stdout
+    try:
+        return subprocess.run(
+            ["kubectl", "-n", "lemonade", *args],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout
+    except subprocess.CalledProcessError as failed:
+        failed.add_note(f"kubectl said: {failed.stderr.strip()}")
+        raise
 
 
 def gateway_metrics(path: str = "/metrics") -> str:
@@ -353,36 +359,89 @@ def forwarded(target: str, port: int) -> Iterator[int]:
     Yields:
         The local port on 127.0.0.1.
     """
-    with subprocess.Popen(
-        ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"],
+    with listening(
+        ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"]
+    ) as local:
+        yield local
+
+
+@contextlib.contextmanager
+def listening(command: list[str]) -> Iterator[int]:
+    """A port-forward, such as kubectl's, open while the block runs.
+
+    Args:
+        command: The forward, which prints "Forwarding from <address>:<port> " once it listens.
+
+    Yields:
+        The local port.
+    """
+    # On Linux, a session of its own, so stopping its group stops what it started too.
+    forward = subprocess.Popen(
+        command,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         encoding="utf-8",
-    ) as forward:
+        start_new_session=True,
+    )
+    said: list[str] = []
+
+    def keep_stderr() -> None:
+        # Line by line, so a failure shows what came before a pipe that never closes.
+        for text in forward.stderr:
+            said.append(text)  # noqa: PERF402
+
+    # Read on threads, since on Windows a process the forward started can hold its pipes open past it.
+    errors = threading.Thread(target=keep_stderr, daemon=True)
+    errors.start()
+    first: queue.Queue[str] = queue.Queue()
+    threading.Thread(
+        target=lambda: first.put(forward.stdout.readline()), daemon=True
+    ).start()
+    try:
         try:
-            first: queue.Queue[str] = queue.Queue()
-            threading.Thread(
-                target=lambda: first.put(forward.stdout.readline()), daemon=True
-            ).start()
-            try:
-                line = first.get(timeout=60)
-            except queue.Empty:
-                line = ""
-            # kubectl prints "Forwarding from 127.0.0.1:<port> -> <target's port>" once it listens,
-            # or its IPv6 line first, with the same port.
-            listening = re.search(
-                r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line
+            line = first.get(timeout=60)
+        except queue.Empty:
+            line = ""
+        # kubectl prints "Forwarding from 127.0.0.1:<port> -> <target's port>" once it listens,
+        # or its IPv6 line first, with the same port.
+        listened = re.search(r"Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ", line)
+        if listened is None:
+            stop_tree(forward)
+            errors.join(timeout=10)
+            still = (
+                " (its stderr still open 10 s after it stopped)"
+                if errors.is_alive()
+                else ""
             )
-            if listening is None:
-                forward.terminate()
-                forward.wait(timeout=10)
-                pytest.fail(
-                    f"kubectl port-forward didn't come up: {line.strip()!r}, "
-                    f"{forward.stderr.read().strip()!r}"
-                )
-            yield int(listening[1])
-        finally:
-            forward.terminate()
+            pytest.fail(
+                f"the port-forward didn't come up: {line.strip()!r}, "
+                f"{''.join(said).strip()!r}{still}"
+            )
+        yield int(listened[1])
+    finally:
+        stop_tree(forward)
+
+
+def stop_tree(process: subprocess.Popen) -> None:
+    """Stops a process and the processes it started, and waits for it.
+
+    On a Windows runner, kubectl is a Chocolatey shim that starts kubectl.exe, which a stopped shim leaves running.
+
+    Args:
+        process: On Linux, started in a session of its own.
+    """
+    if sys.platform == "win32":
+        # PIDs are reused, so a process that has ended is left alone.
+        if process.poll() is None:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                capture_output=True,
+                check=False,
+            )
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+    process.wait(timeout=10)
 
 
 def engine_cache(deployment: str) -> tuple[int, int]:
@@ -486,8 +545,18 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "download_change: a download test of a change Lemonade takes without a restart, or of its pin checks; CI runs "
-        "these in another",
+        "download_change: a download test of a file, model, or build change Lemonade takes, or of its pin checks; CI "
+        "runs these in another",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_removal: the download test of an engine removed while it answers, whose long answers fill a job of "
+        "their own",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_rollout: a download test of an engine or settings change, or a rollback, rolled out while engines "
+        "answer; CI runs these in a fourth job",
     )
 
 

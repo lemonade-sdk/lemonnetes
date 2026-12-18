@@ -1080,7 +1080,7 @@ tests:
           path: data["engine-0.json"]
           pattern: llamacpp_args
 
-  - it: gives a vLLM engine its own context and no llama.cpp arguments, and its Model no pins
+  - it: gives a vLLM engine its own context and no llama.cpp arguments, and its Model its revision and pins
     templates:
       - download.yaml
       - engines.yaml
@@ -1093,6 +1093,9 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       engines:
         - name: finance
           model: Qwen3-0.6B
@@ -1114,6 +1117,9 @@ tests:
           value:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
         template: engines.yaml
         documentIndex: 0
 

@@ -94,3 +94,6 @@
 "sudo k3s-uninstall.sh" = "Uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
 "~/l8s install --values values.yaml" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
 "sudo mv /var/lib/l8s-upgrade/open-webui" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
+
+["docs/playbooks/models.md"."## What restarts Lemonade"]
+"--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"

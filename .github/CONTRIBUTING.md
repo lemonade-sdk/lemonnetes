@@ -194,9 +194,11 @@ Each pull request also runs the [Release](workflows/release.yml) workflow's dry 
 
 Then it runs each CLI on its platform.
 
-### Every week
+### Every day, and every week
 
-Weekly, and whenever `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, with every value set and with several hosts. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab. Releases scan their images as they build them, and the weekly scan checks the latest release's. A pull request that changes those values fails on such a vulnerability, and every pull request fails on one in the images it builds: the gateway's, the docs fetcher's, and both workspaces'. [trivyignore.yaml](trivyignore.yaml) lists the exceptions, each until its `expired_at`, about 30 days after it's added.
+Daily, and whenever `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, with every value set and with several hosts, and on the latest release's images. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab. It also keeps one issue, labeled `image-scan`, listing each one in `main`'s images that [trivyignore.yaml](trivyignore.yaml) doesn't. Each is due a week after it's listed: bump its image, or add an entry to trivyignore.yaml with a statement and an `expired_at` about 30 days out. The scan fails once one is overdue, and closes the issue when none is left. Main's pushes and the nightly run fail on any such vulnerability in the images CI builds: the gateway's, the docs fetcher's, and both workspaces'.
+
+A pull request fails only on what it adds. Its Checks build those images and compare each with `main`'s build. The scan compares each image of the chart that the pull request adds or pins anew with `main`'s image of the same repository. A new disclosure in an image the pull request leaves alone doesn't fail it. trivyignore.yaml applies to both sides. A release is held to every finding, with no trivyignore.yaml, at its draft and on the pull request that sets its version.
 
 Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) scores the repository's supply-chain practices, lists what it finds on the **Security** tab, and publishes the score to the [Scorecard API](https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes), which the README's badge shows.
 

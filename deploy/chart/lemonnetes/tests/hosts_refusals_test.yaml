@@ -93,6 +93,9 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       engines:
         - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
     asserts:
