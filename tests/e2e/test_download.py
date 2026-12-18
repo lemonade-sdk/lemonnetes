@@ -1147,6 +1147,41 @@ def registered(name: str) -> bool:
     return asked == "200"
 
 
+def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> None:
+    """Waits until Lemonade's registration of a declared model names a checkpoint and has its files.
+
+    The registrar replaces a registration whose checkpoint changed by deleting it and importing it again, once the
+    ConfigMap's change reaches its pod, so until then the old checkpoint shows, and between the two, none.
+
+    Args:
+        name: The model's name in values.
+        checkpoint: The checkpoint the registration must name.
+        seconds: How long to wait.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        answer = kubectl(
+            "exec",
+            "deploy/lemonade",
+            "-c",
+            "lemonade",
+            "--",
+            "sh",
+            "-c",
+            'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- '
+            f'"http://127.0.0.1:13305/v1/models/user.{name}"',
+        )
+        body, _, status = answer.rpartition("\n")
+        model = json.loads(body) if status == "200" else {}
+        if (
+            model.get("checkpoints", {}).get("main") == checkpoint
+            and model["downloaded"]
+        ):
+            return
+        assert time.monotonic() < deadline, (checkpoint, status, body)
+        time.sleep(1)
+
+
 @pytest.mark.download_change
 def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
     tmp_path, declared, settled
@@ -1240,14 +1275,14 @@ def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_re
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         until_ready(ready)
-        assert downloaded(declared[0]["name"])
+        until_registered_as(declared[0]["name"], f"{repo}:{path}")
         log = kubectl("logs", "job/lemonade-download")
         assert f"Deleting model: user.{declared[0]['name']}" in log, log
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         roll_back()
     until_ready(ready)
-    assert downloaded(declared[0]["name"])
+    until_registered_as(declared[0]["name"], f"{repo}:{variant}")
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
