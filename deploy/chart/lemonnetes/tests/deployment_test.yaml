@@ -490,6 +490,83 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nelif \[ "\$\(cat "\$scope"\)" = 0 \]; then\n *echo "l8s: set kernel\.yama\.ptrace_scope to 1 or more on the host[^\n]*\n *exit 1\n(.*\n)*exec lemond '
 
+  - it: refuses to start ROCm engines of more than one label on a host whose amdgpu doesn't isolate GPU processes
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\nelif printf ''%s\\n'' \$isolation \| grep -qvx 1; then\n *echo "l8s: set amdgpu''s enforce_isolation to 1 on the host[^\n]*\n *exit 1\n(.*\n)*exec lemond '
+
+  - it: starts ROCm engines that all serve one label without checking amdgpu's isolation, since no other label's engine runs beside them
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF]
+      engines:
+        - {name: small, model: Qwen3-0.6B-GGUF, tags: [finance, legal], ctxSize: 4096}
+        - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [legal, finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+
+  - it: checks amdgpu's isolation where a model picks ROCm and its host's engines serve more than one label
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: vulkan
+      models:
+        - Qwen3-0.6B-GGUF
+        - name: Qwen3-0.6B-rocm
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions: {llamacpp_backend: rocm}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: public, model: Qwen3-0.6B-rocm, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: set amdgpu''s enforce_isolation to 1'
+
+  - it: starts Vulkan engines of several labels without checking amdgpu's isolation, since each clears its own GPU local memory
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: vulkan
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+
   - it: has Vulkan clear the GPU's local memory between engines
     template: deployment.yaml
     asserts:

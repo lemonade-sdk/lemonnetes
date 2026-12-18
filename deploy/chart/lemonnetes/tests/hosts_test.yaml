@@ -351,6 +351,43 @@ tests:
           path: metadata.name
           value: lemonade-host-b
 
+  - it: refuses to start a ROCm host's engines of more than one label where its amdgpu doesn't isolate GPU processes, and checks no host of one label or of Vulkan
+    template: deployment.yaml
+    set:
+      hostKinds:
+        gpu: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: set amdgpu''s enforce_isolation to 1 on the host[^\n]*\n *exit 1\n'
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
+
+  - it: checks no Vulkan host's isolation, whatever labels its engines serve
+    template: deployment.yaml
+    set:
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
+
   - it: selects each host's pod alone, in its Deployment and its Service
     asserts:
       - equal:

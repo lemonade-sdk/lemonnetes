@@ -79,6 +79,21 @@ namespace admin, who installs with clusterResources=false, can't read Nodes. */}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* A ROCm engine leaves its GPU local memory to any engine running beside it, ROCm or Vulkan, so engines of
+different labels there need amdgpu to run one process at a time and clear that memory between them. */}}
+{{- $backends := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $_ := set $backends .name (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | default $lemonade.backend | toString) }}
+{{- end }}
+{{- $rocm := false }}
+{{- $labels := dict }}
+{{- range $lemonade.engines }}
+{{- $_ := set $labels (.tags | default list | uniq | sortAlpha | join ",") true }}
+{{- if eq (get $backends .model) "rocm" }}
+{{- $rocm = true }}
+{{- end }}
+{{- end }}
+{{- $isolated := and $rocm (gt (len $labels) 1) }}
 {{- if $i }}
 ---
 {{- end }}
@@ -256,6 +271,16 @@ spec:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
+              {{- if $isolated }}
+              drm=/sys/class/drm
+              isolation=$(cat "$drm"/card*/device/enforce_isolation 2>/dev/null || true)
+              if [ -z "$isolation" ]; then
+                echo "l8s: the host's amdgpu has no enforce_isolation, so nothing stops this host's ROCm engines, which serve more than one label, from reading each other's GPU local memory"
+              elif printf '%s\n' $isolation | grep -qvx 1; then
+                echo "l8s: set amdgpu's enforce_isolation to 1 on the host, with echo 1 | sudo tee /sys/class/drm/card*/device/enforce_isolation, and keep it with the rule ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", ATTR{enforce_isolation}=\"1\" in /etc/udev/rules.d/90-l8s-gpu-isolation.rules, as l8s install does; otherwise this host's ROCm engines, which serve more than one label, can read each other's GPU local memory"
+                exit 1
+              fi
+              {{- end }}
               {{- with $builds.key }}
               {{- if include "l8s.downloadsFirst" $ }}
               {{- /* The download Job installs them before Helm, or Argo CD, makes or changes this pod. */}}
