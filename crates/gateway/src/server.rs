@@ -221,7 +221,9 @@ struct Ended {
 
 pub struct Gateway {
     control: Control,
-    lemonade_key: String,
+    /// Lemonade's `api-key`, which the gateway sends Lemonade's engines; none in a release with no
+    /// Lemonade.
+    lemonade_key: Option<String>,
     /// Bytes of request bodies held at once, from before one is read until it's sent on: each
     /// takes twice its `Content-Length`, or `MAX_BODY`, while it's read and checked, then the
     /// size of the body sent on.
@@ -564,7 +566,7 @@ fn labeled(mut response: Response<Body>, label: &policy::Label) -> Response<Body
 impl Gateway {
     pub fn new(
         control: Control,
-        lemonade_key: String,
+        lemonade_key: Option<String>,
         body_budget: u32,
         idle_timeout: Duration,
         engine_parallel: usize,
@@ -643,8 +645,8 @@ impl Gateway {
             let loaded = self.loaded.lock();
             candidates
                 .iter()
+                .filter(|c| c.replica || loaded.engines.contains(&c.deployment))
                 .map(|c| c.deployment.as_str())
-                .filter(|d| loaded.engines.contains(*d))
                 .collect()
         };
         let engines = self.engines.lock();
@@ -814,10 +816,11 @@ impl Gateway {
                     tracing::warn!(service, "no ready endpoint to read Lemonade's metrics from");
                     return None;
                 };
-                let request = Request::get(format!("http://{endpoint}/metrics"))
-                    .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
-                    .body(Full::new(Bytes::new()).boxed())
-                    .ok()?;
+                let mut request = Request::get(format!("http://{endpoint}/metrics"));
+                if let Some(key) = &self.lemonade_key {
+                    request = request.header(AUTHORIZATION, format!("Bearer {key}"));
+                }
+                let request = request.body(Full::new(Bytes::new()).boxed()).ok()?;
                 let read = async {
                     let response = self.client.request(request).await.ok()?;
                     if !response.status().is_success() {
@@ -1289,6 +1292,15 @@ impl Gateway {
         }
     }
 
+    /// A request to `engine` at `path`, carrying Lemonade's key to a Lemonade engine.
+    fn to_engine(&self, engine: &Candidate, path: &str) -> http::request::Builder {
+        let upstream = Request::post(format!("http://{}{path}", engine.endpoint));
+        match self.lemonade_key.as_ref().filter(|_| !engine.replica) {
+            Some(key) => upstream.header(AUTHORIZATION, format!("Bearer {key}")),
+            None => upstream,
+        }
+    }
+
     /// Sends the request to its engine, and counts each answer it gives; a refusal it returns is
     /// counted by `handle`.
     async fn forward<B>(
@@ -1372,7 +1384,11 @@ impl Gateway {
             .dispatched(&key, &model, tags, held, &mut opened, guard)
             .await?;
         self.remember(opened.session, engine.deployment.clone());
-        let named = format!("user.{}", engine.deployment);
+        let named = if engine.replica {
+            engine.model.clone()
+        } else {
+            format!("user.{}", engine.deployment)
+        };
         let sent = match form {
             Some(checked) => checked.body_for(&named),
             None => fields::for_engine(
@@ -1400,8 +1416,8 @@ impl Gateway {
             .iter()
             .find(|(_, served)| matches!(served, Served::Engine(r) if *r == route))
             .map_or("", |(path, _)| *path);
-        let upstream = Request::post(format!("http://{}{path}", engine.endpoint))
-            .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+        let upstream = self
+            .to_engine(&engine, path)
             .header(CONTENT_TYPE, sent_type)
             .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
             .body(
@@ -1422,7 +1438,7 @@ impl Gateway {
             );
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
-        let cold = !self.loaded.lock().engines.contains(&engine.deployment);
+        let cold = !engine.replica && !self.loaded.lock().engines.contains(&engine.deployment);
         let response =
             match tokio::time::timeout(self.headers_timeout, self.client.request(upstream)).await {
                 Ok(Ok(response)) => response,
@@ -2568,7 +2584,7 @@ mod tests {
     ) -> (Arc<Gateway>, tokio::net::TcpListener) {
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -2620,7 +2636,7 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engines.remove(0)).unwrap();
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             1,
@@ -2737,7 +2753,7 @@ mod tests {
         let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -2765,7 +2781,13 @@ mod tests {
     #[tokio::test]
     async fn admission_moves_on_when_the_chosen_engine_has_no_place_left() {
         let (control, _sessions, _models, _engines) = hosts(2);
-        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let gateway = Gateway::new(
+            control,
+            Some("lemonade-key".to_owned()),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        );
         let candidates = gateway
             .control
             .open_request(&KeyHash::of(KEY), None)
@@ -2836,7 +2858,7 @@ mod tests {
         let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -2996,7 +3018,7 @@ mod tests {
         let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -3043,7 +3065,13 @@ mod tests {
     #[tokio::test]
     async fn a_session_leaves_its_engine_for_a_free_slot_elsewhere_or_when_it_admits_no_more() {
         let (control, _sessions, _models, _engines) = hosts(2);
-        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let gateway = Gateway::new(
+            control,
+            Some("lemonade-key".to_owned()),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        );
         let candidates = gateway
             .control
             .open_request(&KeyHash::of(KEY), None)
@@ -4019,7 +4047,7 @@ mod tests {
     async fn a_path_not_served_or_a_method_its_route_doesnt_take_is_refused() {
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -4179,7 +4207,7 @@ mod tests {
         );
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -4220,7 +4248,13 @@ mod tests {
     #[tokio::test]
     async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
         for (control, engines) in [(unlisted(), false), (control().0, true)] {
-            let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+            let gateway = Gateway::new(
+                control,
+                Some("lemonade-key".to_owned()),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            );
             // As main.rs does: the gateway doesn't start without its certificate.
             let response = gateway
                 .metrics(
@@ -4383,7 +4417,7 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let wait = Duration::from_millis(1500);
         let gateway = Arc::new(
-            Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, 1)
+            Gateway::new(control, Some("lemonade-key".to_owned()), ROOMY, IDLE, 1)
                 .with_waits(HEADERS_TIMEOUT, wait),
         );
         let request = || {
@@ -4516,7 +4550,7 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             1,
@@ -4626,7 +4660,7 @@ mod tests {
     async fn the_metrics_port_serves_get_metrics_alone() {
         let gateway = Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -4729,7 +4763,13 @@ mod tests {
     async fn the_counts_of_users_and_sessions_are_left_out_while_control_cant_decide_and_an_unknown_expiry_always()
      {
         for (control, users) in [(unlisted(), false), (control().0, true)] {
-            let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+            let gateway = Gateway::new(
+                control,
+                Some("lemonade-key".to_owned()),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            );
             let response = gateway
                 .metrics(
                     &Request::get("/metrics")
@@ -4761,7 +4801,7 @@ mod tests {
     async fn every_answer_carries_the_label_once_the_session_is_known_and_none_before() {
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -4804,7 +4844,7 @@ mod tests {
     async fn every_answer_before_the_key_is_checked_closes_the_connection() {
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -4829,7 +4869,7 @@ mod tests {
     async fn a_request_refused_while_the_gateway_or_its_engine_isnt_ready_says_when_to_retry() {
         let gateway = Arc::new(Gateway::new(
             unlisted(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -4905,7 +4945,7 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control.clone(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             1,
@@ -4979,9 +5019,15 @@ mod tests {
         control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(
-            Gateway::new(control.clone(), "lemonade-key".to_owned(), ROOMY, IDLE, 1)
-                .with_waits(HEADERS_TIMEOUT, slot_wait)
-                .with_hold(hold),
+            Gateway::new(
+                control.clone(),
+                Some("lemonade-key".to_owned()),
+                ROOMY,
+                IDLE,
+                1,
+            )
+            .with_waits(HEADERS_TIMEOUT, slot_wait)
+            .with_hold(hold),
         );
         let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
         let holder = tokio::spawn(gateway.clone().handle(chat(
@@ -5180,7 +5226,7 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control.clone(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             1,
@@ -5276,7 +5322,7 @@ mod tests {
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control.clone(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             1,
@@ -5337,7 +5383,7 @@ mod tests {
         ] {
             let gateway = Arc::new(Gateway::new(
                 control,
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 ROOMY,
                 IDLE,
                 PARALLEL,
@@ -5368,7 +5414,7 @@ mod tests {
     async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_message() {
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -5428,7 +5474,7 @@ mod tests {
     async fn an_unknown_key_is_refused_before_its_body_is_read() {
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -5456,7 +5502,7 @@ mod tests {
         // A body takes twice its length while it's read: 64 bytes fill 128.
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             128,
             IDLE,
             PARALLEL,
@@ -5638,6 +5684,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_replica_gets_its_model_s_own_name_and_no_lemonade_key_and_is_never_cold() {
+        let (control, engine) = replica(1);
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let call = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let sent = received(&mut socket).await.to_lowercase();
+        assert!(sent.contains(r#""model":"qwen3-0.6b""#), "{sent}");
+        assert!(!sent.contains("user."), "{sent}");
+        assert!(!sent.contains("authorization"), "{sent}");
+        let answer = r#"{"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]}"#;
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[preload::COLD_START], "false");
+    }
+
+    #[tokio::test]
+    async fn a_gateway_with_no_lemonade_key_sends_none() {
+        let (control, _sessions, engine) = control();
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let gateway = Arc::new(Gateway::new(control, None, ROOMY, IDLE, PARALLEL));
+        let call = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let sent = received(&mut socket).await.to_lowercase();
+        assert!(!sent.contains("authorization"), "{sent}");
+        answer(call, socket).await;
+    }
+
+    #[tokio::test]
     async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
         let alice: &[&str] = &["l8s-a1", "l8s-a2", "l8s-a3", "l8s-a4"];
         let (control, engines) = world(
@@ -5647,7 +5739,7 @@ mod tests {
         );
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             128 << 20,
             IDLE,
             PARALLEL,
@@ -5710,7 +5802,7 @@ mod tests {
             let (control, engines) = world(&["finance", "legal"], &people, false);
             let gateway = Arc::new(Gateway::new(
                 control,
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 128 << 20,
                 IDLE,
                 PARALLEL,
@@ -5770,7 +5862,7 @@ mod tests {
         let budget: u32 = 1 << 20;
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             budget,
             IDLE,
             PARALLEL,
@@ -5858,7 +5950,7 @@ mod tests {
         runtime.block_on(async {
             let gateway = Arc::new(Gateway::new(
                 control().0,
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 ROOMY,
                 IDLE,
                 PARALLEL,
@@ -5938,7 +6030,7 @@ mod tests {
             let engine = tokio::net::TcpListener::from_std(engine).unwrap();
             let gateway = Arc::new(Gateway::new(
                 control.clone(),
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 ROOMY,
                 IDLE,
                 PARALLEL,
@@ -5985,7 +6077,7 @@ mod tests {
             // never answers: admission full, the slot wait, and the waiting share.
             let one_slot = |control, budget, wait| {
                 Arc::new(
-                    Gateway::new(control, "lemonade-key".to_owned(), budget, IDLE, 1)
+                    Gateway::new(control, Some("lemonade-key".to_owned()), budget, IDLE, 1)
                         .with_waits(HEADERS_TIMEOUT, wait),
                 )
             };
@@ -6045,7 +6137,7 @@ mod tests {
             let (control, mut sessions, _engine) = control();
             let gateway = Arc::new(Gateway::new(
                 control,
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 ROOMY,
                 IDLE,
                 PARALLEL,
@@ -6074,8 +6166,14 @@ mod tests {
             // An engine on a cordoned node.
             let (cordoned, _engines) = world(&["finance"], &[("bob", "finance", &[KEY])], true);
             let gateway = Arc::new(
-                Gateway::new(cordoned, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
-                    .with_hold(Duration::from_millis(100)),
+                Gateway::new(
+                    cordoned,
+                    Some("lemonade-key".to_owned()),
+                    ROOMY,
+                    IDLE,
+                    PARALLEL,
+                )
+                .with_hold(Duration::from_millis(100)),
             );
             check(
                 refusal_code(gateway.handle(chat(KEY, path, CHAT)).await.unwrap()).await,
@@ -6099,7 +6197,7 @@ mod tests {
             let engine = tokio::net::TcpListener::from_std(engine).unwrap();
             let gateway = Arc::new(Gateway::new(
                 control,
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 ROOMY,
                 IDLE,
                 1,
@@ -6153,7 +6251,7 @@ mod tests {
             );
             let gateway = Arc::new(Gateway::new(
                 control,
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 128,
                 IDLE,
                 1,
@@ -6244,7 +6342,7 @@ mod tests {
         );
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             128,
             IDLE,
             1,
@@ -6266,7 +6364,7 @@ mod tests {
     async fn an_unready_gateway_says_to_retry_in_5_seconds_and_other_refusals_say_nothing() {
         let unready = Arc::new(Gateway::new(
             unlisted(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -6278,7 +6376,7 @@ mod tests {
         }
         let gateway = Arc::new(Gateway::new(
             control().0,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -6698,7 +6796,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -6769,7 +6867,7 @@ data: {"type":"message_start","message":{"content":[]}}
                 let (control, _sessions, _engine) = control();
                 let gateway = Arc::new(Gateway::new(
                     control,
-                    "lemonade-key".to_owned(),
+                    Some("lemonade-key".to_owned()),
                     ROOMY,
                     IDLE,
                     PARALLEL,
@@ -6834,7 +6932,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             1,
@@ -7094,7 +7192,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let (control, _sessions, _models, _engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -7135,7 +7233,7 @@ data: {"type":"message_start","message":{"content":[]}}
         );
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             ROOMY,
             IDLE,
             PARALLEL,
@@ -7184,7 +7282,7 @@ data: {"type":"message_start","message":{"content":[]}}
             false,
         );
         let gateway = Arc::new(
-            Gateway::new(control, "lemonade-key".to_owned(), 1 << 20, IDLE, 1)
+            Gateway::new(control, Some("lemonade-key".to_owned()), 1 << 20, IDLE, 1)
                 .with_waits(HEADERS_TIMEOUT, Duration::from_millis(200)),
         );
         let _finance = fill(&gateway, &engines[0], "l8s-d").await;

@@ -649,7 +649,7 @@ mod tests {
         });
         let gateway = Gateway::new(
             control(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             1 << 30,
             Duration::from_secs(60),
             4,
@@ -1174,7 +1174,7 @@ mod tests {
         let gateway = Arc::new(
             Gateway::new(
                 control(),
-                "lemonade-key".to_owned(),
+                Some("lemonade-key".to_owned()),
                 1 << 30,
                 Duration::from_millis(50),
                 4,
@@ -1363,7 +1363,7 @@ mod tests {
     async fn without_tools_the_route_says_so() {
         let gateway = Arc::new(Gateway::new(
             control(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             1 << 30,
             Duration::from_secs(60),
             4,

@@ -58,7 +58,7 @@ fn requests_racing_for_the_last_places_take_one_on_each_engine_and_no_more() {
         let _entered = runtime.enter();
         let gateway = Arc::new(Gateway::new(
             control.clone(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             1 << 20,
             Duration::from_secs(60),
             1,

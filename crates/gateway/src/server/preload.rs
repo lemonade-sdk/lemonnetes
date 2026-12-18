@@ -160,8 +160,9 @@ impl Gateway {
     /// The answer to a GET of `path` from the Lemonade at `endpoint`, or `None` if it didn't
     /// give one in time.
     async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
+        let key = self.lemonade_key.as_deref()?;
         let request = Request::get(format!("http://{endpoint}{path}"))
-            .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+            .header(AUTHORIZATION, format!("Bearer {key}"))
             .body(Empty::new().boxed())
             .ok()?;
         let response = tokio::time::timeout(HEALTH_TIMEOUT, async {
@@ -181,9 +182,12 @@ impl Gateway {
 
     /// Asks the Lemonade at `endpoint` to load `engine`, and logs how that went.
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {
+        let Some(key) = self.lemonade_key.as_deref() else {
+            return;
+        };
         let body = json!({"model_name": format!("user.{engine}")}).to_string();
         let Ok(request) = Request::post(format!("http://{endpoint}/api/v1/load"))
-            .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+            .header(AUTHORIZATION, format!("Bearer {key}"))
             .header(CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)).boxed())
         else {
