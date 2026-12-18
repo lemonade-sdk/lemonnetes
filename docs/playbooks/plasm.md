@@ -45,7 +45,7 @@ models:
       slots: 1
       routes: [/v1/chat/completions]
       devices: {amd.com/gpu: 1}
-      memoryMiB: 8192
+      memoryMiB: 16384
     checkpoints:
       main:
         checkpoint: unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M
@@ -58,7 +58,7 @@ models:
 - **`slots`:** 1. Plasm's front runs one request at a time; the gateway queues the rest, up to 32.
 - **`routes`:** chat completions alone, which is all Plasm's front serves; the gateway refuses the others with `route_not_served`.
 - **`devices`:** the whole GPU, by the name the device plugin gives it, such as `amd.com/gpu-8060s` under product naming.
-- **`memoryMiB`:** the pod's host memory, its request and its limit.
+- **`memoryMiB`:** the pod's host memory, its request and its limit, which must hold the model's second file, 11.5 GiB, in the page cache, beside the front and the engine; what one host used is for the lab run to measure.
 - **Engines:** with none declared, the model gets one for keys with no tags; one engine per label, as with Lemonade.
 
 Then install, as the README's [Try it](../../README.md#try-it) does:
@@ -109,6 +109,7 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 - **No prompt cache:** each request starts from an empty context, so each turn of a conversation reads it all again, and a request's time to first token doesn't show whether someone sent its prompt before.
 - **A context fixed at build,** 16,384 positions, of which a request, prompt and answer together, gets 16,380; a longer one gets Plasm's 400.
 - **An answer runs to its end:** Plasm can't cancel one, so after a client leaves, the engine goes on until its answer reaches `max_tokens`, and the gateway holds its slot until then, so the next request waits in the gateway, not inside Plasm.
+- **Decode reads the model's second file through the page cache,** charged to the pod's memory: with less than the file left there, decode takes page faults and slows, which `measure-engines.py`'s major faults show. Plasm keeps it locked in memory only on a branch of its own, not in the commit the image builds.
 - **Stop strings can leak:** Plasm's front sends each piece as it decodes it, so a stop string that spans two pieces can leave its first part in the answer.
 - **Its errors carry a number as their code:** a context too long for the build, and any other request Plasm refuses, answers 400 with `error.code` 400; its message says which.
 - **Health:** nothing answers while the model loads, so the pod is unready then; once loaded, `/health` stays healthy if the engine process dies while idle, and the next request restarts it, and fails.
