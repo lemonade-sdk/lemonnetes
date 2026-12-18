@@ -91,12 +91,12 @@ jobs:
         # At the tag, matching the draft byte for byte shows these files passed; a newer database could only strand a published release.
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
-          mkdir "$RUNNER_TEMP/oci"
-          tar -xf "$RUNNER_TEMP/image/gateway.tar" -C "$RUNNER_TEMP/oci"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
-            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+            skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/gateway.tar" "docker-archive:$RUNNER_TEMP/gateway-$arch.tar"
+            docker run --rm -v "$RUNNER_TEMP/gateway-$arch.tar:/image.tar:ro" \
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
           done
 
       - name: An SBOM for each architecture, from the crates cargo-auditable recorded
@@ -159,13 +159,13 @@ jobs:
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
-          mkdir "$RUNNER_TEMP/oci"
-          tar -xf "$RUNNER_TEMP/image/docs-fetch.tar" -C "$RUNNER_TEMP/oci"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
+            skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" "docker-archive:$RUNNER_TEMP/docs-fetch-$arch.tar"
             # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
-            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+            docker run --rm -v "$RUNNER_TEMP/docs-fetch-$arch.tar:/image.tar:ro" \
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
           done
 
       # Checks compare the amd64 build with main's. The arm64 build has its own Debian packages and wheels; the crates in the
