@@ -1602,12 +1602,7 @@ fn chart_steps(
     // A file, not --set-json, so the values files given after it can still set engineParallel.
     let cpu = cpu.then(|| {
         let path = installed.dirs.cache.join("cpu-values.json");
-        let text = json!({"engineParallel": CPU_ENGINE_PARALLEL}).to_string();
-        steps.push(Step::Private {
-            path: path.clone(),
-            shown: text.clone(),
-            text,
-        });
+        steps.push(Step::CpuSlots(path.clone()));
         path
     });
     chart_args.extend(
@@ -3900,10 +3895,11 @@ mod tests {
         let settings = linux_settings(released());
         let steps = plan(&linux(), &options, &settings, None).unwrap().0.0;
         let cpu = settings.dirs.cache.join("cpu-values.json");
-        assert!(steps.iter().any(|step| matches!(
-            step,
-            Step::Private { path, text, .. } if *path == cpu && text == r#"{"engineParallel":2}"#
-        )));
+        assert!(
+            steps
+                .iter()
+                .any(|step| matches!(step, Step::CpuSlots(path) if *path == cpu))
+        );
         let install = steps
             .iter()
             .find_map(|step| match step {
@@ -3927,7 +3923,7 @@ mod tests {
             .0;
         assert!(
             !gpu.iter()
-                .any(|step| matches!(step, Step::Private { path, .. } if *path == cpu))
+                .any(|step| matches!(step, Step::CpuSlots(path) if *path == cpu))
         );
     }
 
@@ -4970,6 +4966,66 @@ mod tests {
             )),
             "{advice}"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
+    async fn a_cpu_install_again_keeps_the_slots_the_release_s_values_gave() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-cpu-slots-{}", std::process::id()));
+        let installed = settings(
+            Flags {
+                kubeconfig: Some(PathBuf::from(kubeconfig)),
+                namespace: Some("default".to_owned()),
+                release: Some(format!("l8s-slots-{}", std::process::id())),
+                ..local_chart()
+            },
+            &dir.join("config").display().to_string(),
+            &dir.join("cache").display().to_string(),
+        );
+        let options = Options {
+            no_k3s: true,
+            cpu: true,
+            ..Options::default()
+        };
+        let cpu = installed.dirs.cache.join("cpu-values.json");
+        // The step that writes the CPU's values, as l8s install --cpu plans it.
+        let slots = Plan(
+            plan(&linux(), &options, &installed, None)
+                .unwrap()
+                .0
+                .0
+                .into_iter()
+                .filter(|step| step.to_string().starts_with(&cpu.display().to_string()))
+                .collect(),
+        );
+        assert_eq!(slots.0.len(), 1, "{slots}");
+        let written = || async {
+            slots.run(&installed).await.unwrap();
+            serde_json::from_str::<Value>(&fs::read_to_string(&cpu).unwrap()).unwrap()
+        };
+        // A first install's.
+        let first = written().await;
+        // A release whose values, as from l8s install --cpu --values slots.yaml, set 8.
+        fs::create_dir_all(dir.join("chart/templates")).unwrap();
+        fs::write(
+            dir.join("chart/Chart.yaml"),
+            "apiVersion: v2\nname: slots\nversion: 0.1.0\n",
+        )
+        .unwrap();
+        let chart = dir.join("chart").display().to_string();
+        let release = installed.release.clone();
+        helm_output(
+            &installed,
+            &["install", &release, &chart, "--set", "engineParallel=8"],
+        )
+        .unwrap();
+        let again = written().await;
+        helm_output(&installed, &["uninstall", &release]).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(first, json!({"engineParallel": 2}));
+        assert_eq!(again, json!({}));
     }
 
     #[tokio::test]

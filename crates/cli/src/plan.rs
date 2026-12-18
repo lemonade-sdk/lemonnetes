@@ -26,10 +26,10 @@ use serde_json::{Value, json};
 use crate::config::{File, Settings};
 use crate::fits::{Fits, may_run_on};
 use crate::install::{
-    self, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, INSTALLED_BY, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
-    KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals,
-    amd_device_plugin, check_helm, check_k3s_here, check_kubernetes_version, check_rancher_desktop,
-    check_release, k3s_network, rancher_desktop_settings,
+    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, INSTALLED_BY, KERNEL_BEFORE,
+    KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
+    Removals, amd_device_plugin, check_helm, check_k3s_here, check_kubernetes_version,
+    check_rancher_desktop, check_release, helm_output, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
@@ -668,6 +668,9 @@ pub enum Step {
         text: String,
         shown: String,
     },
+    /// Writes the values file at `path` that gives engines on the CPU `CPU_ENGINE_PARALLEL` slots,
+    /// unless the release's own values set `engineParallel`, which Helm then keeps.
+    CpuSlots(PathBuf),
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
@@ -721,9 +724,11 @@ impl Step {
             | Step::Removes(_)
             | Step::Fits(_)
             | Step::Release => "check",
-            Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } | Step::Private { .. } => {
-                "write"
-            }
+            Step::Write { .. }
+            | Step::RegistryCa(_)
+            | Step::Save { .. }
+            | Step::Private { .. }
+            | Step::CpuSlots(_) => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -753,6 +758,11 @@ impl fmt::Display for Step {
                 serde_json::to_string(file).map_err(|_| fmt::Error)?
             ),
             Step::Private { path, shown, .. } => write!(f, "{}: {shown}", path.display()),
+            Step::CpuSlots(path) => write!(
+                f,
+                "{}: {{\"engineParallel\":{CPU_ENGINE_PARALLEL}}}, unless the release's own values set engineParallel, which it keeps",
+                path.display()
+            ),
             Step::Kube(kube) => write!(f, "{kube}"),
             Step::Fits(fits) => write!(f, "{fits}"),
             Step::RancherDesktop => write!(
@@ -900,6 +910,24 @@ impl Plan {
                 Step::Save { path, input } => save(path, input)?,
                 Step::RegistryCa(dir) => crate::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
+                Step::CpuSlots(path) => {
+                    let release = &settings.release;
+                    let set = match helm_output(settings, &["get", "values", release, "-o", "json"])
+                    {
+                        Ok(values) => serde_json::from_str::<Value>(&values)
+                            .map_err(|e| format!("helm get values {release}: {e}"))?
+                            .get("engineParallel")
+                            .is_some(),
+                        Err(e) if e.contains("release: not found") => false,
+                        Err(e) => return Err(e),
+                    };
+                    let text = if set {
+                        json!({})
+                    } else {
+                        json!({"engineParallel": CPU_ENGINE_PARALLEL})
+                    };
+                    write_private(path, text.to_string().as_bytes())?;
+                }
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
