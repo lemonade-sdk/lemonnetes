@@ -32,9 +32,11 @@ inputs:
   suites:
     description: >-
       What to run once Lemonnetes is installed: all; smoke, the tests marked smoke and the NetworkPolicy check; read, the suites
-      that leave the install as it is; upgrade, the NetworkPolicy check and the gateway's tests that upgrade; download-upgrade,
-      the download tests of failed upgrades, their recovery, and rollbacks; download-change, the download tests of changes
-      Lemonade takes without a restart, and of its pin checks; or none, for a job whose own steps come next.
+      that leave the install as it is; upgrade, the NetworkPolicy check and the tests that upgrade, the gateway's, or with hosts
+      the hosts'; download-upgrade, the download tests of failed upgrades, their recovery, and rollbacks; download-change, the
+      download tests of file, model, and build changes, and of Lemonade's pin checks; download-removal, the download test of an
+      engine removed while it answers; download-rollout, the download tests of engine and settings changes and rollbacks while
+      engines answer; or none, for a job whose own steps come next.
     default: all
   engines:
     description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, hosts.yaml's engines replace them. A test marked with engines the install doesn't declare is deselected.
@@ -499,6 +501,7 @@ runs:
             tools=()
             options+=(--upgrades)
             markers="upgrades${markers:+ and $markers}"
+            [ "$HOSTS" != true ] || files=(tests/e2e/test_hosts.py)
             ;;
         esac
         # The tools' tests reach neither Lemonade nor its engines, and an upgrade restarts only Lemonade, so they run
@@ -508,7 +511,7 @@ runs:
           python -m pytest "${tools[@]}" "${options[@]}" -m "${markers:+$markers and }not alone" >"$RUNNER_TEMP/tools-tests.log" 2>&1 &
           tools_pid=$!
         fi
-        python -m pytest "${files[@]}" "${options[@]}" -m "$markers" || status=$?
+        python -m pytest "${files[@]}" "${options[@]}" -m "$markers" --durations=20 || status=$?
         echo "::notice title=timing::the gateway's tests ended at $SECONDS s"
         if [ ${#tools[@]} -gt 0 ]; then
           wait "$tools_pid" || status=$?
@@ -552,7 +555,7 @@ runs:
         kubectl rollout status deployment lemonade-gateway --namespace lemonade --timeout 5m
 
     - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
-      if: inputs.hosts != 'true' && contains(fromJSON('["all", "download-upgrade", "download-change"]'), inputs.suites)
+      if: inputs.hosts != 'true' && (inputs.suites == 'all' || startsWith(inputs.suites, 'download-'))
       shell: bash
       env:
         LOAD_BALANCER: ${{ inputs.load-balancer }}
@@ -579,7 +582,7 @@ runs:
         # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
         markers=()
         [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
-        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}"
+        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}" --durations=20
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()

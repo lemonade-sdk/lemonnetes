@@ -575,7 +575,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download-upgrade, download-change, apps]
+        shard: [read, upgrade, download-upgrade, download-change, download-removal, download-rollout, apps]
     env:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
@@ -971,6 +971,17 @@ jobs:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
 
+      - &buildkit
+        name: BuildKit, as the Release workflow runs it
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - &buildx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-${{ github.sha }}
+          restore-keys: buildx-
+
       - name: The host before Try it, which l8s uninstall leaves it as again
         run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
 
@@ -989,12 +1000,12 @@ jobs:
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
-          # The release's files, built as the Release workflow builds them: the CLI where the download leaves it, and the chart with the gateway's and
-          # the slim Lemonade images pinned.
-          docker build --target cli --build-arg "L8S_VERSION=$version" --output . crates
+          # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with
+          # the gateway's and the slim Lemonade images pinned.
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/cli" --target cli --build-arg "L8S_VERSION=$version" --output . crates
           [ "$(./l8s --version)" = "l8s $version" ]
-          docker build -t l8s-gateway:ci crates
-          docker build -t l8s-lemonade:ci deploy/lemonade
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --load crates
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/lemonade" -t l8s-lemonade:ci --platform linux/amd64 --load deploy/lemonade
           docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(grep -c '^  image: ""$' "$values")" = 1 ]
@@ -1176,16 +1187,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, whose images the scan compares.
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: BuildKit, as the Release workflow runs it
-        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+      - *buildkit
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-${{ github.sha }}
-          restore-keys: buildx-
+      - *buildx-cache
 
       - name: Build them once, for every job that installs Lemonnetes
         run: |
@@ -1210,17 +1218,39 @@ jobs:
             --output "type=local,dest=$out" crates
           echo "::notice title=timing::build took $SECONDS s"
 
-      # The images the chart's scan leaves out, since the repository builds them, as each pull request does.
+      # The images the chart's scan leaves out, since the repository builds them. A pull request fails on what it adds to
+      # one, against main's build of it; main's pushes and the nightly run fail on every finding.
       - &scan
-        name: No HIGH or CRITICAL vulnerability with a fix in the images, by Trivy, skipping what trivyignore.yaml lists until it expires
+        name: No HIGH or CRITICAL vulnerability with a fix that this change adds to the images, by Trivy, outside trivyignore.yaml
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
+          declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [lemonade]=deploy/lemonade [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code)
+          # The files that decide what Trivy finds in each: every download is pinned, and the gateway's crates come from Cargo.lock,
+          # with the manifests choosing which of its crates each binary links.
+          declare -A inputs=([gateway]="crates/Dockerfile crates/Cargo.lock :(glob)crates/**/Cargo.toml" [docs-fetch]="deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
+            [lemonade]="deploy/lemonade/Dockerfile deploy/lemonade/sources.txt" [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile)
           failed=
           for image in "$RUNNER_TEMP"/build/*.tar; do
-            docker run --rm -v "$image:/image.tar:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
-              "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" image --quiet --scanners vuln --severity HIGH,CRITICAL \
-              --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 --input /image.tar || failed+=" ${image##*/}"
+            name=$(basename "$image" .tar)
+            base=
+            if [ "$EVENT" = pull_request ]; then
+              read -ra paths <<< "${inputs[$name]}"
+              if git diff --quiet HEAD^1 HEAD -- "${paths[@]}"; then
+                echo "$name: this pull request leaves ${paths[*]} as main has them, so its image has main's findings"
+                continue
+              fi
+              # The merge's first parent is main's head. An image new to main has no build there, so each of its findings is its own.
+              if git cat-file -e "HEAD^1:${context[$name]}" 2>/dev/null; then
+                mkdir -p "$RUNNER_TEMP/base"
+                git archive HEAD^1 "${context[$name]}" | tar -x -C "$RUNNER_TEMP/base"
+                base=$RUNNER_TEMP/base/$name.tar
+                docker buildx build --output "type=docker,dest=$base" "$RUNNER_TEMP/base/${context[$name]}"
+              fi
+            fi
+            .github/scripts/new-findings.sh "$image" ${base:+"$base"} || failed+=" $name"
           done
-          [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix in:$failed"; exit 1; }
+          [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix that this change adds to:$failed"; exit 1; }
 
       - name: This build's cache, in place of the one it read
         if: env.SAVE_CACHE == 'true'
@@ -1249,7 +1279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download-upgrade, download-change, apps]
+        shard: [read, upgrade, download-upgrade, download-change, download-removal, download-rollout, apps]
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1889,7 +1919,7 @@ jobs:
       fail-fast: false
       matrix:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
-        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "apps"]' || '["smoke"]') }}
+        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-removal", "download-rollout", "apps"]' || '["smoke"]') }}
         include:
           # One job takes the playbook's second install path: a namespace admin installs. Without its shard, the entry
           # would join every k0s combination.
@@ -1992,8 +2022,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The full suite, and beside it the playbook's check of zot and the demo.
-        shard: [tests, apps]
+        # The full suite, its tests that upgrade in a job of their own, and beside them the playbook's check of zot and the demo.
+        shard: [tests, upgrade, apps]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2042,7 +2072,7 @@ jobs:
         with:
           flavor: k3d
           hosts: "true"
-          suites: ${{ matrix.shard == 'apps' && 'none' || 'all' }}
+          suites: ${{ matrix.shard == 'tests' && 'all' || matrix.shard == 'upgrade' && 'upgrade' || 'none' }}
           # K3s's built-in ServiceLB serves the gateway at its node's address.
           load-balancer: "true"
 
@@ -3108,19 +3138,13 @@ jobs:
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
-  fuzz:
-    name: Fuzz the gateway's ${{ matrix.target }} parsing
+  fuzz-build:
+    name: Build the gateway's fuzz targets once, for each target's job
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [answer, fields, form, headers, mcp]
+    timeout-minutes: 30
     env:
       # cargo-fuzz needs a nightly Rust for its sanitizers.
       FUZZ_TOOLCHAIN: nightly-2026-12-01
-      FUZZ_SECONDS: ${{ inputs.full && 1800 || 60 }}
-      TARGET: ${{ matrix.target }}
     defaults:
       run:
         working-directory: crates/gateway
@@ -3143,6 +3167,45 @@ jobs:
       - name: The targets' format
         run: cargo fmt --manifest-path fuzz/Cargo.toml --check
 
+      - name: Every target, built as cargo fuzz run builds it
+        run: |
+          # cargo-fuzz's own build targets musl, which its sanitizers don't take.
+          cargo "+$FUZZ_TOOLCHAIN" fuzz build --target x86_64-unknown-linux-gnu
+          mkdir "$RUNNER_TEMP/fuzz-targets"
+          find fuzz/target/x86_64-unknown-linux-gnu/release -maxdepth 1 -type f -executable -exec cp -t "$RUNNER_TEMP/fuzz-targets" {} +
+          ls -l "$RUNNER_TEMP/fuzz-targets"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-targets
+          path: ${{ runner.temp }}/fuzz-targets
+          retention-days: 1
+
+  fuzz:
+    name: Fuzz the gateway's ${{ matrix.target }} parsing
+    needs: fuzz-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [answer, fields, form, headers, mcp]
+    env:
+      FUZZ_SECONDS: ${{ inputs.full && 1800 || 60 }}
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        working-directory: crates/gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-targets
+          path: ${{ runner.temp }}/fuzz-targets
+
       # Each run starts from the inputs the last run on this branch, or main, found new paths with.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -3152,10 +3215,11 @@ jobs:
 
       - name: Fuzz from the seeds the tests' requests gave, for a minute on a pull request and half an hour each night
         run: |
-          mkdir -p "$RUNNER_TEMP/corpus"
-          # cargo-fuzz's own build targets musl, which its sanitizers don't take.
-          cargo "+$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "$RUNNER_TEMP/corpus" "fuzz/seeds/$TARGET" \
-            -- -max_total_time="$FUZZ_SECONDS"
+          mkdir -p "$RUNNER_TEMP/corpus" "fuzz/artifacts/$TARGET"
+          chmod +x "$RUNNER_TEMP/fuzz-targets/$TARGET"
+          # With the AddressSanitizer option and the artifact prefix cargo fuzz run passes.
+          ASAN_OPTIONS=detect_odr_violation=0 "$RUNNER_TEMP/fuzz-targets/$TARGET" -artifact_prefix="fuzz/artifacts/$TARGET/" \
+            -max_total_time="$FUZZ_SECONDS" "$RUNNER_TEMP/corpus" "fuzz/seeds/$TARGET"
 
       - name: The input that failed, to reproduce with cargo fuzz run
         if: failure()
@@ -3175,6 +3239,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, whose images the scan compares.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: The workspace image, and Lemonade on the CPU with the test model
@@ -3266,7 +3332,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

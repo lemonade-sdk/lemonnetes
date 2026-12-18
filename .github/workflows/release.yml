@@ -50,7 +50,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, to tell a release's pull request.
+          fetch-depth: 2
           persist-credentials: false
+
+      # Trivy holds a release to every finding, with no trivyignore.yaml: at the draft, and on the pull request that
+      # sets its version. Another pull request's Checks gate what it adds to the images.
+      - &strict
+        name: Whether Trivy holds this run to every finding
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          strict=true
+          version() { grep '^version:' <<< "$1"; }
+          if [ "$EVENT" = pull_request ] &&
+            [ "$(version "$(git show HEAD^1:deploy/chart/lemonnetes/Chart.yaml)")" = "$(version "$(cat deploy/chart/lemonnetes/Chart.yaml)")" ]; then
+            strict=false
+          fi
+          echo "STRICT=$strict" | tee -a "$GITHUB_ENV"
 
       - &buildkit
         name: BuildKit
@@ -81,14 +98,14 @@ jobs:
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         # At the tag, matching the draft byte for byte shows these files passed; a newer database could only strand a published release.
-        if: ${{ !matrix.again && github.event_name != 'release' }}
+        if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
-          mkdir "$RUNNER_TEMP/oci"
-          tar -xf "$RUNNER_TEMP/image/gateway.tar" -C "$RUNNER_TEMP/oci"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
-            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+            skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/gateway.tar" "docker-archive:$RUNNER_TEMP/gateway-$arch.tar"
+            docker run --rm -v "$RUNNER_TEMP/gateway-$arch.tar:/image.tar:ro" \
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
           done
 
       - name: An SBOM for each architecture, from the crates cargo-auditable recorded
@@ -120,7 +137,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, to tell a release's pull request.
+          fetch-depth: 2
           persist-credentials: false
+
+      - *strict
 
       - *buildkit
 
@@ -145,16 +166,34 @@ jobs:
           [ "$pushed" = "$(cat "$RUNNER_TEMP/image/docs-fetch-digest")" ]
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
-        if: ${{ !matrix.again && github.event_name != 'release' }}
+        if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
-          mkdir "$RUNNER_TEMP/oci"
-          tar -xf "$RUNNER_TEMP/image/docs-fetch.tar" -C "$RUNNER_TEMP/oci"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
+            skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" "docker-archive:$RUNNER_TEMP/docs-fetch-$arch.tar"
             # Never trivy-action, setup-trivy, or Trivy 0.69.4 to 0.69.6, which were compromised.
-            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+            docker run --rm -v "$RUNNER_TEMP/docs-fetch-$arch.tar:/image.tar:ro" \
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
           done
+
+      # Checks compare the amd64 build with main's. The arm64 build has its own Debian packages and wheels; the crates in the
+      # gateway's image and the CLIs, on every architecture, are cargo-deny's, in Checks.
+      - name: No HIGH or CRITICAL vulnerability with a fix that this pull request adds to the arm64 image, outside trivyignore.yaml
+        if: ${{ !matrix.again && env.STRICT == 'false' }}
+        run: |
+          read -ra paths <<< "deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
+          if git diff --quiet HEAD^1 HEAD -- "${paths[@]}"; then
+            echo "This pull request leaves ${paths[*]} as main has them, so the image has main's findings"
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/base"
+          git archive HEAD^1 deploy/docs-fetch | tar -x -C "$RUNNER_TEMP/base"
+          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
+            --output "type=docker,dest=$RUNNER_TEMP/base/docs-fetch-arm64.tar" "$RUNNER_TEMP/base/deploy/docs-fetch"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out arm64's.
+          skopeo --override-arch arm64 copy "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" "docker-archive:$RUNNER_TEMP/docs-fetch-arm64.tar"
+          .github/scripts/new-findings.sh "$RUNNER_TEMP/docs-fetch-arm64.tar" "$RUNNER_TEMP/base/docs-fetch-arm64.tar"
 
       - name: An SBOM for each architecture, from the Python packages in it
         if: ${{ !matrix.again }}
@@ -530,7 +569,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, to tell a release's pull request.
+          fetch-depth: 2
           persist-credentials: false
+
+      - *strict
 
       - &helm
         name: Helm
@@ -624,7 +667,7 @@ jobs:
           [ "$(find "$RUNNER_TEMP/sbom" -name '*.sbom.spdx.json' | wc -l)" = 6 ]
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in any CLI
-        if: github.event_name != 'release'
+        if: github.event_name != 'release' && env.STRICT == 'true'
         run: |
           docker run --rm -v "$RUNNER_TEMP/release:/release:ro" \
             "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
