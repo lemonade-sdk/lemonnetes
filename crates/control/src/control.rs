@@ -20,6 +20,7 @@ use crate::call::{
 use crate::crd::{
     HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
 };
+use crate::lemonades::mib;
 use crate::sync::Mutex;
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -41,6 +42,21 @@ const WATCHED: usize = 7;
 const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
+
+/// A resize of a Lemonade pod's memory request that the API server refused as past its Node's
+/// allocatable memory, in MiB, as the refusal counts them: the pod's whole request, and the Node's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryRefusal {
+    pub needed_mib: u64,
+    pub allocatable_mib: u64,
+}
+
+/// A refused resize, with the memory request asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Refused {
+    wanted_mib: u64,
+    refusal: MemoryRefusal,
+}
 
 /// The caches control decides from: kube's reflector stores, one per kind.
 #[derive(Clone)]
@@ -80,9 +96,11 @@ struct Inner {
     registered: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
     /// By endpoint, the engines its Lemonade has loaded, as the gateway last read them.
     loaded: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
-    /// The addresses of the Lemonade pods the kubelet hasn't yet given the memory their engines
-    /// need, as `lemonades` reads them.
-    short: watch::Sender<BTreeSet<String>>,
+    /// By Lemonade pod address, as `lemonades` last read it: whether the kubelet hasn't yet given
+    /// it the memory its engines need, and the engines its `ConfigMap` lists.
+    memory: watch::Sender<BTreeMap<String, (bool, BTreeSet<String>)>>,
+    /// By Lemonade pod address, the resize of its memory request the API server last refused.
+    refused: watch::Sender<BTreeMap<String, Refused>>,
     /// The endpoint of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
     lemonades: watch::Sender<BTreeSet<String>>,
 }
@@ -197,16 +215,35 @@ enum Unaccepted {
 /// Why an accepted engine can't take work now.
 enum Unready {
     NodeNotFound,
-    NodeNotTrusted { label: String },
+    NodeNotTrusted {
+        label: String,
+    },
     NodeNotReady,
     NodeCordoned,
     NoEngineService,
-    NoEndpointSlices { service: String },
-    EndpointNotReady { service: String },
-    EndpointOnOtherNode { service: String },
-    EndpointWithoutPort { service: String },
-    NotRegistered { endpoint: String },
-    WaitingForMemory { endpoint: String },
+    NoEndpointSlices {
+        service: String,
+    },
+    EndpointNotReady {
+        service: String,
+    },
+    EndpointOnOtherNode {
+        service: String,
+    },
+    EndpointWithoutPort {
+        service: String,
+    },
+    NotRegistered {
+        endpoint: String,
+    },
+    WaitingForMemory {
+        endpoint: String,
+    },
+    /// At its endpoint, its pod's memory request and its Node's allocatable memory, in MiB.
+    MemoryPastNode(String, u64, u64),
+    Unlisted {
+        endpoint: String,
+    },
 }
 
 impl Control {
@@ -231,7 +268,8 @@ impl Control {
                 failing: Mutex::default(),
                 registered: watch::Sender::new(BTreeMap::new()),
                 loaded: watch::Sender::new(BTreeMap::new()),
-                short: watch::Sender::new(BTreeSet::new()),
+                memory: watch::Sender::new(BTreeMap::new()),
+                refused: watch::Sender::new(BTreeMap::new()),
                 lemonades: watch::Sender::new(BTreeSet::new()),
             }),
         }
@@ -467,6 +505,18 @@ impl Control {
     /// the Lemonade there has registered it.
     fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let endpoint = self.endpoint(deployment, engine)?;
+        let host = endpoint
+            .rsplit_once(':')
+            .map_or(endpoint.as_str(), |(h, _)| h)
+            .trim_matches(['[', ']']);
+        // Lemonade's registrar registers a new engine only once its pod has the memory, which a
+        // refused resize never gives it.
+        let refused = self
+            .inner
+            .refused
+            .borrow()
+            .get(host)
+            .map(|r| (r.refusal.needed_mib, r.refusal.allocatable_mib));
         let registered = self
             .inner
             .registered
@@ -474,20 +524,28 @@ impl Control {
             .get(&endpoint)
             .is_some_and(|names| names.contains(&engine.name));
         if !registered {
-            return Err(Unready::NotRegistered { endpoint });
+            return Err(match refused {
+                Some((needed, allocatable)) => {
+                    Unready::MemoryPastNode(endpoint.clone(), needed, allocatable)
+                }
+                None => Unready::NotRegistered { endpoint },
+            });
         }
         // Lemonade keeps a removed engine's registration, so one added back, as by a rollback, is
         // registered at once; until its pod has the memory its engines need, only an engine already
         // loaded takes work, and the gateway loads no other.
-        let host = endpoint
-            .rsplit_once(':')
-            .map_or(endpoint.as_str(), |(h, _)| h);
-        let short = self
-            .inner
-            .short
-            .borrow()
-            .contains(host.trim_matches(['[', ']']));
-        if short
+        // Read with the loads as they are now, so a hold ends as soon as the gateway reads that the
+        // engines its list dropped have unloaded.
+        let held = match self.inner.memory.borrow().get(host) {
+            // An engine its Lemonade's list dropped, whose deployment an upgrade hasn't yet deleted,
+            // takes no work, and so the gateway loads it no more while the registrar unloads it.
+            Some((_, listed)) if !listed.contains(&engine.name) => {
+                return Err(Unready::Unlisted { endpoint });
+            }
+            Some((short, listed)) => *short || self.draining(host, listed),
+            None => false,
+        };
+        if held
             && !self
                 .inner
                 .loaded
@@ -495,7 +553,12 @@ impl Control {
                 .get(&endpoint)
                 .is_some_and(|names| names.contains(&engine.name))
         {
-            return Err(Unready::WaitingForMemory { endpoint });
+            return Err(match refused {
+                Some((needed, allocatable)) => {
+                    Unready::MemoryPastNode(endpoint.clone(), needed, allocatable)
+                }
+                None => Unready::WaitingForMemory { endpoint },
+            });
         }
         Ok(endpoint)
     }
@@ -593,7 +656,7 @@ impl Control {
     }
 
     /// The deployment's `Accepted` and `Ready` conditions, as (type, status, reason, message).
-    pub(crate) fn conditions(
+    pub fn conditions(
         &self,
         deployment: &ModelDeployment,
     ) -> [(&'static str, bool, &'static str, String); 2] {
@@ -669,6 +732,20 @@ impl Control {
                 "WaitingForMemory",
                 format!(
                     "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to, or still holds an engine its list dropped, whose answers end first"
+                ),
+            ),
+            Err(Unready::MemoryPastNode(endpoint, needed_mib, allocatable_mib)) => (
+                false,
+                "MemoryPastNode",
+                format!(
+                    "the Lemonade at {endpoint} needs its pod to request {needed_mib} MiB of memory for its engines, which Kubernetes refuses as past its Node's allocatable {allocatable_mib} MiB, so it starts none it hasn't loaded: serve fewer engines on {node}, give them a smaller ctxSize, or lower engineParallel"
+                ),
+            ),
+            Err(Unready::Unlisted { endpoint }) => (
+                false,
+                "Unlisted",
+                format!(
+                    "the Lemonade at {endpoint} no longer lists it, as an upgrade that changes or removes it goes on, so it takes no new work"
                 ),
             ),
             Err(Unready::NotRegistered { endpoint }) => (
@@ -1164,6 +1241,21 @@ impl Control {
 
     /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
     pub fn lemonade_pods(&self, endpoints: BTreeSet<String>) {
+        let hosts: BTreeSet<&str> = endpoints
+            .iter()
+            .filter_map(|endpoint| endpoint.rsplit_once(':'))
+            .map(|(host, _)| host.trim_matches(['[', ']']))
+            .collect();
+        self.inner.memory.send_if_modified(|memory| {
+            let before = memory.len();
+            memory.retain(|address, _| hosts.contains(address.as_str()));
+            memory.len() != before
+        });
+        self.inner.refused.send_if_modified(|refused| {
+            let before = refused.len();
+            refused.retain(|address, _| hosts.contains(address.as_str()));
+            refused.len() != before
+        });
         self.inner.lemonades.send_replace(endpoints);
     }
 
@@ -1186,6 +1278,69 @@ impl Control {
     /// kept registered. Returns whether it may hold one the list dropped, as it may until the
     /// gateway has read what it holds, as after the gateway starts.
     pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
+        let changed = self.inner.memory.send_if_modified(|memory| {
+            let now = (short, listed.clone());
+            if memory.get(address) == Some(&now) {
+                false
+            } else {
+                memory.insert(address.to_owned(), now);
+                true
+            }
+        });
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+        self.draining(address, listed)
+    }
+
+    /// Records the outcome of resizing the memory request of the Lemonade pod at `address` to
+    /// `wanted_mib`: `None` once the resize is done or not refused as past the Node's allocatable
+    /// memory. A refusal keeps each engine it hasn't loaded from work, saying why.
+    pub fn resize_refused(&self, address: &str, wanted_mib: u64, refusal: Option<MemoryRefusal>) {
+        let now = refusal.map(|refusal| Refused {
+            wanted_mib,
+            refusal,
+        });
+        let changed = self.inner.refused.send_if_modified(|refused| {
+            let before = refused.get(address).cloned();
+            match &now {
+                Some(now) => refused.insert(address.to_owned(), now.clone()),
+                None => refused.remove(address),
+            };
+            before != now
+        });
+        if changed {
+            self.inner.registered.send_modify(|_| {});
+            self.inner.updates.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Whether to ask the API server to resize the memory request of the Lemonade pod at
+    /// `address`, on Node `node`, to `wanted_mib`: not while it refused that same resize, and the
+    /// Node's allocatable memory is still the one the refusal names, which the Node may have
+    /// changed from while the resize was in flight.
+    pub fn may_resize(&self, address: &str, node: &str, wanted_mib: u64) -> bool {
+        let allocatable = self
+            .inner
+            .stores
+            .nodes
+            .get(&ObjectRef::new(node))
+            .and_then(|n| n.status.clone()?.allocatable?.get("memory").cloned())
+            .and_then(|q| mib(&q.0));
+        self.inner
+            .refused
+            .borrow()
+            .get(address)
+            .is_none_or(|refused| {
+                refused.wanted_mib != wanted_mib
+                    || allocatable != Some(refused.refusal.allocatable_mib)
+            })
+    }
+
+    /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds
+    /// one, as the gateway last read, or the gateway hasn't read it yet.
+    fn draining(&self, address: &str, listed: &BTreeSet<String>) -> bool {
         // A model's own registration, loaded by a request made to Lemonade directly, is no engine
         // the registrar drains, and Lemonade evicts it for one that needs its place.
         let models: BTreeSet<String> = self
@@ -1196,37 +1351,21 @@ impl Control {
             .iter()
             .map(|model| model.spec.name.clone())
             .collect();
-        let draining = {
-            let loaded = self.inner.loaded.borrow();
-            let mut at = loaded
-                .iter()
-                .filter(|(endpoint, _)| {
-                    endpoint
-                        .rsplit_once(':')
-                        .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
-                })
-                .peekable();
-            at.peek().is_none()
-                || at.any(|(_, names)| {
-                    names
-                        .iter()
-                        .any(|name| !listed.contains(name) && !models.contains(name))
-                })
-        };
-        let changed = {
-            self.inner.short.send_if_modified(|held| {
-                if short || draining {
-                    held.insert(address.to_owned())
-                } else {
-                    held.remove(address)
-                }
+        let loaded = self.inner.loaded.borrow();
+        let mut at = loaded
+            .iter()
+            .filter(|(endpoint, _)| {
+                endpoint
+                    .rsplit_once(':')
+                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
             })
-        };
-        if changed {
-            self.inner.registered.send_modify(|_| {});
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
-        draining
+            .peekable();
+        at.peek().is_none()
+            || at.any(|(_, names)| {
+                names
+                    .iter()
+                    .any(|name| !listed.contains(name) && !models.contains(name))
+            })
     }
 
     /// Changes each time the engines Lemonade has registered change.
