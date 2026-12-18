@@ -1,10 +1,15 @@
-"""CI's two download shards, by marker, run every download test once."""
+"""CI's download shards, by marker, run every download test once, and each job that runs them runs every shard."""
 
+import itertools
 import pathlib
 import subprocess
 import sys
 
+import pytest
+from test_check_matrix import WORKFLOW, jobs
+
 DOWNLOAD = pathlib.Path(__file__).parent / "e2e" / "test_download.py"
+SHARDS = ["download_upgrade", "download_change", "download_removal", "download_rollout"]
 
 
 def collected(markers: str | None) -> set[str]:
@@ -35,8 +40,20 @@ def collected(markers: str | None) -> set[str]:
 
 def test_each_download_test_runs_in_exactly_one_shard():
     every = collected(None)
-    upgrade = collected("download_upgrade")
-    change = collected("download_change")
-    assert every and upgrade and change
-    assert upgrade | change == every, every - upgrade - change
-    assert not upgrade & change, upgrade & change
+    shards = {marker: collected(marker) for marker in SHARDS}
+    assert every and all(shards.values()), shards
+    assert set().union(*shards.values()) == every, every - set().union(*shards.values())
+    for (one, tests), (other, others) in itertools.combinations(shards.items(), 2):
+        assert not tests & others, (one, other, tests & others)
+
+
+@pytest.mark.parametrize(
+    ("job", "full"), [("e2e-cpu", False), ("e2e-windows", False), ("e2e-flavors", True)]
+)
+def test_each_job_that_runs_the_download_tests_runs_every_shard(job, full):
+    shards = {
+        combination["shard"]
+        for combination in jobs(WORKFLOW.read_text(), job, full)
+        if combination["shard"].startswith("download")
+    }
+    assert shards == {marker.replace("_", "-") for marker in SHARDS}, shards

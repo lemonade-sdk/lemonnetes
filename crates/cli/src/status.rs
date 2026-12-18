@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
 use control::crd::{ENGINE_LABEL, EngineKind, Model, ModelDeployment, ResourceStatus};
@@ -1084,16 +1084,16 @@ pub async fn forward(
         );
         return Ok(());
     }
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("listening on localhost:{port}: {e}"))?;
     let pods: Api<Pod> = Api::namespaced(client.clone(), &settings.namespace);
-    let serving = tokio::spawn(serve(listener, pods, settings.selector("gateway")));
+    let mut serving = tokio::task::JoinSet::new();
+    for listener in listen(port).await? {
+        serving.spawn(serve(listener, pods.clone(), settings.selector("gateway")));
+    }
     match gateway_certificates(client, settings).await {
         Ok((ca, _)) => match probe(port, &ca).await {
             Ok(()) => {}
             Err(Answer::Elsewhere) => {
-                serving.abort();
+                serving.abort_all();
                 return Err(format!(
                     "another service answers on 127.0.0.1:{port}; pass --port"
                 ));
@@ -1105,7 +1105,32 @@ pub async fn forward(
         Err(e) => eprintln!("l8s: can't check who answers on 127.0.0.1:{port}: {e}"),
     }
     eprintln!("l8s: forwarding https://localhost:{port} to the gateway; Ctrl-C stops");
-    serving.await.map_err(|e| e.to_string())?
+    let Some(served) = serving.join_next().await else {
+        return Ok(());
+    };
+    served.map_err(|e| e.to_string())?
+}
+
+/// Listens on `port` of `127.0.0.1` and, where the host has it, of `::1`, since an app may resolve localhost to
+/// either: Windows tries `::1` first, and waits about 2 s on a refused connection before it tries `127.0.0.1`.
+async fn listen(port: u16) -> Result<Vec<TcpListener>, String> {
+    let mut listeners = vec![
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(|e| format!("listening on 127.0.0.1:{port}: {e}"))?,
+    ];
+    match TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
+        Ok(listener) => listeners.push(listener),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            return Err(format!(
+                "another service listens on [::1]:{port}, where apps may reach localhost; pass --port"
+            ));
+        }
+        Err(e) => {
+            eprintln!("l8s: listening on 127.0.0.1 only, as [::1]:{port} isn't available: {e}");
+        }
+    }
+    Ok(listeners)
 }
 
 /// Sends each connection to `listener` to a running gateway pod, through the API server.
@@ -1287,6 +1312,32 @@ mod tests {
             probe(free, include_bytes!("../tests/fixtures/gateway.pem")).await,
             Err(Answer::Nothing(_))
         ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_forward_listens_on_both_loopbacks_or_on_127_0_0_1_where_the_host_has_no_ipv6() {
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let listeners = listen(port).await.unwrap();
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        if std::net::TcpListener::bind("[::1]:0").is_ok() {
+            tokio::net::TcpStream::connect(("::1", port)).await.unwrap();
+            assert_eq!(listeners.len(), 2);
+            drop(listeners);
+            let taken = std::net::TcpListener::bind(("::1", port)).unwrap();
+            assert_eq!(
+                listen(port).await.unwrap_err(),
+                format!(
+                    "another service listens on [::1]:{port}, where apps may reach localhost; pass --port"
+                )
+            );
+            drop(taken);
+        } else {
+            assert_eq!(listeners.len(), 1);
+        }
     }
 
     #[test]

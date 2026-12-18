@@ -2,17 +2,19 @@ name: Image scan
 
 on:
   schedule:
-    - cron: "43 4 * * 3"
+    - cron: "43 4 * * *"
   push:
     branches: [main]
-    paths: &images
+    paths:
       - deploy/chart/lemonnetes/values.yaml
       - deploy/chart/lemonnetes/tests/all-values.yaml
       - deploy/chart/lemonnetes/tests/hosts-values.yaml
       - .github/trivyignore.yaml
-  # A gate: fails on what the weekly scan would report, and uploads nothing.
+  # A gate: fails on the vulnerabilities a pull request adds to the chart's images, and uploads nothing.
   pull_request:
-    paths: *images
+    paths:
+      - deploy/chart/lemonnetes/**
+      - .github/workflows/scan.yml
   workflow_dispatch:
 
 permissions: {}
@@ -40,9 +42,13 @@ jobs:
       images: ${{ steps.rendered.outputs.images }}
       release: ${{ steps.rendered.outputs.release }}
       latest: ${{ steps.rendered.outputs.latest }}
+      changed: ${{ steps.rendered.outputs.changed }}
+      main: ${{ steps.rendered.outputs.main }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, whose images the gate compares.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Helm
@@ -60,23 +66,39 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          chart=deploy/chart/lemonnetes
-          {
-            helm template lemonade "$chart" -f "$chart/tests/all-values.yaml"
-            echo ---
-            # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
-            helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set renderWithoutCluster=true --set tools.enabled=true \
-              --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
-              --set clusterDNS.serviceIP=10.43.0.10
-          } > "$RUNNER_TEMP/rendered.yaml"
           yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
-          # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
-          # hosts-values.yaml names a test fixture's image, under RFC 2606's reserved domains, never a
-          # real registry.
-          images=$(docker run --rm -i "$yq" \
-            -N '.. | select(has("containers")) | (.containers[], .initContainers[]?) | .image' < "$RUNNER_TEMP/rendered.yaml" |
-            grep -vE '/l8s-(gateway|docs-fetch):|^example\.(com|org|net)/' | sort -u)
+          chart_images() {
+            local chart=$1/deploy/chart/lemonnetes
+            {
+              # A command substitution clears errexit, so a failed render has to end the list itself.
+              helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" || exit 1
+              echo ---
+              # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
+              helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set renderWithoutCluster=true --set tools.enabled=true \
+                --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
+                --set clusterDNS.serviceIP=10.43.0.10
+            } |
+              # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
+              # hosts-values.yaml names a test fixture's image, under RFC 2606's reserved domains, never a
+              # real registry.
+              docker run --rm -i "$yq" -N '.. | select(has("containers")) | (.containers[], .initContainers[]?) | .image' |
+              grep -vE '/l8s-(gateway|docs-fetch):|^example\.(com|org|net)/' | sort -u
+          }
+          images=$(chart_images .)
           main=$images
+          echo "main=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$main")" >> "$GITHUB_OUTPUT"
+          # Each image the pull request adds or pins anew, with main's image of the same repository, if any, to compare.
+          changed='[]'
+          if [ "$EVENT" = pull_request ]; then
+            git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+            base=$(chart_images "$RUNNER_TEMP/base")
+            changed=$(jq -nc --rawfile pr <(echo "$images") --rawfile main <(echo "$base") '
+              def repository: sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "");
+              ($main | split("\n") | map(select(length > 0))) as $main |
+              [$pr | split("\n")[] | select(length > 0 and (. as $image | $main | index([$image]) | not)) |
+                . as $image | {image: ., base: ([$main[] | select(repository == ($image | repository))][0] // "")}]')
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
           latest=
           released=
           pinned=
@@ -148,9 +170,9 @@ jobs:
           category: ${{ steps.trivy.outputs.release-category }}
 
   gate:
-    name: No HIGH or CRITICAL vulnerability with a fix in ${{ matrix.image }}
+    name: No HIGH or CRITICAL vulnerability with a fix added in ${{ matrix.image }}
     needs: images
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && needs.images.outputs.changed != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -158,15 +180,86 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.images.outputs.images) }}
+        include: ${{ fromJSON(needs.images.outputs.changed) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Trivy, skipping what trivyignore.yaml lists until it expires
+      - name: Trivy, against main's image of the same repository, skipping what trivyignore.yaml lists until it expires
         env:
           IMAGE: ${{ matrix.image }}
+          BASE: ${{ matrix.base }}
+        run: .github/scripts/new-findings.sh "$IMAGE" ${BASE:+"$BASE"}
+
+  # Disclosures in images no pull request changed reach people here, as one issue, not as failed pull requests.
+  report:
+    name: An issue listing main's vulnerabilities that trivyignore.yaml doesn't, each due a week after it's listed
+    needs: images
+    # Main's images only: a run dispatched on another branch renders that branch's chart.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # One run at a time reads and writes the issue, so a push's and the schedule's can't open two or undo each other.
+    concurrency:
+      group: image-scan-issue
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To open, update, and close the image-scan issue.
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trivy on each of main's images, then the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGES: ${{ needs.images.outputs.main }}
         run: |
-          docker run --rm -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 "$IMAGE"
+          mkdir "$RUNNER_TEMP/findings"
+          jq -r '.[]' <<< "$IMAGES" | while read -r image; do
+            FINDINGS=$RUNNER_TEMP/findings/$(sha256sum <<< "$image" | cut -c1-16).json .github/scripts/new-findings.sh "$image" || true
+          done
+          # A scan that failed wrote nothing, and leaves the issue as it is.
+          [ "$(find "$RUNNER_TEMP/findings" -name '*.json' | wc -l)" = "$(jq length <<< "$IMAGES")" ]
+          today=$(date -u +%F)
+          issue=$(gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
+          previous=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- findings: \(.*\) -->$/\1/p')
+          # A finding is its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date.
+          key='def key: [(.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")), .id, .package];'
+          findings=$(jq -cs --argjson previous "${previous:-[]}" --arg today "$today" "$key"' add | map(. as $f | . + {listed:
+            ([$previous[] | select(key == ($f | key)) | .listed] + [$today] | min)})
+            | map(. + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})' "$RUNNER_TEMP"/findings/*.json)
+          number=$(jq -r '.number // empty' <<< "$issue")
+          if [ "$findings" = '[]' ]; then
+            [ -z "$number" ] || gh issue close "$number" --comment "Trivy finds none left in main's images: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            exit 0
+          fi
+          body=$RUNNER_TEMP/issue.md
+          {
+            echo "Trivy finds these HIGH or CRITICAL vulnerabilities with a fix in the images main's chart runs, and" \
+              "[trivyignore.yaml]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/trivyignore.yaml) doesn't list them. By each one's due date, bump its" \
+              "image, or list it in trivyignore.yaml with a statement and an expiry. The daily scan updates this issue, and" \
+              "closes it when none is left. Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "| Image | Vulnerability | Package | Installed | Fixed | Listed | Due |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            jq -r '.[] | "| `\(.image)` | \(.id) | \(.package) | \(.installed) | \(.fixed) | \(.listed) | \(.due) |"' <<< "$findings"
+            echo
+            echo "<!-- findings: $findings -->"
+          } > "$body"
+          cat "$body"
+          added=$(jq -r --argjson previous "${previous:-[]}" "$key"' .[] | select(. as $f | all($previous[]; key != ($f | key)))
+            | "- \(.id) in \(.package), `\(.image)`"' <<< "$findings")
+          gh label create image-scan --color B60205 --description "Fixable vulnerabilities in main's images" 2>/dev/null || true
+          if [ -z "$number" ]; then
+            gh issue create --title "Fixable vulnerabilities in main's images" --label image-scan --body-file "$body"
+          else
+            gh issue edit "$number" --body-file "$body"
+            [ -z "$added" ] || gh issue comment "$number" --body "Newly listed, due in a week:"$'\n'"$added"
+          fi
+          overdue=$(jq -r --arg today "$today" '.[] | select(.due < $today) | "\(.id) in \(.package), \(.image), due \(.due)"' <<< "$findings")
+          [ -z "$overdue" ] || { echo "::error::Past its due date: $overdue"; exit 1; }
