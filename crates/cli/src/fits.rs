@@ -522,8 +522,8 @@ pub fn adding(
 
 /// What an upgrade to `manifests`, Helm's rendered objects, of the models `declared`, adds to the
 /// volume, and what the volume keeps meanwhile of the files of `deployed`, the last deployed
-/// revision's objects, rendered with `values`, whose models `catalog` sizes: each side by its own
-/// sizes, as a replaced model's may differ under its name.
+/// revision's objects, rendered with `values`, whose models `catalog`, that revision's chart's,
+/// sizes: each side by its own sizes, as a replaced model's may differ under its name.
 pub fn adding_and_kept(
     manifests: &[Value],
     declared: &[Declared],
@@ -617,8 +617,9 @@ impl Fits {
         // revision's meanwhile, its files this upgrade doesn't declare, where l8s can read them.
         let (adding, kept) = if existing.is_none() {
             (Some(total), 0)
-        } else if let Some((deployed, values)) = deployed_release(settings)? {
-            let (adding, kept) = adding_and_kept(manifests, declared, &deployed, &values, catalog);
+        } else if let Some((deployed, values, sizes)) = deployed_release(settings)? {
+            let sizes = catalog.with_models_of(&sizes)?;
+            let (adding, kept) = adding_and_kept(manifests, declared, &deployed, &values, &sizes);
             (Some(adding), kept)
         } else {
             (None, 0)
@@ -639,10 +640,10 @@ impl Fits {
     }
 }
 
-/// The rendered objects and values of the release's last revision Helm deployed: `None` for a
-/// release Helm doesn't know, whose volume stays from before, or with no deployed revision, as after
-/// a failed first install, whose download may have left any of its files.
-fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value)>, String> {
+/// The rendered objects, values, and chart's catalog.yaml of the release's last revision Helm
+/// deployed: `None` for a release Helm doesn't know, whose volume stays from before, or with no
+/// deployed revision, as after a failed first install, whose download may have left any of its files.
+fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value, String)>, String> {
     let history = match helm_output(settings, &["history", &settings.release, "-o", "json"]) {
         Ok(history) => history,
         Err(e) if e.contains("release: not found") => return Ok(None),
@@ -657,18 +658,33 @@ fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value)>, 
     else {
         return Ok(None);
     };
+    let revision = revision.to_string();
     let release = helm_output(
         settings,
         &[
             "status",
             &settings.release,
             "--revision",
-            &revision.to_string(),
+            &revision,
             "-o",
             "json",
         ],
     )?;
-    rendered(release.as_bytes()).map(Some)
+    // The chart's files hold its catalog; helm status leaves the chart out.
+    let catalog = helm_output(
+        settings,
+        &[
+            "get",
+            "all",
+            &settings.release,
+            "--revision",
+            &revision,
+            "--template",
+            r#"{{ range .Release.Chart.Files }}{{ if eq .Name "catalog.yaml" }}{{ printf "%s" .Data }}{{ end }}{{ end }}"#,
+        ],
+    )?;
+    let (manifests, values) = rendered(release.as_bytes())?;
+    Ok(Some((manifests, values, catalog)))
 }
 
 /// The provisioner of storage class `class`, or of the cluster's default class without one, where
@@ -1033,6 +1049,63 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_files_the_volume_keeps_are_sized_by_the_deployed_chart_s_catalog() {
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some(chart().display().to_string()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::new(),
+                cache: PathBuf::new(),
+            },
+        );
+        let catalog = models::catalog(&settings).unwrap();
+        // An older chart whose catalog pinned Qwen3-4B to other files, of another size.
+        let dir = std::env::temp_dir().join(format!("l8s-fits-older-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let older = dir.join("lemonnetes");
+        let copied = {
+            let _fork = FORK.lock().unwrap();
+            Command::new("cp")
+                .arg("-R")
+                .arg(chart())
+                .arg(&older)
+                .status()
+                .unwrap()
+        };
+        assert!(copied.success());
+        let text = fs::read_to_string(older.join("catalog.yaml")).unwrap();
+        let text = text
+            .replacen("weightsMiB: 2382", "weightsMiB: 9999", 1)
+            .replacen(
+                "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+                &"0".repeat(64),
+                1,
+            );
+        fs::write(older.join("catalog.yaml"), &text).unwrap();
+        let set = |name: &str| format!(r#"models=["{name}"]"#);
+        let deployed = rendered(&older, &["--set-json", &set("Qwen3-4B-Instruct-2507-GGUF")]);
+        let manifests = rendered(&chart(), &["--set-json", &set("Qwen3-0.6B-GGUF")]);
+        fs::remove_dir_all(&dir).unwrap();
+        let values = serde_json::json!({"models": ["Qwen3-4B-Instruct-2507-GGUF"]});
+        let now = declared(
+            &serde_json::json!({"models": ["Qwen3-0.6B-GGUF"]}),
+            &catalog,
+        );
+        let (_, kept) = adding_and_kept(
+            &manifests,
+            &now,
+            &deployed,
+            &values,
+            &catalog.with_models_of(&text).unwrap(),
+        );
+        assert_eq!(kept, 9999 << 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_model_of_another_name_with_the_same_files_adds_nothing() {
         // The catalog's Qwen3-0.6B-GGUF, under a name of its own, as the download tests' -Again.
         let again = serde_json::json!({"name": "Qwen3-0.6B-Again", "recipe": "llamacpp", "weightsMiB": 365,
@@ -1191,7 +1264,8 @@ mod tests {
 
     #[test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
-    fn a_release_that_never_deployed_leaves_what_its_volume_holds_unknown() {
+    fn a_deployed_revision_gives_its_chart_s_catalog_and_one_never_deployed_leaves_the_volume_unknown()
+     {
         let kubeconfig = std::env::var("L8S_KUBECONFIG")
             .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-fits-never-{}", std::process::id()));
@@ -1219,11 +1293,23 @@ mod tests {
         );
         let chart = dir.join("chart").display().to_string();
         let installed = helm_output(&settings, &["install", &settings.release, &chart]);
+        let never = deployed_release(&settings);
+        // Then a revision that deploys, of a chart with a catalog.
+        fs::remove_file(dir.join("chart/templates/refused.yaml")).unwrap();
+        fs::write(
+            dir.join("chart/catalog.yaml"),
+            "models:\n  - name: Older-GGUF\n",
+        )
+        .unwrap();
+        let upgraded = helm_output(&settings, &["upgrade", &settings.release, &chart]);
         let deployed = deployed_release(&settings);
         helm_output(&settings, &["uninstall", &settings.release]).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert!(installed.is_err(), "{installed:?}");
-        assert!(matches!(deployed, Ok(None)), "{deployed:?}");
+        assert!(matches!(never, Ok(None)), "{never:?}");
+        upgraded.unwrap();
+        let (_, _, catalog) = deployed.unwrap().unwrap();
+        assert_eq!(catalog, "models:\n  - name: Older-GGUF\n");
     }
 
     #[test]

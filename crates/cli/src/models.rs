@@ -278,6 +278,19 @@ pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
     })
 }
 
+impl Catalog {
+    /// This catalog's engine sizes with the models of `text`, another chart version's catalog.yaml.
+    pub fn with_models_of(&self, text: &str) -> Result<Catalog, String> {
+        let file: CatalogFile = serde_saphyr::from_str(text)
+            .map_err(|e| format!("the deployed chart's catalog.yaml: {e}"))?;
+        Ok(Catalog {
+            models: file.models,
+            parallel: self.parallel,
+            overhead: self.overhead,
+        })
+    }
+}
+
 /// The release's own values.
 pub fn release_values(settings: &Settings) -> Result<Value, String> {
     let json = helm_output(
