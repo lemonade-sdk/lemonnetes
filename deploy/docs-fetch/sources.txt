@@ -1,9 +1,10 @@
 # The sources of the docs fetcher's image's copyleft code, which each release attaches as sources-<version>.tar: each
-# file's SHA-256 and URL. The Release workflow fails while the image's lxml or Debian packages differ from these.
+# file's SHA-256 and URLs, of which the Release workflow takes the first that answers with that SHA-256. It fails while
+# the image's lxml or Debian packages differ from these.
 # lxml's wheels link GNU libiconv, under the LGPL, statically: lxml's sdist, and what its wheels are built from, by the
 # versions in its pyproject.toml and the SHA-256s in its buildlibxml.py.
 6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6  https://files.pythonhosted.org/packages/7c/b6/bf9f4746ced527642368ca56a9afe7f8c640fbf672c0f3d64d90f3d4a11f/lxml-6.2.1.tar.gz
-3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8  https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz
+3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8  https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz https://ftpmirror.gnu.org/libiconv/libiconv-1.18.tar.gz https://mirrors.kernel.org/gnu/libiconv/libiconv-1.18.tar.gz https://mirror.csclub.uwaterloo.ca/gnu/libiconv/libiconv-1.18.tar.gz https://mirrors.ocf.berkeley.edu/gnu/libiconv/libiconv-1.18.tar.gz https://ftp.fau.de/gnu/libiconv/libiconv-1.18.tar.gz
 7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a  https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz
 b26c6dbd7eae62b62e701a4ed47ed17d5f5aebe56035126bed4fbcc347caa484  https://raw.githubusercontent.com/lxml/lxml/lxml-6.2.1/libxml2-2.14.6-backport1.patch
 5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a  https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz
