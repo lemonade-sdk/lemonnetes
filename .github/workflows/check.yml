@@ -1153,8 +1153,9 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code)
-          # The files that decide what Trivy finds in each: every download is pinned, and the gateway's crates come from Cargo.lock.
-          declare -A inputs=([gateway]="crates/Dockerfile crates/Cargo.lock" [docs-fetch]="deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
+          # The files that decide what Trivy finds in each: every download is pinned, and the gateway's crates come from Cargo.lock,
+          # with the manifests choosing which of its crates each binary links.
+          declare -A inputs=([gateway]="crates/Dockerfile crates/Cargo.lock :(glob)crates/**/Cargo.toml" [docs-fetch]="deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
             [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile)
           failed=
           for image in "$RUNNER_TEMP"/build/*.tar; do
