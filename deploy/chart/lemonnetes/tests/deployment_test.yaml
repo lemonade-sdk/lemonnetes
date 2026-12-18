@@ -802,6 +802,95 @@ tests:
           value: lemonade-defaults
         template: deployment.yaml
 
+  - it: reads a model's backend of auto, as Lemonade does, as none, so it takes the host's ROCm and is checked
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models:
+        - name: Qwen3-0.6B-auto
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          recipeOptions: {llamacpp_backend: auto}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: public, model: Qwen3-0.6B-auto, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-auto, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+      - equal:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
+          value: required
+
+  - it: marks a ROCm host's pod of one label as wanting GPU isolation, outside its selector
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
+          value: wanted
+      - notExists:
+          path: spec.selector.matchLabels["l8s.lemonade-server.ai/gpu-isolation"]
+
+  - it: marks a ROCm Lemonade without the gateway, which serves every model, as wanting GPU isolation
+    template: deployment.yaml
+    set:
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
+          value: wanted
+
+  - it: never marks a Vulkan host's pod for GPU isolation
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: vulkan
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
+
+  - it: on one host, runs whisper.cpp on its own setting or Lemonade's pick, not the llama.cpp backend, so Whisper engines of two labels on a ROCm backend are unchecked
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models: [Whisper-Tiny]
+      engines:
+        - {name: speech, model: Whisper-Tiny, tags: []}
+        - {name: speech-finance, model: Whisper-Tiny, tags: [finance]}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+
   - it: starts Vulkan engines of several labels without checking amdgpu's isolation, since each clears its own GPU local memory
     template: deployment.yaml
     set:

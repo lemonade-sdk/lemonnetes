@@ -368,10 +368,10 @@ measured for each, so engines of different labels there need amdgpu to run one p
 memory between them; whether that also stops a Vulkan reader is untested, so any other label counts. */}}
 {{- $backends := dict }}
 {{- range $catalog }}
-{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) }}
-{{- /* On one host, whisper.cpp's and stable-diffusion.cpp's own settings pick theirs, as l8s.files passes them to Lemonade. */}}
-{{- if and (not $backend) (not $lemonade.host) }}
-{{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) }}
+{{- /* Lemonade reads a backend of auto, or none, as unset (recipe_options.cpp, v2026.50.10). */}}
+{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | default "" | toString }}
+{{- if eq $backend "auto" }}
+{{- $backend = "" }}
 {{- end }}
 {{- /* Whatever the host's backend, Lemonade runs Kokoro on the CPU, FastFlowLM on the NPU, and vLLM and
 llama.cpp's HRX fork on ROCm alone (its backends reference, v2026.50.10). */}}
@@ -379,8 +379,15 @@ llama.cpp's HRX fork on ROCm alone (its backends reference, v2026.50.10). */}}
 {{- $backend = "cpu" }}
 {{- else if eq .recipe "flm" }}
 {{- $backend = "npu" }}
-{{- else if and (has .recipe (list "vllm" "llamacpp-hrx")) (not $backend) }}
+{{- else if $backend }}
+{{- else if has .recipe (list "vllm" "llamacpp-hrx") }}
 {{- $backend = "rocm" }}
+{{- else if and (has .recipe (list "whispercpp" "sd-cpp")) (not $lemonade.host) }}
+{{- /* On one host, their own settings pick theirs, else the CPU's under a CPU backend, else Lemonade, as l8s.files has it. */}}
+{{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) | default "" | toString }}
+{{- if or (not $backend) (eq $backend "auto") }}
+{{- $backend = ternary "cpu" "auto" (eq $lemonade.backend "cpu") }}
+{{- end }}
 {{- end }}
 {{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}
 {{- end }}
@@ -400,6 +407,15 @@ llama.cpp's HRX fork on ROCm alone (its backends reference, v2026.50.10). */}}
 {{- $rocm = true }}
 {{- end }}
 {{- end }}
+{{- /* Without engines, as without the gateway, Lemonade serves every declared model. */}}
+{{- if not $lemonade.engines }}
+{{- range $catalog }}
+{{- if eq (get $backends .name) "rocm" }}
+{{- $rocm = true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $_ := set $lemonade "rocm" $rocm }}
 {{- $_ := set $lemonade "isolated" (and $rocm (gt (len $labels) 1)) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
 {{- if $lemonade.isolated }}

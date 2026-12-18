@@ -114,6 +114,10 @@ spec:
         {{- with $lemonade.host }}
         l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}
+        {{- /* For l8s on its host: whether to turn GPU isolation on, and whether it may turn it off. */}}
+        {{- if $lemonade.rocm }}
+        l8s.lemonade-server.ai/gpu-isolation: {{ ternary "required" "wanted" $lemonade.isolated }}
+        {{- end }}
       annotations:
         {{- /* With the gateway, Lemonade's pod registers engines as they change, so only its settings restart it. */}}
         {{- $files := include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend "host" $lemonade.host) | fromJson }}
