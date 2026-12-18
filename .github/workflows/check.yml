@@ -491,9 +491,15 @@ jobs:
       - name: Licenses, advisories, and sources
         run: |
           source ../.github/scripts/annotate-failures.sh "Licenses, advisories, and sources"
-          cargo deny --log-level error check --show-stats
+          # cargo-deny clones the advisory database once, without retrying, so the checks run offline on what these tries fetch.
+          for try in 1 2 3; do
+            cargo deny fetch all && cargo deny --manifest-path gateway/fuzz/Cargo.toml fetch all && break
+            [ "$try" -lt 3 ] || { echo "::error::cargo-deny couldn't fetch the advisory database and the crates' index in 3 tries"; exit 1; }
+            sleep $((try * 10))
+          done
+          cargo deny --offline --log-level error check --show-stats
           # The fuzz targets' own workspace, under the same deny.toml.
-          cargo deny --manifest-path gateway/fuzz/Cargo.toml --log-level error check --show-stats
+          cargo deny --offline --manifest-path gateway/fuzz/Cargo.toml --log-level error check --show-stats
 
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
