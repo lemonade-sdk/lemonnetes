@@ -314,12 +314,12 @@ jobs:
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' }}
         run: |
-          mkdir "$RUNNER_TEMP/oci"
-          tar -xf "$RUNNER_TEMP/image/lemonade.tar" -C "$RUNNER_TEMP/oci"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
-            docker run --rm -v "$RUNNER_TEMP/oci:/image:ro" \
+            skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/lemonade.tar" "docker-archive:$RUNNER_TEMP/lemonade-$arch.tar"
+            docker run --rm -v "$RUNNER_TEMP/lemonade-$arch.tar:/image.tar:ro" \
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
+              image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
           done
 
       - name: An SBOM for each architecture, from the Debian packages in it
