@@ -76,12 +76,12 @@ jobs:
               # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
               helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set renderWithoutCluster=true --set tools.enabled=true \
                 --set tools.docsFetch.image=ghcr.io/example/l8s-docs-fetch:dev --set-json 'tools.docsFetch.hosts=["kubernetes.io"]' \
-                --set clusterDNS.serviceIP=10.43.0.10
+                --set clusterDNS.serviceIP=10.43.0.10 || exit 1
               # Lemonade's own image, which slim: false and vLLM engines run. A chart from before the slim image has no slim
               # value, and its schema refuses one; it runs Lemonade's own image by default.
               if grep -q '^slim:' "$chart/values.yaml"; then
                 echo ---
-                helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set slim=false
+                helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set slim=false || exit 1
               fi
             } |
               # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
