@@ -250,8 +250,8 @@ runs:
         BASE_CHART: ${{ inputs.upgrade-from }}
       run: |
         source .github/scripts/annotate-failures.sh "upgrade"
-        # A release's value names are a promise: this chart must still take them.
-        helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
+        # A release's value names are a promise: this chart must still take them, with the slim image's values the upgrade adds.
+        helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml" -f "$RUNNER_TEMP/slim.yaml"
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the several-hosts playbook says, from this commit's chart.
