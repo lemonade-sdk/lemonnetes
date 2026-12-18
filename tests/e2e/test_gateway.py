@@ -1010,7 +1010,16 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
             {"engineService": {"name": "elsewhere"}},
             "a ModelDeployment never changes",
         ),
-        ("model", {"approvedFor": ["legal"]}, "approvedFor are immutable"),
+        (
+            "model",
+            {"approvedFor": ["legal"]},
+            "source, checkpoints, approvedFor, and engine are immutable",
+        ),
+        (
+            "model",
+            {"engine": "replica", "routes": ["/v1/chat/completions"]},
+            "source, checkpoints, approvedFor, and engine are immutable",
+        ),
     ],
 )
 def test_no_engine_changes_its_label_or_service_in_place(gateway, kind, spec, refusal):
