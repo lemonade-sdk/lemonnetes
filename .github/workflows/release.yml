@@ -168,6 +168,24 @@ jobs:
               image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --platform "linux/$arch" --input /image
           done
 
+      # Checks compare the amd64 build with main's. The arm64 build has its own Debian packages and wheels; the crates in the
+      # gateway's image and the CLIs, on every architecture, are cargo-deny's, in Checks.
+      - name: No HIGH or CRITICAL vulnerability with a fix that this pull request adds to the arm64 image, outside trivyignore.yaml
+        if: ${{ !matrix.again && env.STRICT == 'false' }}
+        run: |
+          read -ra paths <<< "deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
+          if git diff --quiet HEAD^1 HEAD -- "${paths[@]}"; then
+            echo "This pull request leaves ${paths[*]} as main has them, so the image has main's findings"
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/base"
+          git archive HEAD^1 deploy/docs-fetch | tar -x -C "$RUNNER_TEMP/base"
+          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
+            --output "type=docker,dest=$RUNNER_TEMP/base/docs-fetch-arm64.tar" "$RUNNER_TEMP/base/deploy/docs-fetch"
+          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out arm64's.
+          skopeo --override-arch arm64 copy "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" "docker-archive:$RUNNER_TEMP/docs-fetch-arm64.tar"
+          .github/scripts/new-findings.sh "$RUNNER_TEMP/docs-fetch-arm64.tar" "$RUNNER_TEMP/base/docs-fetch-arm64.tar"
+
       - name: An SBOM for each architecture, from the Python packages in it
         if: ${{ !matrix.again }}
         run: |
