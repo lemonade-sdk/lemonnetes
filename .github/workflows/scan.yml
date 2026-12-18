@@ -227,8 +227,10 @@ jobs:
           today=$(date -u +%F)
           issue=$(gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
           previous=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- findings: \(.*\) -->$/\1/p')
-          findings=$(jq -cs --argjson previous "${previous:-[]}" --arg today "$today" 'add | map(. as $f | . + {listed:
-            ([$previous[] | select(.image == $f.image and .id == $f.id and .package == $f.package)][0].listed // $today)})
+          # A finding is its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date.
+          key='def key: [(.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")), .id, .package];'
+          findings=$(jq -cs --argjson previous "${previous:-[]}" --arg today "$today" "$key"' add | map(. as $f | . + {listed:
+            ([$previous[] | select(key == ($f | key)) | .listed] + [$today] | min)})
             | map(. + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})' "$RUNNER_TEMP"/findings/*.json)
           number=$(jq -r '.number // empty' <<< "$issue")
           if [ "$findings" = '[]' ]; then
@@ -249,8 +251,8 @@ jobs:
             echo "<!-- findings: $findings -->"
           } > "$body"
           cat "$body"
-          added=$(jq -r --argjson previous "${previous:-[]}" '.[] | select(. as $f | all($previous[];
-            [.image, .id, .package] != [$f.image, $f.id, $f.package])) | "- \(.id) in \(.package), `\(.image)`"' <<< "$findings")
+          added=$(jq -r --argjson previous "${previous:-[]}" "$key"' .[] | select(. as $f | all($previous[]; key != ($f | key)))
+            | "- \(.id) in \(.package), `\(.image)`"' <<< "$findings")
           gh label create image-scan --color B60205 --description "Fixable vulnerabilities in main's images" 2>/dev/null || true
           if [ -z "$number" ]; then
             gh issue create --title "Fixable vulnerabilities in main's images" --label image-scan --body-file "$body"
