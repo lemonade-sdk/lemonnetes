@@ -14,6 +14,7 @@
     )
 )]
 
+mod checks;
 mod config;
 mod connect;
 mod grow;
@@ -26,10 +27,12 @@ mod models;
 mod node;
 mod people;
 mod plan;
+mod redact;
 mod registry;
 mod status;
 #[cfg(test)]
 mod test_support;
+mod uninstall;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -155,6 +158,10 @@ enum Command {
         #[arg(long)]
         allow_removal: bool,
     },
+    /// Uninstall Lemonnetes, keeping its models, its Users and keys, and the gateway's certificate
+    /// for a reinstall; and on Linux, where l8s install or l8s join set up K3s, K3s, with all it
+    /// stored, and the files l8s wrote for it, with the kernel's settings as they were before.
+    Uninstall(Uninstall),
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
     Node(NodeCommand),
@@ -166,7 +173,8 @@ enum Command {
     Join(Join),
     /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
     /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
-    /// exits 1 unless all are ready.
+    /// then each problem found, with its fix. Exits 1 unless all are ready, or with an expired
+    /// certificate.
     Status,
     /// Browse the chart's catalog, and add, list, load, and unload models.
     #[command(subcommand)]
@@ -353,6 +361,48 @@ enum UserCommand {
 }
 
 #[derive(Args)]
+struct Uninstall {
+    #[command(flatten)]
+    removed: Removed,
+    #[command(flatten)]
+    k3s: UninstallK3s,
+    /// Remove the K3s server l8s install installed even while hosts are joined to it as agents.
+    #[arg(long)]
+    force_agents: bool,
+}
+
+/// What `l8s uninstall` does with the K3s server l8s set up on this host.
+#[derive(Args)]
+struct UninstallK3s {
+    /// Keep the K3s l8s install installed, and the files l8s wrote for its kubelet, for what
+    /// else runs on it.
+    #[arg(long)]
+    keep_k3s: bool,
+    /// With --keep-k3s, restart K3s, so it reads registries.yaml without l8s's entries now.
+    #[arg(long, requires = "keep_k3s")]
+    restart_k3s: bool,
+    /// Remove K3s, with all it stored, even where l8s install found it already running, which
+    /// l8s uninstall otherwise keeps.
+    #[arg(long, conflicts_with = "keep_k3s")]
+    remove_k3s: bool,
+}
+
+/// What `l8s uninstall` removes beyond what it always does.
+#[derive(Args)]
+struct Removed {
+    /// Delete the models' volume too.
+    #[arg(long)]
+    remove_models: bool,
+    /// Delete the gateway's certificate and Lemonnetes's custom resource definitions, with
+    /// every User and key on the cluster, every install's, after asking.
+    #[arg(long)]
+    remove_keys: bool,
+    /// Don't ask before --remove-keys.
+    #[arg(long)]
+    yes: bool,
+}
+
+#[derive(Args)]
 struct Key {
     #[command(flatten)]
     operator: Operator,
@@ -487,6 +537,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             .run(&settings, dry_run)
             .await?;
         }
+        Command::Uninstall(args) => args.run(&settings, dry_run).await?,
         Command::Node(command) => command.run(&settings, dry_run).await?,
         Command::Join(args) => args.run(&settings, dry_run).await?,
         Command::Status => {
@@ -553,6 +604,28 @@ impl Command {
             _ => {}
         }
         flags
+    }
+}
+
+impl Uninstall {
+    async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        uninstall::Options {
+            remove_models: self.removed.remove_models,
+            keep_k3s: match (self.k3s.keep_k3s, self.k3s.restart_k3s) {
+                (false, _) => uninstall::KeepK3s::No,
+                (true, false) => uninstall::KeepK3s::Yes,
+                (true, true) => uninstall::KeepK3s::Restarted,
+            },
+            remove_k3s: self.k3s.remove_k3s,
+            force_agents: self.force_agents,
+            keys: match (self.removed.remove_keys, self.removed.yes) {
+                (false, _) => uninstall::Keys::Keep,
+                (true, false) => uninstall::Keys::Remove,
+                (true, true) => uninstall::Keys::RemoveUnasked,
+            },
+        }
+        .run(settings, dry_run)
+        .await
     }
 }
 
