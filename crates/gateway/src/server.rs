@@ -2006,8 +2006,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use control::crd::{
-        Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Sampling, ServiceRef,
-        Session, SessionSpec, Thinking, Tool, User, UserSpec,
+        Checkpoint, EngineKind, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Sampling,
+        ServiceRef, Session, SessionSpec, Thinking, Tool, User, UserSpec,
     };
     use control::{DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, Stores};
     use futures::stream::{self, StreamExt};
@@ -2417,6 +2417,8 @@ mod tests {
             spec: ModelSpec {
                 name: "Qwen3-0.6B".to_owned(),
                 recipe: "llamacpp".to_owned(),
+                engine: EngineKind::Lemonade,
+                routes: None,
                 recipe_options: None,
                 labels: Vec::new(),
                 source: "huggingface".to_owned(),
@@ -2448,6 +2450,7 @@ mod tests {
                     name: "lemonade-lemonade".to_owned(),
                 }),
                 host_kind: None,
+                slots: None,
             },
             status: None,
         };

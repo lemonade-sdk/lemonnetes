@@ -5,8 +5,8 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
-    SessionSpec, Tool, User, UserSpec,
+    Checkpoint, EngineKind, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef,
+    Session, SessionSpec, Tool, User, UserSpec,
 };
 use control::{
     Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores,
@@ -86,6 +86,8 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
         spec: ModelSpec {
             name: served.to_owned(),
             recipe: "llamacpp".to_owned(),
+            engine: EngineKind::Lemonade,
+            routes: None,
             recipe_options: None,
             labels: Vec::new(),
             source: "huggingface".to_owned(),
@@ -118,6 +120,7 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
                 name: name.to_owned(),
             }),
             host_kind: None,
+            slots: None,
         },
         status: None,
     }
