@@ -216,7 +216,7 @@ jobs:
             grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
           done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
+            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git deploy/plasm/*.sh tests/e2e/workspace/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 
@@ -1185,7 +1185,7 @@ jobs:
         run: KUBECONFIG=~/.config/l8s/kubeconfig bash .github/scripts/cluster-state.sh k3s
 
   build:
-    name: The gateway's and the docs fetcher's images, and the CLI for Linux and Windows
+    name: The gateway's, the docs fetcher's, and Plasm's images, and the CLI for Linux and Windows
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1225,19 +1225,32 @@ jobs:
           build cli --target cli --output "type=local,dest=$out" crates
           build cli-windows --target cli-windows --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
             --output "type=local,dest=$out" crates
+          # Operators build it themselves, so no job downloads it.
+          build plasm -t l8s-plasm:ci --output "type=docker,dest=$RUNNER_TEMP/plasm/plasm.tar" deploy/plasm
           echo "::notice title=timing::build took $SECONDS s"
 
       # The images the chart's scan leaves out, since the repository builds them, as each pull request does.
       - &scan
         name: No HIGH or CRITICAL vulnerability with a fix in the images, by Trivy, skipping what trivyignore.yaml lists until it expires
         run: |
+          # Plasm's image is the build job's alone.
+          shopt -s nullglob
           failed=
-          for image in "$RUNNER_TEMP"/build/*.tar; do
+          for image in "$RUNNER_TEMP"/build/*.tar "$RUNNER_TEMP"/plasm/*.tar; do
             docker run --rm -v "$image:/image.tar:ro" -v "$PWD/.github/trivyignore.yaml:/trivyignore.yaml:ro" \
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" image --quiet --scanners vuln --severity HIGH,CRITICAL \
               --ignore-unfixed --ignorefile /trivyignore.yaml --exit-code 1 --input /image.tar || failed+=" ${image##*/}"
           done
           [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix in:$failed"; exit 1; }
+
+      - name: Plasm's image refuses to start without a GPU's render node, and says why
+        run: |
+          docker load -i "$RUNNER_TEMP/plasm/plasm.tar"
+          if said=$(docker run --rm --read-only -e L8S_MODEL_DIR=/models -e L8S_MODEL=m -e L8S_PORT=8080 l8s-plasm:ci 2>&1); then
+            echo "::error::Plasm's image started with no GPU"
+            exit 1
+          fi
+          grep -F "this pod has no GPU's render node" <<< "$said"
 
       - name: This build's cache, in place of the one it read
         if: env.SAVE_CACHE == 'true'

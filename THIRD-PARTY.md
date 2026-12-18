@@ -28,6 +28,10 @@ Besides Lemonnetes's own code:
 
 None of this code is copyleft except GCC's runtime library, whose exception lets the Windows CLI be distributed under any terms. So redistributing the gateway's image or the CLI as published obliges no offer of source code, only the notices passed on with it.
 
+## What Plasm's image contains
+
+No release publishes it: an operator builds it from [deploy/plasm](deploy/plasm/Dockerfile), as the [Plasm playbook](docs/playbooks/plasm.md) says. It holds [Plasm](https://github.com/ROCm/plasm)'s engine, front, and tokenizer, under MIT, with Plasm's license at `/opt/plasm/LICENSE`; llama.cpp's `src/unicode-data.cpp`, under MIT; and the official Python image, under Python's and Debian's licenses.
+
 ## Models
 
 Lemonnetes doesn't distribute models. Its docs use these, each under Apache-2.0 according to its Hugging Face card, which links Qwen's license:
@@ -37,5 +41,6 @@ Lemonnetes doesn't distribute models. Its docs use these, each under Apache-2.0 
 | [unsloth/Qwen3-0.6B-GGUF](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF) | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE) |
 | [unsloth/Qwen3-4B-Instruct-2507-GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE) |
 | [unsloth/Qwen3.6-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) | [Apache-2.0](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE) |
+| [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | [Apache-2.0](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE) |
 
 An operator who declares a model in the chart's values, or loads one into Lemonade, accepts that model's license.

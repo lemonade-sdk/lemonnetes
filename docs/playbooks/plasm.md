@@ -12,11 +12,28 @@ What runs where, on one host:
 
 - **A Strix Halo (gfx1151), on Linux x86-64, as the host's only GPU.** Plasm builds its serve engine for gfx1151 alone, and its gfx1151 runtime opens the first GPU in the host's topology, with no way to name another; the image's entrypoint refuses to start, saying why, on any other GPU or a second one. Plasm was tested on Linux 7.2.7 with `amd_iommu=off`.
 - **One host.** Replica engines don't run with `hostKinds` yet.
+- **Docker, or another image builder,** to build the image, which nothing publishes yet.
 - **About 36 GB of disk** for the model's files, 35.2 GB as Hugging Face lists them, and room in the GPU's memory: Plasm's README asks GTT to hold 21.7 GiB of weights plus about 48.6 KB per position of context.
+
+## Build the image
+
+The image builds Plasm from source at the commit its [Dockerfile](../../deploy/plasm/Dockerfile) pins, on the CPU, with the toolchain Plasm's gfx1151 kernels need, AMD's LLVM 23 from TheRock 7.14.1 and NASM 3.01, each checked by SHA-256, and carries only Plasm's engine, front, and tokenizer, and llama.cpp's Unicode tables. The context, 16,384 positions, is fixed at build, as far as Plasm measured its output against llama.cpp's; `--build-arg MAX_SEQ=<a multiple of 1024>` builds another.
+
+```bash
+docker build -t l8s-plasm:dev deploy/plasm
+```
+
+Then give it to K3s, which imports an image from its images folder, and read its digest there:
+
+```bash
+docker save l8s-plasm:dev | sudo install -D -m 600 /dev/stdin /var/lib/rancher/k3s/agent/images/l8s-plasm.tar
+until sudo k3s ctr -n k8s.io images ls -q | grep -qx docker.io/library/l8s-plasm:dev; do sleep 2; done
+sudo k3s ctr -n k8s.io images ls name==docker.io/library/l8s-plasm:dev
+```
 
 ## Install
 
-Name Plasm's image by its digest, in a values file:
+Name the image by the digest that last command printed, in a values file:
 
 ```yaml
 # plasm.yaml
