@@ -1086,13 +1086,18 @@ impl Gateway {
         })
     }
 
-    /// Opens the request, once one of its model's engines at the key's label is ready, waiting
-    /// up to `hold` while they're all unready.
-    async fn open_held(&self, key: &KeyHash, model: &Name) -> Result<RequestOpened, ErrorReply> {
+    /// Opens the request to `path`, once one of its model's engines at the key's label is ready,
+    /// waiting up to `hold` while they're all unready.
+    async fn open_held(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        path: &str,
+    ) -> Result<RequestOpened, ErrorReply> {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
-        let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, Some(model))
+        let _ = self.ready_held(key, model, Some(path)).await;
+        self.control.open_request(key, Some(model), Some(path))
     }
 
     /// One of `running`'s slots for a request to `deployment`, by `until`, or `Gone` once that
@@ -1136,11 +1141,16 @@ impl Gateway {
 
     /// The ready engines the key's session may use for `model`, read again for a request already
     /// open, once one is ready, waiting up to `hold` while they're all unready.
-    async fn ready_held(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
+    async fn ready_held(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        path: Option<&str>,
+    ) -> Result<Vec<Candidate>, ErrorReply> {
         let held = Instant::now() + self.hold;
         let mut changes = self.control.updates();
         loop {
-            match self.control.ready_now(key, model) {
+            match self.control.ready_now(key, model, path) {
                 Err(reply) if reply.code == ErrorCode::NotReady && Instant::now() < held => {
                     if let Ok(Err(_)) = tokio::time::timeout_at(held, changes.changed()).await {
                         return Err(reply);
@@ -1160,7 +1170,7 @@ impl Gateway {
         until: Instant,
         slots: usize,
     ) -> Result<Vec<Candidate>, Refusal> {
-        match tokio::time::timeout_at(until, self.ready_held(key, model)).await {
+        match tokio::time::timeout_at(until, self.ready_held(key, model, None)).await {
             Ok(Ok(ready)) => Ok(ready),
             Ok(Err(reply)) => Err(reply.into()),
             Err(_) => Err(self.stayed_full(model, slots)),
@@ -1361,7 +1371,12 @@ impl Gateway {
                 "the model name isn't valid",
             )
         })?;
-        let mut opened = self.open_held(&key, &model).await?;
+        // The route's own path, however the client reached it.
+        let path = PATHS
+            .iter()
+            .find(|(_, served)| matches!(served, Served::Engine(r) if *r == route))
+            .map_or("", |(path, _)| *path);
+        let mut opened = self.open_held(&key, &model, path).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,
@@ -1411,11 +1426,6 @@ impl Gateway {
             drop(permit.split(permit.num_permits().saturating_sub(sent.capacity())));
         }
         let sent = Bytes::from(sent);
-        // The route's own path, however the client reached it.
-        let path = PATHS
-            .iter()
-            .find(|(_, served)| matches!(served, Served::Engine(r) if *r == route))
-            .map_or("", |(path, _)| *path);
         let upstream = self
             .to_engine(&engine, path)
             .header(CONTENT_TYPE, sent_type)
@@ -2790,7 +2800,7 @@ mod tests {
         );
         let candidates = gateway
             .control
-            .open_request(&KeyHash::of(KEY), None)
+            .open_request(&KeyHash::of(KEY), None, None)
             .unwrap()
             .candidates;
         // Free slots but no waiting place left, as when another request took the last one after
@@ -2998,7 +3008,7 @@ mod tests {
         let model = Name::new("Qwen3-0.6B").unwrap();
         assert_eq!(
             control
-                .open_request(&KeyHash::of(KEY), Some(&model))
+                .open_request(&KeyHash::of(KEY), Some(&model), None)
                 .unwrap_err()
                 .code,
             ErrorCode::NotReady
@@ -3006,7 +3016,7 @@ mod tests {
         gateway.preload_once().await;
         assert_eq!(
             control
-                .open_request(&KeyHash::of(KEY), Some(&model))
+                .open_request(&KeyHash::of(KEY), Some(&model), None)
                 .unwrap()
                 .unready,
             Vec::<String>::new()
@@ -3029,7 +3039,7 @@ mod tests {
             .collect();
         let candidates = gateway
             .control
-            .open_request(&KeyHash::of(KEY), None)
+            .open_request(&KeyHash::of(KEY), None, None)
             .unwrap()
             .candidates;
         let chosen = |gateway: &Gateway, session: &str| {
@@ -3074,7 +3084,7 @@ mod tests {
         );
         let candidates = gateway
             .control
-            .open_request(&KeyHash::of(KEY), None)
+            .open_request(&KeyHash::of(KEY), None, None)
             .unwrap()
             .candidates;
         let session = "uid-session";
@@ -5249,7 +5259,10 @@ mod tests {
         // The request opens on the old engine, whose one slot the stream holds.
         let key = KeyHash::of(KEY);
         let model = Name::new("Qwen3-0.6B").unwrap();
-        let mut opened = gateway.open_held(&key, &model).await.unwrap();
+        let mut opened = gateway
+            .open_held(&key, &model, "/v1/chat/completions")
+            .await
+            .unwrap();
         let guard = Opened {
             control: control.clone(),
             key,
@@ -5727,6 +5740,38 @@ mod tests {
         let sent = received(&mut socket).await.to_lowercase();
         assert!(!sent.contains("authorization"), "{sent}");
         answer(call, socket).await;
+    }
+
+    #[tokio::test]
+    async fn a_route_a_replica_doesn_t_serve_is_refused_at_once_saying_which_it_serves() {
+        let (control, engine) = replica(1);
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let request = Request::post("/v1/messages")
+            .header("x-api-key", KEY)
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}]}"#,
+            )))
+            .unwrap();
+        let started = Instant::now();
+        let response = gateway.clone().handle(request).await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1), "it waited");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        // Anthropic's error shape, which names the code in its message.
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(message.starts_with("route_not_served: "), "{body}");
+        assert!(
+            message.contains("they serve /v1/chat/completions"),
+            "{message}"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), engine.accept())
+                .await
+                .is_err(),
+            "the request reached the engine"
+        );
     }
 
     #[tokio::test]
@@ -6404,7 +6449,11 @@ mod tests {
             .unwrap();
         let (control, _sessions, _engine) = runtime.block_on(async { control() });
         let opened = control
-            .open_request(&KeyHash::of(KEY), Some(&Name::new("Qwen3-0.6B").unwrap()))
+            .open_request(
+                &KeyHash::of(KEY),
+                Some(&Name::new("Qwen3-0.6B").unwrap()),
+                None,
+            )
             .unwrap();
         let guard = Opened {
             control: control.clone(),

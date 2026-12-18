@@ -185,6 +185,8 @@ struct Engine {
     thinking: Option<ThinkingSwitch>,
     /// A server of its own, in a pod of its own: ready by its endpoint alone.
     replica: bool,
+    /// The routes it serves, by path, if its `Model` lists them; otherwise every route.
+    routes: Option<Vec<String>>,
     slots: Option<usize>,
 }
 
@@ -505,6 +507,7 @@ impl Control {
             trust,
             thinking,
             replica: model.spec.engine == EngineKind::Replica,
+            routes: model.spec.routes.clone(),
             slots: spec.slots.map(usize::from),
         })
     }
@@ -792,11 +795,13 @@ impl Control {
 
     /// Arrival-time authorization, before any prompt leaves the gateway: the request starts
     /// unbound, with the deployments it may run on. An explicit model with none is refused (no
-    /// substitution); automatic routing (`model: None`) with none returns empty candidates.
+    /// substitution); automatic routing (`model: None`) with none returns empty candidates. With
+    /// `route`, a path, a model whose engines don't serve it is refused.
     pub fn open_request(
         &self,
         key: &KeyHash,
         model: Option<&Name>,
+        route: Option<&str>,
     ) -> Result<RequestOpened, ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let holder = self.holder(key)?;
@@ -804,7 +809,7 @@ impl Control {
             model: model.map(Name::as_str),
             ..Audit::of("request_opened", &holder)
         };
-        let (candidates, unready) = match self.candidates(&holder, model) {
+        let (candidates, unready) = match self.candidates(&holder, model, route) {
             Ok(found) => found,
             Err(refused) => {
                 match &refused.denial {
@@ -846,13 +851,29 @@ impl Control {
         &self,
         holder: &Holder,
         model: Option<&Name>,
+        route: Option<&str>,
     ) -> Result<(Vec<Candidate>, Vec<String>), ErrorReply> {
         policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
-        let (ready, unready): (Vec<_>, Vec<_>) = self
-            .engines(|e| {
-                model.is_none_or(|m| e.served == m.as_str())
-                    && policy::serves(&holder.label, &e.label).is_ok()
+        let engines = self.engines(|e| {
+            model.is_none_or(|m| e.served == m.as_str())
+                && policy::serves(&holder.label, &e.label).is_ok()
+        });
+        // Every engine of a served model shares its one Model, and so its routes.
+        if let (Some(m), Some(route)) = (model, route)
+            && let Some(served) = engines.iter().find_map(|(e, _)| {
+                e.routes
+                    .as_ref()
+                    .filter(|routes| !routes.iter().any(|r| r == route))
             })
+        {
+            return Err(Denial::RouteNotServed {
+                model: m.as_str().to_owned(),
+                route: route.to_owned(),
+                served: served.clone(),
+            }
+            .into());
+        }
+        let (ready, unready): (Vec<_>, Vec<_>) = engines
             .into_iter()
             .partition(|(_, readiness)| readiness.is_ok());
         let unready: Vec<String> = unready.into_iter().map(|(e, _)| e.name).collect();
@@ -880,27 +901,34 @@ impl Control {
 
     /// The ready engines the key's session may use for `model` now, as an open request whose
     /// engine went reads them again, without opening another or writing an audit line.
-    pub fn ready_now(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
+    pub fn ready_now(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        route: Option<&str>,
+    ) -> Result<Vec<Candidate>, ErrorReply> {
         let holder = self.holder(key)?;
-        self.candidates(&holder, Some(model))
+        self.candidates(&holder, Some(model), route)
             .map(|(ready, _)| ready)
     }
 
     /// Whether `deployment` is still one of the ready engines the key's session may use for
     /// `model`, as a request waiting for its slot checks at each change, without opening another.
     pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
-        self.ready_now(key, model)
+        self.ready_now(key, model, None)
             .is_ok_and(|ready| ready.iter().any(|c| c.deployment == deployment))
     }
 
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
-        let candidates = self.candidates(&holder, None).inspect_err(|refused| {
-            if let Some(denial) = &refused.denial {
-                Audit::of("models_listed", &holder).write(Err(denial));
-            }
-        })?;
+        let candidates = self
+            .candidates(&holder, None, None)
+            .inspect_err(|refused| {
+                if let Some(denial) = &refused.denial {
+                    Audit::of("models_listed", &holder).write(Err(denial));
+                }
+            })?;
         let models: BTreeSet<ListedModel> = candidates
             .0
             .into_iter()

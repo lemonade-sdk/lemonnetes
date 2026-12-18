@@ -199,7 +199,7 @@ enum End {
 /// A gateway serving one request under `key`: opens it, dispatches it, and ends it as `end`
 /// says; once ended, ending it again must find it gone.
 fn client(control: &Control, key: &KeyHash, end: End) {
-    let Ok(opened) = control.open_request(key, None) else {
+    let Ok(opened) = control.open_request(key, None, None) else {
         return;
     };
     if let End::Hold = end {

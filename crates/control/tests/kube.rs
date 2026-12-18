@@ -598,7 +598,7 @@ fn refusal(result: Result<impl std::fmt::Debug, kube::Error>) -> (u16, String) {
 /// Opens a request for `key` and starts it on the engine.
 fn started(control: &Control, key: &str) -> u64 {
     let request = control
-        .open_request(&key_hash(key), Some(&name(MODEL)))
+        .open_request(&key_hash(key), Some(&name(MODEL)), None)
         .unwrap()
         .request;
     control
@@ -1056,7 +1056,7 @@ async fn sessions_live_in_kubernetes_and_go_with_their_user() {
     cluster.session(&control, "key-b", &bob, &["legal"]).await;
     assert!(
         matches!(
-            denial(control.open_request(&key_hash("key-b"), None)),
+            denial(control.open_request(&key_hash("key-b"), None, None)),
             Denial::LabelExceedsClearance { .. }
         ),
         "a session above its person's clearance is refused, whoever made it"
@@ -1158,7 +1158,7 @@ async fn a_deleted_model_deployment_takes_no_new_request_but_its_started_one_com
         .unwrap();
 
     until_decided(
-        || control.open_request(&key_hash("key-b"), Some(&name(MODEL))),
+        || control.open_request(&key_hash("key-b"), Some(&name(MODEL)), None),
         Result::is_err,
     )
     .await
