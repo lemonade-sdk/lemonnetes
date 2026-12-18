@@ -143,6 +143,20 @@ fn listed(config_map: &ConfigMap) -> BTreeSet<String> {
         .collect()
 }
 
+/// The name of the `ConfigMap` `pod` mounts as its `defaults` volume, whatever it is: the chart
+/// names a host's for the GPU isolation its engines need.
+pub fn defaults_of(pod: &Pod) -> Option<&str> {
+    pod.spec
+        .as_ref()?
+        .volumes
+        .iter()
+        .flatten()
+        .find(|v| v.name == "defaults")?
+        .config_map
+        .as_ref()
+        .map(|c| c.name.as_str())
+}
+
 /// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
 /// and resizes its memory request to the one its `ConfigMap` names.
 async fn step(
@@ -155,16 +169,8 @@ async fn step(
     if pod.metadata.deletion_timestamp.is_some() {
         return;
     }
-    let Some(spec) = &pod.spec else {
-        return;
-    };
-    let Some(config_map) = spec
-        .volumes
-        .iter()
-        .flatten()
-        .find(|v| v.name == "defaults")
-        .and_then(|v| v.config_map.as_ref())
-        .and_then(|c| config_maps.get(&ObjectRef::new(&c.name).within(namespace)))
+    let Some(config_map) =
+        defaults_of(pod).and_then(|name| config_maps.get(&ObjectRef::new(name).within(namespace)))
     else {
         return;
     };
@@ -318,7 +324,9 @@ mod tests {
     use k8s_openapi::api::core::v1::ConfigMap;
     use serde_json::json;
 
-    use super::{listed, mib, quantity, refusal};
+    use k8s_openapi::api::core::v1::Pod;
+
+    use super::{defaults_of, listed, mib, quantity, refusal};
     use crate::MemoryRefusal;
 
     #[test]
@@ -334,6 +342,23 @@ mod tests {
             BTreeSet::from(["lemonade-finance-2".to_owned()])
         );
         assert_eq!(listed(&config_map(None)), BTreeSet::new());
+    }
+
+    #[test]
+    fn a_pod_s_config_map_is_found_by_its_defaults_volume_whatever_the_chart_names_it() {
+        for name in [
+            "lemonade-host-a-defaults",
+            "lemonade-host-a-defaults-isolated",
+        ] {
+            let pod: Pod = serde_json::from_value(json!({"spec": {"containers": [], "volumes": [
+                {"name": "registry-ca", "configMap": {"name": "l8s-registry-ca"}},
+                {"name": "defaults", "configMap": {"name": name}},
+                {"name": "config", "emptyDir": {}},
+            ]}}))
+            .unwrap();
+            assert_eq!(defaults_of(&pod), Some(name));
+        }
+        assert_eq!(defaults_of(&Pod::default()), None);
     }
 
     #[test]

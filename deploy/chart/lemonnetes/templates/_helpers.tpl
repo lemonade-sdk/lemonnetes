@@ -361,6 +361,48 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
+{{- $catalog := include "l8s.models" . | fromJsonArray }}
+{{- range $lemonade := $lemonades }}
+{{- /* A ROCm engine leaves its GPU local memory to a ROCm or Vulkan process running beside it, as findings.md
+measured for each, so engines of different labels there need amdgpu to run one process at a time and clear that
+memory between them; whether that also stops a Vulkan reader is untested, so any other label counts. */}}
+{{- $backends := dict }}
+{{- range $catalog }}
+{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) }}
+{{- /* On one host, whisper.cpp's and stable-diffusion.cpp's own settings pick theirs, as l8s.files passes them to Lemonade. */}}
+{{- if and (not $backend) (not $lemonade.host) }}
+{{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) }}
+{{- end }}
+{{- /* Kokoro runs on the CPU whatever the host's backend, and Lemonade runs vLLM on ROCm alone (its vLLM guide). */}}
+{{- if eq .recipe "kokoro" }}
+{{- $backend = "cpu" }}
+{{- else if and (eq .recipe "vllm") (not $backend) }}
+{{- $backend = "rocm" }}
+{{- end }}
+{{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}
+{{- end }}
+{{- $rocm := false }}
+{{- $labels := dict }}
+{{- range $lemonade.engines }}
+{{- /* An engine serves the tags it's trusted for that its model is approved for, as control routes it. */}}
+{{- $approved := include "l8s.approvedFor" (list $ .model) | fromJsonArray }}
+{{- $label := list }}
+{{- range .tags | default list }}
+{{- if has . $approved }}
+{{- $label = append $label . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
+{{- if eq (get $backends .model) "rocm" }}
+{{- $rocm = true }}
+{{- end }}
+{{- end }}
+{{- $_ := set $lemonade "isolated" (and $rocm (gt (len $labels) 1)) }}
+{{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
+{{- if $lemonade.isolated }}
+{{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}
+{{- end }}
+{{- end }}
 {{- toJson $lemonades }}
 {{- end }}
 

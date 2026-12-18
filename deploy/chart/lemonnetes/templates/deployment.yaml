@@ -79,41 +79,6 @@ namespace admin, who installs with clusterResources=false, can't read Nodes. */}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* A ROCm engine leaves its GPU local memory to a ROCm or Vulkan process running beside it, as findings.md
-measured for each, so engines of different labels there need amdgpu to run one process at a time and clear that
-memory between them; whether that also stops a Vulkan reader is untested, so any other label counts. */}}
-{{- $backends := dict }}
-{{- range include "l8s.models" . | fromJsonArray }}
-{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) }}
-{{- /* On one host, whisper.cpp's and stable-diffusion.cpp's own settings pick theirs, as l8s.files passes them to Lemonade. */}}
-{{- if and (not $backend) (not $lemonade.host) }}
-{{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) }}
-{{- end }}
-{{- /* Kokoro runs on the CPU whatever the host's backend, and Lemonade runs vLLM on ROCm alone (its vLLM guide). */}}
-{{- if eq .recipe "kokoro" }}
-{{- $backend = "cpu" }}
-{{- else if and (eq .recipe "vllm") (not $backend) }}
-{{- $backend = "rocm" }}
-{{- end }}
-{{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}
-{{- end }}
-{{- $rocm := false }}
-{{- $labels := dict }}
-{{- range $lemonade.engines }}
-{{- /* An engine serves the tags it's trusted for that its model is approved for, as control routes it. */}}
-{{- $approved := include "l8s.approvedFor" (list $ .model) | fromJsonArray }}
-{{- $label := list }}
-{{- range .tags | default list }}
-{{- if has . $approved }}
-{{- $label = append $label . }}
-{{- end }}
-{{- end }}
-{{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
-{{- if eq (get $backends .model) "rocm" }}
-{{- $rocm = true }}
-{{- end }}
-{{- end }}
-{{- $isolated := and $rocm (gt (len $labels) 1) }}
 {{- if $i }}
 ---
 {{- end }}
@@ -291,7 +256,7 @@ spec:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              {{- if $isolated }}
+              {{- if $lemonade.isolated }}
               {{- /* amdgpu limits a GPU to one process at a time, and clears its local memory between them, only with its cleaner shader, which it then lists. */}}
               drm=/sys/class/drm
               found=

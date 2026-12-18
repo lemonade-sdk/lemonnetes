@@ -374,6 +374,40 @@ tests:
           path: metadata.name
           value: lemonade-host-b
 
+  - it: names each host's ConfigMap for the GPU isolation its engines need, isolated only for a ROCm host of several labels
+    set:
+      hostKinds:
+        gpu: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-host-a-defaults-isolated
+        template: deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-host-b-defaults
+        template: deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
+      - equal:
+          path: metadata.name
+          value: lemonade-host-a-defaults-isolated
+        template: configmap.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: lemonade-host-b-defaults
+        template: configmap.yaml
+        documentIndex: 1
+
   - it: checks no Vulkan host's isolation, whatever labels its engines serve
     template: deployment.yaml
     set:

@@ -653,6 +653,106 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: enforce_isolation
 
+  - it: names a ROCm host's ConfigMap for the GPU isolation its engines need, so the pod restarts and checks it when a second label's engine joins
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: moves a ROCm host's engines to an isolated ConfigMap, and its pod with them, once a second label's engine joins
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults-isolated
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
+  - it: keeps an isolated ROCm host's ConfigMap, and so its pod, when an engine of a label already there joins
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+        - {name: finance-2, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults-isolated
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
+  - it: keeps a ROCm host's ConfigMap, and so its pod, when an engine of its one label joins
+    set:
+      node: node-a
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: public-2, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: never names a Vulkan host's ConfigMap isolated, whatever labels its engines serve
+    set:
+      node: node-a
+      backend: vulkan
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
   - it: starts Vulkan engines of several labels without checking amdgpu's isolation, since each clears its own GPU local memory
     template: deployment.yaml
     set:
