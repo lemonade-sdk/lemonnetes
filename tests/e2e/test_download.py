@@ -1326,6 +1326,17 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
         key=key,
         timeout=seconds,
     )
+    if status == 503 and isinstance(answer, dict):
+        # A new engine registers once Kubernetes gives Lemonade's pod its memory, which a node short of it defers.
+        resizing = [
+            c
+            for pod in json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))[
+                "items"
+            ]
+            for c in pod["status"].get("conditions", [])
+            if c["type"].startswith("PodResize")
+        ]
+        assert not resizing, (answer, resizing)
     assert status == 200, answer
     return time.monotonic() - started
 
