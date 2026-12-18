@@ -3282,6 +3282,8 @@ jobs:
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
+            # The calculator takes only + - * /, and in 1 of 5 runs on CI the model named another operator and gave up.
+            retries: 1
             check: >-
               jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[].content]
               | any(. == "7006652.0"))' team.json
@@ -3367,6 +3369,7 @@ jobs:
       PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
       DIAGNOSE: ${{ matrix.diagnose }}
+      RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3427,6 +3430,11 @@ jobs:
           fi
           git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
           bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
+          # A leg whose check reads what the model did runs its run sections once more when the check fails.
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$CHECK"; then
+            echo "::notice title=${PLAYBOOK##*/}::model-output check failed; retrying once"
+            bash .github/scripts/blueprint-leg.sh "$name" bash run 2>&1 | tee leg.log
+          fi
           # Each command as it runs, so a failure's annotation shows which check failed.
           bash -euo pipefail -xc "$CHECK"
           echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
@@ -3451,6 +3459,10 @@ jobs:
           pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
           ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
           bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$PS_CHECK"; then
+            echo "::notice title=${PLAYBOOK##*/} in PowerShell::model-output check failed; retrying once"
+            bash .github/scripts/blueprint-leg.sh "$name" powershell run 2>&1 | tee leg.log
+          fi
           bash -euo pipefail -xc "$PS_CHECK"
           bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
@@ -3480,6 +3492,7 @@ jobs:
             before: ""
             ps-check: ""
             diagnose: ""
+            retries: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,

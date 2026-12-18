@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # PowerShell's and the playbooks' own $ lines, written as they read.
 # Run a blueprint playbook's steps as written, in bash or in PowerShell, from the blocks blueprint-blocks.sh writes,
-# in the kind cluster CLUSTER, from the repository's root: its install and run sections, or with "remove", its removal. Each step that builds an image loads each archive it writes
+# in the kind cluster CLUSTER, from the repository's root: its install and run sections, with "run" its run sections alone, or with "remove", its removal. Each step that builds an image loads each archive it writes
 # with the README's kind line. CONNECT, if set, is added to the README's first l8s connect. In PowerShell, a step's
 # bash block runs in pwsh where the step has no PowerShell block, as the playbooks' "the same lines run in either
 # shell" says; a port-forward runs in the background from bash, and a run section's bash block with no PowerShell
 # twin, which the playbook gives bash alone, runs in bash. PWSH names the command that runs a PowerShell script.
 set -euo pipefail
 
-name=${1:?usage: blueprint-leg.sh BLUEPRINT bash|powershell [remove]}
-shell=${2:?usage: blueprint-leg.sh BLUEPRINT bash|powershell [remove]}
+name=${1:?usage: blueprint-leg.sh BLUEPRINT bash|powershell [remove|run]}
+shell=${2:?usage: blueprint-leg.sh BLUEPRINT bash|powershell [remove|run]}
 only=${3:-steps}
 cluster=${CLUSTER:-l8s}
 connect=${CONNECT:-}
@@ -32,6 +32,8 @@ order() {
 }
 if [ "$only" = remove ]; then
   mapfile -t blocks < <(order | awk '$1 == "remove"')
+elif [ "$only" = run ]; then
+  mapfile -t blocks < <(order | awk '$1 ~ /^run[0-9]*$/')
 else
   mapfile -t blocks < <(order | awk '$1 != "remove"')
 fi
