@@ -349,27 +349,25 @@ Without the Prometheus Operator, admit your scraper the same way. Scrape `lemona
 
 ## Uninstall
 
-`helm -n lemonade uninstall lemonade` removes Lemonnetes and its keys. It leaves these:
-
-- **Helm's hook objects:** the download, stop, and start Jobs, the ROCm build Jobs with several hosts, and the objects they use: `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'`.
-- **With the gateway, the first copy of the policy on control's pod writes,** a hook too: `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first`.
-- **The models' volume,** so a reinstall doesn't download them again. The download Job's pod holds it, so delete the hook objects first: `kubectl -n lemonade delete pvc lemonade-models`.
-- **The policy that admits Prometheus,** if you made it: `kubectl -n lemonade delete networkpolicy lemonade-metrics`.
-- **With several hosts, zot's volume:** `kubectl -n lemonade delete pvc lemonade-pvc-l8s-registry-0`.
-- **With several hosts, the registry-status Job** and the objects it uses: `kubectl -n lemonade delete job,networkpolicy,serviceaccount,role,rolebinding -l app.kubernetes.io/component=registry-status`.
-- **With several hosts, your `l8s-registry-tls` Secret:** `kubectl -n lemonade delete secret l8s-registry-tls`.
-- **With several hosts, each host's image copies:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
-- **With tools, agent-sandbox** and its namespace, `agent-sandbox-system`: `kubectl delete -f agent-sandbox.yaml`. The uninstall removes the sandboxes' own namespace.
-- **With the gateway, the custom resource definitions,** and the Users and keys made from them: `helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl delete -f -`.
-- **The certificate apps trust,** so apps keep working after a reinstall. With cert-manager, it's the install's CA: `kubectl -n lemonade delete secret lemonade-gateway-ca`. Without it, it's the chart's own certificate: `kubectl -n lemonade delete secret lemonade-gateway-tls`.
-
-K3s's [uninstall script](https://docs.k3s.io/installation/uninstall) also deletes every volume on K3s's default storage, the models' included. It leaves two files that `l8s install`, `l8s join`, and the [several-hosts playbook](several-hosts.md) write on each Linux host: `/etc/sysctl.d/90-kubelet.conf`, which sets the kubelet's kernel settings at every boot, `kernel.panic=10` and `kernel.panic_on_oops=1` among them, so the host would still reboot on a kernel panic or oops; and, with `--no-panic-reboot`, the `l8s-no-panic-reboot` unit. After `sudo k3s-uninstall.sh`, or `sudo k3s-agent-uninstall.sh` on a joined host, remove both, set the three settings the kubelet changed back to the kernel's defaults, and apply the distribution's own settings again:
+For each host that joined with `l8s join`, run `l8s node remove <name>` on the server, which stops it serving, then on that host, and last on the host that ran `l8s install`:
 
 ```bash
-sudo rm -f /etc/sysctl.d/90-kubelet.conf
-[ ! -e /etc/systemd/system/l8s-no-panic-reboot.service ] || sudo systemctl disable --now l8s-no-panic-reboot.service
-sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
-sudo systemctl daemon-reload
-sudo sysctl -w kernel.panic=0 kernel.panic_on_oops=0 vm.overcommit_memory=0
-sudo sysctl --system
+l8s uninstall
 ```
+
+On a joined host, it removes K3s's agent and the files and ufw rules `l8s join` added, and sets the kernel's settings back, as below. Its Node stays on the server, NotReady, until `kubectl delete node <name>` there, so it keeps K3s's node password, `/etc/rancher/node/password`, which the host needs to join again under that name until then. While hosts are joined, or while K3s doesn't answer, so it can't tell, the server's `l8s uninstall` refuses to remove K3s, and names the hosts; `--force-agents` removes it anyway.
+
+Where `l8s install` installed K3s, it runs K3s's [uninstall script](https://docs.k3s.io/installation/uninstall), which deletes all K3s stored, the release, models, and keys included, then deletes K3s's node password, which the script keeps, and the registry's CA from l8s's config directory. `l8s install` records in `config.json` whether it installed K3s or found it running, and the uninstall that removes K3s clears that record. Where it found K3s running, as on a host set up before l8s kept that record, `l8s uninstall` keeps K3s, as `--keep-k3s` does, and says so, and `--remove-k3s` removes it with all it stored. On a cluster l8s didn't install, and with `--keep-k3s`, it uninstalls the release, then deletes what Helm leaves: the download, stop, and start Jobs, and the objects they use; with hosts, zot's volume and the registry-status Job; the `lemonade-metrics` policy, if you made it; the copy of the policy on Lemonade's pods, and its binding, that the chart's hook makes; and once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret.
+
+On each host, it then removes the `l8s-no-panic-reboot` unit, if `--no-panic-reboot` added it, and sets the kernel settings the kubelet changed back to what they were before `l8s install` or `l8s join` first changed them, as each recorded in `/etc/sysctl.d/90-kubelet.conf.before`, removing `/etc/sysctl.d/90-kubelet.conf`. Where K3s or a kubelet ran before l8s, or its settings stayed until a reboot, the record holds the kernel's defaults. Where `90-kubelet.conf` was there before l8s, there's no record, and it keeps that file and the settings. While a kubelet, K3s, or RKE2 runs on the host, it keeps them too, and says so. Where an `l8s install` or `l8s join` stopped before K3s started, it removes the files it left. `l8s uninstall --dry-run` prints each step. A run that stops partway finishes when you run it again.
+
+On a cluster l8s didn't install, and with `--keep-k3s` on one it did, it keeps:
+
+- **The models' volume,** so a reinstall downloads nothing again. `--remove-models` deletes it.
+- **The Users and keys, and the gateway's certificate,** with cert-manager its CA's Certificate and Secret, which Helm keeps too. A reinstall serves them again, so every key that's still open keeps working, and apps keep trusting the gateway. Close keys with `l8s key close`. `--remove-keys` deletes the certificate and the custom resource definitions, with every User and key on the cluster, every install's; it asks first, unless you pass `--yes`.
+- **K3s,** with `--keep-k3s`, the files l8s wrote for it, and AMD's GPU device plugin, which other releases and GPU workloads on the cluster may use; `helm -n kube-system uninstall amd-gpu` removes the plugin. It removes the load balancer's label on the server's Node, which [several hosts](several-hosts.md) adds; and the gateway's image that `l8s install --image-archive` put in K3s's images directory. It takes l8s's entries out of K3s's `registries.yaml`, with the registry's CA they name, putting back the file as l8s found it if nothing else changed since. K3s reads that file as it starts: `--restart-k3s` restarts it now.
+- **With several hosts and `--keep-k3s`, each host's image copies:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
+- **On Windows, Rancher Desktop.** Reset Kubernetes, on its Troubleshooting page, removes the rest.
+- **With tools, agent-sandbox,** and its namespace, `agent-sandbox-system`: `kubectl delete -f agent-sandbox.yaml`.
+
+With both `--remove-models` and `--remove-keys`, it deletes the `lemonade` namespace too, once nothing else is in it.

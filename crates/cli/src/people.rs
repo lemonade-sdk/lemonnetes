@@ -76,6 +76,24 @@ fn refusal(error: &kube::Error, doing: &str) -> String {
     format!("{doing}: {}", status.message)
 }
 
+/// Why l8s couldn't read the gateway's Deployment in `namespace`: the chart grants
+/// l8s:operators that only with the gateway on, so a refusal other than the impersonation's
+/// most likely means it's off.
+fn gateway_refusal(error: &kube::Error, namespace: &str) -> String {
+    let doing = format!("finding the gateway in {namespace}");
+    match error {
+        kube::Error::Api(status)
+            if status.is_forbidden() && !status.message.contains("cannot impersonate") =>
+        {
+            format!(
+                "{doing}: {OPERATORS} may not read it, as when the gateway is off. Keys need the gateway: turn it on with l8s install --values and a file holding gateway: {{enabled: true}}, or helm upgrade --reset-then-reuse-values --set gateway.enabled=true. The API server said: {}",
+                status.message
+            )
+        }
+        _ => refusal(error, &doing),
+    }
+}
+
 /// The longest a key in `namespace` may last, in days, as its gateway's Deployment sets it.
 async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
     let gateways: Api<Deployment> = Api::namespaced(client, namespace);
@@ -85,7 +103,7 @@ async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
                 .labels("app.kubernetes.io/name=l8s,app.kubernetes.io/component=gateway"),
         )
         .await
-        .map_err(|e| refusal(&e, &format!("finding the gateway in {namespace}")))?;
+        .map_err(|e| gateway_refusal(&e, namespace))?;
     let gateway = match listed.items.as_slice() {
         [gateway] => gateway,
         [] => {
@@ -589,6 +607,26 @@ mod tests {
         assert_eq!(
             refusal(&forbidden, "listing Users"),
             "listing Users: users.l8s.lemonade-server.ai is forbidden: User \"system:serviceaccount:default:l8s-cli-sa\" cannot list resource \"users\" in API group \"l8s.lemonade-server.ai\" in the namespace \"lemonade\""
+        );
+    }
+
+    #[test]
+    fn a_key_with_the_gateway_off_says_keys_need_it_and_how_to_turn_it_on() {
+        // The chart grants l8s:operators its Deployment only with the gateway on, so with it off,
+        // reading it is forbidden, as in the README job after Run it without the gateway.
+        let off = api_error(
+            r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"deployments.apps is forbidden: User \"runner\" cannot list resource \"deployments\" in API group \"apps\" in the namespace \"lemonade\"","reason":"Forbidden","details":{"group":"apps","kind":"deployments"},"code":403}"#,
+        );
+        assert_eq!(
+            gateway_refusal(&off, "lemonade"),
+            "finding the gateway in lemonade: l8s:operators may not read it, as when the gateway is off. Keys need the gateway: turn it on with l8s install --values and a file holding gateway: {enabled: true}, or helm upgrade --reset-then-reuse-values --set gateway.enabled=true. The API server said: deployments.apps is forbidden: User \"runner\" cannot list resource \"deployments\" in API group \"apps\" in the namespace \"lemonade\""
+        );
+        let impersonation = api_error(
+            r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"groups \"l8s:operators\" is forbidden: User \"bob\" cannot impersonate resource \"groups\" in API group \"\" at the cluster scope","reason":"Forbidden","details":{"name":"l8s:operators","kind":"groups"},"code":403}"#,
+        );
+        assert!(
+            gateway_refusal(&impersonation, "lemonade")
+                .contains("you may not act in l8s:operators")
         );
     }
 

@@ -210,11 +210,13 @@ pub fn body_limit(headers: &HeaderMap, max: usize) -> Option<usize> {
 /// Told once how an engine's streamed answer ended.
 type End = Box<dyn FnOnce(Ended) + Send + Sync>;
 
-/// Whether a streamed answer was whole, the usage it reported, and when its first output went on.
+/// Whether a streamed answer was whole, the usage it reported, when its first output went on, and
+/// the kind of error it reported, if any.
 struct Ended {
     whole: bool,
     usage: Usage,
     first_output: Option<Instant>,
+    error: Option<String>,
 }
 
 pub struct Gateway {
@@ -471,6 +473,14 @@ impl Opened {
         refusal.audited()
     }
 
+    /// Ends the request as failed, with the kind of `error` its engine reported, if it reported one.
+    fn fail(mut self, error: Option<&str>) {
+        self.open = false;
+        if let Err(reply) = self.control.fail_request(&self.key, self.request, error) {
+            tracing::debug!(code = ?reply.code, "a failed request was already ended");
+        }
+    }
+
     /// Ends the request, whose `answer` is sent or held, and refuses if its session may no longer
     /// use what it ran on.
     fn complete(mut self, answer: Answer) -> Result<(), Refusal> {
@@ -484,7 +494,7 @@ impl Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         if self.open
-            && let Err(reply) = self.control.fail_request(&self.key, self.request)
+            && let Err(reply) = self.control.fail_request(&self.key, self.request, None)
         {
             tracing::debug!(code = ?reply.code, "a failed request was already ended");
         }
@@ -1466,8 +1476,19 @@ impl Gateway {
                     metrics.first_token(agent, first - arrived);
                 }
                 let (outcome, passed) = match (succeeded, ended.whole) {
-                    (false, _) => ("engine_error", Ok(())),
-                    (true, false) => ("cut", Ok(())),
+                    (false, _) => {
+                        guard.fail(ended.error.as_deref());
+                        ("engine_error", Ok(()))
+                    }
+                    (true, false) => {
+                        guard.fail(ended.error.as_deref());
+                        let outcome = if ended.error.is_some() {
+                            "engine_error"
+                        } else {
+                            "cut"
+                        };
+                        (outcome, Ok(()))
+                    }
                     (true, true) => match guard.complete(Answer::Sent) {
                         Ok(()) => ("ok", Ok(())),
                         Err(refusal) => {
@@ -1499,6 +1520,7 @@ impl Gateway {
                         whole,
                         usage: Usage::default(),
                         first_output: None,
+                        error: None,
                     })
                     .map_err(BoxError::from)
                 });
@@ -1622,8 +1644,9 @@ where
 }
 
 /// What an engine's event stream has said so far, line by line: whether its last event ends an
-/// answer, as `data: [DONE]` and Anthropic's `message_stop` do and an `error` event doesn't. Each
-/// line goes on once it's whole, naming only the model the client asked for.
+/// answer, as `data: [DONE]`, Anthropic's `message_stop`, the Responses API's `response.completed`,
+/// `response.incomplete`, and `response.failed`, and an event that reports an error do. Each line
+/// goes on once it's whole, naming only the model the client asked for.
 pub struct Events {
     /// The model as the client named it.
     model: String,
@@ -1639,6 +1662,8 @@ pub struct Events {
     pub usage: Usage,
     /// When the first event that carries generated output went on.
     pub first_output: Option<Instant>,
+    /// The kind of error the first event that reports one gave, as `fields::engine_error` reads it.
+    pub error: Option<String>,
 }
 
 impl Events {
@@ -1652,6 +1677,7 @@ impl Events {
             ended: false,
             usage: Usage::default(),
             first_output: None,
+            error: None,
         }
     }
 
@@ -1701,11 +1727,24 @@ impl Events {
             text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
         let value = value.strip_prefix(b":").unwrap_or(value);
         let value = value.strip_prefix(b" ").unwrap_or(value);
+        let reported = if field == b"data" {
+            fields::engine_error(value)
+        } else {
+            None
+        };
         if closed && text.is_empty() {
             self.ended = self.event.take().unwrap_or(self.ended);
         } else if closed && !field.is_empty() {
             let ends = (field == b"data" && value == b"[DONE]")
-                || (field == b"event" && value == b"message_stop");
+                || reported.is_some()
+                || (field == b"event"
+                    && matches!(
+                        value,
+                        b"message_stop"
+                            | b"response.completed"
+                            | b"response.incomplete"
+                            | b"response.failed"
+                    ));
             self.event = Some(self.event.unwrap_or(false) || ends);
         }
         if field == b"data" {
@@ -1714,6 +1753,9 @@ impl Events {
             }
             if let Some(usage) = fields::usage(value) {
                 self.usage.update(usage);
+            }
+            if self.error.is_none() {
+                self.error = reported;
             }
         }
         let given = if field == b"data" && value != b"[DONE]" {
@@ -1736,10 +1778,12 @@ impl Events {
 }
 
 /// An engine's streamed answer, passed on line by line as each is whole, naming only the model the
-/// client asked for. `end` learns, once, its usage, when its first output went on, and whether it
-/// was whole: yes at its end if its last event ends an answer; no otherwise, on an error, after
-/// `idle_timeout` of silence, or if the client went away first. With `ping`, a ping event goes out
-/// each `PING_EVERY` the engine is silent between events, though not as the engine's output.
+/// client asked for. `end` learns, once, its usage, when its first output went on, the kind of error
+/// it reported, and whether it was whole: yes at its end if its last event ends an answer and none
+/// reported an error; no otherwise, on an error, after `idle_timeout` of silence, or if the client
+/// went away first. An answer that ends without that last event ends in an error, so its client sees
+/// it cut off rather than whole. With `ping`, a ping event goes out each `PING_EVERY` the engine is
+/// silent between events, though not as the engine's output.
 struct Tracked<B> {
     inner: B,
     end: Option<End>,
@@ -1764,9 +1808,10 @@ impl<B> Tracked<B> {
     fn finish(&mut self, whole: bool) {
         if let Some(end) = self.end.take() {
             end(Ended {
-                whole: whole && self.events.ended,
+                whole: whole && self.events.ended && self.events.error.is_none(),
                 usage: self.events.usage,
                 first_output: self.events.first_output,
+                error: self.events.error.take(),
             });
         }
     }
@@ -1789,8 +1834,13 @@ where
                 Poll::Ready(None) => {
                     self.finish(true);
                     let rest = self.events.rest();
+                    if !rest.is_empty() {
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from(rest)))));
+                    }
                     return Poll::Ready(
-                        (!rest.is_empty()).then(|| Ok(Frame::data(Bytes::from(rest)))),
+                        (!self.events.ended).then(|| {
+                            Err("the engine ended its answer before its last event".into())
+                        }),
                     );
                 }
                 Poll::Ready(Some(Ok(frame))) => {
@@ -1850,7 +1900,8 @@ where
     }
 
     fn is_end_stream(&self) -> bool {
-        self.end.is_none() && self.inner.is_end_stream()
+        // An unfinished answer is polled once more, for its error.
+        self.end.is_none() && self.inner.is_end_stream() && self.events.ended
     }
 }
 
@@ -2488,7 +2539,7 @@ mod tests {
         assert!(call.await.unwrap_err().is_cancelled());
         assert_eq!(
             control
-                .fail_request(&KeyHash::of(KEY), 0)
+                .fail_request(&KeyHash::of(KEY), 0, None)
                 .unwrap_err()
                 .denial,
             Some(Denial::UnknownRequest)
@@ -3035,7 +3086,7 @@ mod tests {
         assert!(body == sent, "{} bytes of {}", body.len(), sent.len());
         assert_eq!(
             control
-                .fail_request(&KeyHash::of(KEY), 0)
+                .fail_request(&KeyHash::of(KEY), 0, None)
                 .unwrap_err()
                 .denial,
             Some(Denial::UnknownRequest),
@@ -3650,6 +3701,66 @@ mod tests {
                 .replace(gguf, "Qwen3-0.6B")
                 .replace("user.engine-finance", "Qwen3-0.6B");
             assert_eq!(String::from_utf8_lossy(&body), expected, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_streamed_answer_its_engine_ends_cleanly_before_its_last_event_reaches_its_client_cut()
+     {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        for (path, event) in [
+            (
+                "/v1/chat/completions",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n",
+            ),
+            (
+                "/v1/messages",
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"4\"}}\n\n",
+            ),
+            (
+                "/v1/responses",
+                "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"4\"}\n\n",
+            ),
+        ] {
+            let call = tokio::spawn(
+                gateway.clone().handle(
+                    Request::post(path)
+                        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                        .body(Full::new(Bytes::from_static(
+                            br#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [], "stream": true}"#,
+                        )))
+                        .unwrap(),
+                ),
+            );
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{event}\r\n0\r\n\r\n",
+                        event.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let mut body = response.into_body();
+            let mut passed = Vec::new();
+            let mut cut = false;
+            while let Some(frame) = body.frame().await {
+                let Ok(frame) = frame else {
+                    cut = true;
+                    break;
+                };
+                passed.extend_from_slice(&frame.into_data().unwrap());
+            }
+            let passed =
+                String::from_utf8_lossy(&passed).replace(std::str::from_utf8(PING).unwrap(), "");
+            assert_eq!(passed, event, "{path}");
+            assert!(cut, "{path}: the answer ended as if whole");
         }
     }
 
@@ -6107,7 +6218,7 @@ mod tests {
     async fn an_empty_answer_is_not_whole() {
         let (mut body, ends) = tracked(Empty::<Bytes>::new());
         assert!(!http_body::Body::is_end_stream(&body));
-        assert!(body.frame().await.is_none());
+        assert!(matches!(body.frame().await, Some(Err(_))));
         assert_eq!(*ends.lock().unwrap(), [false]);
     }
 
@@ -6126,14 +6237,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_is_whole_only_if_its_last_event_ends_it() {
+    async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_cut_unless_one_ends_it_or_reports_an_error()
+     {
         let message_start = r#"event: message_start
 data: {"type":"message_start","message":{"content":[]}}
 
 "#;
-        for (frames, whole) in [
-            (vec!["data: {}\n\n", "data: [DO", "NE]\n\n"], true),
-            (vec!["data: [DONE]\r\n\r\n: ping\n\n"], true),
+        // By its frames: whether the answer is whole, and whether its client sees it cut.
+        for (frames, whole, cut) in [
+            (vec!["data: {}\n\n", "data: [DO", "NE]\n\n"], true, false),
+            (vec!["data: [DONE]\r\n\r\n: ping\n\n"], true, false),
             (
                 vec![
                     message_start,
@@ -6141,10 +6254,12 @@ data: {"type":"message_start","message":{"content":[]}}
                     "op\ndata: {\"type\":\"message_stop\"}\n\n",
                 ],
                 true,
+                false,
             ),
-            (vec!["data: {}\n\n"], false),
+            (vec!["data: {}\n\n"], false, true),
             (
                 vec!["data: {\"error\":{\"message\":\"failed\"}}\n\n"],
+                false,
                 false,
             ),
             (
@@ -6153,10 +6268,27 @@ data: {"type":"message_start","message":{"content":[]}}
                     "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}\n\n",
                 ],
                 false,
+                false,
             ),
-            (vec!["data: [DONE]\n\ndata: {}\n\n"], false),
-            (vec!["data: [DONE]\n\ndata: {}\n"], true),
-            (vec!["data: {}\n\ndata: [DONE]\n"], false),
+            (
+                vec!["data: {\"error\":{\"message\":\"failed\"}}\n\ndata: {}\n\n"],
+                false,
+                true,
+            ),
+            (vec!["data: [DONE]\n\ndata: {}\n\n"], false, true),
+            (vec!["data: [DONE]\n\ndata: {}\n"], true, false),
+            (vec!["data: {}\n\ndata: [DONE]\n"], false, true),
+            (vec!["event: response.completed\ndata: {}\n\n"], true, false),
+            (
+                vec!["event: response.incomplete\ndata: {}\n\n"],
+                true,
+                false,
+            ),
+            (
+                vec!["event: response.output_text.delta\ndata: {}\n\n"],
+                false,
+                true,
+            ),
         ] {
             let stream = stream::iter(
                 frames
@@ -6165,7 +6297,7 @@ data: {"type":"message_start","message":{"content":[]}}
                     .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from(text)))),
             );
             let (body, ends) = tracked(StreamBody::new(stream));
-            body.collect().await.unwrap();
+            assert_eq!(body.collect().await.is_err(), cut, "{frames:?}");
             assert_eq!(*ends.lock().unwrap(), [whole], "{frames:?}");
         }
     }
@@ -6207,11 +6339,16 @@ data: {"type":"message_start","message":{"content":[]}}
             );
             let (mut body, ends) = tracked(StreamBody::new(stream));
             let mut received = Vec::new();
+            let mut cut = false;
             while let Some(frame) = body.frame().await {
-                received
-                    .push(String::from_utf8(frame.unwrap().into_data().unwrap().to_vec()).unwrap());
+                let Ok(frame) = frame else {
+                    cut = true;
+                    break;
+                };
+                received.push(String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap());
             }
             assert_eq!(received, out, "{frames:?}");
+            assert_eq!(cut, !whole, "{frames:?}");
             assert_eq!(*ends.lock().unwrap(), [whole], "{frames:?}");
         }
         let long = Bytes::from(vec![b'x'; MAX_ANSWER + 1]);
@@ -6732,6 +6869,104 @@ data: {"type":"message_start","message":{"content":[]}}
                 .all(|l| l["fields"]["l8s.decision"] != "forbid"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn an_answer_streaming_an_error_reaches_its_client_whole_and_ends_failed_with_its_kind() {
+        let logged = Captured::default();
+        let seen = logged.clone();
+        let _logging = log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // As Lemonade ends a stream when it stops, its watchdog resets, or llama-server refuses it.
+        let answers = [
+            (
+                "/v1/chat/completions",
+                "200 OK",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n",
+                "unavailable_error",
+            ),
+            (
+                "/v1/chat/completions",
+                "200 OK",
+                "data: {\"error\":{\"code\":400,\"message\":\"unsupported content[].type\",\"status_code\":400,\"type\":\"invalid_request_error\"}}\n\n",
+                "invalid_request_error",
+            ),
+            (
+                "/v1/chat/completions",
+                "500 Internal Server Error",
+                "data: {\"error\":{\"code\":500,\"message\":\"failed\",\"type\":\"server_error\"}}\n\ndata: [DONE]\n\n",
+                "server_error",
+            ),
+            (
+                "/v1/messages",
+                "200 OK",
+                "event: error\ndata: {\"error\":{\"message\":\"llama-server was unresponsive\",\"type\":\"api_error\"},\"type\":\"error\"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                "api_error",
+            ),
+            (
+                "/v1/responses",
+                "200 OK",
+                "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"server is shutting down\"}\n\ndata: [DONE]\n\n",
+                "server_error",
+            ),
+            (
+                "/v1/responses",
+                "200 OK",
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"error\":null}}\n\n",
+                "server_error",
+            ),
+            (
+                "/v1/responses",
+                "200 OK",
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\n",
+                "server_error",
+            ),
+        ];
+        runtime.block_on(async {
+            for (path, status, answer, _) in answers {
+                let (control, _sessions, engine) = control();
+                let (gateway, engine) = gateway_and_engine(control, engine);
+                let body = r#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [], "stream": true}"#;
+                let call = tokio::spawn(gateway.handle(chat(KEY, path, body)));
+                let (mut socket, _) = engine.accept().await.unwrap();
+                received(&mut socket).await;
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{answer}\r\n0\r\n\r\n",
+                            answer.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let response = call.await.unwrap().unwrap();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                let body = String::from_utf8_lossy(&body)
+                    .replace(std::str::from_utf8(PING).unwrap(), "");
+                assert_eq!(body, answer, "{path}");
+            }
+        });
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        let ended: Vec<(Value, Value)> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .map(|l| {
+                (
+                    l["fields"]["l8s.action"].clone(),
+                    l["fields"]["error.type"].clone(),
+                )
+            })
+            .filter(|(action, _)| action == "request_completed" || action == "request_failed")
+            .collect();
+        let expected: Vec<(Value, Value)> = answers
+            .iter()
+            .map(|(_, _, _, kind)| (json!("request_failed"), json!(kind)))
+            .collect();
+        assert_eq!(ended, expected, "{text}");
     }
 
     #[tokio::test(start_paused = true)]

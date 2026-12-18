@@ -12,6 +12,7 @@ Steps that need root (each runs through sudo):
   sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
   sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
   sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
+  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf < [the kernel settings the kubelet checks: vm.panic_on_oom=0, vm.overcommit_memory=1, kernel.panic=10, kernel.panic_on_oops=1, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-curl/.curlrc < [curl's retries for K3s's install script: 5, after any error, each connect at most 20 s]
@@ -34,6 +35,7 @@ Plan:
   [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 51820 proto udp comment 'K3s WireGuard'
   [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 10250 proto tcp comment 'K3s kubelet'
   [sudo]  sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf < [the kernel settings the kubelet checks: vm.panic_on_oom=0, vm.overcommit_memory=1, kernel.panic=10, kernel.panic_on_oops=1, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   [sudo]  sudo sysctl -p /etc/sysctl.d/90-kubelet.conf
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-curl/.curlrc < [curl's retries for K3s's install script: 5, after any error, each connect at most 20 s]

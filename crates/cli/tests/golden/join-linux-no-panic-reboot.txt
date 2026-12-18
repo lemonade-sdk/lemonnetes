@@ -3,6 +3,7 @@ Steps that need root (each runs through sudo):
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30500 with that CA]
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30500"],"configs":["server.example.lan:30500"]}]
   sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
+  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   sudo install -D -m 0644 /dev/stdin /etc/systemd/system/l8s-no-panic-reboot.service < [a unit that, at each start of k3s-agent, sets kernel.panic and kernel.panic_on_oops to 0 once its kubelet has set them]
   sudo rm -f /etc/sysctl.d/90-kubelet.conf
   sudo systemctl enable l8s-no-panic-reboot.service
@@ -17,6 +18,7 @@ Plan:
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30500 with that CA]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30500"],"configs":["server.example.lan:30500"]}]
   [sudo]  sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/systemd/system/l8s-no-panic-reboot.service < [a unit that, at each start of k3s-agent, sets kernel.panic and kernel.panic_on_oops to 0 once its kubelet has set them]
   [sudo]  sudo rm -f /etc/sysctl.d/90-kubelet.conf
   [sudo]  sudo systemctl enable l8s-no-panic-reboot.service
