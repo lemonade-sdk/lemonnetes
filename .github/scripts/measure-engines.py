@@ -2,9 +2,11 @@
 
 Resource use first: GPU memory (VRAM and GTT), GPU busy, and package power from the card's sysfs, and the engine pod's
 CPU and memory from its cgroup, each at idle and under load, and its load time. Then speed, one request at a time: time
-to the first token, and prompt and decode tokens per second, for a short prompt with one right answer and a long one
-with a planted code to recall. Each figure is the mean, standard deviation, minimum, and maximum of --runs runs after a
-warm-up. It prints plain tables, in a fixed order, as findings on one host: the conditions, which it can't read, go in
+to the first token, prompt and decode tokens per second, and the pod's major page faults, for a short prompt with one
+right answer, and a prompt of each of --lengths tokens, about, with a planted code to recall. The lengths, 256 new
+tokens, and greedy decoding follow Plasm's own gfx1151 benchmark (bench_qwen4.py, on jgmelber/plasm's strix-halo-qwen4
+branch), whose prompts are its own. Each figure is the mean, standard deviation, minimum, and maximum of --runs runs
+after a warm-up. It prints plain tables, in a fixed order, as findings on one host: the conditions, which it can't read, go in
 --note. Run it on the engine's host, which needs no root: docs/playbooks/plasm.md, Measure it.
 """
 
@@ -102,6 +104,15 @@ class Pod:
             )
         if name == "memory_current":
             return float((self.cgroup / "memory.current").read_text())
+        if name == "pgmajfault":
+            stat = (self.cgroup / "memory.stat").read_text()
+            return float(
+                next(
+                    line.split()[1]
+                    for line in stat.splitlines()
+                    if line.startswith("pgmajfault ")
+                )
+            )
         stat = dict(
             line.split()
             for line in (self.cgroup / "memory.stat").read_text().splitlines()
@@ -290,12 +301,11 @@ def main() -> None:
         help="the GPU's sysfs device directory, such as /sys/class/drm/card1/device",
     )
     parser.add_argument("--runs", type=int, default=5)
-    parser.add_argument("--max-tokens", type=int, default=128)
+    parser.add_argument("--max-tokens", type=int, default=256)
     parser.add_argument(
-        "--long-tokens",
-        type=int,
-        default=16000,
-        help="the long prompt's length, about, in tokens",
+        "--lengths",
+        default="128,1024,4096,16000",
+        help="the planted-code prompts' lengths, about, in tokens, separated by commas",
     )
     parser.add_argument("--idle-seconds", type=float, default=60)
     parser.add_argument(
@@ -310,12 +320,15 @@ def main() -> None:
     key = pathlib.Path(args.key_file).read_text().strip()
     card = Card(args.card)
     pod = Pod(*args.pod.split("/", 1)) if args.pod else None
-    long = (
-        FILLER * (args.long_tokens // 18) + f"Remember this code: {CODE}. " + FILLER * 4
-    )
-    prompts = [
-        ("short", SHORT[0], SHORT[1]),
-        ("long", long + "What was the code? Answer with the code only.", CODE),
+    # About 18 tokens a filler sentence, and 40 for the code and the question.
+    prompts = [("short", SHORT[0], SHORT[1])] + [
+        (
+            f"{length}",
+            FILLER * max(0, (int(length) - 40) // 18)
+            + f"Remember this code: {CODE}. What was the code? Answer with the code only.",
+            CODE,
+        )
+        for length in args.lengths.split(",")
     ]
 
     print(f"Engine: {args.model}, through {args.gateway}, one request at a time")
@@ -334,10 +347,15 @@ def main() -> None:
         for name, prompt, expected in prompts:
             ask(args.gateway, context, key, args.model, prompt, args.max_tokens)
             for _ in range(args.runs):
+                faults = pod.read("pgmajfault") if pod else None
                 answer = ask(
                     args.gateway, context, key, args.model, prompt, args.max_tokens
                 )
                 answer["right"] = expected in answer["text"]
+                after = pod.read("pgmajfault") if pod else None
+                answer["faults"] = (
+                    after - faults if faults is not None and after is not None else None
+                )
                 results[name].append(answer)
 
     loaded = pod.load_seconds() if pod else None
@@ -361,6 +379,7 @@ def main() -> None:
             "Time to first token",
             "Prompt tok/s",
             "Decode tok/s",
+            "Major faults",
         ]
     ]
     for name, answers in results.items():
@@ -372,6 +391,9 @@ def main() -> None:
                 spread([a["ttft"] for a in answers], "s"),
                 spread([a["prompt_tps"] for a in answers], "tok/s"),
                 spread([a["decode_tps"] for a in answers], "tok/s"),
+                spread([a["faults"] for a in answers], "faults")
+                if all(a["faults"] is not None for a in answers)
+                else "not exposed",
             ]
         )
     print(table(rows))

@@ -973,7 +973,7 @@ jobs:
           eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
           pod=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=replica -o jsonpath='{.items[0].metadata.name}')
           python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file "$RUNNER_TEMP/key.txt" \
-            --model Qwen3-0.6B-Replica --pod "lemonade/$pod" --runs 1 --long-tokens 2000 --idle-seconds 5 --note "CI, llama-server on the CPU" |
+            --model Qwen3-0.6B-Replica --pod "lemonade/$pod" --runs 1 --lengths 128,2000 --idle-seconds 5 --note "CI, llama-server on the CPU" |
             tee "$RUNNER_TEMP/measured.txt"
           grep -qE '^short +[0-9]+ +[01]/1 ' "$RUNNER_TEMP/measured.txt"
           grep -qE '^Pod CPU +[0-9.]+ cores mean' "$RUNNER_TEMP/measured.txt"

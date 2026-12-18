@@ -115,7 +115,7 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 
 ## Measure it
 
-[measure-engines.py](../../.github/scripts/measure-engines.py) measures one engine through the gateway, on its own host, for findings on one host rather than a comparison: GPU memory, GPU busy, and package power from the GPU's sysfs, the pod's CPU and memory from its cgroup, at idle and under load, its load time, and then time to first token and prompt and decode tokens per second, for a short prompt and a long one, one request at a time, each over 5 runs. Run it on the host, with a key the engine serves; `--note` records what it can't read, such as the versions:
+[measure-engines.py](../../.github/scripts/measure-engines.py) measures one engine through the gateway, on its own host, for findings on one host rather than a comparison: GPU memory, GPU busy, and package power from the GPU's sysfs, the pod's CPU and memory from its cgroup, at idle and under load, its load time, and then time to first token, prompt and decode tokens per second, and the pod's major page faults, for a short prompt and prompts of about 128, 1,024, 4,096, and 16,000 tokens, one request at a time, 256 new tokens each, over 5 runs. The lengths and the new tokens follow Plasm's own gfx1151 benchmark, so the numbers sit beside its own; the prompts are the script's. Run it on the host, with a key the engine serves; `--note` records what it can't read, such as the versions:
 
 ```bash
 printf '%s' "$L8S_KEY" > key.txt
