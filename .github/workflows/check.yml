@@ -972,7 +972,7 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --language bash --count 3
           cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it/3.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
@@ -2998,7 +2998,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "Your first hour's steps"
           dir=$RUNNER_TEMP/first-hour
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
