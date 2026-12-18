@@ -232,12 +232,15 @@ spec:
                 sort -u > /var/lib/lemonade/l8s/models.new
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
               {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin moves aside
-              instead, and the import downloads it again. Lemonade may be serving it, so if this run fails, each moves
-              back, and a failed replacement leaves the volume as it was. */}}
+              instead, and the import downloads it again. Its import keeps a snapshot it counts as downloaded, so a whole
+              repository moves aside when its snapshot isn't the pinned revision, or when a file differs in a snapshot
+              directory Lemonade lists, as vllm's, which counts as downloaded while it stands. Lemonade may be serving it,
+              so if this run fails, each moves back, and a failed replacement leaves the volume as it was. */}}
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
-                while IFS='|' read -r file kept; do mv -f "$kept" "$file"; done < "$aside.txt"
+                {{- /* Last moved first, so a repository returns before a file moved out of it. */}}
+                tac "$aside.txt" | while IFS='|' read -r file kept; do [ ! -d "$kept" ] || [ -L "$kept" ] || rm -rf "$file"; mv -f "$kept" "$file"; done
                 rm -rf "$aside" "$aside.txt"
                 echo "l8s: put back the files this run had moved aside to download again"
               }
@@ -248,14 +251,21 @@ spec:
               while read -r id role scope pins; do
                 listed=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
                   grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
-                root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
-                [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') |
-                  while read -r file; do
-                    {{- /* A missing shard fails its check too, with nothing to move. */}}
-                    [ -e "$root/$file" ] || [ -L "$root/$file" ] || continue
-                    kept=$aside/$(wc -l < "$aside.txt")
-                    mv "$root/$file" "$kept" && echo "$root/$file|$kept" >> "$aside.txt"
-                  done
+                root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)\(/.*\)\{0,1\}$|\1|p')
+                [ -n "$root" ] || continue
+                revision=/etc/lemonade/${pins%.sha256}.revision
+                if [ -e "$revision" ] && [ "${root##*/}" != "$(cat "$revision")" ]; then
+                  stale=${root%/snapshots/*}
+                else
+                  stale=$( (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
+                  [ -z "$stale" ] || [ ! -d "$listed" ] || stale=${root%/snapshots/*}
+                fi
+                printf '%s\n' "$stale" | while read -r path; do
+                  {{- /* A missing shard fails its check too, with nothing to move. */}}
+                  [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; } || continue
+                  kept=$aside/$(wc -l < "$aside.txt")
+                  mv "$path" "$kept" && echo "$path|$kept" >> "$aside.txt"
+                done
               done < /etc/lemonade/models.txt
               for model in /etc/lemonade/model-*.json; do
                 id=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model")
@@ -303,6 +313,11 @@ spec:
             - name: LEMONADE_CACHE_DIR
               value: /var/lib/lemonade/builds/{{ $builds.key }}
             {{- end }}
+            {{- if .Values.huggingFace.existingSecret }}
+            # Lemonade reads the token from this file at each request to Hugging Face; it never enters the environment.
+            - name: HF_TOKEN_PATH
+              value: /etc/l8s-huggingface/token
+            {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           {{- if or $requests $limits }}
@@ -318,6 +333,11 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
+            {{- if .Values.huggingFace.existingSecret }}
+            - name: huggingface
+              mountPath: /etc/l8s-huggingface
+              readOnly: true
+            {{- end }}
             {{- if .Values.hostKinds }}
             - name: registry-ca
               mountPath: /etc/l8s-registry
@@ -348,6 +368,14 @@ spec:
             items:
               - key: password
                 path: password
+        {{- end }}
+        {{- with .Values.huggingFace.existingSecret }}
+        - name: huggingface
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: token
+                path: token
         {{- end }}
         - name: defaults
           configMap:

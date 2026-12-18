@@ -542,7 +542,7 @@ tests:
       - failedTemplate:
           errorPattern: "at '/models/0/name': 'Qwen3 0.6B' does not match pattern"
 
-  - it: declares a vLLM model without pins, since Lemonade lists only its snapshot directory
+  - it: pins a vLLM model's snapshot by its revision and each of its files, as Lemonade lists the snapshot directory
     template: download.yaml
     documentIndex: 0
     set:
@@ -556,6 +556,10 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                config.json: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     asserts:
       - equal:
           path: data["model-0.json"]
@@ -570,14 +574,38 @@ tests:
                 "auto_update": false
               }
             }
-      - notExists:
+      - equal:
           path: data["model-0-main.sha256"]
+          value: |
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  config.json
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  model.safetensors
+      - equal:
+          path: data["model-0-main.revision"]
+          value: |
+            0123456789abcdef0123456789abcdef01234567
       - equal:
           path: data["models.txt"]
-          value: ""
+          value: |
+            user.Qwen3-0.6B-vLLM main listed model-0-main.sha256
 
-  - it: refuses pins on a model whose files Lemonade doesn't list
-    template: configmap.yaml
+  - it: refuses a vLLM model without its files' pins, saying how to pin them
+    template: download.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B-vLLM
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+    asserts:
+      - failedTemplate:
+          errorMessage: "model Qwen3-0.6B-vLLM runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.main its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows"
+
+  - it: refuses a vLLM model without its snapshot's revision, saying how to pin it
+    template: download.yaml
     set:
       models:
         - name: Qwen3-0.6B-vLLM
@@ -591,7 +619,47 @@ tests:
                 model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     asserts:
       - failedTemplate:
-          errorPattern: "at '/models/0/checkpoints/main': 'not' failed"
+          errorMessage: "model Qwen3-0.6B-vLLM runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.main its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows"
+
+  - it: refuses a revision that isn't a full commit
+    template: configmap.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B-vLLM
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: main
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/models/0/checkpoints/main/revision': 'main' does not match pattern"
+
+  - it: pins a llama.cpp model's revision too, beside its files, when values give one
+    template: download.yaml
+    documentIndex: 0
+    set:
+      gateway.enabled: false
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: data["model-0-main.revision"]
+          value: |
+            0123456789abcdef0123456789abcdef01234567
 
   - it: refuses a llama.cpp model without pins
     template: configmap.yaml

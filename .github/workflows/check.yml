@@ -966,7 +966,7 @@ jobs:
             --replace '<the key>' "\$key"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Issue new keys" "$dir/new-keys" --language bash --count 1 --replace 'l8s install' "$INSTALL"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Run it without the gateway" "$dir/no-gateway" --language bash --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/models.md "## Declare models" "$dir/pins" --language bash --containing 'huggingface.co/api/models' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/models.md "## Declare models" "$dir/pins" --language bash --containing 'huggingface.co/api/models' --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/models.md "## What Lemonade features work, and how to set them" "$dir/lemonade" --language bash --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$dir/allocatable" --language bash --containing 'allocatable' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/troubleshooting.md "## Problems and fixes" "$dir/dns" --language bash --containing 'nslookup huggingface.co' --count 1
@@ -993,6 +993,7 @@ jobs:
           [ -n "$pin" ]
           bash -euo pipefail "$dir/pins/1.sh" > "$RUNNER_TEMP/tree.json"
           jq -e --arg pin "$pin" 'any(.[]; .path == "Qwen3-0.6B-Q4_0.gguf" and .lfs.oid == $pin)' "$RUNNER_TEMP/tree.json"
+          [[ $(bash -euo pipefail "$dir/pins/2.sh") =~ ^[0-9a-f]{40}$ ]]
 
           cp "$dir/key/1.yaml" engines.yaml
           source "$dir/key/1.sh"

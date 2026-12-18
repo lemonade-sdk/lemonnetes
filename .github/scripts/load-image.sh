@@ -15,7 +15,14 @@ case "$flavor" in
       sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import -
     ;;
   kubeadm) docker save "$image" | sudo ctr -n k8s.io images import - ;;
-  k3d) k3d image import "$image" --cluster l8s ;;
+  k3d)
+    # Into each node directly: through its tools node, k3d has reported success with the image on no node.
+    k3d image import "$image" --cluster l8s --mode direct
+    for node in $(k3d node list --no-headers | awk '$3 == "l8s" && ($2 == "server" || $2 == "agent") { print $1 }'); do
+      docker exec "$node" crictl inspecti "$image" >/dev/null ||
+        { echo "load-image.sh: $image isn't on $node after k3d's import" >&2; exit 1; }
+    done
+    ;;
   *)
     echo "unknown flavor: $flavor" >&2
     exit 2

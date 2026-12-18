@@ -52,6 +52,14 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
 {{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
 {{- end }}
+{{- $model := . }}
+{{- if eq .recipe "vllm" }}
+{{- range $role, $checkpoint := .checkpoints }}
+{{- if not (and $checkpoint.files $checkpoint.revision) }}
+{{- fail (printf "model %s runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.%s its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows" $model.name $role) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- toJson $models }}
 {{- end }}
@@ -904,6 +912,9 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- $pins = append $pins (printf "%s  %s\n" $sha256 $path) }}
 {{- end }}
 {{- $_ := set $files (printf "model-%d-%s.sha256" $i $role) (join "" $pins) }}
+{{- with $checkpoint.revision }}
+{{- $_ := set $files (printf "model-%d-%s.revision" $i $role) (printf "%s\n" .) }}
+{{- end }}
 {{- /* Lemonade lists a kokoro model by its index.json alone, which names the files Kokoro loads. */}}
 {{- $pinned = append $pinned (printf "user.%s %s %s model-%d-%s.sha256\n" $model.name $role (ternary "index" "listed" (eq $model.recipe "kokoro")) $i $role) }}
 {{- end }}
@@ -1222,10 +1233,12 @@ repositories() {
     my $prefix = $prefix{lc($m->{source} || $ENV{SOURCE})} // exit;
     for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role $prefix$repo\n" }'
 }
-{{- /* A model's files are checked again whenever its definition, its pins, the volume's download, or any file of its
-repositories changes, by inode, size, and times; for another source, any file Lemonade resolves it to, once registered. */}}
+{{- /* A model's files are checked again whenever its definition, its pins or pinned revisions, the volume's download, or
+any file of its repositories changes, by inode, size, and times; for another source, any file Lemonade resolves it to,
+once registered. */}}
 tag() {
-  { cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { print "/etc/lemonade/" $4 }' /etc/lemonade/models.txt) \
+  { cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { revision = $4; sub(/\.sha256$/, ".revision", revision)
+      print "/etc/lemonade/" $4, "/etc/lemonade/" revision }' /etc/lemonade/models.txt) \
       /var/lib/lemonade/l8s-download 2>/dev/null
     repositories "/etc/lemonade/$2" > "$state/tagged"
     if [ -s "$state/tagged" ]; then
@@ -1257,12 +1270,17 @@ precheck() {
     passed=
     missing=
     : > "$state/differ"
+    revision=/etc/lemonade/${pins%.sha256}.revision
     for snapshot in "$hub/$repo"/snapshots/*; do
       [ -d "$snapshot" ] || continue
+      {{- /* Only the pinned revision's, which check_pins requires, not one the download Job fetched before its pin arrives. */}}
+      [ ! -e "$revision" ] || [ "${snapshot##*/}" = "$(cat "$revision")" ] || continue
       (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
       grep -v ': OK$' "$state/sums" >> "$state/differ"
       [ "$snapshot" != "$served" ] || grep -q ': FAILED$' "$state/sums" || missing=$snapshot
     done
+    {{- /* A served snapshot gone whole, as when the download Job moves its repository aside for a new revision. */}}
+    [ -n "$missing" ] || [ -z "$served" ] || [ -e "$served" ] || missing=$served
     [ -n "$passed" ] || {
       cat "$state/differ"
       {{- /* As while the download Job moves them aside to download them again; the served snapshot stays on record.
@@ -1436,7 +1454,12 @@ check_pins() {
     }
     listed=$(printf '%s' "$files" |
       grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
-    root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
+    root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)\(/.*\)\{0,1\}$|\1|p')
+    revision=/etc/lemonade/${pins%.sha256}.revision
+    [ -z "$root" ] || [ ! -e "$revision" ] || [ "${root##*/}" = "$(cat "$revision")" ] || {
+      echo "l8s: $id's $role is Hugging Face's revision ${root##*/}, but its pin is $(cat "$revision"). Hugging Face's main moved: check the new revision, then update the revision and file pins (see Declare models in the models playbook)."
+      return 2
+    }
     {{- /* Kokoro loads the files its index names as model and voices, from beside the index. */}}
     [ "$scope" = listed ] || listed=$(printf '%s\n' "$listed"; DIR=${listed%/*} perl -MJSON::PP -0777 -ne 'my $i = decode_json($_); print "$ENV{DIR}/$i->{$_}\n" for grep { defined $i->{$_} } qw(model voices)' "$listed" || true)
     {{- /* Each listed file, or every file in a listed directory, hidden ones included. */}}
@@ -1680,12 +1703,13 @@ timeoutSeconds: 6
 
 {{- /* With hostKinds, the images the download Job packs and hosts mount, as JSON: one per Hugging Face
 repository, holding every pinned file of it that a model declares, at the cache's layout and
-tagged by those files' pins, and one per build a host mounts, by recipe and backend, or with ROCm,
-by recipe and GPU family, tagged by Lemonade's image and any release the recipe's settings name;
-l8s.lemonades refuses the other settings that change a build. A ROCm family's builds share one
-image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
+tagged by those files' pins and any revision pinned, and one per build a host mounts, by recipe
+and backend, or with ROCm, by recipe and GPU family, tagged by Lemonade's image and any release
+the recipe's settings name; l8s.lemonades refuses the other settings that change a build. A ROCm
+family's builds share one image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- define "l8s.images" -}}
 {{- $repos := dict }}
+{{- $revisions := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- range $role, $checkpoint := .checkpoints }}
 {{- $repo := first (splitList ":" $checkpoint.checkpoint) }}
@@ -1694,6 +1718,9 @@ image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- $_ := set $files $path $sha256 }}
 {{- end }}
 {{- $_ := set $repos $repo $files }}
+{{- with $checkpoint.revision }}
+{{- $_ := set $revisions $repo (append (get $revisions $repo | default list) (printf "%s\n" .)) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $models := dict }}
@@ -1702,7 +1729,8 @@ image of TheRock, the runtime llama.cpp's ROCm build installs. */}}
 {{- range $path, $sha256 := $files }}
 {{- $pins = append $pins (printf "%s  %s\n" $sha256 $path) }}
 {{- end }}
-{{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum (join "" $pins)) }}
+{{- $tag := concat $pins (get $revisions $repo | default list | uniq | sortAlpha) | join "" }}
+{{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum $tag) }}
 {{- $_ := set $models $repo (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
 {{- end }}
 {{- $sections := dict "llamacpp" "llamacpp" "whispercpp" "whispercpp" "sd-cpp" "sdcpp" "kokoro" "kokoro" }}
