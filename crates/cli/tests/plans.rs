@@ -208,14 +208,19 @@ fn install_takes_no_gpu_isolation() {
         return;
     }
     let dir = scratch("install-gpu-isolation");
-    let rule = Path::new("/etc/udev/rules.d/90-l8s-gpu-isolation.rules").exists();
-    let plan = install(&dir, &["--no-gpu-isolation"], None);
-    assert_eq!(
-        plan.contains("sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules"),
-        rule,
-        "{plan}"
-    );
-    assert!(!plan.contains("< [1]"), "{plan}");
+    for (flags, step) in [
+        (
+            &["--no-gpu-isolation"][..],
+            "  [sudo]  stop if a pod on this host's Node, of any release, requires GPU isolation;",
+        ),
+        (
+            &[][..],
+            "  [sudo]  if the chart's server-side dry run of the upgrade below marks a Lemonade on this host's Node for GPU isolation:",
+        ),
+    ] {
+        let plan = install(&dir, flags, None);
+        assert!(plan.contains(step), "{plan}");
+    }
     fs::remove_dir_all(&dir).unwrap();
 }
 

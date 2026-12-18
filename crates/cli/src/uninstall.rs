@@ -9,7 +9,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -34,9 +34,9 @@ use serde_json::json;
 
 use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
-    GATEWAY_ARCHIVE, GPU_ISOLATION_RULE, GpuIsolation, K3S_ADMISSION, K3S_AUDIT_POLICY,
+    AmdGpu, GATEWAY_ARCHIVE, GPU_ISOLATION_RULE, GpuIsolation, K3S_ADMISSION, K3S_AUDIT_POLICY,
     K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
-    RANCHER_DESKTOP_CONTEXT, Rocm, gpu_isolation_files, helm, kubelet_runs,
+    RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
@@ -134,8 +134,8 @@ pub struct ThisHost {
     pub panic_unit: bool,
     /// The udev rule l8s install wrote to keep amdgpu's `enforce_isolation` at 1 is here.
     pub gpu_isolation_rule: bool,
-    /// Each amdgpu GPU's `enforce_isolation` file, with how many partitions it sets.
-    pub gpu_isolation: Vec<(PathBuf, usize)>,
+    /// This host's amdgpu GPUs.
+    pub gpus: Vec<AmdGpu>,
     /// The time server l8s join set for timesyncd.
     pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
@@ -232,8 +232,8 @@ impl ThisHost {
             adopted: settings.file.k3s == Some(K3sOrigin::Adopted),
             panic_unit,
             gpu_isolation_rule,
-            gpu_isolation: if gpu_isolation_rule {
-                gpu_isolation_files(&root.join("sys"))
+            gpus: if gpu_isolation_rule {
+                AmdGpu::all(&root.join("sys"))
             } else {
                 Vec::new()
             },
@@ -311,18 +311,13 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         if let (true, Some(registries)) = (present, unmerged) {
             steps.extend(unmerged_steps(registries));
         }
-        // The release that needed this host's GPUs isolated is gone from the K3s server here, which
-        // stays; a release on another cluster, as --context names, ran on its own hosts.
-        if here.k3s == (K3s::Server { present: true }) {
-            steps.extend(GpuIsolation::Off.steps(
-                &here.gpu_isolation,
-                Rocm::No,
-                here.gpu_isolation_rule,
-            ));
-        }
         // Whatever changed, as a run after one whose restart failed changes nothing.
         if present && options.keep_k3s == KeepK3s::Restarted {
             steps.push(Step::Run(Run::root(here.restart())));
+        }
+        // The K3s server here stays, and other releases' pods on it may still want its GPUs isolated.
+        if here.k3s == (K3s::Server { present: true }) && here.gpu_isolation_rule {
+            steps.push(Step::GpuIsolationLeft);
         }
         return Plan(steps);
     }
@@ -379,7 +374,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
     }
-    steps.extend(GpuIsolation::Off.steps(&here.gpu_isolation, Rocm::No, here.gpu_isolation_rule));
+    steps.extend(GpuIsolation::Off.steps(&here.gpus, here.gpu_isolation_rule));
     if joined {
         steps.push(Step::JoinFirewall);
         if here.timesyncd {
@@ -1095,11 +1090,12 @@ mod tests {
             k3s,
             panic_unit: optional,
             gpu_isolation_rule: optional,
-            gpu_isolation: if optional {
-                vec![(
-                    PathBuf::from("/sys/class/drm/card1/device/enforce_isolation"),
-                    1,
-                )]
+            gpus: if optional {
+                vec![AmdGpu {
+                    device: PathBuf::from("/sys/class/drm/card1/device"),
+                    partitions: Some(1),
+                    cleaner: true,
+                }]
             } else {
                 Vec::new()
             },
@@ -1602,17 +1598,16 @@ mod tests {
                 keep_k3s,
                 ..Options::default()
             };
-            let kept = plan(&host(SERVER, true), options, &ours()).to_string();
-            let reset = kept
-                .find("[sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]")
-                .unwrap_or_else(|| panic!("{kept}"));
-            let removed = kept
-                .find(&format!("[sudo]  sudo rm -f {GPU_ISOLATION_RULE}"))
-                .unwrap_or_else(|| panic!("{kept}"));
-            assert!(reset < removed, "{kept}");
+            // The release's own pods are gone, but another release's may still want them isolated.
+            let kept = plan(&host(SERVER, true), options, &ours());
+            assert_eq!(kept.0.last(), Some(&Step::GpuIsolationLeft), "{kept}");
+            assert!(
+                !kept.to_string().contains("enforce_isolation < [0]"),
+                "{kept}"
+            );
             for here in [host(SERVER, false), host(K3s::Elsewhere, true)] {
                 let none = plan(&here, options, &settings(None, Some("remote"))).to_string();
-                assert!(!none.contains("enforce_isolation"), "{none}");
+                assert!(!none.contains("GPU isolation"), "{none}");
             }
         }
     }
@@ -1705,22 +1700,30 @@ mod tests {
     #[test]
     fn it_removes_the_gpu_isolation_rule_install_wrote_and_runs_gpu_processes_at_once_again() {
         let root = root("gpu-isolation", &[K3S_UNINSTALL, KERNEL_BEFORE]);
-        let isolation = root.join("sys/class/drm/card1/device/enforce_isolation");
-        fs::create_dir_all(isolation.parent().unwrap()).unwrap();
+        let device = root.join("sys/class/drm/card1/device");
+        let isolation = device.join("enforce_isolation");
+        fs::create_dir_all(&device).unwrap();
         fs::write(&isolation, "0\n").unwrap();
+        fs::write(device.join("run_cleaner_shader"), "").unwrap();
+        let amdgpu = root.join("sys/bus/pci/drivers/amdgpu");
+        fs::create_dir_all(&amdgpu).unwrap();
+        std::os::unix::fs::symlink(&amdgpu, device.join("driver")).unwrap();
         run_as_root(
             &root,
-            &GpuIsolation::On.steps(
-                &gpu_isolation_files(&root.join("sys")),
-                Rocm::OneLabel,
-                false,
-            ),
+            &GpuIsolation::On.steps(&AmdGpu::all(&root.join("sys")), false),
         );
         let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
         assert_eq!(fs::read_to_string(&rule).unwrap(), GPU_ISOLATION_UDEV);
         assert_eq!(fs::read_to_string(&isolation).unwrap(), "1\n");
         let here = ThisHost::this(&ours(), None, &root);
-        assert_eq!(here.gpu_isolation, [(isolation.clone(), 1)]);
+        assert_eq!(
+            here.gpus,
+            [AmdGpu {
+                device,
+                partitions: Some(1),
+                cleaner: true,
+            }]
+        );
         let undone: Vec<Step> = plan(&here, Options::default(), &ours())
             .0
             .into_iter()
@@ -1884,7 +1887,7 @@ mod tests {
             adopted: false,
             panic_unit: false,
             gpu_isolation_rule: false,
-            gpu_isolation: Vec::new(),
+            gpus: Vec::new(),
             timesyncd: false,
             registry_ca: false,
             registries: Ok(None),

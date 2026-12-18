@@ -23,9 +23,9 @@ use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
 use crate::install::{
-    self, HELM_MINIMUM, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE,
-    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here, check_rancher_desktop,
-    k3s_network, rancher_desktop_settings,
+    self, GPU_ISOLATION_RULE, GpuIsolation, HELM_MINIMUM, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here,
+    check_rancher_desktop, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::status::condition;
@@ -593,13 +593,25 @@ pub enum Step {
     Kernel,
     /// Root deletes the ufw rules l8s join added.
     JoinFirewall,
+    /// Before the chart's upgrade, `render`, root turns this host's GPU isolation on or off, as
+    /// `install::isolate` does.
+    GpuIsolation {
+        isolation: GpuIsolation,
+        render: Box<Run>,
+    },
+    /// Once the release is gone and K3s stays, root turns this host's GPU isolation off, as
+    /// `install::isolation_left` does.
+    GpuIsolationLeft,
 }
 
 impl Step {
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
-            Step::Kernel | Step::JoinFirewall => "sudo",
+            Step::Kernel
+            | Step::JoinFirewall
+            | Step::GpuIsolation { .. }
+            | Step::GpuIsolationLeft => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
             Step::Check { .. } | Step::RancherDesktop | Step::K3sHere { .. } | Step::Removes(_) => {
@@ -666,6 +678,24 @@ impl fmt::Display for Step {
                 f,
                 "sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here"
             ),
+            Step::GpuIsolation {
+                isolation: GpuIsolation::On,
+                ..
+            } => write!(
+                f,
+                "if the chart's server-side dry run of the upgrade below marks a Lemonade on this host's Node for GPU isolation: stop unless amdgpu offers enforce_isolation and its cleaner shader on each GPU, then sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds], and sudo tee each GPU's enforce_isolation < [1 for each partition]"
+            ),
+            Step::GpuIsolation {
+                isolation: GpuIsolation::Off,
+                ..
+            } => write!(
+                f,
+                "stop if a pod on this host's Node, of any release, requires GPU isolation; else, if {GPU_ISOLATION_RULE} is here, sudo tee each GPU's enforce_isolation < [0 for each partition], then sudo rm -f {GPU_ISOLATION_RULE}"
+            ),
+            Step::GpuIsolationLeft => write!(
+                f,
+                "if {GPU_ISOLATION_RULE} is here and no pod on this host's Node, of any release, wants GPU isolation, as the cluster says: sudo tee each GPU's enforce_isolation < [0 for each partition], then sudo rm -f {GPU_ISOLATION_RULE}"
+            ),
         }
     }
 }
@@ -681,7 +711,13 @@ impl fmt::Display for Plan {
             .iter()
             .filter(|s| {
                 matches!(s, Step::Run(run) if run.root)
-                    || matches!(s, Step::Kernel | Step::JoinFirewall)
+                    || matches!(
+                        s,
+                        Step::Kernel
+                            | Step::JoinFirewall
+                            | Step::GpuIsolation { .. }
+                            | Step::GpuIsolationLeft
+                    )
             })
             .peekable();
         if root.peek().is_none() {
@@ -722,6 +758,22 @@ impl Plan {
             Step::Helm(run) | Step::HelmUpgrade(run) => run.argv.first().map(Path::new),
             _ => None,
         })
+    }
+
+    /// The plan with this host's GPU isolation, as `isolation` says, just before its last upgrade
+    /// of the chart, which it renders as a server-side dry run; a plan with none stays as it is.
+    pub fn with_isolation(&self, isolation: GpuIsolation) -> Plan {
+        let mut steps = self.0.clone();
+        let last = steps.iter().rposition(|step| {
+            matches!(step, Step::Helm(run) | Step::HelmUpgrade(run) if run.argv.get(1).is_some_and(|verb| verb == "upgrade"))
+        });
+        if let Some(at) = last
+            && let Some(Step::Helm(run) | Step::HelmUpgrade(run)) = steps.get(at)
+        {
+            let render = Box::new(run.clone());
+            steps.insert(at, Step::GpuIsolation { isolation, render });
+        }
+        Plan(steps)
     }
 
     /// The plan's upgrade of an existing release with values files, if it has exactly one.
@@ -778,6 +830,19 @@ impl Plan {
                         client = Some(settings.client(false).await?);
                     }
                     kube.run(client.clone().ok_or("no client")?).await?;
+                }
+                Step::GpuIsolation { isolation, render } => {
+                    if client.is_none() {
+                        client = Some(settings.client(false).await?);
+                    }
+                    install::isolate(*isolation, render, client.as_ref().ok_or("no client")?)
+                        .await?;
+                }
+                Step::GpuIsolationLeft => {
+                    if client.is_none() {
+                        client = Some(settings.client(false).await?);
+                    }
+                    install::isolation_left(client.as_ref().ok_or("no client")?).await?;
                 }
             }
         }
