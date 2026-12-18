@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -435,12 +434,6 @@ struct Dispatched {
 
 /// An engine's place in its admission, and its slot.
 type Held = (OwnedSemaphorePermit, OwnedSemaphorePermit);
-
-/// Why an engine gave no answer's head.
-enum NoAnswer {
-    Unreachable,
-    TimedOut,
-}
 
 /// Where a request's candidates left it.
 enum Placed {
@@ -1312,39 +1305,59 @@ impl Gateway {
         }
     }
 
-    /// The head of `engine`'s answer to `upstream`, with `held`, the engine's place and slot, given
-    /// back. A replica, such as Plasm's front, can't tell that its client left, and goes on with an
-    /// answer no one reads, so its request goes on in a task of its own, which reads such an answer
-    /// to its end, unread, before it gives back `held`.
-    async fn sent(
+    /// `engine`'s answer to `upstream`, as it comes, or the code and message of why there's none. A
+    /// replica, such as Plasm's front, can't tell that a client left, and goes on with an answer no
+    /// one reads, so its whole exchange runs in a task of its own, which holds `held`, the engine's
+    /// place and slot, until the answer ends, read or not; a Lemonade engine's runs here, and gives
+    /// `held` back to the caller.
+    async fn exchanged(
         &self,
         engine: &Candidate,
         upstream: Request<BoxBody<Bytes, Infallible>>,
         held: Held,
-    ) -> Result<(Response<hyper::body::Incoming>, Held), NoAnswer> {
+    ) -> Result<
+        (Response<BoxBody<Bytes, std::io::Error>>, Option<Held>),
+        (&'static str, &'static str),
+    > {
         let asked = tokio::time::timeout(self.headers_timeout, self.client.request(upstream));
         if !engine.replica {
-            return match asked.await {
-                Ok(Ok(response)) => Ok((response, held)),
-                Ok(Err(_)) => Err(NoAnswer::Unreachable),
-                Err(_) => Err(NoAnswer::TimedOut),
-            };
+            let response = head(asked.await)?;
+            return Ok((
+                response.map(|body| body.map_err(std::io::Error::other).boxed()),
+                Some(held),
+            ));
         }
         let (answered, answer) = tokio::sync::oneshot::channel();
         let idle = self.idle_timeout;
         tokio::spawn(async move {
-            let sent = match asked.await {
-                Ok(Ok(response)) => Ok((response, held)),
-                Ok(Err(_)) => Err(NoAnswer::Unreachable),
-                Err(_) => Err(NoAnswer::TimedOut),
+            let _held = held;
+            let (parts, mut incoming) = match head(asked.await) {
+                Ok(response) => response.into_parts(),
+                Err(no) => return drop(answered.send(Err(no))),
             };
-            if let Err(Ok((response, held))) = answered.send(sent) {
-                let mut unread = response.into_body();
-                while let Ok(Some(Ok(_))) = tokio::time::timeout(idle, unread.frame()).await {}
-                drop(held);
+            let (frames, mut read) = tokio::sync::mpsc::channel(1);
+            let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| {
+                read.poll_recv(cx)
+            }));
+            drop(answered.send(Ok(Response::from_parts(parts, body.boxed()))));
+            while let Ok(Some(frame)) = tokio::time::timeout(idle, incoming.frame()).await {
+                let failed = frame.is_err();
+                // Once no one reads the answer, the rest is read to its end, unread.
+                if !frames.is_closed() {
+                    drop(frames.send(frame.map_err(std::io::Error::other)).await);
+                }
+                if failed {
+                    return;
+                }
             }
         });
-        answer.await.unwrap_or(Err(NoAnswer::Unreachable))
+        Ok((
+            answer.await.unwrap_or(Err((
+                "engine_unreachable",
+                "the model's engine didn't answer",
+            )))?,
+            None,
+        ))
     }
 
     /// A request to `engine` at `path`, carrying Lemonade's key to a Lemonade engine.
@@ -1494,22 +1507,10 @@ impl Gateway {
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
         let cold = !engine.replica && !self.loaded.lock().engines.contains(&engine.deployment);
-        let (response, (admitted, running)) =
-            match self.sent(&engine, upstream, (admitted, running)).await {
-                Ok(sent) => sent,
-                Err(NoAnswer::Unreachable) => {
-                    return Err(unreachable(
-                        "engine_unreachable",
-                        "the model's engine didn't answer",
-                    ));
-                }
-                Err(NoAnswer::TimedOut) => {
-                    return Err(unreachable(
-                        "engine_timeout",
-                        "the model's engine didn't answer in time",
-                    ));
-                }
-            };
+        let (response, held) = self
+            .exchanged(&engine, upstream, (admitted, running))
+            .await
+            .map_err(|(code, message)| unreachable(code, message))?;
         let (parts, incoming) = response.into_parts();
         if matches!(
             parts.status,
@@ -1554,14 +1555,7 @@ impl Gateway {
             let metrics = Arc::clone(&self.metrics);
             let tags = tags.to_owned();
             let deployment = engine.deployment.clone();
-            let held = (admitted, running);
-            // A replica's answer whose client left goes on to its end, but wasn't delivered.
-            let gone = engine.replica.then(Arc::<AtomicBool>::default);
-            let left = gone.clone();
-            let end = move |mut ended: Ended| {
-                ended.whole &= !left
-                    .as_ref()
-                    .is_some_and(|left| left.load(Ordering::SeqCst));
+            let end = move |ended: Ended| {
                 metrics.duration(route.as_str(), arrived.elapsed());
                 metrics.tokens(&deployment, ended.usage);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
@@ -1605,7 +1599,6 @@ impl Gateway {
                 Response::new(pumped(
                     Tracked::new(incoming, end, silence, pings, requested),
                     held,
-                    gone,
                 ))
             } else {
                 let settle: Settle = Box::new(move |whole| {
@@ -1620,7 +1613,6 @@ impl Gateway {
                 Response::new(pumped(
                     Passed::new(incoming, self.idle_timeout, None, Some(settle)),
                     held,
-                    gone,
                 ))
             }
         } else {
@@ -1650,7 +1642,7 @@ impl Gateway {
                     ));
                 }
             };
-            drop((admitted, running));
+            drop(held);
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
                 guard.complete(Answer::Held)?;
@@ -1674,13 +1666,25 @@ impl Gateway {
     }
 }
 
+/// An engine's answer's head, or the code and message of why there's none.
+fn head(
+    asked: Result<
+        Result<Response<hyper::body::Incoming>, hyper_util::client::legacy::Error>,
+        tokio::time::error::Elapsed,
+    >,
+) -> Result<Response<hyper::body::Incoming>, (&'static str, &'static str)> {
+    match asked {
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(_)) => Err(("engine_unreachable", "the model's engine didn't answer")),
+        Err(_) => Err(("engine_timeout", "the model's engine didn't answer in time")),
+    }
+}
+
 /// `answer`, read in a task of its own up to `TAIL` bytes ahead of its client, so it ends, and
 /// gives back `held`, its engine's slot, when its engine is done rather than when its client is.
 /// Each piece goes on in copies of at most `TAIL`, so no more than that, in memory too, waits for
-/// the client once the slot is back. Its client leaving ends it at once, unless `gone` is given, as
-/// for a replica, which goes on with an answer no one reads: then `gone` says so, and the answer is
-/// read to its end, unread, before `held` goes back.
-fn pumped<B, H>(mut answer: B, held: H, gone: Option<Arc<AtomicBool>>) -> Body
+/// the client once the slot is back. Its client leaving ends it at once.
+fn pumped<B, H>(mut answer: B, held: H) -> Body
 where
     B: http_body::Body<Data = Bytes, Error = BoxError> + Send + Unpin + 'static,
     H: Send + 'static,
@@ -1689,16 +1693,10 @@ where
     let room = Arc::new(Semaphore::new(TAIL));
     tokio::spawn(async move {
         let _held = held;
-        let unread = async move |mut answer: B| {
-            if let Some(gone) = gone {
-                gone.store(true, Ordering::SeqCst);
-                while let Some(Ok(_)) = answer.frame().await {}
-            }
-        };
         loop {
             let frame = tokio::select! {
                 frame = answer.frame() => frame,
-                () = sender.closed() => return unread(answer).await,
+                () = sender.closed() => return,
             };
             let Some(frame) = frame else {
                 return;
@@ -1723,13 +1721,13 @@ where
                     .map_or(0, Bytes::len);
                 let taken = tokio::select! {
                     taken = Arc::clone(&room).acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX)) => taken,
-                    () = sender.closed() => return unread(answer).await,
+                    () = sender.closed() => return,
                 };
                 let Ok(taken) = taken else {
                     return;
                 };
                 if sender.send((piece, taken)).is_err() {
-                    return unread(answer).await;
+                    return;
                 }
             }
             if failed {
@@ -5945,6 +5943,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_replica_s_slot_stays_taken_while_it_ends_an_answer_whose_client_left_mid_body() {
+        let (control, engine) = replica(1);
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let first = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        let answer = r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#;
+        let (start, rest) = answer.split_at(10);
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{start}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        // The gateway is reading the answer's body when its client leaves.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let second = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), engine.accept())
+                .await
+                .is_err(),
+            "the second request reached the replica while it still answered the first"
+        );
+        socket.write_all(rest.as_bytes()).await.unwrap();
+        assert_eq!(answered(second, &engine).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
         let alice: &[&str] = &["l8s-a1", "l8s-a2", "l8s-a3", "l8s-a4"];
         let (control, engines) = world(
@@ -6854,7 +6894,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let (body, ends) = tracked(Full::new(Bytes::from_static(
             b"data: {\"n\": 1}\n\ndata: [DONE]\n\n",
         )));
-        let unread = pumped(body, (), None);
+        let unread = pumped(body, ());
         assert_eq!(ended(&ends).await, [true], "ended, with nothing read");
         let read = unread.collect().await.unwrap().to_bytes();
         assert_eq!(
@@ -6869,7 +6909,7 @@ data: {"type":"message_start","message":{"content":[]}}
         event.resize(event.len() + (4 << 20), b'a');
         event.extend_from_slice(b"\"}}\n\n");
         let (body, _ends) = tracked(Full::new(Bytes::from(event)));
-        let mut unread = pumped(body, (), None);
+        let mut unread = pumped(body, ());
         let data = unread.frame().await.unwrap().unwrap().into_data().unwrap();
         assert_eq!(data, Bytes::from_static(b"data: {\"choices\":[]}\n\n"));
         let held = data.try_into_mut().unwrap().capacity();
@@ -6890,7 +6930,7 @@ data: {"type":"message_start","message":{"content":[]}}
             line(b'b'),
             done,
         ])));
-        let mut unread = pumped(body, (), None);
+        let mut unread = pumped(body, ());
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(ends.lock().unwrap().is_empty(), "the rest waits for room");
         let mut read = Vec::new();
@@ -6958,7 +6998,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: {\"n\": 1}\n\n")));
         let frames = stream::iter([first]).chain(stream::pending());
         let (body, ends) = tracked(StreamBody::new(frames));
-        let mut unread = pumped(body, (), None);
+        let mut unread = pumped(body, ());
         assert!(unread.frame().await.is_some());
         drop(unread);
         assert_eq!(ended(&ends).await, [false]);
