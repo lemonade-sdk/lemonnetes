@@ -89,3 +89,11 @@ vulnerabilities:
       to overwrite the password file. Every container the chart runs from the image runs as uid 10001 with
       allowPrivilegeEscalation false, every capability dropped, and a read-only root filesystem, and none runs usermod.
     expired_at: 2027-01-16
+  - id: CVE-2026-124747
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: >-
+      BusyBox, fixed in Alpine's 1.38.0-r12 but not yet in ghcr.io/oras-project/oras:v1.5.0, whose busybox is 1.38.0-r9.
+      Checked 2026-12-18: v1.5.0 is ORAS's newest release, and its tag's digest is unchanged. A malicious FTP server can
+      overflow a heap buffer in BusyBox's wget when it resumes a download. The chart runs the image only as the push
+      container, whose script runs BusyBox's sh, find, head, and cat, and oras push to zot; it never runs wget.
+    expired_at: 2027-01-17
