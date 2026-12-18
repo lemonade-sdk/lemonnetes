@@ -342,3 +342,22 @@ tests:
           path: spec.podMetricsEndpoints
           value:
             - port: metrics
+
+  - it: rolls the pod, by its version, when a file's pin changes
+    template: replicas.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      models:
+        - <<: *replica
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Qwen3-0.6B-Q4_0.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
+          value: "0f20ec7b"

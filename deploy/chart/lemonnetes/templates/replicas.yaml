@@ -2,7 +2,7 @@
 one label. The pod carries its ModelDeployment's hash, which the Service selects, so a changed engine's Service never
 lists the pod that served the engine it replaces. */}}
 {{- range include "l8s.replicas" . | fromJsonArray }}
-{{- $selector := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "replica" "l8s.lemonade-server.ai/engine" .name }}
+{{- $selector := merge (dict "l8s.lemonade-server.ai/engine" .name) (include "l8s.replicaSelectorLabels" $ | fromYaml) }}
 {{- $devices := dict }}
 {{- range $name, $count := ternary .replica.devices (dict "amd.com/gpu" 1) (hasKey .replica "devices") }}
 {{- if $count }}
@@ -46,8 +46,6 @@ spec:
       labels:
         {{- toYaml $selector | nindent 8 }}
         l8s.lemonade-server.ai/version: {{ .version | quote }}
-      annotations:
-        checksum/pins: {{ toJson .checkpoint.files | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

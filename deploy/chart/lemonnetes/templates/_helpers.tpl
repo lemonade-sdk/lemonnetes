@@ -103,16 +103,16 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- end }}
 {{- end }}
 
-{{- /* "true" when every model in values is a replica, so no Lemonade runs; otherwise empty. */}}
+{{- /* "true" when every model in values is a replica, so no Lemonade runs; otherwise empty. A catalog name is never a
+replica, so values alone say, and l8s.models checks the entries. */}}
 {{- define "l8s.replicaRelease" -}}
-{{- $models := include "l8s.models" . | fromJsonArray }}
 {{- $replicas := 0 }}
-{{- range $models }}
-{{- if .replica }}
+{{- range .Values.models }}
+{{- if and (kindIs "map" .) .replica }}
 {{- $replicas = add1 $replicas }}
 {{- end }}
 {{- end }}
-{{- if and $models (eq (int $replicas) (len $models)) }}true{{ end }}
+{{- if and .Values.models (eq (int $replicas) (len .Values.models)) }}true{{ end }}
 {{- end }}
 
 {{- /* Each replica engine, as JSON: an engine of a replica model, on node, behind a Service of its own, with its
@@ -120,11 +120,11 @@ ModelDeployment's name, and that name's hash, which its pod carries and its Serv
 Service never lists the pod of the engine it replaces. */}}
 {{- define "l8s.replicas" -}}
 {{- $replicas := list }}
-{{- if include "l8s.replicaRelease" . }}
 {{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $models .name . }}
 {{- end }}
+{{- if include "l8s.replicaRelease" . }}
 {{- $node := include "l8s.node" . }}
 {{- range include "l8s.engines" . | fromJsonArray }}
 {{- if or .ctxSize .thinking .hostKind }}
@@ -721,10 +721,11 @@ new objects in place of the old, and no live object changes its label. */}}
 {{- $fixed := "" }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- if eq .name $name }}
-{{- $fixed = toJson (dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray)) }}
+{{- $object := dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray) }}
 {{- if .replica }}
-{{- $fixed = toJson (dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray) "engine" "replica") }}
+{{- $_ := set $object "engine" "replica" }}
 {{- end }}
+{{- $fixed = toJson $object }}
 {{- end }}
 {{- end }}
 {{- printf "%s-%s" $root.Release.Name (regexReplaceAll "[^a-z0-9.-]+" (lower $name) "-") | trunc 244 | trimSuffix "-" | trimSuffix "." }}-{{ sha256sum $fixed | trunc 8 }}
