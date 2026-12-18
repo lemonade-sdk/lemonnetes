@@ -1448,6 +1448,12 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
         roll_back(revision)
 
 
+# An answer not streamed gets 600 s, from Lemonade's global_timeout and the gateway's headers timeout. llama.cpp's
+# t_max_predict_ms ends its generation at half that, timed from its first token, however slow the runner, so a runner
+# slower than its short stream measured can't run it past either.
+UNSTREAMED_MS = 300_000
+
+
 def long_answer(
     gateway: Lemonade,
     key: str,
@@ -1463,7 +1469,7 @@ def long_answer(
         key: The key to ask with.
         model: The model to ask.
         stream: Whether to stream it.
-        tokens: How many tokens it is.
+        tokens: How many tokens it is, or, not streamed, at most, by `UNSTREAMED_MS`.
         times: For a stream, gets when each of its events arrived, as they arrive.
 
     Returns:
@@ -1477,6 +1483,8 @@ def long_answer(
         "enable_thinking": False,
         "stream": stream,
     }
+    if not stream:
+        body["t_max_predict_ms"] = UNSTREAMED_MS
     request = gateway.request("/v1/chat/completions", body, key=key)
     if not stream:
         status, _, answer = gateway.send(request, timeout=900)
