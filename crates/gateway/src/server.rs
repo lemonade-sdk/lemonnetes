@@ -6015,6 +6015,32 @@ mod tests {
         assert!(!body.contains("Lemonade"), "{body}");
     }
 
+    #[test]
+    fn a_replica_lists_its_routes_from_the_gateway_s_engine_routes_in_the_crd_and_the_chart() {
+        let served: BTreeSet<&str> = PATHS
+            .iter()
+            .filter(|(_, served)| matches!(served, Served::Engine(_)))
+            .map(|(path, _)| *path)
+            .collect();
+        assert_eq!(served, control::crd::ROUTES.into_iter().collect());
+        let schema: Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../deploy/chart/lemonnetes/values.schema.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let chart: BTreeSet<&str> = schema["properties"]["models"]["items"]["anyOf"][1]["properties"]
+            ["replica"]["properties"]["routes"]["items"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(chart, served);
+    }
+
     #[tokio::test]
     async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
         let alice: &[&str] = &["l8s-a1", "l8s-a2", "l8s-a3", "l8s-a4"];
