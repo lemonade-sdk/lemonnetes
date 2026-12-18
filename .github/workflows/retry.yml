@@ -22,7 +22,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
         run: |
+          # A rerun joins its branch's concurrency group, which would cancel a newer commit's run.
+          newest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=30 \
+            --jq '[.workflow_runs[] | select(.head_repository.id == (env.HEAD_REPO | tonumber))] | max_by(.id) | .id')
+          if [ "$newest" != "$RUN" ]; then
+            echo "Run $RUN isn't its branch's newest Check run, $newest, so it isn't rerun." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.conclusion)\t\(.name)"')
           # GitHub doesn't document whether rerun-failed-jobs covers a cancelled or timed-out job, so those rerun the whole run.
