@@ -3419,9 +3419,11 @@ jobs:
             diagnose: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            # Its speech model needs an engine of its own, and its longest request was 5,727 tokens.
+            # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
+            # the two engines needed 18,148 MiB, past a runner's 16 GB, so Kubernetes would refuse Lemonade's resize.
             install: |
               models: [Qwen3-4B-Instruct-2507-GGUF, kokoro-v1]
+              engineParallel: 1
               engines:
                 - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
                 - {name: speech, model: kokoro-v1, tags: []}
