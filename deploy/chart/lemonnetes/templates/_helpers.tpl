@@ -373,10 +373,13 @@ memory between them; whether that also stops a Vulkan reader is untested, so any
 {{- if and (not $backend) (not $lemonade.host) }}
 {{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) }}
 {{- end }}
-{{- /* Kokoro runs on the CPU whatever the host's backend, and Lemonade runs vLLM on ROCm alone (its vLLM guide). */}}
+{{- /* Whatever the host's backend, Lemonade runs Kokoro on the CPU, FastFlowLM on the NPU, and vLLM and
+llama.cpp's HRX fork on ROCm alone (its backends reference, v2026.50.10). */}}
 {{- if eq .recipe "kokoro" }}
 {{- $backend = "cpu" }}
-{{- else if and (eq .recipe "vllm") (not $backend) }}
+{{- else if eq .recipe "flm" }}
+{{- $backend = "npu" }}
+{{- else if and (has .recipe (list "vllm" "llamacpp-hrx")) (not $backend) }}
 {{- $backend = "rocm" }}
 {{- end }}
 {{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}

@@ -637,6 +637,55 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
 
+  - it: checks amdgpu's isolation where an HRX model, whose one backend is ROCm's HRX, shares its host with another label's engine
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: vulkan
+      models:
+        - Qwen3-0.6B-GGUF
+        - name: fork
+          recipe: llamacpp-hrx
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: example/fork-GGUF:Q4_0
+              files:
+                fork.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      engines:
+        - {name: fork, model: fork, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+
+  - it: starts FastFlowLM engines of several labels on a ROCm backend without checking amdgpu's isolation, since FastFlowLM runs on the NPU
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models:
+        - name: gemma3-1b-flm
+          recipe: flm
+          checkpoints:
+            main:
+              checkpoint: gemma3:1b
+      engines:
+        - {name: npu, model: gemma3-1b-flm, tags: [], ctxSize: 4096}
+        - {name: npu-finance, model: gemma3-1b-flm, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+
   - it: starts Kokoro engines of several labels on a ROCm backend without checking amdgpu's isolation, since Kokoro runs on the CPU
     template: deployment.yaml
     set:

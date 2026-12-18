@@ -216,8 +216,9 @@ pub enum Rocm {
 impl Rocm {
     /// What `given` values run here, over the release's, `release`: `ROCm` where either names it,
     /// with hosts by this host's kind, `server_kind`, if known, else by any kind's backend; on one
-    /// host, by the backend, a model's own, vLLM's, which is `ROCm` alone, or whisper.cpp's or
-    /// stable-diffusion.cpp's in `settings`; and the labels of the engines given, else the release's.
+    /// host, by the backend, a model's own, vLLM's or llama.cpp HRX's, each `ROCm` alone, or
+    /// whisper.cpp's or stable-diffusion.cpp's in `settings`; and the labels of the engines given,
+    /// else the release's.
     pub fn of(given: &Value, release: &Value, server_kind: Option<&str>) -> Self {
         let rocm = json!("rocm");
         let backend = given.get("backend").or_else(|| release.get("backend"));
@@ -249,9 +250,12 @@ impl Rocm {
                                 options
                                     .iter()
                                     .any(|(key, value)| key.ends_with("_backend") && *value == rocm)
-                            }) || model.get("recipe") == Some(&json!("vllm"))
-                                && !options
-                                    .is_some_and(|options| options.contains_key("vllm_backend"))
+                            }) || ["vllm", "llamacpp-hrx"].iter().any(|recipe| {
+                                model.get("recipe") == Some(&json!(recipe))
+                                    && !options.is_some_and(|options| {
+                                        options.contains_key(&format!("{recipe}_backend"))
+                                    })
+                            })
                         })
                     })
         });
@@ -3082,6 +3086,8 @@ mod tests {
             ]})
         };
         assert_eq!(Rocm::of(&vllm(json!({})), &Value::Null, None), one);
+        let hrx = json!({"backend": "vulkan", "models": [{"name": "h", "recipe": "llamacpp-hrx"}]});
+        assert_eq!(Rocm::of(&hrx, &Value::Null, None), one);
         assert_eq!(
             Rocm::of(&vllm(json!({"vllm_backend": "cpu"})), &Value::Null, None),
             Rocm::No
