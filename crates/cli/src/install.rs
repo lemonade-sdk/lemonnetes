@@ -4973,6 +4973,111 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
+    async fn no_k3s_installs_no_device_plugin_where_it_can_t_list_daemon_sets() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-unlisted-{}", std::process::id()));
+        let user = format!("l8s-no-daemon-sets-{}", std::process::id());
+        let admin = settings(
+            Flags {
+                kubeconfig: Some(PathBuf::from(&kubeconfig)),
+                ..local_chart()
+            },
+            &dir.join("config").display().to_string(),
+            &dir.join("cache").display().to_string(),
+        );
+        let client = admin.client(false).await.unwrap();
+        // A user who may list Nodes and Helm's releases in kube-system, but not DaemonSets.
+        let allowed = |scope: &str| -> Value {
+            match scope {
+                "cluster" => {
+                    json!([{"apiGroups": [""], "resources": ["nodes"], "verbs": ["list"]}])
+                }
+                _ => json!([{"apiGroups": [""], "resources": ["secrets"], "verbs": ["list"]}]),
+            }
+        };
+        let subjects =
+            json!([{"kind": "User", "name": user, "apiGroup": "rbac.authorization.k8s.io"}]);
+        let cluster_roles = Api::<k8s_openapi::api::rbac::v1::ClusterRole>::all(client.clone());
+        let cluster_bindings =
+            Api::<k8s_openapi::api::rbac::v1::ClusterRoleBinding>::all(client.clone());
+        let roles =
+            Api::<k8s_openapi::api::rbac::v1::Role>::namespaced(client.clone(), "kube-system");
+        let bindings = Api::<k8s_openapi::api::rbac::v1::RoleBinding>::namespaced(
+            client.clone(),
+            "kube-system",
+        );
+        let post = kube::api::PostParams::default();
+        let role_ref = |kind: &str| json!({"kind": kind, "name": user, "apiGroup": "rbac.authorization.k8s.io"});
+        cluster_roles
+            .create(
+                &post,
+                &serde_json::from_value(
+                    json!({"metadata": {"name": user}, "rules": allowed("cluster")}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        cluster_bindings.create(&post, &serde_json::from_value(json!({"metadata": {"name": user}, "subjects": subjects, "roleRef": role_ref("ClusterRole")})).unwrap()).await.unwrap();
+        roles
+            .create(
+                &post,
+                &serde_json::from_value(
+                    json!({"metadata": {"name": user}, "rules": allowed("kube-system")}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        bindings.create(&post, &serde_json::from_value(json!({"metadata": {"name": user}, "subjects": subjects, "roleRef": role_ref("Role")})).unwrap()).await.unwrap();
+        // The test cluster's kubeconfig, as that user.
+        let mut config: Value =
+            serde_saphyr::from_str(&fs::read_to_string(&kubeconfig).unwrap()).unwrap();
+        for entry in config["users"].as_array_mut().unwrap() {
+            entry["user"]["as"] = json!(user);
+        }
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("kubeconfig"), config.to_string()).unwrap();
+        let limited = Settings {
+            kubeconfig: Some(dir.join("kubeconfig")),
+            ..admin.clone()
+        };
+        let options = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
+        let (Plan(steps), installed) = plan(&linux(), &options, &limited, None).unwrap();
+        let Some(Step::Kube(Kube::DevicePlugin(plugin))) = steps
+            .into_iter()
+            .find(|step| matches!(step, Step::Kube(Kube::DevicePlugin(_))))
+        else {
+            panic!("no device plugin step")
+        };
+        let archive = plugin.archive.clone();
+        let ran = Plan(vec![Step::Kube(Kube::DevicePlugin(plugin))])
+            .run(&installed)
+            .await;
+        let delete = kube::api::DeleteParams::default();
+        cluster_bindings.delete(&user, &delete).await.unwrap();
+        cluster_roles.delete(&user, &delete).await.unwrap();
+        bindings.delete(&user, &delete).await.unwrap();
+        roles.delete(&user, &delete).await.unwrap();
+        let fetched = archive.exists();
+        let _ = fs::remove_dir_all(&dir);
+        let refused = ran.unwrap_err();
+        assert!(
+            refused.contains("as listing DaemonSets failed"),
+            "{refused}"
+        );
+        assert!(
+            !fetched,
+            "l8s fetched the plugin's chart though it couldn't tell none runs"
+        );
+    }
+
+    #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
     async fn no_k3s_installs_amd_s_device_plugin_only_where_none_runs() {
         let kubeconfig = std::env::var("L8S_KUBECONFIG")

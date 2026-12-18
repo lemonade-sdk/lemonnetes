@@ -1078,19 +1078,28 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
 /// Runs `install` unless the cluster already runs AMD's GPU device plugin; refuses to upgrade a
 /// release of its name that l8s didn't install.
 async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), String> {
+    // What l8s can't read could be a plugin running, so it stops rather than install a second.
+    let unread = |what: &str, e: kube::Error| {
+        format!(
+            "l8s can't tell whether AMD's GPU device plugin already runs, as listing {what} failed, so it installs none: {e}"
+        )
+    };
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
         .await
-        .map_or_else(|_| Vec::new(), |list| list.items);
+        .map_err(|e| unread("Nodes", e))?
+        .items;
     let daemon_sets = Api::<DaemonSet>::all(client.clone())
         .list(&ListParams::default())
         .await
-        .map_or_else(|_| Vec::new(), |list| list.items);
+        .map_err(|e| unread("DaemonSets", e))?
+        .items;
     // Helm labels the Secret that records each revision with its upgrade's labels.
     let revisions = Api::<Secret>::namespaced(client, "kube-system")
         .list(&ListParams::default().labels(&format!("owner=helm,name={DEVICE_PLUGIN_RELEASE}")))
         .await
-        .map_or_else(|_| Vec::new(), |list| list.items);
+        .map_err(|e| unread("Helm's releases in kube-system", e))?
+        .items;
     let own = revisions.iter().any(|secret| {
         secret
             .metadata
@@ -1099,8 +1108,6 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
             .and_then(|labels| labels.get(INSTALLED_BY))
             .is_some_and(|by| by == "l8s")
     });
-    // A list l8s may not read tells nothing, so it decides from the others; with none, it installs,
-    // and Helm says why it can't.
     if let Some(found) = amd_device_plugin(&nodes, &daemon_sets, own) {
         eprintln!(
             "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
