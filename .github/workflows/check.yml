@@ -1195,7 +1195,7 @@ jobs:
         run: KUBECONFIG=~/.config/l8s/kubeconfig bash .github/scripts/cluster-state.sh k3s
 
   build:
-    name: The gateway's, the docs fetcher's, and Plasm's images, and the CLI for Linux and Windows
+    name: The gateway's and the docs fetcher's images, and the CLI for Linux and Windows
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1232,8 +1232,6 @@ jobs:
           build cli --target cli --output "type=local,dest=$out" crates
           build cli-windows --target cli-windows --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
             --output "type=local,dest=$out" crates
-          # Operators build it themselves, so no job downloads it.
-          build plasm -t l8s-plasm:ci --output "type=docker,dest=$RUNNER_TEMP/plasm/plasm.tar" deploy/plasm
           echo "::notice title=timing::build took $SECONDS s"
 
       # The images the chart's scan leaves out, since the repository builds them. A pull request fails on what it adds to
@@ -1243,8 +1241,6 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          # Plasm's image is the build job's alone.
-          shopt -s nullglob
           declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code
             [plasm]=deploy/plasm)
           # The files that decide what Trivy finds in each: every download is pinned, and the gateway's crates come from Cargo.lock,
@@ -1252,7 +1248,7 @@ jobs:
           declare -A inputs=([gateway]="crates/Dockerfile crates/Cargo.lock :(glob)crates/**/Cargo.toml" [docs-fetch]="deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
             [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile [plasm]="deploy/plasm/Dockerfile deploy/plasm/entrypoint.sh")
           failed=
-          for image in "$RUNNER_TEMP"/build/*.tar "$RUNNER_TEMP"/plasm/*.tar; do
+          for image in "$RUNNER_TEMP"/build/*.tar; do
             name=$(basename "$image" .tar)
             base=
             if [ "$EVENT" = pull_request ]; then
@@ -1273,16 +1269,8 @@ jobs:
           done
           [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix that this change adds to:$failed"; exit 1; }
 
-      - name: Plasm's image refuses to start without a GPU's render node, and says why
-        run: |
-          docker load -i "$RUNNER_TEMP/plasm/plasm.tar"
-          if said=$(docker run --rm --read-only -e L8S_MODEL_DIR=/models -e L8S_MODEL=m -e L8S_PORT=8080 l8s-plasm:ci 2>&1); then
-            echo "::error::Plasm's image started with no GPU"
-            exit 1
-          fi
-          grep -F "this pod has no GPU's render node" <<< "$said"
-
-      - name: This build's cache, in place of the one it read
+      - &new-cache
+        name: This build's cache, in place of the one it read
         if: env.SAVE_CACHE == 'true'
         run: |
           rm -rf "$RUNNER_TEMP/buildx-cache"
@@ -1299,6 +1287,57 @@ jobs:
           name: build
           path: ${{ runner.temp }}/build
           retention-days: 1
+
+  plasm-image:
+    # Operators build it themselves, so no job waits for it, and its cache stays out of the build job's.
+    name: Plasm's image, which operators build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge and main's head, its first parent, whose images the scan compares.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - *buildkit
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: plasm-buildx-${{ github.sha }}
+          restore-keys: plasm-buildx-
+
+      - name: Build it
+        run: |
+          cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache")
+          if [ "$SAVE_CACHE" = true ]; then
+            cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new,mode=max")
+          fi
+          mkdir -p "$RUNNER_TEMP/build"
+          docker buildx build "${cache[@]}" -t l8s-plasm:ci --output "type=docker,dest=$RUNNER_TEMP/build/plasm.tar" deploy/plasm
+          echo "::notice title=timing::build took $SECONDS s"
+
+      - *scan
+
+      - name: It refuses to start without a GPU's render node, and says why
+        run: |
+          docker load -i "$RUNNER_TEMP/build/plasm.tar"
+          if said=$(docker run --rm --read-only -e L8S_MODEL_DIR=/models -e L8S_MODEL=m -e L8S_PORT=8080 l8s-plasm:ci 2>&1); then
+            echo "::error::Plasm's image started with no GPU"
+            exit 1
+          fi
+          grep -F "this pod has no GPU's render node" <<< "$said"
+
+      - *new-cache
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: plasm-buildx-${{ github.sha }}
 
   e2e-windows:
     name: End-to-end on Windows, on K3s in WSL2 (${{ matrix.shard }})
@@ -3279,7 +3318,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, plasm-image, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
