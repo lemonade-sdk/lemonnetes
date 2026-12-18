@@ -976,6 +976,7 @@ jobs:
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - &buildx-cache
+        id: buildx-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
@@ -1181,6 +1182,10 @@ jobs:
     name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI for Linux and Windows
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      # For prune-build-cache: the cache the build restored, and the one it saves.
+      old-cache: ${{ steps.buildx-cache.outputs.cache-matched-key }}
+      new-cache: buildx-${{ github.sha }}
     env:
       # Only runs by people with write access save; pull requests and anything else only read.
       SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
@@ -1271,6 +1276,28 @@ jobs:
           name: build
           path: ${{ runner.temp }}/build
           retention-days: 1
+
+  # Each build cache is about 3.5 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
+  # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
+  prune-build-cache:
+    name: Delete the build cache the build job's new one replaces
+    needs: build
+    if: contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) && needs.build.outputs.old-cache != '' && needs.build.outputs.old-cache != needs.build.outputs.new-cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Once the new cache is listed, delete the one the build restored, by its exact key, in this run's ref only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ needs.build.outputs.new-cache }}
+          OLD: ${{ needs.build.outputs.old-cache }}
+        run: |
+          saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$NEW&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length')
+          [ "$saved" = 1 ] || { echo "::warning::$NEW isn't saved, so $OLD stays"; exit 0; }
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$OLD&ref=$GITHUB_REF" >/dev/null ||
+            echo "::warning::$OLD stays: it isn't this ref's, or another run deleted it"
 
   e2e-windows:
     name: End-to-end on Windows, on K3s in WSL2 (${{ matrix.shard }})
