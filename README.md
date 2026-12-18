@@ -188,6 +188,7 @@ Related projects:
 - [E2B](https://github.com/e2b-dev/E2B): sandboxes for AI-generated code, in its cloud or yours; a layer below Lemonnetes's tools.
 - [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox): Kubernetes SIG Apps' isolated pods for agents, which Lemonnetes's code runner uses.
 - [LLMKube](https://github.com/defilantech/LLMKube): a Kubernetes operator deploying local models, Macs included; Lemonnetes adds a key per person and engines per label.
+- [Darkbloom](https://docs.darkbloom.dev): Eigen Labs' paid network, where owners' Macs (and, in a demo, Ryzen AI Halos) serve paying users through Darkbloom's coordinator, which sees each request in plaintext; Lemonnetes serves a team's own machines, with no third party in the request path.
 
 ## Learn more
 
