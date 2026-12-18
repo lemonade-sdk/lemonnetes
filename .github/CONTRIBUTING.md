@@ -116,6 +116,8 @@ A pull request merges once the **Checks** job passes, which needs the checks in 
 - the CLI natively on Windows, on x64 and Arm, and on macOS on Arm, with CI's Helm, and the crates' licenses, advisories, and notices.
 - a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), its JSON field rules, its multipart forms, its key and body-limit headers, its `/mcp` messages, and the engines' answers and event streams it reads and renames, from seeds its tests gave. Each must keep its invariants, such as a passed body passing again as the engine gets it, or a passed `tools/call` naming the tool control decided when serde_json reads it, as agentgateway does. A failure uploads the input that caused it.
 
+A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. A job that fails both times has a real failure.
+
 ### The end-to-end tests, on the CPU
 
 Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hosts, started by [cluster.sh](scripts/cluster.sh), and on Windows in K3s in a WSL2 distro, started by [start-wsl-k3s.ps1](scripts/start-wsl-k3s.ps1), with Windows' own kubectl, Helm, and `l8s`. Each job:
