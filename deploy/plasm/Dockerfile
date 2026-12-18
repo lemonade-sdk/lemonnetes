@@ -4,9 +4,11 @@
 # docs/playbooks/plasm.md loads it into K3s and serves it.
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-# Packages come from the Debian snapshot the base image was built from, so a rebuild gets the same ones.
-RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)\"; Acquire::Check-Valid-Until \"false\";" \
-      > /etc/apt/apt.conf.d/snapshot; \
+# Packages come from the Debian snapshot the base image was built from, so a rebuild gets the same ones. That's HTTP,
+# at the address the base's sources name in a comment, since the image has no CA certificates yet, and apt checks the
+# snapshot's signature.
+RUN sed -i "/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}" /etc/apt/sources.list.d/debian.sources; \
+    echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev binutils make xz-utils zstd python3 python3-numpy; \
     rm -rf /var/lib/apt/lists/*
