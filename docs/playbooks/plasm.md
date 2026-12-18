@@ -91,7 +91,7 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 - **Chat completions only,** with no tools: no Responses API or Messages API, so no Claude Code or other agent that needs them, and no tool calls. A converter is on the [roadmap](../../ROADMAP.md#engines-and-hardware), with the rest of what replica engines don't do yet.
 - **No prompt cache:** each request starts from an empty context, so each turn of a conversation reads it all again, and a request's time to first token doesn't show whether someone sent its prompt before.
 - **A context fixed at build,** 16,384 positions, of which a request, prompt and answer together, gets 16,380; a longer one gets Plasm's 400.
-- **An answer runs to its end:** Plasm can't cancel one, so a client that leaves still holds the engine until its answer reaches `max_tokens`.
+- **An answer runs to its end:** Plasm can't cancel one, so after a client leaves, the engine goes on until its answer reaches `max_tokens`, and the gateway holds its slot until then, so the next request waits in the gateway, not inside Plasm.
 - **A failed start:** Plasm's README reports that some engine starts fail on gfx1151 with exit status 3, which we haven't measured; Kubernetes starts the container again.
 - **A rollout waits:** each change stops the pod, after `drainSeconds` for its open answers, then loads the model again; requests wait up to `gateway.holdSeconds` meanwhile.
 - **Linux, x86-64, one host, the whole GPU,** so one Plasm engine, and so one label, per Strix Halo.

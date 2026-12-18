@@ -133,6 +133,29 @@ def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait
         assert second.result()
 
 
+def test_a_replica_s_slot_stays_taken_until_its_answer_ends_though_its_client_left(
+    gateway, key
+):
+    request = gateway.request("/v1/chat/completions", {**LONG, "stream": True}, key=key)
+    # The first answer's client reads one event and leaves; the gateway reads the rest, unread.
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        answer.readline()
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        second = pool.submit(streamed, gateway, key, LONG)
+        deadline = time.monotonic() + 30
+        while engine_requests("waiting") < 1:
+            assert not second.done(), (
+                "the second request ran before the first's answer ended"
+            )
+            assert time.monotonic() < deadline, (
+                "the second request never waited for the slot"
+            )
+            time.sleep(0.2)
+        assert second.result()
+
+
 @pytest.mark.smoke
 def test_a_route_the_replica_doesn_t_serve_is_refused_at_once(gateway, key):
     started = time.monotonic()
