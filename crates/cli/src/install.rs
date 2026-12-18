@@ -186,6 +186,108 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
     )
 }
 
+/// The udev rule that keeps amdgpu's `enforce_isolation` at 1 on each GPU, from the moment it binds.
+pub const GPU_ISOLATION_RULE: &str = "/etc/udev/rules.d/90-l8s-gpu-isolation.rules";
+/// The rule itself, which l8s install and join write there.
+pub const GPU_ISOLATION_UDEV: &str =
+    "ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", ATTR{enforce_isolation}=\"1\"\n";
+
+/// Whether amdgpu runs one GPU process at a time on a host whose engines may run on `ROCm`, and
+/// clears the GPU's local memory between them, which `ROCm` leaves for any process running beside it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GpuIsolation {
+    #[default]
+    On,
+    Off,
+}
+
+impl GpuIsolation {
+    /// The steps for a host whose GPUs' `enforce_isolation` files are `devices`, each with how many
+    /// partitions it sets: on, where its engines may run on `ROCm` (`rocm`), the udev rule that sets
+    /// each to 1 as it binds, and 1 now; off, where `rule_here` from an earlier run, the rule
+    /// removed, and 0 now.
+    pub fn steps(self, devices: &[(PathBuf, usize)], rocm: bool, rule_here: bool) -> Vec<Step> {
+        let (value, mut steps) = match self {
+            GpuIsolation::On if rocm && !devices.is_empty() => (
+                "1",
+                vec![root_file(
+                    GPU_ISOLATION_RULE,
+                    "0644",
+                    GPU_ISOLATION_UDEV,
+                    "a udev rule that sets amdgpu's enforce_isolation to 1 on each GPU as it binds",
+                )],
+            ),
+            GpuIsolation::Off if rule_here => (
+                "0",
+                vec![Step::Run(Run::root(["rm", "-f", GPU_ISOLATION_RULE]))],
+            ),
+            _ => return Vec::new(),
+        };
+        steps.extend(devices.iter().map(|(path, partitions)| {
+            let text = vec![value; *partitions].join(" ");
+            let mut run = Run::root(["tee".to_owned(), path.display().to_string()]);
+            run.stdin = Some(Input::Bytes {
+                bytes: format!("{text}\n").into_bytes(),
+                shown: text,
+            });
+            Step::Run(run)
+        }));
+        steps
+    }
+}
+
+/// Each amdgpu GPU's `enforce_isolation` file under `sysfs`, with how many partitions it sets, one
+/// value each.
+pub fn gpu_isolation_files(sysfs: &Path) -> Vec<(PathBuf, usize)> {
+    let mut files: Vec<(PathBuf, usize)> = fs::read_dir(sysfs.join("class/drm"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|card| {
+            card.file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("card"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|card| {
+            let path = card.path().join("device/enforce_isolation");
+            let values = fs::read_to_string(&path).ok()?;
+            Some((path, values.split_whitespace().count().max(1)))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Whether `values` run engines on `ROCm`: their backend, a host kind's, or a model's own.
+fn names_rocm(values: &Value) -> bool {
+    let rocm = json!("rocm");
+    values.get("backend") == Some(&rocm)
+        || values
+            .get("hostKinds")
+            .and_then(Value::as_object)
+            .is_some_and(|kinds| {
+                kinds
+                    .values()
+                    .any(|kind| kind.get("backend") == Some(&rocm))
+            })
+        || values
+            .get("models")
+            .and_then(Value::as_array)
+            .is_some_and(|models| {
+                models.iter().any(|model| {
+                    model
+                        .get("recipeOptions")
+                        .and_then(Value::as_object)
+                        .is_some_and(|options| {
+                            options
+                                .iter()
+                                .any(|(key, value)| key.ends_with("_backend") && *value == rocm)
+                        })
+                })
+            })
+}
+
 /// Where K3s's installer reads the proxy from, and so K3s and its containerd, as K3s's docs say.
 pub const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
 /// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
@@ -379,6 +481,12 @@ pub struct Host {
     pub render_gid: Option<u32>,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// Each amdgpu GPU's `enforce_isolation` file, with how many partitions it sets.
+    pub gpu_isolation: Vec<(PathBuf, usize)>,
+    /// The udev rule an earlier l8s install or join wrote to keep it at 1 is here.
+    pub gpu_isolation_rule: bool,
+    /// The values given, or the release's, run engines here on `ROCm`.
+    pub rocm: bool,
     /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
     pub kernel_before: Option<String>,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
@@ -619,6 +727,7 @@ pub struct Options {
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
     pub panic: Panic,
+    pub gpu_isolation: GpuIsolation,
     /// Lets an upgrade with `values` remove models and engines the release has.
     pub allow_removal: bool,
     /// The registry's host, as other hosts reach the K3s server, in place of its address.
@@ -706,8 +815,9 @@ impl Options {
             }
             return Ok(());
         }
+        let release = self.release_values(settings, k3s_server)?;
         let (plan, installed) = plan(
-            &Host::this(self, Path::new("/sys"))?,
+            &Host::this(self, Path::new("/sys"), &release)?,
             self,
             &if self.no_k3s {
                 settings.pinned(
@@ -752,6 +862,19 @@ impl Options {
             "l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env."
         );
         Ok(())
+    }
+
+    /// The values of the release a full install on this host's GPU upgrades, which may run its
+    /// engines on `ROCm`, or null, with none.
+    fn release_values(&self, settings: &Settings, k3s_server: &Path) -> Result<Value, String> {
+        if self.cpu
+            || self.no_k3s
+            || Os::this() != Os::Linux
+            || !on_release(self, settings, k3s_server, true)?
+        {
+            return Ok(Value::Null);
+        }
+        crate::grow::all_values(settings)
     }
 
     /// The cluster `installed` reaches, as the plan names it first.
@@ -853,8 +976,9 @@ fn confirm(yes: bool) -> Result<(), String> {
 }
 
 impl Host {
-    /// This host, checked for what the install needs, with its GPU memory from `sysfs`.
-    pub fn this(options: &Options, sysfs: &Path) -> Result<Self, String> {
+    /// This host, checked for what the install needs, with its GPU memory from `sysfs`, and the
+    /// release's values, `release`, if it exists, to tell whether it runs `ROCm`.
+    pub fn this(options: &Options, sysfs: &Path, release: &Value) -> Result<Self, String> {
         let os = Os::this();
         let variable = if os == Os::Windows {
             "USERNAME"
@@ -889,6 +1013,14 @@ impl Host {
             login,
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
+            gpu_isolation: if local_gpu {
+                gpu_isolation_files(sysfs)
+            } else {
+                Vec::new()
+            },
+            gpu_isolation_rule: os == Os::Linux && Path::new(GPU_ISOLATION_RULE).exists(),
+            rocm: local_gpu
+                && (names_rocm(&crate::grow::values_of(&options.values)?) || names_rocm(release)),
             kernel_before: (os == Os::Linux)
                 .then(|| kernel_before(Path::new("/")))
                 .flatten(),
@@ -1245,6 +1377,7 @@ pub fn plan(
             settings,
             before_k3s(host, options, settings, registry)?,
             options.panic,
+            options.gpu_isolation,
             host,
             registry,
         ));
@@ -1376,6 +1509,9 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String
     }
     if options.panic == Panic::Hang && !k3s {
         return Err("--no-panic-reboot sets up the kubelet of the K3s l8s installs on Linux, and this install runs none".to_owned());
+    }
+    if options.gpu_isolation == GpuIsolation::Off && !k3s {
+        return Err("--no-gpu-isolation sets up amdgpu for ROCm on the Linux host l8s installs K3s on, and this install runs none; ROCm isn't on Windows".to_owned());
     }
     if options.image_archive.is_some() && !k3s {
         return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
@@ -1545,6 +1681,12 @@ pub fn upgrade(
     if options.panic == Panic::Hang {
         return Err(format!(
             "release {} exists, so l8s install {flag} {does} and leaves K3s as it is; run l8s install --no-panic-reboot without {flag} to keep the host from rebooting on a kernel panic",
+            settings.release
+        ));
+    }
+    if options.gpu_isolation == GpuIsolation::Off {
+        return Err(format!(
+            "release {} exists, so l8s install {flag} {does} and leaves the host as it is; run l8s install --no-gpu-isolation without {flag} to leave amdgpu's isolation off",
             settings.release
         ));
     }
@@ -2121,6 +2263,7 @@ fn k3s_server_steps(
     settings: &Settings,
     before: Vec<Step>,
     panic: Panic,
+    gpu_isolation: GpuIsolation,
     host: &Host,
     registry: &str,
 ) -> Vec<Step> {
@@ -2153,6 +2296,7 @@ fn k3s_server_steps(
             .into_iter()
             .chain(kernel_record(host.kernel_before.as_deref()))
             .chain(panic.steps("k3s", host.panic_unit))
+            .chain(gpu_isolation.steps(&host.gpu_isolation, host.rocm, host.gpu_isolation_rule))
             .chain(server_files),
         // A K3s of the same version restarts only when forced, and its containerd reads
         // registries.yaml only as it starts.
@@ -2403,6 +2547,9 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
+            gpu_isolation: Vec::new(),
+            gpu_isolation_rule: false,
+            rocm: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: Some(64_042),
@@ -2520,6 +2667,189 @@ mod tests {
         .0
         .to_string();
         assert!(!kept.contains("disable --now"), "{kept}");
+    }
+
+    fn halo_isolation() -> Vec<(PathBuf, usize)> {
+        vec![(
+            PathBuf::from("/sys/class/drm/card1/device/enforce_isolation"),
+            1,
+        )]
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rocm_host_runs_one_gpu_process_at_a_time_from_now_and_from_each_boot() {
+        let options = Options {
+            values: vec![PathBuf::from("rocm.yaml")],
+            ..Options::default()
+        };
+        let rocm = Host {
+            gpu_isolation: halo_isolation(),
+            rocm: true,
+            ..linux()
+        };
+        let isolated = plan(&rocm, &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-rocm", &isolated);
+        let isolated = isolated.to_string();
+        assert!(
+            isolated.contains(&format!(
+                "sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1 on each GPU as it binds]\n  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [1]\n"
+            )),
+            "{isolated}"
+        );
+        for (host, options) in [
+            (
+                Host {
+                    rocm: false,
+                    ..rocm.clone()
+                },
+                options.clone(),
+            ),
+            (
+                rocm.clone(),
+                Options {
+                    gpu_isolation: GpuIsolation::Off,
+                    ..options.clone()
+                },
+            ),
+            (
+                Host {
+                    gpu_isolation_rule: true,
+                    rocm: false,
+                    ..rocm.clone()
+                },
+                options.clone(),
+            ),
+        ] {
+            let planned = plan(&host, &options, &linux_settings(local_chart()), None)
+                .unwrap()
+                .0
+                .to_string();
+            assert!(!planned.contains("enforce_isolation"), "{planned}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_gpu_isolation_removes_the_rule_an_earlier_install_wrote_and_runs_gpu_processes_at_once() {
+        let host = Host {
+            gpu_isolation: halo_isolation(),
+            gpu_isolation_rule: true,
+            rocm: true,
+            ..linux()
+        };
+        let options = Options {
+            cpu: true,
+            gpu_isolation: GpuIsolation::Off,
+            ..Options::default()
+        };
+        let undone = plan(&host, &options, &linux_settings(local_chart()), None)
+            .unwrap()
+            .0;
+        golden("install-linux-no-gpu-isolation", &undone);
+        assert!(
+            undone.to_string().contains(&format!(
+                "  [sudo]  sudo rm -f {GPU_ISOLATION_RULE}\n  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]\n"
+            )),
+            "{undone}"
+        );
+    }
+
+    #[test]
+    fn each_gpu_partition_takes_its_own_value_and_a_host_without_the_file_gets_no_rule() {
+        let partitioned = [(
+            PathBuf::from("/sys/class/drm/card0/device/enforce_isolation"),
+            2,
+        )];
+        let shown: Vec<String> = GpuIsolation::On
+            .steps(&partitioned, true, false)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            shown[1],
+            "sudo tee /sys/class/drm/card0/device/enforce_isolation < [1 1]"
+        );
+        assert_eq!(GpuIsolation::On.steps(&[], true, false), Vec::new());
+        assert_eq!(
+            GpuIsolation::Off.steps(&partitioned, true, false),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn rocm_is_named_by_the_backend_a_host_kind_s_or_a_model_s() {
+        for (values, rocm) in [
+            (json!({"backend": "rocm"}), true),
+            (
+                json!({"backend": "vulkan", "hostKinds": {"halo": {"backend": "rocm", "family": "gfx1151"}}}),
+                true,
+            ),
+            (
+                json!({"models": ["Qwen3-0.6B-GGUF", {"name": "m", "recipeOptions": {"llamacpp_backend": "rocm"}}]}),
+                true,
+            ),
+            (
+                json!({"backend": "auto", "hostKinds": {"halo": {"backend": "vulkan"}}}),
+                false,
+            ),
+            (
+                json!({"models": [{"name": "m", "recipeOptions": {"llamacpp_args": "rocm"}}]}),
+                false,
+            ),
+            (Value::Null, false),
+        ] {
+            assert_eq!(names_rocm(&values), rocm, "{values}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_install_finds_each_amdgpu_gpu_s_isolation_and_runs_rocm_by_the_values_given_or_the_release_s()
+     {
+        let sysfs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo");
+        let dir = std::env::temp_dir().join(format!("l8s-rocm-values-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let rocm = dir.join("rocm.yaml");
+        fs::write(&rocm, "backend: rocm\n").unwrap();
+        let gpu = Options {
+            device_groups: vec![992],
+            ..Options::default()
+        };
+        let given = Host::this(
+            &Options {
+                values: vec![rocm],
+                ..gpu.clone()
+            },
+            &sysfs,
+            &Value::Null,
+        )
+        .unwrap();
+        assert_eq!(
+            given.gpu_isolation,
+            [(sysfs.join("class/drm/card1/device/enforce_isolation"), 1)]
+        );
+        assert!(given.rocm);
+        assert!(
+            Host::this(&gpu, &sysfs, &json!({"backend": "rocm"}))
+                .unwrap()
+                .rocm
+        );
+        assert!(
+            !Host::this(&gpu, &sysfs, &json!({"backend": "auto"}))
+                .unwrap()
+                .rocm
+        );
+        let cpu = Host::this(
+            &Options { cpu: true, ..gpu },
+            &sysfs,
+            &json!({"backend": "rocm"}),
+        )
+        .unwrap();
+        assert_eq!((cpu.gpu_isolation, cpu.rocm), (Vec::new(), false));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -3034,6 +3364,29 @@ mod tests {
     }
 
     #[test]
+    fn the_docs_and_lemonade_s_check_give_the_gpu_isolation_rule_install_writes() {
+        let rule = format!(
+            "`{}` to `{GPU_ISOLATION_RULE}`",
+            GPU_ISOLATION_UDEV.trim_end()
+        );
+        for doc in [
+            include_str!("../../../docs/playbooks/several-hosts.md"),
+            include_str!("../../../docs/playbooks/upgrade.md"),
+        ] {
+            assert!(doc.contains(&rule), "{rule}");
+        }
+        let check = format!(
+            "the rule {} in {GPU_ISOLATION_RULE}",
+            GPU_ISOLATION_UDEV.trim_end().replace('"', "\\\"")
+        );
+        assert!(
+            include_str!("../../../deploy/chart/lemonnetes/templates/deployment.yaml")
+                .contains(&check),
+            "{check}"
+        );
+    }
+
+    #[test]
     fn a_cluster_is_on_k3s_s_networks_only_with_every_pod_and_service_network_there() {
         let nodes = |ranges: &[&[&str]]| -> Vec<Node> {
             ranges
@@ -3367,6 +3720,15 @@ mod tests {
             upgrade(&several, &linux_settings(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --several-hosts only switches it to several hosts and leaves K3s as it is; run l8s install --no-panic-reboot without --several-hosts to keep the host from rebooting on a kernel panic"
         );
+        let open = Options {
+            values: options.values.clone(),
+            gpu_isolation: GpuIsolation::Off,
+            ..Options::default()
+        };
+        assert_eq!(
+            upgrade(&open, &linux_settings(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --values only upgrades it with those files and leaves the host as it is; run l8s install --no-gpu-isolation without --values to leave amdgpu's isolation off"
+        );
         let with_model = Options {
             models: vec!["Qwen3-0.6B-GGUF".to_owned()],
             ..options
@@ -3446,20 +3808,32 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(
-            Host::this(&given, &sysfs).unwrap().gpu_memory_mib,
+            Host::this(&given, &sysfs, &Value::Null)
+                .unwrap()
+                .gpu_memory_mib,
             Some(64_042)
         );
         let cpu = Options {
             cpu: true,
             ..Options::default()
         };
-        assert_eq!(Host::this(&cpu, &sysfs).unwrap().gpu_memory_mib, None);
+        assert_eq!(
+            Host::this(&cpu, &sysfs, &Value::Null)
+                .unwrap()
+                .gpu_memory_mib,
+            None
+        );
         let elsewhere = Options {
             no_k3s: true,
             device_groups: vec![992],
             ..Options::default()
         };
-        assert_eq!(Host::this(&elsewhere, &sysfs).unwrap().gpu_memory_mib, None);
+        assert_eq!(
+            Host::this(&elsewhere, &sysfs, &Value::Null)
+                .unwrap()
+                .gpu_memory_mib,
+            None
+        );
     }
 
     #[test]
@@ -3657,6 +4031,9 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            gpu_isolation: Vec::new(),
+            gpu_isolation_rule: false,
+            rocm: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
@@ -3815,11 +4192,23 @@ mod tests {
             os: Os::Windows,
             ..linux()
         };
-        for (host, options) in [(linux(), hang(true)), (windows, hang(false))] {
+        for (host, options) in [(linux(), hang(true)), (windows.clone(), hang(false))] {
             let refused = plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err();
             assert!(refused.contains("--no-panic-reboot"), "{refused}");
         }
         assert!(plan(&linux(), &hang(false), &linux_settings(local_chart()), None).is_ok());
+        let open = |no_k3s| Options {
+            gpu_isolation: GpuIsolation::Off,
+            no_k3s,
+            ..Options::default()
+        };
+        for (host, options) in [(linux(), open(true)), (windows, open(false))] {
+            assert_eq!(
+                plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err(),
+                "--no-gpu-isolation sets up amdgpu for ROCm on the Linux host l8s installs K3s on, and this install runs none; ROCm isn't on Windows"
+            );
+        }
+        assert!(plan(&linux(), &open(false), &linux_settings(local_chart()), None).is_ok());
     }
 
     #[test]
@@ -3913,6 +4302,9 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            gpu_isolation: Vec::new(),
+            gpu_isolation_rule: false,
+            rocm: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,

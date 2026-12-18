@@ -9,7 +9,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -34,9 +34,9 @@ use serde_json::json;
 
 use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
-    GATEWAY_ARCHIVE, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV, KERNEL_BEFORE,
-    KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm,
-    kubelet_runs,
+    GATEWAY_ARCHIVE, GPU_ISOLATION_RULE, GpuIsolation, K3S_ADMISSION, K3S_AUDIT_POLICY,
+    K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
+    RANCHER_DESKTOP_CONTEXT, gpu_isolation_files, helm, kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
@@ -132,6 +132,10 @@ pub struct ThisHost {
     pub adopted: bool,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The udev rule l8s install or join wrote to keep amdgpu's `enforce_isolation` at 1 is here.
+    pub gpu_isolation_rule: bool,
+    /// Each amdgpu GPU's `enforce_isolation` file, with how many partitions it sets.
+    pub gpu_isolation: Vec<(PathBuf, usize)>,
     /// The time server l8s join set for timesyncd.
     pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
@@ -152,12 +156,21 @@ impl ThisHost {
     /// the kubelet's kernel settings.
     pub fn this(settings: &Settings, kubeconfig_env: Option<&OsStr>, root: &Path) -> Self {
         let os = Os::this();
-        let [server, agent, token, before, panic_unit, timesyncd] = [
+        let [
+            server,
+            agent,
+            token,
+            before,
+            panic_unit,
+            gpu_isolation_rule,
+            timesyncd,
+        ] = [
             K3S_UNINSTALL,
             K3S_AGENT_UNINSTALL,
             TOKEN_FILE,
             KERNEL_BEFORE,
             NO_PANIC_REBOOT_UNIT,
+            GPU_ISOLATION_RULE,
             TIMESYNCD,
         ]
         .map(|path| os == Os::Linux && root.join(path.trim_start_matches('/')).exists());
@@ -218,6 +231,12 @@ impl ThisHost {
             k3s,
             adopted: settings.file.k3s == Some(K3sOrigin::Adopted),
             panic_unit,
+            gpu_isolation_rule,
+            gpu_isolation: if gpu_isolation_rule {
+                gpu_isolation_files(&root.join("sys"))
+            } else {
+                Vec::new()
+            },
             timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
             systemd: root.join("run/systemd/system").exists(),
@@ -351,6 +370,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
     }
+    steps.extend(GpuIsolation::Off.steps(&here.gpu_isolation, false, here.gpu_isolation_rule));
     if joined {
         steps.push(Step::JoinFirewall);
         if here.timesyncd {
@@ -1032,6 +1052,7 @@ mod tests {
 
     use super::*;
     use crate::config::{Dirs, File, Flags};
+    use crate::install::GPU_ISOLATION_UDEV;
     use crate::plan::golden;
     use serde_json::Value;
 
@@ -1057,11 +1078,22 @@ mod tests {
         settings(Some("/home/alice/.config/l8s/kubeconfig"), None)
     }
 
-    fn host(k3s: K3s, panic_unit: bool) -> ThisHost {
+    /// A Linux host of `k3s`, with the optional files l8s writes, the unit `--no-panic-reboot` adds
+    /// and the GPU isolation rule, if `optional`.
+    fn host(k3s: K3s, optional: bool) -> ThisHost {
         ThisHost {
             os: Os::Linux,
             k3s,
-            panic_unit,
+            panic_unit: optional,
+            gpu_isolation_rule: optional,
+            gpu_isolation: if optional {
+                vec![(
+                    PathBuf::from("/sys/class/drm/card1/device/enforce_isolation"),
+                    1,
+                )]
+            } else {
+                Vec::new()
+            },
             timesyncd: true,
             registry_ca: true,
             adopted: false,
@@ -1639,6 +1671,37 @@ mod tests {
     // Only Linux finds K3s.
     #[cfg(target_os = "linux")]
     #[test]
+    fn it_removes_the_gpu_isolation_rule_install_wrote_and_runs_gpu_processes_at_once_again() {
+        let root = root("gpu-isolation", &[K3S_UNINSTALL, KERNEL_BEFORE]);
+        let isolation = root.join("sys/class/drm/card1/device/enforce_isolation");
+        fs::create_dir_all(isolation.parent().unwrap()).unwrap();
+        fs::write(&isolation, "0\n").unwrap();
+        run_as_root(
+            &root,
+            &GpuIsolation::On.steps(&gpu_isolation_files(&root.join("sys")), true, false),
+        );
+        let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
+        assert_eq!(fs::read_to_string(&rule).unwrap(), GPU_ISOLATION_UDEV);
+        assert_eq!(fs::read_to_string(&isolation).unwrap(), "1\n");
+        let here = ThisHost::this(&ours(), None, &root);
+        assert_eq!(here.gpu_isolation, [(isolation.clone(), 1)]);
+        let undone: Vec<Step> = plan(&here, Options::default(), &ours())
+            .0
+            .into_iter()
+            .filter(|step| {
+                matches!(step, Step::Run(run) if run.argv.iter().any(|arg| arg.ends_with("enforce_isolation") || arg == GPU_ISOLATION_RULE))
+            })
+            .collect();
+        assert_eq!(undone.len(), 2, "{undone:?}");
+        run_as_root(&root, &undone);
+        let left = (rule.exists(), fs::read_to_string(&isolation).unwrap());
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(left, (false, "0\n".to_owned()));
+    }
+
+    // Only Linux finds K3s.
+    #[cfg(target_os = "linux")]
+    #[test]
     fn keeping_k3s_it_leaves_registries_yaml_as_l8s_found_it_with_what_you_changed_since() {
         const YOURS: &str = "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\nconfigs:\n  \"mirror.example.lan:5000\":\n    auth:\n      username: alice\n      password: \"0123\"\n";
         let yours: Value = serde_saphyr::from_str(YOURS).unwrap();
@@ -1784,6 +1847,8 @@ mod tests {
             k3s: K3s::Elsewhere,
             adopted: false,
             panic_unit: false,
+            gpu_isolation_rule: false,
+            gpu_isolation: Vec::new(),
             timesyncd: false,
             registry_ca: false,
             registries: Ok(None),

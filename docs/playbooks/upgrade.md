@@ -1,9 +1,10 @@
 # Upgrade from v0.1.0
 
-This release changes two things a v0.1.0 install must act on:
+This release changes three things a v0.1.0 install must act on:
 
 - **Model names:** the catalog takes Lemonade's own names, and the chart refuses the old ones, so every upgrade renames them first.
 - **Networks:** a new K3s cluster gets pods in 198.18.0.0/16 and Services in 198.19.0.0/17 ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps 10.42.0.0/16 and 10.43.0.0/16, which K3s can't move, so `l8s install` without `--values` refuses it.
+- **GPU isolation:** with `backend: rocm` and engines of more than one set of tags, Lemonade's pod now starts only once amdgpu's `enforce_isolation` is 1 ([why](../security.md#threats)). Before upgrading, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", ATTR{enforce_isolation}="1"` to `/etc/udev/rules.d/90-l8s-gpu-isolation.rules` on the host, and set it now with `echo 1 | sudo tee /sys/class/drm/card*/device/enforce_isolation`.
 
 Then choose one:
 
