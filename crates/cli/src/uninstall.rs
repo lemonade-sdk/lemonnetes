@@ -34,7 +34,7 @@ use serde_json::json;
 
 use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
-    GATEWAY_ARCHIVE, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV, KERNEL_BEFORE,
+    GATEWAY_ARCHIVE, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, K3S_PROXY_ENV, KERNEL_BEFORE,
     KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm,
     kubelet_runs,
 };
@@ -329,6 +329,10 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         ),
     };
     steps.push(Step::Run(k3s));
+    // K3s's own uninstall deletes it with the rest of /etc/rancher/k3s.
+    if !present {
+        steps.push(Step::Run(Run::root(["rm", "-rf", K3S_CURL_HOME])));
+    }
     if here.k3s == (K3s::Server { present: true }) {
         steps.push(Step::Run(Run::root(["rm", "-f", K3S_NODE_PASSWORD])));
     }

@@ -207,7 +207,7 @@ pub const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
 
 /// The `CURL_HOME` of K3s's install script, whose `.curlrc` holds `CURL_RETRIES`: root's own, so no
 /// other process of yours can change what root's curl does.
-const K3S_CURL_HOME: &str = "/etc/rancher/k3s/l8s-curl";
+pub const K3S_CURL_HOME: &str = "/etc/rancher/k3s/l8s-curl";
 
 /// curl's retries for a download that GitHub, say, fails for a while, which K3s's install script
 /// doesn't ask for itself.
