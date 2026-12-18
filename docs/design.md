@@ -125,7 +125,7 @@ The models schema accepts seven recipes: `llamacpp`, `llamacpp-hrx`, `vllm`, `fl
 - **Not supported yet:** Lemonade's container back ends (`ds4`, `gufo`, `halogen`, `rocmfpx`, and `llamacpp`'s nathanw and halobox), which Lemonade starts with Podman or Docker. Lemonade's image has neither, and rootless Podman can't start in a restricted pod. Lemonade's host-Podman setup ([lemonade#4388](https://github.com/lemonade-sdk/lemonade/pull/4388)) needs the host's Podman socket and host networking, which restricted Pod Security refuses. Lemonade lists these back ends as `podman is not on PATH`.
 - **Excluded:** Ryzen AI LLM, which is Windows-only; and `moonshine`, which writes beside its model on the read-only volume.
 
-A recipe passes once each registered name runs in its own process (measured for llama.cpp only); GPU local memory is cleared between processes, or the gap is stated; its files are pinned and checked, or the gap is stated; and, for llama.cpp, the cache flags above hold. `vllm` and `flm` models are approved by name, not pinned file by file, a risk [security.md](security.md) states.
+A recipe passes once each registered name runs in its own process (measured for llama.cpp only); GPU local memory is cleared between processes, or the gap is stated; its files are pinned and checked, or the gap is stated; and, for llama.cpp, the cache flags above hold. `vllm` models pin every file of their snapshot and its commit; `flm` models are approved by name, not pinned file by file, a risk [security.md](security.md) states.
 
 ### A fixed context per engine
 

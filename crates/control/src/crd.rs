@@ -240,11 +240,15 @@ pub struct Checkpoint {
     /// Lemonade's checkpoint, such as `unsloth/Qwen3-0.6B-GGUF:Q4_0`.
     #[schemars(length(min = 1, max = 512))]
     pub checkpoint: String,
-    /// Each file's path in the repository, to its SHA-256 in lowercase hex. Only recipes whose
-    /// files Lemonade lists, such as `llamacpp`, can be pinned.
+    /// Each file's path in the repository, to its SHA-256 in lowercase hex. Every recipe but `flm`
+    /// is pinned; a `vllm` model's files are those in its snapshot directory.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(with = "Files")]
     pub files: BTreeMap<String, String>,
+    /// The Hugging Face commit whose snapshot the files must come from, in lowercase hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(pattern(r"^[0-9a-f]{40}$"))]
+    pub revision: Option<String>,
 }
 
 /// The schema of `ModelSpec::recipe_options`: any object, kept as it is.

@@ -74,6 +74,9 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
@@ -99,6 +102,9 @@ tests:
           checkpoints:
             main:
               checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image

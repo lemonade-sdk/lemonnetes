@@ -94,6 +94,7 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
                 Checkpoint {
                     checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0".to_owned(),
                     files: BTreeMap::from([("Qwen3-0.6B-Q4_0.gguf".to_owned(), "ab".repeat(32))]),
+                    revision: None,
                 },
             )]),
             approved_for: approved_for.iter().map(|c| (*c).to_owned()).collect(),

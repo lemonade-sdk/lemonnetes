@@ -94,6 +94,8 @@ service:
   externalTrafficPolicy: Local
 apiKey:
   existingSecret: team-keys
+huggingFace:
+  existingSecret: hf-token
 resources:
   requests:
     cpu: "2"

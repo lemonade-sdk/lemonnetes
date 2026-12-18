@@ -333,6 +333,10 @@ apiKey:
 tests:
   keySecret: ""
 
+huggingFace:
+  # A Secret whose key, token, is a Hugging Face token, which the download Job alone sends, for gated repositories.
+  existingSecret: ""
+
 # CPU and memory for Lemonade's pod and the download Job; with a memory limit, also set settings.ctx_size.
 resources: {}
 

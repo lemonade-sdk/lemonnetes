@@ -445,7 +445,7 @@
                             "pattern": "^[0-9a-f]{64}$",
                             "type": "string"
                           },
-                          "description": "Each file's path in the repository, to its SHA-256 in lowercase hex. Only recipes whose\nfiles Lemonade lists, such as `llamacpp`, can be pinned.",
+                          "description": "Each file's path in the repository, to its SHA-256 in lowercase hex. Every recipe but `flm`\nis pinned; a `vllm` model's files are those in its snapshot directory.",
                           "maxProperties": 64,
                           "minProperties": 1,
                           "type": "object",
@@ -455,6 +455,12 @@
                               "rule": "self.all(path, path.size() <= 512 && path.matches('^[.]?[A-Za-z0-9_-][A-Za-z0-9._-]*(/[.]?[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))"
                             }
                           ]
+                        },
+                        "revision": {
+                          "description": "The Hugging Face commit whose snapshot the files must come from, in lowercase hex.",
+                          "nullable": true,
+                          "pattern": "^[0-9a-f]{40}$",
+                          "type": "string"
                         }
                       },
                       "required": [
