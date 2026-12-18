@@ -31,6 +31,9 @@ metadata:
   name: {{ .Release.Name }}-gateway-ca
   labels:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  annotations:
+    # Apps trust this CA, so an uninstall keeps it, and its Secret, which cert-manager can make it own.
+    helm.sh/resource-policy: keep
 spec:
   isCA: true
   commonName: Lemonnetes {{ .Release.Name }} CA

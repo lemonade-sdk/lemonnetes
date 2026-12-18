@@ -38,7 +38,9 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         world
             .control
             .complete_request(&key_hash("key-a"), refused, Answer::Held),
-        world.control.fail_request(&key_hash("key-a"), refused),
+        world
+            .control
+            .fail_request(&key_hash("key-a"), refused, None),
     ] {
         assert_eq!(denial(ended), Denial::UnknownRequest);
     }
@@ -76,7 +78,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));
     world
         .control
-        .fail_request(&key_hash("key-b"), bobs)
+        .fail_request(&key_hash("key-b"), bobs, None)
         .unwrap();
     let audit = captured.audit();
     let failed = audit.last().unwrap();

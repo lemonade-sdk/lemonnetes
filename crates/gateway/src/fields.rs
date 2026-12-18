@@ -1886,6 +1886,30 @@ pub fn usage(answer: &[u8]) -> Option<Usage> {
     })
 }
 
+/// The kind of error one streamed event's data reports, if it reports one: its `error`'s `type`, as
+/// chat completions and the Messages API give it, or the `code` of the Responses API's `error`
+/// event or of its failed response; `unknown` for an error that names neither.
+pub fn engine_error(event: &[u8]) -> Option<String> {
+    if !event.windows(7).any(|w| w == b"\"error\"") {
+        return None;
+    }
+    let event: Value = serde_json::from_slice(event).ok()?;
+    let (error, keys) = match event.get("type").and_then(Value::as_str) {
+        Some("response.failed") => (event.pointer("/response/error")?, ["code", "type"]),
+        Some("error") if event.get("error").is_none() => (&event, ["code", "type"]),
+        _ => (event.get("error")?, ["type", "code"]),
+    };
+    if error.is_null() {
+        return None;
+    }
+    Some(
+        keys.iter()
+            .find_map(|key| error.get(key)?.as_str())
+            .unwrap_or("unknown")
+            .to_owned(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -3490,6 +3514,42 @@ mod tests {
         stream.update(counts(Some(12), Some(1)).unwrap());
         stream.update(counts(None, Some(7)).unwrap());
         assert_eq!(Some(stream), counts(Some(12), Some(7)));
+    }
+
+    #[test]
+    fn an_engine_error_is_read_by_its_kind_in_each_apis_shape_and_nothing_else_is_one() {
+        for (event, kind) in [
+            (
+                r#"{"error":{"code":503,"message":"server is shutting down","type":"unavailable_error"}}"#,
+                Some("unavailable_error"),
+            ),
+            (
+                r#"{"error":{"message":"llama-server was unresponsive","type":"api_error"},"type":"error"}"#,
+                Some("api_error"),
+            ),
+            (
+                r#"{"type":"error","code":"server_error","message":"failed"}"#,
+                Some("server_error"),
+            ),
+            (
+                r#"{"type":"response.failed","response":{"error":{"code":"server_error"}}}"#,
+                Some("server_error"),
+            ),
+            (r#"{"error":{"message":"no kind"}}"#, Some("unknown")),
+            (
+                r#"{"type":"response.completed","response":{"error":null}}"#,
+                None,
+            ),
+            (r#"{"error":null}"#, None),
+            (r#"{"choices":[{"delta":{"content":"\"error\""}}]}"#, None),
+            ("[DONE]", None),
+        ] {
+            assert_eq!(
+                super::engine_error(event.as_bytes()).as_deref(),
+                kind,
+                "{event}"
+            );
+        }
     }
 
     #[test]

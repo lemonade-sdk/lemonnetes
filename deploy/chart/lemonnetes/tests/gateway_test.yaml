@@ -1657,6 +1657,20 @@ tests:
               ipRanges: [127.0.0.1/32]
         documentIndex: 1
 
+  - it: keeps cert-manager's CA through an uninstall, so its Secret stays even where cert-manager makes the Certificate its owner, and apps keep trusting the gateway after a reinstall
+    template: tls.yaml
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        documentIndex: 1
+      - notExists:
+          path: metadata.annotations
+        documentIndex: 3
+
   - it: uses a TLS Secret of your own, and makes none
     set:
       tls.existingSecret: gateway-cert

@@ -56,7 +56,7 @@ async fn a_key_acts_only_on_its_own_sessions_requests() {
         world
             .control
             .complete_request(&key_hash("key-b"), alices, Answer::Held),
-        world.control.fail_request(&key_hash("key-b"), alices),
+        world.control.fail_request(&key_hash("key-b"), alices, None),
     ] {
         assert_eq!(refused.clone().unwrap_err().code, ErrorCode::BadCall);
         assert_eq!(denial(refused), Denial::UnknownRequest);
@@ -1104,12 +1104,12 @@ async fn a_request_ends_whatever_has_become_of_its_session() {
     );
     world
         .control
-        .fail_request(&key_hash("key-a"), failing)
+        .fail_request(&key_hash("key-a"), failing, None)
         .unwrap();
 
     for (key, ended) in [("key-b", bobs), ("key-a", completing), ("key-a", failing)] {
         assert_eq!(
-            denial(world.control.fail_request(&key_hash(key), ended)),
+            denial(world.control.fail_request(&key_hash(key), ended, None)),
             Denial::UnknownRequest,
             "request {ended} ended once"
         );
@@ -1140,12 +1140,12 @@ async fn a_request_ends_while_a_watch_is_stale() {
     );
     world
         .control
-        .fail_request(&key_hash("key-b"), failing)
+        .fail_request(&key_hash("key-b"), failing, None)
         .unwrap();
 
     for (key, ended) in [("key-a", completing), ("key-b", failing)] {
         assert_eq!(
-            denial(world.control.fail_request(&key_hash(key), ended)),
+            denial(world.control.fail_request(&key_hash(key), ended, None)),
             Denial::UnknownRequest
         );
     }
