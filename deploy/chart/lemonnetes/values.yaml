@@ -319,6 +319,10 @@ apiKey:
   # A Secret with two different, non-empty keys, api-key and admin-api-key, in place of generated ones.
   existingSecret: ""
 
+huggingFace:
+  # A Secret whose key, token, is a Hugging Face token, which the download Job alone sends, for gated repositories.
+  existingSecret: ""
+
 # CPU and memory for Lemonade's pod and the download Job; with a memory limit, also set settings.ctx_size.
 resources: {}
 

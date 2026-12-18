@@ -20,13 +20,6 @@ from conftest import Lemonade, Load, endings, kubectl
 pytestmark = pytest.mark.upgrades
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
-# How often the gateway looks at each Lemonade's engines, loading each ready one once per Lemonade, from its source.
-(PRELOAD_EVERY,) = re.findall(
-    r"const PRELOAD_EVERY: Duration = Duration::from_secs\((\d+)\);",
-    (
-        pathlib.Path(__file__).parents[2] / "crates/gateway/src/server/preload.rs"
-    ).read_text(encoding="utf-8"),
-)
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
@@ -882,6 +875,57 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     )
 
 
+@pytest.mark.download_change
+def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_same_files(
+    tmp_path, declared
+):
+    files = declared[0]["checkpoints"]["main"]["files"]
+    pinned = next(iter(files))
+    listed = kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
+        f'"http://127.0.0.1:13305/v1/models/user.{declared[0]["name"]}/files?include_paths=true"',
+    )
+    (path,) = [
+        file["path"]
+        for file in json.loads(listed)["files"]
+        if file["path"].endswith(f"/{pinned}")
+    ]
+    repository, revision = path.removesuffix(f"/{pinned}").split("/snapshots/")
+    older = "1" * 40
+    # The same files under an older commit, as the volume holds them once Hugging Face's main moves by a file no pin names.
+    on_the_volume(
+        "sh",
+        "-c",
+        'mv "$1/snapshots/$2" "$1/snapshots/$3" && printf %s "$3" > "$1/refs/main"',
+        "sh",
+        repository,
+        revision,
+        older,
+    )
+    pinning = copy.deepcopy(declared)
+    pinning[0]["checkpoints"]["main"]["revision"] = revision
+    engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
+        "engines"
+    ]
+    try:
+        upgraded = upgrade_models(tmp_path, pinning)
+        assert upgraded.returncode == 0, upgraded.stderr
+        checked = kubectl(
+            "exec", "deploy/lemonade", "-c", "lemonade", "--", "sha256sum", path
+        )
+        assert checked.split()[0] == files[pinned], checked
+    finally:
+        roll_back()
+    until_ready({e["name"]: ("True", "EngineReady") for e in engines})
+
+
 def lemonade_ready() -> bool:
     """Whether Lemonade's pod is ready, as its Service's endpoints follow it."""
     (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
@@ -955,12 +999,12 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     assert pod["metadata"]["uid"] == before, "Lemonade restarted"
 
 
-@pytest.mark.download_change
-def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
-    declared, gateway, finance_key
-):
-    name = declared[0]["name"]
-    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+def serving_loaded(name: str) -> None:
+    """Waits until Lemonade serves a declared model's engines, then loads each of them.
+
+    Args:
+        name: The model's name in values.
+    """
     serving()
     until_ready(
         {
@@ -969,9 +1013,7 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
             if e["model"] == name
         }
     )
-    path = pinned_path(declared[0])
-    before = lemonade_pod()["metadata"]["uid"]
-    # A load that fails while the file is gone can evict every engine Lemonade holds, so each starts loaded.
+    # A load that fails while a file is gone can evict every engine Lemonade holds, so each starts loaded.
     kubectl(
         "exec",
         "deploy/lemonade",
@@ -984,6 +1026,44 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
         'curl -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
         '-d "{\\"model_name\\": \\"$engine\\"}" http://127.0.0.1:13305/api/v1/load || exit 1; done',
     )
+
+
+@pytest.mark.download_change
+def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
+    declared, gateway, finance_key
+):
+    name = declared[0]["name"]
+    serving_loaded(name)
+    snapshot = pinned_path(declared[0]).rsplit("/", 1)[0]
+    before = lemonade_pod()["metadata"]["uid"]
+    missing = f"l8s: user.{name}'s main files are missing from {snapshot}"
+    unloaded = f"l8s: user.{name}'s files changed since their check"
+    log = kubectl("logs", "deploy/lemonade", "-c", "register")
+    # As the download Job moves a repository aside whole when its revision pin changes, for longer than a pass.
+    moved = (
+        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; '
+        'mv "$0" "$aside" && sleep 20'
+    )
+    with Load(gateway, finance_key, name, threads=2, name="repository-aside") as load:
+        started = time.monotonic()
+        on_the_volume("sh", "-c", moved, snapshot.split("/snapshots/")[0])
+        ended = time.monotonic()
+    after = kubectl("logs", "deploy/lemonade", "-c", "register")
+    assert after.count(missing) > log.count(missing), after
+    assert after.count(unloaded) == log.count(unloaded), after
+    assert_whole(load.between(started, ended), name)
+    assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
+
+
+@pytest.mark.download_change
+def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
+    declared, gateway, finance_key
+):
+    name = declared[0]["name"]
+    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+    serving_loaded(name)
+    path = pinned_path(declared[0])
+    before = lemonade_pod()["metadata"]["uid"]
     gone = f"l8s: user.{name}'s main files are but its pins list {pinned}"
     unloaded = f"l8s: user.{name}'s files changed since their check"
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
@@ -1246,6 +1326,17 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
         key=key,
         timeout=seconds,
     )
+    if status == 503 and isinstance(answer, dict):
+        # A new engine registers once Kubernetes gives Lemonade's pod its memory, which a node short of it defers.
+        resizing = [
+            c
+            for pod in json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))[
+                "items"
+            ]
+            for c in pod["status"].get("conditions", [])
+            if c["type"].startswith("PodResize")
+        ]
+        assert not resizing, (answer, resizing)
     assert status == 200, answer
     return time.monotonic() - started
 
@@ -1310,14 +1401,23 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
         roll_back(revision)
 
 
-def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
-    """Asks for an answer of 3,000 tokens, as an open answer during an upgrade.
+def long_answer(
+    gateway: Lemonade,
+    key: str,
+    model: str,
+    stream: bool,
+    tokens: int = 3000,
+    times: list[float] | None = None,
+) -> dict:
+    """Asks for a long answer, as an open answer during an upgrade.
 
     Args:
         gateway: The gateway.
         key: The key to ask with.
         model: The model to ask.
         stream: Whether to stream it.
+        tokens: How many tokens it is.
+        times: For a stream, gets when each of its events arrived, as they arrive.
 
     Returns:
         The status, the error code if any, and for a stream, whether it ended whole and when.
@@ -1325,7 +1425,7 @@ def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
     body = {
         "model": model,
         "messages": [{"role": "user", "content": "Write a long story."}],
-        "max_tokens": 3000,
+        "max_tokens": tokens,
         "ignore_eos": True,
         "enable_thinking": False,
         "stream": stream,
@@ -1353,6 +1453,8 @@ def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
             if event == b"[DONE]":
                 done = True
                 continue
+            if times is not None:
+                times.append(time.monotonic())
             finished |= any(
                 c.get("finish_reason") for c in json.loads(event).get("choices", [])
             )
@@ -1361,6 +1463,28 @@ def long_answer(gateway: Lemonade, key: str, model: str, stream: bool) -> dict:
             "whole": finished and done,
             "ended": time.monotonic(),
         }
+
+
+# How long a long answer holds its connection open: past the upgrade or rollback that changes its engine, 49 s on the
+# slowest runner measured, with margin, and well inside the gateway's headers timeout for an answer not streamed.
+HOLD_SECONDS = 120
+
+
+def held_tokens(gateway: Lemonade, key: str, model: str) -> tuple[float, int]:
+    """Measures an engine's rate on a short stream, and sizes a long answer to hold its connection for `HOLD_SECONDS`.
+
+    Args:
+        gateway: The gateway.
+        key: The key to ask with.
+        model: The model to ask.
+
+    Returns:
+        The rate in tokens a second, and the tokens a long answer takes at it, at most 3,000.
+    """
+    times = []
+    long_answer(gateway, key, model, True, 64, times)
+    rate = (len(times) - 1) / (times[-1] - times[0])
+    return rate, min(3000, int(rate * HOLD_SECONDS))
 
 
 def loaded(model_name: str) -> bool:
@@ -1382,7 +1506,7 @@ def loaded(model_name: str) -> bool:
 
 
 @pytest.mark.download_change
-# Past the long answers' own 900 s timeout, which a busy 4-core runner's 5 t/s nearly fills.
+# Past the long answers' own 900 s timeout.
 @pytest.mark.timeout(960, method="thread")
 def test_removing_an_engine_waits_for_its_answers(
     tmp_path, gateway, finance_key, legal_key, settled
@@ -1409,8 +1533,11 @@ def test_removing_an_engine_waits_for_its_answers(
             Load(gateway, finance_key, model, threads=4, name="remove") as load,
             concurrent.futures.ThreadPoolExecutor(3) as pool,
         ):
-            streamed = pool.submit(long_answer, gateway, legal_key, model, True)
-            unstreamed = pool.submit(long_answer, gateway, legal_key, model, False)
+            rate, tokens = held_tokens(gateway, legal_key, model)
+            streamed = pool.submit(long_answer, gateway, legal_key, model, True, tokens)
+            unstreamed = pool.submit(
+                long_answer, gateway, legal_key, model, False, tokens
+            )
             time.sleep(5)
             started = time.monotonic()
             upgrading = pool.submit(
@@ -1421,8 +1548,12 @@ def test_removing_an_engine_waits_for_its_answers(
             ):
                 assert not upgrading.done(), upgrading.result().stderr
                 time.sleep(0.5)
+            measured = (
+                f"{rate:.1f} tokens/s on a short stream, {tokens} tokens each, the deployment deleted "
+                f"{time.monotonic() - started:.0f} s into the upgrade"
+            )
             assert not streamed.done() and not unstreamed.done(), (
-                "an answer ended before the upgrade deleted its engine's deployment"
+                f"an answer ended before the upgrade deleted its engine's deployment: {measured}"
             )
             cut = upgrading.result()
             assert cut.returncode == 0, cut.stderr
@@ -1430,7 +1561,7 @@ def test_removing_an_engine_waits_for_its_answers(
             assert stream["status"] == 200 and stream["whole"], stream
             # A removal isn't a revocation: an answer not yet streamed finishes too.
             whole = unstreamed.result()
-            assert whole["whole"], whole
+            assert whole["whole"], (whole, measured)
             deadline = max(stream["ended"], whole["ended"]) + 10
             while loaded(removed):
                 assert time.monotonic() < deadline, (
@@ -1513,9 +1644,10 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     retired = old - now
     assert new and retired, (old, new)
     try:
+        rate, tokens = held_tokens(gateway, finance_key, model)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             answers = [
-                pool.submit(long_answer, gateway, finance_key, model, True)
+                pool.submit(long_answer, gateway, finance_key, model, True, tokens)
                 for _ in range(2)
             ]
             deadline = time.monotonic() + 120
@@ -1524,7 +1656,12 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 time.sleep(1)
             # Lemonade kept the old engines' registrations, so the rollback lists them again while the
             # changed ones still answer.
+            started = time.monotonic()
             roll_back(revision)
+            assert not any(answer.done() for answer in answers), (
+                f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
+                f"each, the rollback {time.monotonic() - started:.0f} s"
+            )
             deadline = time.monotonic() + 900
             while any(loaded(name) for name in new):
                 assert not any(loaded(name) for name in retired), (
@@ -1667,22 +1804,42 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     # A Lemonade the test before restarted takes work once the gateway reads its registrations; until
     # then an answer waits in the gateway, not on a load.
     until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
-    # The gateway then loads each engine ahead, once per Lemonade, at its next look, so after a second unload past
-    # that look the engines stay unloaded, whether or not an earlier run had it load them.
-    for pause in (int(PRELOAD_EVERY) + 1, 0):
-        for engine in engines:
-            kubectl(
-                "exec",
-                name,
-                "-c",
-                "lemonade",
-                "--",
-                "sh",
-                "-c",
-                'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-                f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
+    # The gateway then loads each engine ahead, once per Lemonade, and logs how each load went; Lemonade runs the
+    # loads one at a time, seconds each on a slow runner. Once all have ended, an engine unloaded stays unloaded.
+    deadline = time.monotonic() + 300
+    while True:
+        logged = kubectl(
+            "logs",
+            "deploy/lemonade-gateway",
+            f"--since-time={pod['status']['startTime']}",
+        ).splitlines()
+        waiting = [
+            engine
+            for engine in engines
+            if not any(
+                f'"deployment":"{engine}"' in line and "first request" in line
+                for line in logged
             )
-        time.sleep(pause)
+        ]
+        if not waiting:
+            break
+        assert time.monotonic() < deadline, (
+            f"the gateway logged no load ahead of a first request for {waiting} in 300 s; if its preload's log "
+            'lines no longer carry "first request" and "deployment", this test must read their new form'
+        )
+        time.sleep(2)
+    for engine in engines:
+        kubectl(
+            "exec",
+            name,
+            "-c",
+            "lemonade",
+            "--",
+            "sh",
+            "-c",
+            'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
+            f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
+        )
     assert not any(loaded(engine) for engine in engines), engines
     shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
     assert script.startswith("sleep 2\n"), script
