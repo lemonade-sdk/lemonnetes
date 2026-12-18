@@ -1233,10 +1233,12 @@ repositories() {
     my $prefix = $prefix{lc($m->{source} || $ENV{SOURCE})} // exit;
     for my $role (sort keys %{$m->{checkpoints}}) { (my $repo = $m->{checkpoints}{$role}) =~ s/:.*//; $repo =~ s|/|--|g; print "$role $prefix$repo\n" }'
 }
-{{- /* A model's files are checked again whenever its definition, its pins, the volume's download, or any file of its
-repositories changes, by inode, size, and times; for another source, any file Lemonade resolves it to, once registered. */}}
+{{- /* A model's files are checked again whenever its definition, its pins or pinned revisions, the volume's download, or
+any file of its repositories changes, by inode, size, and times; for another source, any file Lemonade resolves it to,
+once registered. */}}
 tag() {
-  { cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { print "/etc/lemonade/" $4 }' /etc/lemonade/models.txt) \
+  { cat "/etc/lemonade/$2" $(awk -v model="$1" '$1 == model { revision = $4; sub(/\.sha256$/, ".revision", revision)
+      print "/etc/lemonade/" $4, "/etc/lemonade/" revision }' /etc/lemonade/models.txt) \
       /var/lib/lemonade/l8s-download 2>/dev/null
     repositories "/etc/lemonade/$2" > "$state/tagged"
     if [ -s "$state/tagged" ]; then
