@@ -66,7 +66,7 @@ fn requests_racing_for_the_last_places_take_one_on_each_engine_and_no_more() {
         for engine in ENGINES {
             gateway.engines.lock().insert(
                 engine.to_owned(),
-                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(1))),
+                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(1)), 1),
             );
         }
         let requests: Vec<_> = (0..3)

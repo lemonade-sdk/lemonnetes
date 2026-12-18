@@ -241,7 +241,8 @@ pub struct Gateway {
     slot_wait: Duration,
     /// How long a request whose model has engines at its label, none ready, waits for one.
     hold: Duration,
-    /// Requests each engine works on at once: its llama-server's slots, which the chart sets.
+    /// Requests each engine works on at once, unless its `ModelDeployment` sets its own: a Lemonade
+    /// engine's llama-server's slots, which the chart sets.
     engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
     engines: Mutex<HashMap<String, Admission>>,
@@ -316,8 +317,9 @@ impl Sticky {
     }
 }
 
-/// Admission to one engine: the first answers at once, the second those and the ones waiting.
-type Admission = (Arc<Semaphore>, Arc<Semaphore>);
+/// Admission to one engine: the first answers at once, the second those and the ones waiting, and
+/// the engine's slots, which the second holds.
+type Admission = (Arc<Semaphore>, Arc<Semaphore>, usize);
 
 /// One engine's requests waiting for a slot now, and the waits that ended within
 /// `LONGEST_WAIT_WINDOW`.
@@ -646,23 +648,28 @@ impl Gateway {
                 .collect()
         };
         let engines = self.engines.lock();
-        let room = |deployment: &str| {
-            engines.get(deployment).map_or(
-                (self.engine_parallel, self.engine_parallel + ENGINE_WAITING),
-                |(admitted, running)| (running.available_permits(), admitted.available_permits()),
+        let room = |candidate: &Candidate| {
+            engines.get(&candidate.deployment).map_or_else(
+                || {
+                    let slots = candidate.slots.unwrap_or(self.engine_parallel);
+                    (slots, slots + ENGINE_WAITING)
+                },
+                |(admitted, running, _)| {
+                    (running.available_permits(), admitted.available_permits())
+                },
             )
         };
-        let none_free = candidates.iter().all(|c| room(&c.deployment).0 == 0);
+        let none_free = candidates.iter().all(|c| room(c).0 == 0);
         candidates
             .iter()
             .find(|c| {
-                let (free, places) = room(&c.deployment);
+                let (free, places) = room(c);
                 Some(&c.deployment) == stuck.as_ref() && places > 0 && (free > 0 || none_free)
             })
             .or_else(|| {
                 candidates.iter().max_by(|a, b| {
-                    room(&a.deployment)
-                        .cmp(&room(&b.deployment))
+                    room(a)
+                        .cmp(&room(b))
                         .then_with(|| {
                             let held = sessions.get(a.deployment.as_str()).unwrap_or(&0);
                             sessions.get(b.deployment.as_str()).unwrap_or(&0).cmp(held)
@@ -685,14 +692,16 @@ impl Gateway {
         }
         let mut left = candidates.to_vec();
         while let Some(candidate) = self.choose(session, &left) {
-            let (admitted, running) = self
+            let (admitted, running, _) = self
                 .engines
                 .lock()
                 .entry(candidate.deployment.clone())
                 .or_insert_with(|| {
+                    let slots = candidate.slots.unwrap_or(self.engine_parallel);
                     (
-                        Arc::new(Semaphore::new(self.engine_parallel + ENGINE_WAITING)),
-                        Arc::new(Semaphore::new(self.engine_parallel)),
+                        Arc::new(Semaphore::new(slots + ENGINE_WAITING)),
+                        Arc::new(Semaphore::new(slots)),
+                        slots,
                     )
                 })
                 .clone();
@@ -756,9 +765,9 @@ impl Gateway {
             .keys()
             .map(|engine| (engine.clone(), (0, 0)))
             .collect();
-        for (engine, (admitted, running)) in self.engines.lock().iter() {
-            let running = self.engine_parallel - running.available_permits();
-            let held = self.engine_parallel + ENGINE_WAITING - admitted.available_permits();
+        for (engine, (admitted, running, slots)) in self.engines.lock().iter() {
+            let running = slots - running.available_permits();
+            let held = slots + ENGINE_WAITING - admitted.available_permits();
             loads.insert(engine.clone(), (running, held.saturating_sub(running)));
         }
         let now = Instant::now();
@@ -1146,23 +1155,24 @@ impl Gateway {
         key: &KeyHash,
         model: &Name,
         until: Instant,
+        slots: usize,
     ) -> Result<Vec<Candidate>, Refusal> {
         match tokio::time::timeout_at(until, self.ready_held(key, model)).await {
             Ok(Ok(ready)) => Ok(ready),
             Ok(Err(reply)) => Err(reply.into()),
-            Err(_) => Err(self.stayed_full(model)),
+            Err(_) => Err(self.stayed_full(model, slots)),
         }
     }
 
-    /// The refusal of a request whose slot wait ran out, among however many engines.
-    fn stayed_full(&self, model: &Name) -> Refusal {
+    /// The refusal of a request whose slot wait ran out, among however many engines of up to
+    /// `slots` slots each.
+    fn stayed_full(&self, model: &Name, slots: usize) -> Refusal {
         Refusal::new(
             StatusCode::TOO_MANY_REQUESTS,
             "engine_busy",
             format!(
-                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {slots} slots; try again shortly",
                 self.slot_wait.as_secs(),
-                self.engine_parallel
             ),
         )
     }
@@ -1194,9 +1204,15 @@ impl Gateway {
         let until = Instant::now() + self.slot_wait;
         let mut room = None;
         loop {
+            let slots = opened
+                .candidates
+                .iter()
+                .map(|c| c.slots.unwrap_or(self.engine_parallel))
+                .max()
+                .unwrap_or(self.engine_parallel);
             // One slot wait in all, however many engines the request waits for.
             if Instant::now() >= until {
-                return Err(guard.refuse(self.stayed_full(model)));
+                return Err(guard.refuse(self.stayed_full(model, slots)));
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
@@ -1205,8 +1221,7 @@ impl Gateway {
                 Placed::Nowhere => return Err(guard.refuse(not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
-                        "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
-                        self.engine_parallel
+                        "every engine serving {model} at this key's label is full: each runs {slots} requests and has {ENGINE_WAITING} more waiting; try again shortly",
                     ))));
                 }
                 Placed::Admitted {
@@ -1233,13 +1248,13 @@ impl Gateway {
                 Waited::Slot(slot) => slot,
                 Waited::Gone => {
                     drop(place);
-                    opened.candidates = match self.reread(key, model, until).await {
+                    opened.candidates = match self.reread(key, model, until, slots).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
                     continue;
                 }
-                Waited::Full => return Err(guard.refuse(self.stayed_full(model))),
+                Waited::Full => return Err(guard.refuse(self.stayed_full(model, slots))),
             };
             let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
                 return Err(guard.refuse(not_ready()));
@@ -1264,7 +1279,7 @@ impl Gateway {
                     ..
                 }) => {
                     drop((place, slot));
-                    opened.candidates = match self.reread(key, model, until).await {
+                    opened.candidates = match self.reread(key, model, until, slots).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
@@ -2302,6 +2317,55 @@ mod tests {
         (control, engines)
     }
 
+    /// Control with one replica engine, engine-finance, serving Qwen3-0.6B's chat completions on
+    /// node-a with `slots` slots, which no Lemonade registers, and the listener it answers on.
+    fn replica(slots: u16) -> (Control, std::net::TcpListener) {
+        let engine = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        engine.set_nonblocking(true).unwrap();
+        let (user, session, mut model, mut deployment, node, slice) =
+            objects(engine.local_addr().unwrap().port());
+        model.spec.engine = EngineKind::Replica;
+        model.spec.routes = Some(vec!["/v1/chat/completions".to_owned()]);
+        deployment.spec.slots = Some(slots);
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let (models, mut models_writer) = reflector::store();
+        let (deployments, mut deployments_writer) = reflector::store();
+        let (nodes, mut nodes_writer) = reflector::store();
+        let (endpoint_slices, mut slices_writer) = reflector::store();
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+                tools: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        );
+        put(&mut users_writer, user);
+        put(&mut sessions_writer, session);
+        put(&mut models_writer, model);
+        put(&mut deployments_writer, deployment);
+        put(&mut nodes_writer, node);
+        put(&mut slices_writer, slice);
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        (control, engine)
+    }
+
     /// `control()` with its one engine's endpoint not ready, and the writer of its
     /// `EndpointSlice` and the slice, for a test to make it ready, and of its `ModelDeployment`s
     /// and `Model`s.
@@ -2714,11 +2778,12 @@ mod tests {
             (
                 Arc::new(Semaphore::new(0)),
                 Arc::new(Semaphore::new(PARALLEL)),
+                PARALLEL,
             ),
         );
         gateway.engines.lock().insert(
             "engine-finance-1".to_owned(),
-            (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0))),
+            (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0)), 1),
         );
         assert_eq!(
             gateway
@@ -2989,6 +3054,7 @@ mod tests {
             (
                 Arc::new(Semaphore::new(running + waiting)),
                 Arc::new(Semaphore::new(running)),
+                PARALLEL,
             )
         };
         let chosen = |gateway: &Gateway| gateway.choose(session, &candidates).unwrap().deployment;
@@ -5007,6 +5073,7 @@ mod tests {
                 (
                     Arc::new(Semaphore::new(1 + ENGINE_WAITING)),
                     Arc::clone(&replacement),
+                    1,
                 ),
             );
             // Meanwhile the operator makes the model's thinking optional, with sampling for each mode.
@@ -5519,6 +5586,55 @@ mod tests {
         let response = tokio::spawn(answer(call, socket));
         response.await.unwrap();
         StatusCode::OK
+    }
+
+    #[tokio::test]
+    async fn a_replica_engine_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait() {
+        let (control, engine) = replica(1);
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        assert!(gateway.engine_parallel > 1);
+        let first = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        let second = queue(&gateway, [chat(KEY, "/v1/chat/completions", CHAT)]).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), engine.accept())
+                .await
+                .is_err(),
+            "the second request reached the engine while its one slot was busy"
+        );
+        let metrics = gateway
+            .metrics(&Request::get("/metrics").body(()).unwrap(), None)
+            .await;
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        for state in ["running", "waiting"] {
+            assert!(
+                text.lines()
+                    .any(|l| l.starts_with("l8s_gateway_engine_requests{")
+                        && l.contains(r#"engine="engine-finance""#)
+                        && l.contains(&format!(r#"state="{state}""#))
+                        && l.ends_with(" 1")),
+                "{state}: {text}"
+            );
+        }
+        answer(first, socket).await;
+        assert_eq!(
+            answered(second.into_iter().next().unwrap(), &engine).await,
+            StatusCode::OK
+        );
     }
 
     #[tokio::test]
