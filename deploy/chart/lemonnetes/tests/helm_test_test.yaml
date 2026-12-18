@@ -49,6 +49,10 @@ tests:
           of: NetworkPolicy
         documentIndex: 0
       - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation
+        documentIndex: 0
+      - equal:
           path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
           value: gateway
         documentIndex: 0
