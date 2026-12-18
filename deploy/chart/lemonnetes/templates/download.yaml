@@ -239,7 +239,8 @@ spec:
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
-                while IFS='|' read -r file kept; do [ ! -d "$kept" ] || [ -L "$kept" ] || rm -rf "$file"; mv -f "$kept" "$file"; done < "$aside.txt"
+                {{- /* Last moved first, so a repository returns before a file moved out of it. */}}
+                tac "$aside.txt" | while IFS='|' read -r file kept; do [ ! -d "$kept" ] || [ -L "$kept" ] || rm -rf "$file"; mv -f "$kept" "$file"; done
                 rm -rf "$aside" "$aside.txt"
                 echo "l8s: put back the files this run had moved aside to download again"
               }
