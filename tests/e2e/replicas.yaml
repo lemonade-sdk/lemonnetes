@@ -1,0 +1,35 @@
+# A release of one replica engine, plain llama-server on the CPU, for keys with no tags. The job sets
+# its image from .github/pins/Dockerfile, where Dependabot keeps it up to date.
+models:
+  - name: Qwen3-0.6B-Replica
+    recipe: llama-server
+    replica:
+      image: ""
+      args:
+        - --model
+        - $(L8S_MODEL_DIR)/Qwen3-0.6B-Q4_0.gguf
+        - --host
+        - 0.0.0.0
+        - --port
+        - $(L8S_PORT)
+        - --parallel
+        - $(L8S_SLOTS)
+        - --ctx-size
+        - "4096"
+        - --cache-ram
+        - "0"
+        - --no-webui
+      slots: 1
+      routes: [/v1/chat/completions]
+      devices: {}
+      memoryMiB: 1536
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+        revision: 50968a4468ef4233ed78cd7c3de230dd1d61a56b
+        files:
+          Qwen3-0.6B-Q4_0.gguf: "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"
+engines:
+  - name: replica
+    model: Qwen3-0.6B-Replica
+    tags: []

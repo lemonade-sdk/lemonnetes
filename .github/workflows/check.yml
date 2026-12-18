@@ -893,6 +893,91 @@ jobs:
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3s
 
+  e2e-replicas:
+    name: End-to-end on K3s, a release of replica engines, llama-server on the CPU, with no Lemonade
+    needs: [build, lint, comment-slop]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: K3s
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh "K3s"
+          bash .github/scripts/cluster.sh k3s
+
+      - *download-build
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: The tests' Python packages, pinned by hash
+        run: |
+          source .github/scripts/annotate-failures.sh "the tests' Python packages"
+          python -m pip install --require-hashes -r tests/requirements.txt
+
+      - name: Install a release of one replica engine, then place its model's files as the Plasm playbook does
+        run: |
+          source .github/scripts/annotate-failures.sh "install"
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          install -D -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/l8s"
+          bash .github/scripts/load-image.sh k3s l8s-gateway:ci
+          kubectl create namespace lemonade
+          kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade -f tests/e2e/replicas.yaml \
+            --set "models[0].replica.image=$(grep -om1 'ghcr.io/ggml-org/llama.cpp:[^ ]*' .github/pins/Dockerfile)" \
+            --set gateway.image=l8s-gateway:ci --set service.type=ClusterIP
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/plasm.md "## Place the model's files" "$RUNNER_TEMP/place" \
+            --language bash --count 1
+          bash -euo pipefail "$RUNNER_TEMP/place/1.sh"
+          kubectl -n lemonade rollout status deploy/lemonade-replica-replica --timeout=10m
+          kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+          # A release of replicas runs no Lemonade, and holds no key of Lemonade's.
+          [ -z "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" ]
+          if kubectl -n lemonade get secret lemonade-api-key; then exit 1; fi
+
+      - name: The gateway routes to the replica, admits it one request at a time, refuses what it doesn't serve, and drains it; l8s says what runs
+        run: |
+          source .github/scripts/annotate-failures.sh "replica tests"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          l8s user add alice
+          KEY_REPLICA=$(L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h)
+          export KEY_REPLICA
+          l8s forward >"$RUNNER_TEMP/port-forward-gateway.log" 2>&1 &
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          export GATEWAY_CA=$L8S_CA
+          curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
+          l8s status | tee "$RUNNER_TEMP/status.txt"
+          grep -q '^Replica replica ' "$RUNNER_TEMP/status.txt"
+          if grep -q 'not installed' "$RUNNER_TEMP/status.txt"; then exit 1; fi
+          if refused=$(l8s models load Qwen3-0.6B-Replica 2>&1); then echo "::error::l8s models load loaded a replica's model"; exit 1; fi
+          grep -F 'is a replica model, loaded while its engines' <<< "$refused"
+          python -m pytest tests/e2e/test_replicas.py --gateway https://localhost:13308
+
+      - name: The measurement script runs end to end, on the CPU, where the GPU's readings aren't exposed
+        run: |
+          source .github/scripts/annotate-failures.sh "measure-engines.py"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h > "$RUNNER_TEMP/key.txt"
+          # The last step's l8s forward still serves the gateway at localhost.
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          pod=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=replica -o jsonpath='{.items[0].metadata.name}')
+          python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file "$RUNNER_TEMP/key.txt" \
+            --model Qwen3-0.6B-Replica --pod "lemonade/$pod" --runs 1 --long-tokens 2000 --idle-seconds 5 --note "CI, llama-server on the CPU" |
+            tee "$RUNNER_TEMP/measured.txt"
+          grep -qE '^short +[0-9]+ +[01]/1 ' "$RUNNER_TEMP/measured.txt"
+          grep -qE '^Pod CPU +[0-9.]+ cores mean' "$RUNNER_TEMP/measured.txt"
+
   readme:
     name: The README's steps, on K3s on the CPU
     runs-on: ubuntu-24.04
@@ -3115,7 +3200,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

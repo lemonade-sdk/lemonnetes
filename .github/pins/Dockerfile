@@ -17,6 +17,8 @@ FROM docker.io/k0sproject/k0s:v1.37.2-k0s.1@sha256:b315f63e2e23430e68c9fcaf14fb1
 FROM docker.io/library/ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 FROM docker.io/ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
 FROM docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+# llama-server, the replica engine the end-to-end tests run on the CPU.
+FROM ghcr.io/ggml-org/llama.cpp:server-b13449@sha256:b5197d09c3a2c93bd2b8348b4e9c1080975213ed101f3af1b96276f27ab9a30b
 FROM docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
 # Coder's, which deploy/coder/values.yaml names by the same tag and digest, as the lint job checks.
 FROM ghcr.io/coder/coder:v2.40.2@sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5

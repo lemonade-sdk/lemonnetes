@@ -97,3 +97,12 @@
 
 ["docs/playbooks/models.md"."## What restarts Lemonade"]
 "--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"
+
+["docs/playbooks/plasm.md"."## Install"]
+"l8s install --values plasm.yaml" = "Needs a Strix Halo's GPU. The e2e-replicas job installs the same chart with a replica of llama-server on the CPU"
+
+["docs/playbooks/plasm.md"."## Check it"]
+"curl --cacert" = "Needs Plasm on a Strix Halo's GPU. The e2e-replicas job's tests ask its replica through the gateway the same way"
+
+["docs/playbooks/plasm.md"."## Measure it"]
+"measure-engines.py --gateway" = "Needs a Strix Halo's GPU. The e2e-replicas job runs the same script against its replica on the CPU"
