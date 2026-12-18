@@ -915,6 +915,9 @@ jobs:
           key: buildx-${{ github.sha }}
           restore-keys: buildx-
 
+      - name: The host before Try it, which l8s uninstall leaves it as again
+        run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
+
       - name: Try it's steps as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
         timeout-minutes: 40
         run: |
@@ -1049,6 +1052,54 @@ jobs:
           [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
           # The playbook's port-forward holds the step's output open until it ends.
           pkill -f 'port-forward svc/lemonade 13308'
+
+      - name: Uninstall as written, keeping K3s, leaves only what the playbook says it keeps, and a reinstall serves alice's key again; then all of it leaves the host as before Try it
+        timeout-minutes: 20
+        env:
+          INSTALL: l8s install --cpu --image-archive gateway.tar
+        run: |
+          source .github/scripts/annotate-failures.sh "Uninstall"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1
+          grep -qx 'l8s uninstall' "$RUNNER_TEMP/uninstall/1.sh"
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          export L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz KUBECONFIG=$HOME/.config/l8s/kubeconfig
+          # The playbook's steps left the gateway off; a key is issued through it, to show keys outlast the uninstall.
+          printf 'gateway: {enabled: true}\n' > gateway-on.yaml
+          helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f gateway-on.yaml --wait --timeout 15m
+          key=$(l8s key create --user alice --expires 1h)
+          l8s uninstall --keep-k3s
+          # Nothing of the release's stays, cluster-wide or in another namespace; in lemonade, only the volume, the
+          # certificate, and the keys.
+          labeled=(-l app.kubernetes.io/instance=lemonade -o jsonpath='{range .items[*]}{.metadata.namespace}/{.kind}/{.metadata.name}{"\n"}{end}')
+          left=$( {
+            kubectl get "$(kubectl api-resources --verbs=list --namespaced=false -o name | paste -sd, -)" "${labeled[@]}"
+            kubectl get "$(kubectl api-resources --verbs=list --namespaced=true -o name | paste -sd, -)" -A "${labeled[@]}" | grep -v '^lemonade/' || true
+            kubectl -n lemonade get "$(kubectl api-resources --verbs=list --namespaced=true -o name | grep -vxE 'events|events.events.k8s.io' | paste -sd, -)" -o name |
+              grep -vxE 'persistentvolumeclaim/lemonade-models|secret/lemonade-gateway-tls|configmap/kube-root-ca.crt|serviceaccount/default|(user|session)\.l8s\.lemonade-server\.ai/.*' || true
+          } )
+          [ -z "$left" ] || { echo "::error::l8s uninstall --keep-k3s left $(paste -sd ' ' <<< "$left")"; exit 1; }
+          ! grep -qF lemonade-pods-first < <(kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding -o name) ||
+            { echo "::error::l8s uninstall --keep-k3s left the hook's copy of the policy on Lemonade's pods"; exit 1; }
+          [ -z "$(kubectl get nodes -l svccontroller.k3s.cattle.io/enablelb -o name)" ] ||
+            { echo "::error::l8s uninstall --keep-k3s left the load balancer's label on the server's Node"; exit 1; }
+          for file in registries.yaml registries.l8s.json l8s-registry-ca.crt; do
+            ! sudo test -e "/etc/rancher/k3s/$file" || { echo "::error::l8s uninstall --keep-k3s left /etc/rancher/k3s/$file, which wasn't there before Try it"; exit 1; }
+          done
+          kubectl get crd users.l8s.lemonade-server.ai sessions.l8s.lemonade-server.ai
+          $INSTALL
+          eval "$(L8S_KEY=$key l8s env)"
+          code=$(printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-all-errors --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models")
+          echo "After l8s uninstall --keep-k3s and a reinstall, alice's key from before gets $code."
+          [ "$code" = 200 ]
+          bash -euo pipefail "$RUNNER_TEMP/uninstall/1.sh"
+          bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-after.txt"
+          diff "$RUNNER_TEMP/host-before.txt" "$RUNNER_TEMP/host-after.txt" ||
+            { echo "::error::l8s uninstall left the host other than it was before Try it"; exit 1; }
+          for file in registry-ca.key registry-ca.crt; do
+            [ ! -e "$HOME/.config/l8s/$file" ] || { echo "::error::l8s uninstall left the registry's CA, $file"; exit 1; }
+          done
+          # A second run finds its work done.
+          l8s uninstall
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -1577,6 +1628,19 @@ jobs:
           Get-Job | Stop-Job
           EOF
           CHART_VERSION=$version powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/no-gateway.ps1"
+
+      - name: l8s uninstall on Rancher Desktop keeps Rancher Desktop, and in lemonade only the volume, the certificate, and the keys
+        if: matrix.doc == 'README.md'
+        timeout-minutes: 10
+        run: |
+          source .github/scripts/annotate-failures.sh "l8s uninstall on Rancher Desktop"
+          l8s=$(cygpath -u "$LOCALAPPDATA")/Programs/l8s/l8s.exe
+          said=$("$l8s" uninstall 2>&1) || { echo "$said"; exit 1; }
+          echo "$said"
+          grep -qF 'Rancher Desktop and its Kubernetes' <<< "$said"
+          left=$(kubectl -n lemonade get "$(kubectl api-resources --verbs=list --namespaced=true -o name | tr -d '\r' | grep -vxE 'events|events.events.k8s.io' | paste -sd, -)" -o name | tr -d '\r' |
+            grep -vxE 'persistentvolumeclaim/lemonade-models|secret/lemonade-gateway-tls|configmap/kube-root-ca.crt|serviceaccount/default|(user|session)\.l8s\.lemonade-server\.ai/.*' || true)
+          [ -z "$left" ] || { echo "::error::l8s uninstall left $(paste -sd ' ' <<< "$left")"; exit 1; }
 
       - name: Run it from a clone's Windows steps as written, in a clone of this commit, then an answer through the gateway they built
         if: matrix.doc == 'CONTRIBUTING.md'
@@ -2228,7 +2292,7 @@ jobs:
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2301,6 +2365,30 @@ jobs:
           [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].restartCount}')" = 0 ]
           refused=$(k run privileged --image=busybox --privileged --restart=Never --dry-run=server -- true 2>&1 || true)
           grep -q 'violates PodSecurity "restricted:latest"' <<< "$refused"
+
+      - name: l8s uninstall keeps the K3s l8s install found running, with the pod and Secret from before it, and removes Lemonnetes; then --remove-k3s removes K3s
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh "l8s uninstall over K3s it found running"
+          k() { sudo k3s kubectl "$@"; }
+          [ "$(jq -r .k3s ~/.config/l8s/config.json)" = adopted ]
+          container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
+          "$RUNNER_TEMP/l8s" uninstall 2> "$RUNNER_TEMP/uninstall.txt"
+          cat "$RUNNER_TEMP/uninstall.txt"
+          grep -qF 'K3s, which l8s install found running here' "$RUNNER_TEMP/uninstall.txt"
+          systemctl is-active --quiet k3s || { echo "::error::l8s uninstall stopped the K3s l8s install found running"; exit 1; }
+          [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')" = "$container" ] ||
+            { echo "::error::l8s uninstall took the pod that ran before l8s install"; exit 1; }
+          [ "$(k -n kube-system get secret kept -o jsonpath='{.data.value}' | base64 -d)" = l8s-kept-value ] ||
+            { echo "::error::l8s uninstall took the Secret from before l8s install"; exit 1; }
+          # Helm 4 lists releases in every status.
+          [ -z "$(helm --kubeconfig ~/.config/l8s/kubeconfig -n lemonade list -q)" ]
+          [ -z "$(k get deployment,statefulset,job -A -l app.kubernetes.io/instance=lemonade -o name)" ]
+          "$RUNNER_TEMP/l8s" uninstall --remove-k3s
+          if systemctl is-active --quiet k3s || [ -e /usr/local/bin/k3s ] || sudo test -e /var/lib/rancher/k3s; then
+            echo "::error::l8s uninstall --remove-k3s left K3s"; exit 1
+          fi
+          [ "$(jq -r '.k3s // "none"' ~/.config/l8s/config.json)" = none ]
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -2601,6 +2689,33 @@ jobs:
           timeout 360 bash -c "while docker exec l8s-join-server k3s token list | grep -q '^$id '; do sleep 5; done"
           docker exec l8s-join-host-4 systemctl restart k3s-agent
           docker exec l8s-join-server k3s kubectl wait --for=condition=Ready node/host-4 --timeout=3m
+
+      - name: l8s uninstall refuses the server while agents are joined, naming them; on host-3 it removes the agent, join's files and ufw rules, and its record of the kernel's settings; then the server goes too
+        timeout-minutes: 10
+        run: |
+          source .github/scripts/annotate-failures.sh "l8s uninstall on the hosts"
+          server() { docker exec -u alice -w /home/alice -e KUBECONFIG=/home/alice/.config/l8s/kubeconfig l8s-join-server "$@"; }
+          if refused=$(server l8s uninstall 2>&1); then echo "::error::l8s uninstall removed the server with agents joined"; exit 1; fi
+          echo "$refused"
+          grep -qF 'hosts joined this cluster as K3s agents: host-2, host-3, host-4, host-5.' <<< "$refused"
+          docker exec l8s-join-server sh -c 'test -x "$(command -v k3s)"' || { echo "::error::the refused uninstall removed K3s"; exit 1; }
+          # The hosts share the runner's kernel, so the settings host-3 recorded were the server's kubelet's; the
+          # readme job checks that the settings go back.
+          docker exec l8s-join-host-3 test -s /etc/sysctl.d/90-kubelet.conf.before
+          docker exec -u alice -w /home/alice l8s-join-host-3 l8s uninstall
+          for path in /usr/local/bin/k3s /usr/local/bin/k3s-agent-uninstall.sh /etc/rancher/k3s /etc/sysctl.d/90-kubelet.conf /etc/sysctl.d/90-kubelet.conf.before; do
+            if docker exec l8s-join-host-3 test -e "$path"; then echo "::error::$path is still on host-3"; exit 1; fi
+          done
+          if grep -q '# K3s' < <(docker exec l8s-join-host-3 ufw status); then echo "::error::l8s join's ufw rules are still on host-3"; exit 1; fi
+          grep -qF 'Status: active' < <(docker exec l8s-join-host-3 ufw status)
+          docker exec l8s-join-server k3s kubectl delete node host-3
+          server l8s uninstall --force-agents
+          for path in /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh /etc/rancher/k3s; do
+            if docker exec l8s-join-server test -e "$path"; then echo "::error::$path is still on the server"; exit 1; fi
+          done
+          # The playbook wrote the kubelet's settings itself, with no record of the kernel's before, so they stay.
+          docker exec l8s-join-server test -s /etc/sysctl.d/90-kubelet.conf ||
+            { echo "::error::l8s uninstall removed the kubelet's settings the playbook wrote, with no record to restore"; exit 1; }
 
       - name: Cluster state
         if: ${{ !success() }}

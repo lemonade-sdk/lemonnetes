@@ -1,0 +1,13 @@
+Steps that need root (each runs through sudo):
+  sudo mv -f /etc/rancher/k3s/registries.yaml.before-l8s /etc/rancher/k3s/registries.yaml
+  sudo rm -f /etc/rancher/k3s/registries.yaml.before-l8s /etc/rancher/k3s/registries.l8s.json /etc/rancher/k3s/l8s-registry-ca.crt
+  sudo systemctl restart k3s
+
+Plan:
+  [check] helm version --short is v3.14.0 or later
+  [helm]  helm uninstall lemonade --wait --cascade foreground --timeout 10m --ignore-not-found --namespace lemonade --kubeconfig /home/alice/.config/l8s/kubeconfig
+  [kube]  delete what lemonade leaves in lemonade, each if it's there: the hook Jobs and what they use; then, once its pods have ended, for at most 5 min, zot's volume, the NetworkPolicy lemonade-metrics, and the copy of the policy on Lemonade's pods, and its binding, that the chart's hook made, l8s-lemonade-lemonade-lemonade-pods-first; and once no Helm release is left in lemonade, the Secrets l8s-registry-tls and l8s-proxy
+  [kube]  remove the label svccontroller.k3s.cattle.io/enablelb=true from the server's Node, as the several-hosts playbook gives it
+  [sudo]  sudo mv -f /etc/rancher/k3s/registries.yaml.before-l8s /etc/rancher/k3s/registries.yaml
+  [sudo]  sudo rm -f /etc/rancher/k3s/registries.yaml.before-l8s /etc/rancher/k3s/registries.l8s.json /etc/rancher/k3s/l8s-registry-ca.crt
+  [sudo]  sudo systemctl restart k3s
