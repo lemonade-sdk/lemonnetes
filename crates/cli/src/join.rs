@@ -25,18 +25,19 @@ use crate::config::Settings;
 use crate::hardware::{HARDWARE, Report};
 use crate::install::{
     K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic, check_ptrace_scope, k3s_network,
-    k3s_steps, on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
+    k3s_steps, kernel_before, kernel_record, on_k3s_networks, panic_unit_here, render_gid,
+    root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
 use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
-const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
-const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
+pub const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
+pub const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
 const UFW: &str = "/etc/ufw/ufw.conf";
 /// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
 /// K3s's requirements say, with each one's ufw comment.
-const K3S_RANGES: [(&str, &str); 2] = [
+pub const K3S_RANGES: [(&str, &str); 2] = [
     ("--cluster-cidr", "K3s pods"),
     ("--service-cidr", "K3s services"),
 ];
@@ -48,7 +49,7 @@ const K3S_INTERFACES: [&str; 2] = ["cni0", "flannel-wg"];
 /// `l8s install` and the playbook make: flannel's `wireguard-native` backend, the kubelet, which
 /// metrics-server reaches, and the embedded registry's peer router and supervisor; with each
 /// port's protocol and ufw comment.
-const K3S_PORTS: [(&str, &str, &str); 3] = [
+pub const K3S_PORTS: [(&str, &str, &str); 3] = [
     ("51820", "udp", "K3s WireGuard"),
     ("10250", "tcp", "K3s kubelet"),
     ("5001,6443", "tcp", "K3s embedded registry"),
@@ -532,6 +533,8 @@ pub struct NewHost {
     pub ufw: bool,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
+    pub kernel_before: Option<String>,
     /// The proxy this host reaches the internet through, if any.
     pub proxy: Option<Proxy>,
     /// What it reports of its hardware on its Node once it joins.
@@ -552,6 +555,9 @@ impl NewHost {
             ufw: fs::read_to_string(UFW)
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
+            kernel_before: (os == Os::Linux)
+                .then(|| kernel_before(Path::new("/")))
+                .flatten(),
             proxy: Proxy::from_env(),
             report: Report::this(Path::new("/sys"), render_gid().ok()),
             registries: Existing::this()?,
@@ -680,6 +686,7 @@ pub fn plan(
         }
         before.extend(ufw_steps(lan));
     }
+    before.extend(kernel_record(host.kernel_before.as_deref()));
     before.extend(panic.steps("k3s-agent", host.panic_unit));
     let mut steps = k3s_steps(
         settings,
@@ -807,6 +814,7 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
+    use crate::install::KERNEL_DEFAULTS;
     use crate::plan::{Input, golden};
 
     fn halo() -> Report {
@@ -894,6 +902,7 @@ mod tests {
             k3s: false,
             ufw: false,
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             report: halo(),
             registries: Existing::default(),
@@ -953,6 +962,7 @@ mod tests {
     fn a_host_left_hanging_on_a_panic_by_an_earlier_join_reboots_once_joined_without_it() {
         let earlier = NewHost {
             panic_unit: true,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             ..linux()
         };
         let joined = plan(

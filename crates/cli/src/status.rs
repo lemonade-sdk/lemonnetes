@@ -21,6 +21,7 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName};
 use webpki::EndEntityCert;
 
+use crate::checks::{self, Problem, Problems};
 use crate::config::Settings;
 use crate::install::{Os, RANCHER_DESKTOP_CONTEXT};
 use crate::live::{self, Lemonade, Memory, Queue};
@@ -106,6 +107,7 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
     ));
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
     let (engines, engines_ready) = engines(client.clone(), settings, &lemonades, &queues).await?;
+    let mut problems = checks::problems(client.clone(), settings, &nodes).await;
     let certificate = match gateway_secret(client, settings).await {
         Ok(None) => String::new(),
         Ok(Some((name, secret))) => secret
@@ -113,17 +115,30 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
             .as_ref()
             .and_then(|data| data.get("tls.crt"))
             .ok_or_else(|| format!("Secret {name} has no tls.crt"))
-            .and_then(|tls| certificate_line(&tls.0, secret.annotations()))
-            .unwrap_or_else(|e| format!("Gateway certificate: unknown, {e}\n")),
+            .and_then(|tls| certificate_line(&tls.0, secret.annotations(), &name, Timestamp::now()))
+            .map_or_else(
+                |e| format!("Gateway certificate: unknown, {e}\n"),
+                |(line, problem)| {
+                    problems.extend(problem);
+                    line
+                },
+            ),
         Err(e) => format!("Gateway certificate: unknown, {e}\n"),
     };
+    let failing = problems.iter().any(|p| p.failing);
     Ok((
-        [hosts, parts, engines, certificate]
-            .into_iter()
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        hosts_ready && parts_ready && engines_ready,
+        [
+            hosts,
+            parts,
+            engines,
+            certificate,
+            Problems(&problems).to_string(),
+        ]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n"),
+        hosts_ready && parts_ready && engines_ready && !failing,
     ))
 }
 
@@ -666,8 +681,14 @@ pub async fn gateway_certificates(
 }
 
 /// When the gateway's certificate, `tls` in PEM, expires, and when to renew it: from the chart's
-/// annotation for its own certificate, or by cert-manager for one it issued.
-fn certificate_line(tls: &[u8], annotations: &BTreeMap<String, String>) -> Result<String, String> {
+/// annotation for its own certificate, or by cert-manager for one it issued; and its problem at
+/// `now`, if it has one.
+fn certificate_line(
+    tls: &[u8],
+    annotations: &BTreeMap<String, String>,
+    secret: &str,
+    now: Timestamp,
+) -> Result<(String, Option<Problem>), String> {
     let der = CertificateDer::pem_slice_iter(tls)
         .next()
         .ok_or("tls.crt holds no certificate")?
@@ -685,19 +706,21 @@ fn certificate_line(tls: &[u8], annotations: &BTreeMap<String, String>) -> Resul
         .not_after
         .to_unix_duration()
         .as_secs();
-    let renew = if let Some(after) = annotations
+    let expires = i64::try_from(expires).map_err(|e| e.to_string())?;
+    let renew_after: Option<i64> = annotations
         .get("l8s.lemonade-server.ai/renew-after")
-        .and_then(|a| a.parse().ok())
-    {
+        .and_then(|a| a.parse().ok());
+    let cert_manager = annotations.contains_key("cert-manager.io/certificate-name");
+    let renew = if let Some(after) = renew_after {
         format!("; renew from {}", date(after)?)
-    } else if annotations.contains_key("cert-manager.io/certificate-name") {
+    } else if cert_manager {
         "; cert-manager renews it".to_owned()
     } else {
         String::new()
     };
-    Ok(format!(
-        "Gateway certificate: expires {}{renew}\n",
-        date(i64::try_from(expires).map_err(|e| e.to_string())?)?
+    Ok((
+        format!("Gateway certificate: expires {}{renew}\n", date(expires)?),
+        checks::certificate_problem(expires, renew_after, cert_manager, secret, now),
     ))
 }
 
@@ -1313,6 +1336,15 @@ mod tests {
     #[test]
     fn the_gateway_s_certificate_says_when_it_expires_and_when_to_renew_it() {
         let leaf = include_bytes!("../tests/fixtures/gateway.pem");
+        let now = Timestamp::from_second(1_797_422_400).unwrap();
+        let certificate_line = |tls: &[u8], annotations: &BTreeMap<String, String>| {
+            certificate_line(tls, annotations, "lemonade-gateway-tls", now).map(
+                |(line, problem)| {
+                    assert_eq!(problem, None);
+                    line
+                },
+            )
+        };
         let annotations = |pairs: &[(&str, &str)]| {
             pairs
                 .iter()
