@@ -73,6 +73,25 @@ finally:
     if os.path.lexists(aside):
         os.rename(aside, file)
 """
+# Moves a repository's snapshot to another commit's name and points its main there, as Hugging Face's main moving
+# by a file no pin names leaves the volume.
+REPIN = """
+import os, sys
+repository, revision, older = sys.argv[1:]
+os.rename(f"{repository}/snapshots/{revision}", f"{repository}/snapshots/{older}")
+with open(f"{repository}/refs/main", "w") as main:
+    main.write(older)
+"""
+# Moves a repository aside whole for 20 s, as the download Job does when its revision pin changes, and puts it back.
+MOVE_REPOSITORY = """
+import os, sys, time
+repository, aside = sys.argv[1:]
+os.rename(repository, aside)
+try:
+    time.sleep(20)
+finally:
+    os.rename(aside, repository)
+"""
 
 
 def helm(*args: str) -> subprocess.CompletedProcess:
@@ -941,15 +960,7 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
     repository, revision = path.removesuffix(f"/{pinned}").split("/snapshots/")
     older = "1" * 40
     # The same files under an older commit, as the volume holds them once Hugging Face's main moves by a file no pin names.
-    on_the_volume(
-        "sh",
-        "-c",
-        'mv "$1/snapshots/$2" "$1/snapshots/$3" && printf %s "$3" > "$1/refs/main"',
-        "sh",
-        repository,
-        revision,
-        older,
-    )
+    on_the_volume(REPIN, repository, revision, older)
     pinning = copy.deepcopy(declared)
     pinning[0]["checkpoints"]["main"]["revision"] = revision
     engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
@@ -1080,14 +1091,9 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     missing = f"l8s: user.{name}'s main files are missing from {snapshot}"
     unloaded = f"l8s: user.{name}'s files changed since their check"
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
-    # As the download Job moves a repository aside whole when its revision pin changes, for longer than a pass.
-    moved = (
-        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; '
-        'mv "$0" "$aside" && sleep 20'
-    )
     with Load(gateway, finance_key, name, threads=2, name="repository-aside") as load:
         started = time.monotonic()
-        on_the_volume("sh", "-c", moved, snapshot.split("/snapshots/")[0])
+        on_the_volume(MOVE_REPOSITORY, snapshot.split("/snapshots/")[0], ASIDE)
         ended = time.monotonic()
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(missing) > log.count(missing), after
