@@ -1,6 +1,6 @@
 # Serve a model with Plasm
 
-[Plasm](https://github.com/ROCm/plasm) is an inference engine written in x86-64 and AMD GPU assembly, which drives the GPU through the kernel's `/dev/kfd` with no ROCm runtime. Lemonnetes runs it as a replica engine: a server of its own in a pod of its own, holding the whole GPU, behind the gateway, with no Lemonade. Plasm is new, unreleased, and unaudited, so treat this as a prototype on a prototype.
+[Plasm](https://github.com/ROCm/plasm) is an inference engine written in x86-64 and AMD GPU assembly, which drives the GPU through the kernel's `/dev/kfd` with no ROCm runtime. Lemonnetes runs it as a replica engine: a server of its own in a pod of its own, holding the whole GPU, behind the gateway, with no Lemonade ([how replica engines work](../design.md#replica-engines)). Plasm is new, unreleased, and unaudited, so treat this as a prototype on a prototype.
 
 What runs where, on one host:
 

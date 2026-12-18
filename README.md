@@ -25,7 +25,7 @@ One private AI endpoint for your team: Lemonade's easy local models, with Kubern
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
 
-Its engines are Lemonade's. On a Strix Halo's GPU, Qwen3-30B-A3B writes 80 tokens a second, one request at a time ([measured](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
+Its engines are Lemonade's, or, as a prototype, [Plasm](docs/playbooks/plasm.md)'s on a Strix Halo. On a Strix Halo's GPU, Qwen3-30B-A3B writes 80 tokens a second, one request at a time ([measured](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
 
 With 62.5 GiB for its GPU, a Strix Halo fits 7 engines of Qwen3-4B-Instruct-2507, or 3 of Qwen3-30B-A3B-Instruct-2507, at 8,192 tokens and 4 slots each, by the chart's [memory check](docs/playbooks/models.md#size-engines).
 
