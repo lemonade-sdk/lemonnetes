@@ -11,17 +11,20 @@ import time
 import pytest
 from conftest import listening
 
-# Starts a sleeper that inherits its stderr, writes the sleeper's PID to the file it's given, says it doesn't listen,
-# and exits. With "away", the sleeper leaves its process group, as stopping a process tree can miss a process.
+# Starts a sleeper that inherits its stderr, writes the sleeper's PID to the file it's given, and says it doesn't
+# listen. "within" then waits on the sleeper, as the shim waits on kubectl.exe, so stopping its tree stops the sleeper.
+# "away" exits, leaving the sleeper out of reach: in a session of its own on Linux, and on Windows, where taskkill /T
+# walks the tree only from a living parent, an orphan; only the bounded read of its stderr ends the failure then.
 FORWARD = """
 import subprocess, sys
-held = subprocess.Popen(
-    [sys.executable, "-c", "import time; time.sleep(60)"], stderr=sys.stderr, start_new_session=sys.argv[2] == "away"
-)
+away = sys.argv[2] == "away"
+held = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stderr=sys.stderr, start_new_session=away)
 with open(sys.argv[1], "w") as pid:
     pid.write(str(held.pid))
 print("Not forwarding", flush=True)
 print("error: unable to listen", file=sys.stderr, flush=True)
+if not away:
+    held.wait()
 """
 
 
