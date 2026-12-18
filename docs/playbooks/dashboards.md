@@ -23,8 +23,8 @@ kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged
 Download both charts, and check each by its SHA-256:
 
 ```bash
-curl -fsSL -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
-curl -fsSL -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
 echo "f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764  kube-prometheus-stack-94.4.0.tgz" | sha256sum -c -
 echo "f27e211a620a29e587be7b246a565abe22cb7a24812538be7dd6577453db858b  perses-0.24.1.tgz" | sha256sum -c -
 ```
@@ -39,8 +39,8 @@ helm install perses perses-0.24.1.tgz --namespace monitoring -f deploy/monitorin
 In PowerShell:
 
 ```powershell
-curl.exe -fsSL -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
-curl.exe -fsSL -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
 if ((Get-FileHash kube-prometheus-stack-94.4.0.tgz).Hash -ne "f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764") { throw "kube-prometheus-stack-94.4.0.tgz doesn't match its SHA-256" }
 if ((Get-FileHash perses-0.24.1.tgz).Hash -ne "f27e211a620a29e587be7b246a565abe22cb7a24812538be7dd6577453db858b") { throw "perses-0.24.1.tgz doesn't match its SHA-256" }
 helm install kube-prometheus-stack kube-prometheus-stack-94.4.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
