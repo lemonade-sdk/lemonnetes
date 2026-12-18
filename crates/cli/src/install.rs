@@ -249,23 +249,36 @@ impl Rocm {
         if !named {
             return Rocm::No;
         }
-        let labels: BTreeSet<Vec<String>> = given
+        let strings = |list: Option<&Value>| -> BTreeSet<String> {
+            list.and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        };
+        let models = given.get("models").or_else(|| release.get("models"));
+        let labels: BTreeSet<BTreeSet<String>> = given
             .get("engines")
             .or_else(|| release.get("engines"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .map(|engine| {
-                let mut tags: Vec<String> = engine
-                    .get("tags")
+                let tags = strings(engine.get("tags"));
+                // Control routes an engine by its tags its model is approved for, where the model says.
+                let approved = models
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(|tag| tag.as_str().map(str::to_owned))
-                    .collect();
-                tags.sort();
-                tags.dedup();
-                tags
+                    .find(|model| model.get("name") == engine.get("model"))
+                    .and_then(|model| model.get("approvedFor"));
+                match approved {
+                    Some(approved) => tags
+                        .intersection(&strings(Some(approved)))
+                        .cloned()
+                        .collect(),
+                    None => tags,
+                }
             })
             .collect();
         if labels.len() > 1 {
@@ -2971,6 +2984,20 @@ mod tests {
         assert_eq!(Rocm::of(&two, &Value::Null), Rocm::Labels);
         assert_eq!(Rocm::of(&json!({}), &two), Rocm::Labels);
         assert_eq!(Rocm::of(&labels, &two), one);
+        let approved = |finance: &str, legal: &str| {
+            json!({"backend": "rocm", "models": [
+                {"name": "m", "approvedFor": [finance]},
+                {"name": "n", "approvedFor": [legal]},
+            ], "engines": [
+                {"name": "a", "model": "m", "tags": ["finance", "legal"]},
+                {"name": "b", "model": "n", "tags": ["finance", "legal"]},
+            ]})
+        };
+        assert_eq!(
+            Rocm::of(&approved("finance", "legal"), &Value::Null),
+            Rocm::Labels
+        );
+        assert_eq!(Rocm::of(&approved("legal", "legal"), &Value::Null), one);
     }
 
     #[cfg(target_os = "linux")]

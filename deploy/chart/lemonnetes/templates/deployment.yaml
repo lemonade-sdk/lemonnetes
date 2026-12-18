@@ -94,7 +94,15 @@ memory between them; whether that also stops a Vulkan reader is untested, so any
 {{- $rocm := false }}
 {{- $labels := dict }}
 {{- range $lemonade.engines }}
-{{- $_ := set $labels (.tags | default list | uniq | sortAlpha | join ",") true }}
+{{- /* An engine serves the tags it's trusted for that its model is approved for, as control routes it. */}}
+{{- $approved := include "l8s.approvedFor" (list $ .model) | fromJsonArray }}
+{{- $label := list }}
+{{- range .tags | default list }}
+{{- if has . $approved }}
+{{- $label = append $label . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
 {{- if eq (get $backends .model) "rocm" }}
 {{- $rocm = true }}
 {{- end }}
