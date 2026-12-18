@@ -1,5 +1,5 @@
-# Only the pull-request gates read this: scan.yml's, and check.yml's on the images the repository builds. The weekly
-# scan still reports every entry.
+# The gates and the daily scan's issue skip these until each expires; the daily scan still lists every entry on the
+# Security tab, and a release's scans skip none.
 vulnerabilities:
   - id: CVE-2026-136270
     purls: ["pkg:deb/debian/libc6"]
