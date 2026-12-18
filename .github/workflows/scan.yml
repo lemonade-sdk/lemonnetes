@@ -70,7 +70,8 @@ jobs:
           chart_images() {
             local chart=$1/deploy/chart/lemonnetes
             {
-              helm template lemonade "$chart" -f "$chart/tests/all-values.yaml"
+              # A command substitution clears errexit, so a failed render has to end the list itself.
+              helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" || exit 1
               echo ---
               # all-values.yaml names the tools' images, so with hosts they run values.yaml's, the ones a person gets.
               helm template lemonade "$chart" -f "$chart/tests/hosts-values.yaml" --set renderWithoutCluster=true --set tools.enabled=true \
