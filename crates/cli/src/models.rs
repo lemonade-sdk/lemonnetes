@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use control::crd::{Model, ModelDeployment, Sampling, Thinking};
+use control::crd::{ENGINE_LABEL, EngineKind, Model, ModelDeployment, Sampling, Thinking};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{AttachParams, ListParams};
-use kube::{Api, Client};
+use kube::{Api, Client, ResourceExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -543,6 +543,15 @@ pub fn add(
     names: &[String],
     tags: &[String],
 ) -> Result<(Plan, Option<String>), String> {
+    if array(values, "models")
+        .iter()
+        .any(|m| m.get("replica").is_some())
+    {
+        return Err(format!(
+            "release {} serves replica models, and a release serves Lemonade's or replicas, not both, for now: declare a replica model in its values, as docs/playbooks/plasm.md shows",
+            settings.release
+        ));
+    }
     let mut engines = array(values, "engines");
     let mut note = None;
     if engines.is_empty() && !tags.is_empty() {
@@ -987,6 +996,19 @@ pub async fn lemonade(
         return Ok(());
     }
     let client = settings.client(false).await?;
+    let models = list_kind(
+        &Api::<Model>::namespaced(client.clone(), &settings.namespace),
+        "Models",
+    )
+    .await?;
+    let deployments = list_kind(
+        &Api::<ModelDeployment>::namespaced(client.clone(), &settings.namespace),
+        "ModelDeployments",
+    )
+    .await?;
+    if let Some(refused) = replica_refusal(settings, model, &models, &deployments) {
+        return Err(refused);
+    }
     let pods: Api<Pod> = Api::namespaced(client.clone(), &settings.namespace);
     let listed = pods
         .list(&ListParams::default().labels(&settings.selector("lemonade")))
@@ -1014,6 +1036,51 @@ pub async fn lemonade(
             failed.join(", ")
         ))
     }
+}
+
+/// Why `lemonade` can't run about `model` in a release of replicas, if it is one: a replica's model
+/// is loaded while its pod runs, and such a release runs no Lemonade.
+pub fn replica_refusal(
+    settings: &Settings,
+    model: &str,
+    models: &[Model],
+    deployments: &[ModelDeployment],
+) -> Option<String> {
+    let model = model.strip_prefix("user.").unwrap_or(model);
+    let replicas: Vec<&Model> = models
+        .iter()
+        .filter(|m| m.spec.engine == EngineKind::Replica)
+        .collect();
+    if replicas.is_empty() {
+        return None;
+    }
+    let Some(served) = replicas.iter().find(|m| m.spec.name == model) else {
+        return Some(format!(
+            "release {} runs no Lemonade: its models are replicas, each loaded while its engines' pods run",
+            settings.release
+        ));
+    };
+    let restarts: Vec<String> = deployments
+        .iter()
+        .filter(|d| Some(&d.spec.model) == served.metadata.name.as_ref())
+        .filter_map(|d| d.labels().get(ENGINE_LABEL))
+        .map(|engine| {
+            format!(
+                "kubectl -n {} rollout restart deployment/{}-replica-{engine}",
+                settings.namespace, settings.release
+            )
+        })
+        .collect();
+    Some(if restarts.is_empty() {
+        format!(
+            "{model} is a replica model, loaded while its engines' pods run, and it has no engine yet"
+        )
+    } else {
+        format!(
+            "{model} is a replica model, loaded while its engines' pods run, so Lemonade neither loads nor unloads it; to load it again, restart its engines: {}",
+            restarts.join(" and ")
+        )
+    })
 }
 
 /// Runs `command` in `pod`'s Lemonade container, passing on what it prints.
@@ -1491,6 +1558,58 @@ mod tests {
             targets(&pods, None, &elsewhere).unwrap_err(),
             "no Lemonade runs on node-c, whose engines serve the model; l8s status says why"
         );
+    }
+
+    #[test]
+    fn a_replica_model_is_never_loaded_through_lemonade_and_says_how_it_loads() {
+        let model = |object: &str, served: &str, engine: &str| -> Model {
+            serde_json::from_value(json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "Model",
+                "metadata": {"name": object},
+                "spec": {"name": served, "recipe": "plasm", "engine": engine,
+                         "checkpoints": {"main": {"checkpoint": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"}},
+                         "approvedFor": []}
+            }))
+            .unwrap()
+        };
+        let deployment: ModelDeployment = serde_json::from_value(json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "ModelDeployment",
+            "metadata": {"name": "lemonade-plasm-0f20ec7b", "labels": {"l8s.lemonade-server.ai/engine": "plasm"}},
+            "spec": {"node": "host-1", "model": "lemonade-qwen4-plasm-f75d0497", "trustedFor": []}
+        }))
+        .unwrap();
+        let settings = released();
+        let replica = model("lemonade-qwen4-plasm-f75d0497", "Qwen4-Plasm", "replica");
+        assert_eq!(
+            replica_refusal(
+                &settings,
+                "Qwen4-Plasm",
+                std::slice::from_ref(&replica),
+                &[deployment]
+            )
+            .unwrap(),
+            "Qwen4-Plasm is a replica model, loaded while its engines' pods run, so Lemonade neither loads nor unloads it; to load it again, restart its engines: kubectl -n lemonade rollout restart deployment/lemonade-replica-plasm"
+        );
+        assert_eq!(
+            replica_refusal(&settings, "Qwen3-0.6B-GGUF", &[replica], &[]).unwrap(),
+            "release lemonade runs no Lemonade: its models are replicas, each loaded while its engines' pods run"
+        );
+        let lemonade = model("lemonade-qwen3", "Qwen3-0.6B-GGUF", "lemonade");
+        assert_eq!(
+            replica_refusal(&settings, "user.Qwen3-0.6B-GGUF", &[lemonade], &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn add_refuses_lemonade_s_models_in_a_release_of_replicas() {
+        let values = json!({"models": [{"name": "Qwen4-Plasm", "recipe": "plasm", "replica": {}}]});
+        let names = ["Qwen3-0.6B-GGUF".to_owned()];
+        let refused = add(&released(), None, &values, &repository_s(), &names, &[]).unwrap_err();
+        assert!(refused.contains("serves replica models"), "{refused}");
+        assert!(refused.contains("docs/playbooks/plasm.md"), "{refused}");
     }
 
     #[test]

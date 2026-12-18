@@ -1463,13 +1463,14 @@ fn chart_steps(
     steps
 }
 
-/// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
-/// register once Lemonade's pod has their memory.
+/// Waits for each Lemonade, or each replica engine's server, then the gateway, if the release has
+/// one, then its engines, which register once Lemonade's pod has their memory.
 fn rollout_steps(installed: &Settings) -> [Step; 3] {
     [
         Step::Kube(Kube::Lemonades {
             namespace: installed.namespace.clone(),
             selector: installed.selector("lemonade"),
+            replicas: installed.selector("replica"),
         }),
         Step::Kube(Kube::Rollout {
             namespace: installed.namespace.clone(),

@@ -44,7 +44,7 @@ use kube::ResourceExt;
 use crate::config::{Flags, Settings};
 use crate::install::{Options, Os, Panic, SeveralHosts};
 use crate::people::KeySecret;
-use crate::status::{Part, Shell};
+use crate::status::Shell;
 
 #[derive(Parser)]
 #[command(
@@ -219,20 +219,8 @@ enum Command {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// Print a log: Lemonade's, the gateway's, or the model download's.
-    Logs {
-        #[arg(value_enum, default_value = "lemonade")]
-        part: Part,
-        /// Keep printing as the log grows.
-        #[arg(long, short)]
-        follow: bool,
-        /// Only the last lines.
-        #[arg(long)]
-        tail: Option<i64>,
-        /// With several hosts, the Node whose pod's log to print.
-        #[arg(long, value_name = "NODE")]
-        host: Option<String>,
-    },
+    /// Print a log: Lemonade's, the gateway's, the model download's, or a replica engine's server's.
+    Logs(status::Logs),
 }
 
 #[derive(Args)]
@@ -563,14 +551,9 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Forward { port } => {
             status::forward(settings.client(false).await?, &settings, port, dry_run).await?;
         }
-        Command::Logs {
-            part,
-            follow,
-            tail,
-            host,
-        } => {
+        Command::Logs(logs) => {
             let client = settings.client(false).await?;
-            status::logs(client, &settings, part, follow, tail, host.as_deref()).await?;
+            status::logs(client, &settings, &logs).await?;
         }
     }
     Ok(ExitCode::SUCCESS)

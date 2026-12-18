@@ -18,8 +18,8 @@ use crate::call::{
     ThinkingSwitch,
 };
 use crate::crd::{
-    EngineKind, HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool,
-    User,
+    ENGINE_LABEL, EngineKind, HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX,
+    Thinking, Tool, User,
 };
 use crate::lemonades::mib;
 use crate::sync::Mutex;
@@ -38,9 +38,6 @@ pub const STALE_AFTER: Duration = Duration::from_secs(60);
 pub const DEFAULT_MAX_SESSION_LIFETIME: Duration = Duration::from_hours(30 * 24);
 /// The kinds `Control::start` watches, one per field of `Stores`.
 const WATCHED: usize = 7;
-/// On a `ModelDeployment`, the engine it is a version of: the chart names each version of an
-/// engine anew, and labels each with the engine's name in values.
-const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
 
@@ -175,7 +172,7 @@ struct Engine {
     node_uid: Option<String>,
     /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
-    /// The engine this deployment is a version of: its `ENGINE` label, else its name.
+    /// The engine this deployment is a version of: its `ENGINE_LABEL` label, else its name.
     version_of: String,
     /// The `metadata.name` of its `Model`.
     model: String,
@@ -500,7 +497,7 @@ impl Control {
             node_seen,
             version_of: deployment
                 .labels()
-                .get(ENGINE)
+                .get(ENGINE_LABEL)
                 .cloned()
                 .unwrap_or_else(|| deployment.name_any()),
             model: spec.model.clone(),

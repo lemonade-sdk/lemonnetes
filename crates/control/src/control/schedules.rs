@@ -134,7 +134,7 @@ fn world(client: Client, placed_by_labels: bool) -> World {
             .unwrap();
     deployment
         .labels_mut()
-        .insert(super::ENGINE.to_owned(), "engine".to_owned());
+        .insert(crate::crd::ENGINE_LABEL.to_owned(), "engine".to_owned());
     let node: Node = serde_json::from_value(serde_json::json!({
         "metadata": {"name": "node", "uid": "uid-node", "labels": {HOST_KIND_LABEL: "cpu"}},
         "status": {"conditions": [{"type": "Ready", "status": "True"}]},

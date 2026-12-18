@@ -69,6 +69,10 @@ pub struct SessionSpec {
 /// The Node label a cluster admin sets to make a Node a host of a kind, which `NodeRestriction`
 /// refuses to the node's own credential.
 pub const HOST_KIND_LABEL: &str = "node-restriction.kubernetes.io/l8s-host-kind";
+/// On a `ModelDeployment`, and a replica's Deployment, pod, and Service, the engine it is a version
+/// of: the chart names each version of an engine anew, and labels each with the engine's name in
+/// values.
+pub const ENGINE_LABEL: &str = "l8s.lemonade-server.ai/engine";
 /// The prefix of the Node labels, each set to `true`, that trust a host for a tag.
 pub const TAG_LABEL_PREFIX: &str = "node-restriction.kubernetes.io/l8s-tag-";
 
