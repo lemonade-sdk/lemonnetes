@@ -436,7 +436,7 @@ enum Placed {
     Busy,
     /// An engine, with the request's place in its admission, and its slots to wait for.
     Admitted {
-        candidate: Candidate,
+        candidate: Box<Candidate>,
         place: OwnedSemaphorePermit,
         running: Arc<Semaphore>,
     },
@@ -698,7 +698,7 @@ impl Gateway {
                 .clone();
             if let Ok(place) = admitted.try_acquire_owned() {
                 return Placed::Admitted {
-                    candidate,
+                    candidate: Box::new(candidate),
                     place,
                     running,
                 };
@@ -1213,7 +1213,7 @@ impl Gateway {
                     candidate,
                     place,
                     running,
-                } => (candidate, place, running),
+                } => (*candidate, place, running),
             };
             let waiting = Waiting::begin(self, &candidate.deployment);
             let waited = if let Ok(slot) = Arc::clone(&running).try_acquire_owned() {

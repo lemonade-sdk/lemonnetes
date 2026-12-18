@@ -70,6 +70,10 @@ pub struct Candidate {
     pub endpoint: String,
     /// With a `Model` whose thinking is optional, its card's sampling for each mode.
     pub thinking: Option<ThinkingSwitch>,
+    /// A server of its own, in a pod of its own, not an engine in a Lemonade.
+    pub replica: bool,
+    /// Requests it works on at once, if its `ModelDeployment` says; otherwise the gateway's own count.
+    pub slots: Option<usize>,
 }
 
 /// A model's card's sampling for an answer without thinking and with it, as request fields.

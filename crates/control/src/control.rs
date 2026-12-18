@@ -18,7 +18,8 @@ use crate::call::{
     ThinkingSwitch,
 };
 use crate::crd::{
-    HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
+    EngineKind, HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool,
+    User,
 };
 use crate::lemonades::mib;
 use crate::sync::Mutex;
@@ -182,6 +183,9 @@ struct Engine {
     /// each tag's of its label.
     trust: Vec<(String, String)>,
     thinking: Option<ThinkingSwitch>,
+    /// A server of its own, in a pod of its own: ready by its endpoint alone.
+    replica: bool,
+    slots: Option<usize>,
 }
 
 /// The first of `trust`'s labels, as `key=value`, that `node` lacks.
@@ -202,6 +206,8 @@ impl Candidate {
             node: engine.node,
             endpoint,
             thinking: engine.thinking,
+            replica: engine.replica,
+            slots: engine.slots,
         }
     }
 }
@@ -498,13 +504,18 @@ impl Control {
             model: spec.model.clone(),
             trust,
             thinking,
+            replica: model.spec.engine == EngineKind::Replica,
+            slots: spec.slots.map(usize::from),
         })
     }
 
     /// The engine's address and port, from a ready endpoint of its Service on its node, once
-    /// the Lemonade there has registered it.
+    /// the Lemonade there has registered it; a replica's, from that endpoint alone.
     fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let endpoint = self.endpoint(deployment, engine)?;
+        if engine.replica {
+            return Ok(endpoint);
+        }
         let host = endpoint
             .rsplit_once(':')
             .map_or(endpoint.as_str(), |(h, _)| h)
@@ -1161,21 +1172,21 @@ impl Control {
         )
     }
 
-    /// The ready engines, by name, each with the address and port of its endpoint, for the
-    /// gateway to load each ahead of its first request, or `None` while the caches can't be
+    /// The ready Lemonade engines, by name, each with the address and port of its endpoint, for
+    /// the gateway to load each ahead of its first request, or `None` while the caches can't be
     /// decided from.
     pub fn ready_engines(&self) -> Option<Vec<(String, String)>> {
         self.current().ok()?;
         Some(
-            self.engines(|_| true)
+            self.engines(|e| !e.replica)
                 .into_iter()
                 .filter_map(|(engine, ready)| Some((engine.name, ready.ok()?)))
                 .collect(),
         )
     }
 
-    /// The accepted engines whose Service has a ready endpoint on their node, registered or not,
-    /// each with that endpoint, for the gateway to ask its Lemonade which engines it has
+    /// The accepted Lemonade engines whose Service has a ready endpoint on their node, registered
+    /// or not, each with that endpoint, for the gateway to ask its Lemonade which engines it has
     /// registered, or `None` while the caches can't be decided from.
     pub fn engine_endpoints(&self) -> Option<Vec<(String, String)>> {
         self.current().ok()?;
@@ -1186,7 +1197,7 @@ impl Control {
                 .state()
                 .iter()
                 .filter_map(|d| {
-                    let engine = self.engine(d).ok()?;
+                    let engine = self.engine(d).ok().filter(|e| !e.replica)?;
                     let endpoint = self.endpoint(d, &engine).ok()?;
                     Some((engine.name, endpoint))
                 })
@@ -1386,14 +1397,14 @@ impl Control {
         self.inner.registered.subscribe()
     }
 
-    /// The engine Services of the engines the caches accept, ready or not, each with the address
-    /// and port of its ready endpoint if an engine of it is ready, for the gateway to relay
+    /// The engine Services of the Lemonade engines the caches accept, ready or not, each with the
+    /// address and port of its ready endpoint if an engine of it is ready, for the gateway to relay
     /// Lemonade's own metrics from, or `None` while the caches can't be decided from.
     pub fn engine_services(&self) -> Option<BTreeMap<String, Option<String>>> {
         self.current().ok()?;
         let mut services: BTreeMap<String, Option<String>> = BTreeMap::new();
         for deployment in self.inner.stores.deployments.state() {
-            let Ok(engine) = self.engine(&deployment) else {
+            let Some(engine) = self.engine(&deployment).ok().filter(|e| !e.replica) else {
                 continue;
             };
             let Some(service) = deployment.spec.engine_service.as_ref() else {

@@ -12,7 +12,7 @@ use common::{
     World, code, denial, deployment, endpoint_slice, key_hash, model, name, node, put, remove,
     session, user, user_with_uid,
 };
-use control::crd::{HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
+use control::crd::{EngineKind, HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
 use control::{
     Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, MemoryRefusal, STALE_AFTER,
 };
@@ -1701,4 +1701,104 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
     let mut retagged = replacement();
     retagged.spec.trusted_for = vec!["finance".to_owned(), "legal".to_owned()];
     assert_eq!(after_replacement(retagged), Err(Denial::RequestCut));
+}
+
+/// A replica model, `Qwen3-0.6B-Replica`, approved for finance, and its engine on node-a,
+/// `engine-replica`, whose Service has a ready endpoint there, serving one request at a time.
+fn with_replica(world: &mut World) {
+    let mut replica = model("replica", "Qwen3-0.6B-Replica", &["finance"]);
+    replica.spec.engine = EngineKind::Replica;
+    replica.spec.routes = Some(vec!["/v1/chat/completions".to_owned()]);
+    put(&mut world.models, replica);
+    let mut engine = deployment("engine-replica", NODE, &["finance"]);
+    "replica".clone_into(&mut engine.spec.model);
+    engine.spec.slots = Some(1);
+    put(&mut world.deployments, engine);
+    put(
+        &mut world.endpoint_slices,
+        endpoint_slice("engine-replica", NODE, true),
+    );
+}
+
+#[tokio::test]
+async fn a_replica_engine_is_ready_by_its_endpoint_alone_and_no_lemonade_is_asked_of_it() {
+    let mut world = World::new();
+    with_replica(&mut world);
+    // No Lemonade has registered it, and none ever will.
+    let opened = world
+        .control
+        .open_request(&key_hash("key-a"), Some(&name("Qwen3-0.6B-Replica")))
+        .unwrap();
+    let ready: Vec<_> = opened
+        .candidates
+        .iter()
+        .map(|c| {
+            (
+                c.deployment.as_str(),
+                c.endpoint.as_str(),
+                c.replica,
+                c.slots,
+            )
+        })
+        .collect();
+    assert_eq!(ready, [("engine-replica", ENDPOINT, true, Some(1))]);
+
+    // A Lemonade engine still waits for its Lemonade's registration.
+    world.register(&[OTHER_DEPLOYMENT]);
+    assert_eq!(
+        engines_for(&world),
+        (
+            vec![OTHER_DEPLOYMENT.to_owned()],
+            vec![DEPLOYMENT.to_owned()]
+        )
+    );
+    let lemonade = &engines_for_key(&world, "key-a", MODEL)[0];
+    assert_eq!((lemonade.replica, lemonade.slots), (false, None));
+
+    // The gateway asks no Lemonade about a replica, loads it through none, and reads no metrics of
+    // Lemonade's from its Service.
+    let control = &world.control;
+    assert!(
+        control
+            .ready_engines()
+            .unwrap()
+            .iter()
+            .all(|(engine, _)| engine != "engine-replica")
+    );
+    assert!(
+        control
+            .engine_endpoints()
+            .unwrap()
+            .iter()
+            .all(|(engine, _)| engine != "engine-replica")
+    );
+    assert!(
+        !control
+            .engine_services()
+            .unwrap()
+            .contains_key("engine-replica")
+    );
+
+    // Its own readiness still decides.
+    put(
+        &mut world.endpoint_slices,
+        endpoint_slice("engine-replica", NODE, false),
+    );
+    assert_eq!(
+        code(
+            world
+                .control
+                .open_request(&key_hash("key-a"), Some(&name("Qwen3-0.6B-Replica")))
+        ),
+        ErrorCode::NotReady
+    );
+}
+
+/// The candidates a request of `key` for `model` opens with.
+fn engines_for_key(world: &World, key: &str, model: &str) -> Vec<control::Candidate> {
+    world
+        .control
+        .open_request(&key_hash(key), Some(&name(model)))
+        .unwrap()
+        .candidates
 }
