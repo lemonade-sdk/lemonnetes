@@ -301,12 +301,14 @@ def on_the_volume(program: str, *args: str) -> None:
         text=True,
     ).stdout.strip()
     try:
-        kubectl(
-            "wait",
-            pod,
-            "--for=jsonpath={.status.phase}=Succeeded",
-            "--timeout=3m",
-        )
+        deadline = time.monotonic() + 180
+        while (phase := kubectl("get", pod, "-o", "jsonpath={.status.phase}")) not in (
+            "Succeeded",
+            "Failed",
+        ):
+            assert time.monotonic() < deadline, f"{pod} is still {phase} after 3 min"
+            time.sleep(1)
+        assert phase == "Succeeded", kubectl("logs", pod)
     finally:
         kubectl("delete", pod, "--ignore-not-found")
 
