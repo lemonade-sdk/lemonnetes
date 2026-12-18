@@ -356,9 +356,15 @@ elif [ -f .demo/key-exposed ]; then
   done
 fi
 rm -f .demo/key-exposed
-"$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
-  --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
-  --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
+# Coder's terraform init downloads the providers from GitHub and doesn't retry a download; a push that fails changes nothing.
+for attempt in 1 2 3; do
+  "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
+    --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
+    --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes && break
+  [ "$attempt" -lt 3 ] || { echo "Coder didn't take the template in 3 pushes; their output, above, says why" >&2; exit 1; }
+  echo "== The template's push $attempt of 3 failed; pushing again in 15 s"
+  sleep 15
+done
 
 echo "== alice's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then
