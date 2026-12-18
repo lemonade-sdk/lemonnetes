@@ -1105,7 +1105,7 @@ jobs:
       - name: Uninstall as written, keeping K3s, leaves only what the playbook says it keeps, and a reinstall serves alice's key again; then all of it leaves the host as before Try it
         timeout-minutes: 20
         env:
-          INSTALL: l8s install --cpu --image-archive gateway.tar
+          INSTALL: l8s install --cpu --image-archive images.tar
         run: |
           source .github/scripts/annotate-failures.sh "Uninstall"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1
