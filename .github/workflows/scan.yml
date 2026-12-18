@@ -2,7 +2,7 @@ name: Image scan
 
 on:
   schedule:
-    - cron: "43 4 * * 3"
+    - cron: "43 4 * * *"
   push:
     branches: [main]
     paths:
@@ -43,6 +43,7 @@ jobs:
       release: ${{ steps.rendered.outputs.release }}
       latest: ${{ steps.rendered.outputs.latest }}
       changed: ${{ steps.rendered.outputs.changed }}
+      main: ${{ steps.rendered.outputs.main }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +85,7 @@ jobs:
           }
           images=$(chart_images .)
           main=$images
+          echo "main=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$main")" >> "$GITHUB_OUTPUT"
           # Each image the pull request adds or pins anew, with main's image of the same repository, if any, to compare.
           changed='[]'
           if [ "$EVENT" = pull_request ]; then
@@ -188,3 +190,68 @@ jobs:
           IMAGE: ${{ matrix.image }}
           BASE: ${{ matrix.base }}
         run: .github/scripts/new-findings.sh "$IMAGE" ${BASE:+"$BASE"}
+
+  # Disclosures in images no pull request changed reach people here, as one issue, not as failed pull requests.
+  report:
+    name: An issue listing main's vulnerabilities that trivyignore.yaml doesn't, each due a week after it's listed
+    needs: images
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To open, update, and close the image-scan issue.
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trivy on each of main's images, then the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGES: ${{ needs.images.outputs.main }}
+        run: |
+          mkdir "$RUNNER_TEMP/findings"
+          jq -r '.[]' <<< "$IMAGES" | while read -r image; do
+            FINDINGS=$RUNNER_TEMP/findings/$(sha256sum <<< "$image" | cut -c1-16).json .github/scripts/new-findings.sh "$image" || true
+          done
+          # A scan that failed wrote nothing, and leaves the issue as it is.
+          [ "$(find "$RUNNER_TEMP/findings" -name '*.json' | wc -l)" = "$(jq length <<< "$IMAGES")" ]
+          today=$(date -u +%F)
+          issue=$(gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
+          previous=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- findings: \(.*\) -->$/\1/p')
+          findings=$(jq -cs --argjson previous "${previous:-[]}" --arg today "$today" 'add | map(. as $f | . + {listed:
+            ([$previous[] | select(.image == $f.image and .id == $f.id and .package == $f.package)][0].listed // $today)})
+            | map(. + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})' "$RUNNER_TEMP"/findings/*.json)
+          number=$(jq -r '.number // empty' <<< "$issue")
+          if [ "$findings" = '[]' ]; then
+            [ -z "$number" ] || gh issue close "$number" --comment "Trivy finds none left in main's images: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            exit 0
+          fi
+          body=$RUNNER_TEMP/issue.md
+          {
+            echo "Trivy finds these HIGH or CRITICAL vulnerabilities with a fix in the images main's chart runs, and" \
+              "[trivyignore.yaml]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/trivyignore.yaml) doesn't list them. By each one's due date, bump its" \
+              "image, or list it in trivyignore.yaml with a statement and an expiry. The daily scan updates this issue, and" \
+              "closes it when none is left. Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "| Image | Vulnerability | Package | Installed | Fixed | Listed | Due |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            jq -r '.[] | "| `\(.image)` | \(.id) | \(.package) | \(.installed) | \(.fixed) | \(.listed) | \(.due) |"' <<< "$findings"
+            echo
+            echo "<!-- findings: $findings -->"
+          } > "$body"
+          cat "$body"
+          added=$(jq -r --argjson previous "${previous:-[]}" '.[] | select(. as $f | all($previous[];
+            [.image, .id, .package] != [$f.image, $f.id, $f.package])) | "- \(.id) in \(.package), `\(.image)`"' <<< "$findings")
+          gh label create image-scan --color B60205 --description "Fixable vulnerabilities in main's images" 2>/dev/null || true
+          if [ -z "$number" ]; then
+            gh issue create --title "Fixable vulnerabilities in main's images" --label image-scan --body-file "$body"
+          else
+            gh issue edit "$number" --body-file "$body"
+            [ -z "$added" ] || gh issue comment "$number" --body "Newly listed, due in a week:"$'\n'"$added"
+          fi
+          overdue=$(jq -r --arg today "$today" '.[] | select(.due < $today) | "\(.id) in \(.package), \(.image), due \(.due)"' <<< "$findings")
+          [ -z "$overdue" ] || { echo "::error::Past its due date: $overdue"; exit 1; }
