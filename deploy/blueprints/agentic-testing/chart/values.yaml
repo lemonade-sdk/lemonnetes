@@ -1,4 +1,6 @@
 ui:
+  # The model's first answer comes before the first browser step, and on 4 cores its prompt alone took 122 s.
+  sseReadTimeout: 900
   image:
     pullPolicy: Never
   env:

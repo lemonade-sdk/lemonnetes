@@ -87,6 +87,7 @@ You need `kubectl`, Helm, and the `l8s` CLI. Run these in a clone of the reposit
 - **A start command without `pip install`.** The chart's runs it first, for the packages the image already holds. The kustomization starts the UI alone.
 - **The browser's image,** Playwright's MCP server, by digest. The chart names both images by tag alone.
 - **No usage statistics:** `STREAMLIT_BROWSER_GATHER_USAGE_STATS=false`, so the page sends none from your browser.
+- **The UI's wait on the browser's server:** `ui.sseReadTimeout`, 900 seconds, the gateway's 300 seconds' wait for a slot and 600 for the answer, in place of 120. The UI holds one connection to Playwright's MCP server through a scenario, and its first browser step comes after the model's first answer. On a runner's 4 cores, that answer's prompt alone took 122 seconds, the connection closed with `Error in sse_reader`, and the browser opened no page.
 - **Probes for the browser's server,** which the chart has none of: it gets traffic once its port answers, and restarts after its port misses 3 checks 20 seconds apart.
 - **Memory:** 256 MiB requested for the UI, and 1 GiB at most, and 512 MiB for the browser, and 2 GiB at most, each with a tenth of a CPU, in place of the chart's 2 GiB and a CPU each. Their peaks under [Measured](#measured) were 164 MiB and 456 MiB.
 
