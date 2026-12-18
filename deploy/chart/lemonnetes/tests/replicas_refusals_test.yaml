@@ -1,0 +1,107 @@
+suite: replica engines' refusals
+templates:
+  - replicas.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  node: host-1
+  deviceGroups: [992]
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  models:
+    - &replica
+      name: Qwen3-0.6B-Replica
+      recipe: llama-server
+      replica: &block
+        image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        slots: 1
+        routes: [/v1/chat/completions]
+        memoryMiB: 1024
+      checkpoints: &checkpoints
+        main: &main
+          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+          revision: 0123456789abcdef0123456789abcdef01234567
+          files:
+            Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+tests:
+  - it: renders the replica it refuses nothing of
+    asserts:
+      - hasDocuments:
+          count: 3
+
+  - it: refuses a replica image named without its digest
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, image: "example.com/llama-server:latest"}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "replica.image is example.com/llama-server:latest: name it by its digest"
+
+  - it: refuses a replica model without its files' revision
+    set:
+      models:
+        - {<<: *replica, checkpoints: {main: {checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0", files: {Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc}}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "give checkpoints.main its revision"
+
+  - it: refuses a replica model with more than its main checkpoint
+    set:
+      models:
+        - {<<: *replica, checkpoints: {<<: *checkpoints, mmproj: *main}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "one checkpoint, main, for now"
+
+  - it: refuses a replica's flags that share a KV cache across slots
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, args: ["--kv-unified"]}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "sets llama-server's --kv-unified"
+
+  - it: refuses a replica's flags that log requests and answers
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, args: ["--log-prompts-dir", "/tmp/p"]}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "which logs requests and answers"
+
+  - it: refuses a replica's host-memory prompt cache
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, args: ["--cache-ram", "8192"]}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "--cache-ram 8192, which can restore one conversation into another"
+
+  - it: refuses Lemonade's engine settings on a replica's engine
+    set:
+      engines:
+        - {name: chat, model: Qwen3-0.6B-Replica, tags: [], ctxSize: 8192}
+    asserts:
+      - failedTemplate:
+          errorPattern: "takes no ctxSize, thinking, or hostKind"
+
+  - it: refuses replicas beside Lemonade's models, for now
+    set:
+      models:
+        - Qwen3-0.6B-GGUF
+        - *replica
+    asserts:
+      - failedTemplate:
+          errorPattern: "models mixes replica models \\(Qwen3-0.6B-Replica\\) with Lemonade's"
+
+  - it: refuses replicas on several hosts, for now
+    set:
+      hostKinds:
+        halo: {backend: vulkan, deviceGroups: [992]}
+      registry.address: 192.0.2.1:30500
+      zot.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "runs on one host only, for now"

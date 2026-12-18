@@ -7,6 +7,8 @@ backend: auto
 settings: {}
 
 # The models Lemonade serves, each pinned file by file or named from catalog.yaml: docs/playbooks/models.md.
+# Or, each with a replica block, models served by servers of their own, one pod per engine, with no
+# Lemonade: docs/playbooks/plasm.md. A release serves one kind or the other.
 models: []
 
 # The engines the gateway routes to, each a model served to keys of one set of tags. Empty: one per chat model, for no tags.

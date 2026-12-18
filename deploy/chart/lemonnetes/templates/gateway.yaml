@@ -127,11 +127,13 @@ spec:
             - name: L8S_AGENTGATEWAY_URL
               value: {{ printf "http://%s-agentgateway.%s.svc:%s/mcp" .Release.Name .Release.Namespace (include "l8s.agentgatewayPort" .) }}
             {{- end }}
+            {{- if not (include "l8s.replicaRelease" .) }}
             - name: LEMONADE_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
                   key: api-key
+            {{- end }}
           ports:
             - name: https
               containerPort: 13308

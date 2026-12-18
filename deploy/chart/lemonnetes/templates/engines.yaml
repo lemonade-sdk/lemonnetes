@@ -22,6 +22,11 @@ metadata:
 spec:
   name: {{ .name | quote }}
   recipe: {{ .recipe }}
+  {{- with .replica }}
+  engine: replica
+  routes:
+    {{- toYaml .routes | nindent 4 }}
+  {{- end }}
   source: {{ .source | default "huggingface" }}
   {{- with .recipeOptions }}
   recipeOptions:
@@ -47,8 +52,11 @@ spec:
   approvedFor: {{ include "l8s.approvedFor" (list $ .name) }}
 {{- end }}
 {{- end }}
+{{- $lemonadeEngines := list }}
 {{- range include "l8s.lemonades" . | fromJsonArray }}
-{{- range .engines }}
+{{- $lemonadeEngines = concat $lemonadeEngines .engines }}
+{{- end }}
+{{- range concat $lemonadeEngines (include "l8s.replicas" . | fromJsonArray) }}
 ---
 apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: ModelDeployment
@@ -60,6 +68,5 @@ metadata:
     l8s.lemonade-server.ai/engine: {{ .name | quote }}
 spec:
   {{- include "l8s.deploymentSpec" (list $ .) | fromJson | toYaml | nindent 2 }}
-{{- end }}
 {{- end }}
 {{- end }}

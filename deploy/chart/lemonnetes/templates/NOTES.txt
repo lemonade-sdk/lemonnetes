@@ -14,6 +14,11 @@ l8s install sets up for you; a member of the group leaves that line out:
 
 Lemonade serves only declared models: declare some, then upgrade.
 {{- end }}
+{{- if include "l8s.replicaRelease" . }}
+
+Each replica engine waits for its model's files on the models' volume: place them as
+https://github.com/lemonade-sdk/lemonnetes/blob/v{{ .Chart.Version }}/docs/playbooks/plasm.md#place-the-models-files shows.
+{{- end }}
 {{- if .Values.hostKinds }}
 {{- with include "l8s.mirrorPods" . | trim }}
 
