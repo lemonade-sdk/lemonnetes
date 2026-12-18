@@ -98,7 +98,14 @@ build() {
     k0s) docker save "$tagged" | "${k0s[@]}" ctr images import - ;;
     kind) kind load docker-image "$tagged" ;;
     minikube) minikube image load "$tagged" ;;
-    k3d) k3d image import "$tagged" --cluster "${K3D_CLUSTER:-l8s}" ;;
+    k3d)
+      # Into each node directly: through its tools node, k3d has reported success with the image on no node.
+      k3d image import "$tagged" --cluster "${K3D_CLUSTER:-l8s}" --mode direct
+      for node in $(k3d node list --no-headers | awk -v cluster="${K3D_CLUSTER:-l8s}" '$3 == cluster && ($2 == "server" || $2 == "agent") { print $1 }'); do
+        docker exec "$node" crictl inspecti "$tagged" > /dev/null ||
+          { echo "k3d's import left $tagged off $node" >&2; exit 1; }
+      done
+      ;;
   esac
   docker image rm "$tagged" > /dev/null
 }
