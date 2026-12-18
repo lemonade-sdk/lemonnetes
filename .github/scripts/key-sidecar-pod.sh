@@ -88,14 +88,16 @@ sockets=$(kubectl -n "$ns" exec deploy/client -c client -- grep -c envoy_domain_
 
 l8s key rotate --secret "$ns/l8s-key"
 start=$SECONDS
+# First the gateway refuses the old key, so a 200 from the sidecar after that carries the new one.
+until old=$(kubectl -n "$ns" exec -i deploy/client -c client -- curl -s -m 30 -o /dev/null -w '%{http_code}' -H @- \
+  --cacert /etc/l8s-ca-bundle/ca.crt https://lemonade.lemonade.svc:13308/v1/models <<< "Authorization: Bearer $key") && [ "$old" = 401 ]; do
+  [ $((SECONDS - start)) -lt 60 ] || { echo "the gateway still answers the rotated-out key with $old 60 s after l8s key rotate"; exit 1; }
+  sleep 1
+done
 until [ "$(status "$(get http://127.0.0.1:13309/v1/models)")" = 200 ]; do
   [ $((SECONDS - start)) -lt 300 ] || { echo "the sidecar still sent the old key 300 s after l8s key rotate"; exit 1; }
   sleep 5
 done
-# The old key is refused, so the 200 above carried the new one.
-old=$(kubectl -n "$ns" exec -i deploy/client -c client -- curl -s -m 30 -o /dev/null -w '%{http_code}' -H @- \
-  --cacert /etc/l8s-ca-bundle/ca.crt https://lemonade.lemonade.svc:13308/v1/models <<< "Authorization: Bearer $key")
-[ "$old" = 401 ] || { echo "the gateway answers the rotated-out key $old"; exit 1; }
 echo "the sidecar sent the rotated key $((SECONDS - start)) s after l8s key rotate, without a restart"
 
 server=$(kubectl -n "$ns" get pod -l app=server -o jsonpath='{.items[0].status.podIP}')
