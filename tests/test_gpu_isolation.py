@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 
 import pytest
 
@@ -15,6 +16,10 @@ TEMPLATE = (
     / "lemonnetes"
     / "templates"
     / "deployment.yaml"
+)
+# Lemonade's container runs the check with sh on Linux, against a sysfs of symlinks.
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the check runs in Lemonade's Linux container"
 )
 NOT_SET = "l8s: amdgpu's enforce_isolation isn't 1 on every partition"
 NO_CLEANER = "has no amdgpu cleaner shader"
@@ -114,8 +119,9 @@ def test_other_drivers_cards_and_connectors_are_not_checked(tmp_path):
     assert (ran.returncode, NO_GPU in ran.stdout) == (1, True), ran
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 def test_a_gpu_whose_value_can_t_be_read_refuses_beside_one_that_reads_1(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root reads a file whatever its mode")
     drm = tmp_path / "drm"
     card(drm, "card0", "1\n")
     card(drm, "card1", "1\n").chmod(0)
