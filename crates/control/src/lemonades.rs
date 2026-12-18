@@ -155,6 +155,7 @@ pub fn defaults_of(pod: &Pod) -> Option<&str> {
         .config_map
         .as_ref()
         .map(|c| c.name.as_str())
+        .filter(|name| !name.is_empty())
 }
 
 /// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
@@ -359,6 +360,11 @@ mod tests {
             assert_eq!(defaults_of(&pod), Some(name));
         }
         assert_eq!(defaults_of(&Pod::default()), None);
+        let unnamed: Pod = serde_json::from_value(json!({"spec": {"containers": [], "volumes": [
+            {"name": "defaults", "configMap": {"name": ""}},
+        ]}}))
+        .unwrap();
+        assert_eq!(defaults_of(&unnamed), None);
     }
 
     #[test]

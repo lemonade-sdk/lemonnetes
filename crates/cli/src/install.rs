@@ -360,6 +360,23 @@ pub struct Release {
     pub server_kind: Option<String>,
 }
 
+/// The K3s server's Node, whose host kind decides whether it runs `ROCm`: the `node` that `given`
+/// values, else the release's, `release`, name, where either gives `hostKinds`. The chart's
+/// defaults, which a release's values hold, are an empty `node` and `hostKinds`.
+fn server_node<'a>(given: &'a Value, release: &'a Value) -> Option<&'a str> {
+    let hosts = [given, release].iter().any(|values| {
+        values
+            .get("hostKinds")
+            .and_then(Value::as_object)
+            .is_some_and(|kinds| !kinds.is_empty())
+    });
+    [given, release]
+        .into_iter()
+        .filter_map(|values| values.get("node").and_then(Value::as_str))
+        .find(|node| !node.is_empty())
+        .filter(|_| hosts)
+}
+
 /// Each amdgpu GPU's `enforce_isolation` file under `sysfs`, with how many partitions it sets, one
 /// value each.
 pub fn gpu_isolation_files(sysfs: &Path) -> Vec<(PathBuf, usize)> {
@@ -981,15 +998,7 @@ impl Options {
             Value::Null
         };
         let given = crate::grow::values_of(&self.values)?;
-        let node = given
-            .get("node")
-            .or_else(|| values.get("node"))
-            .and_then(Value::as_str)
-            .filter(|_| {
-                here && [&given, &values]
-                    .iter()
-                    .any(|v| v.get("hostKinds").is_some())
-            });
+        let node = server_node(&given, &values);
         let server_kind = match (&self.server_kind, node) {
             (Some(kind), _) => Some(kind.clone()),
             (None, Some(node)) => Api::<Node>::all(settings.client(false).await?)
@@ -3017,6 +3026,27 @@ mod tests {
             GpuIsolation::Off.steps(&partitioned, Rocm::OneLabel, false),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn only_a_release_with_hosts_and_a_named_node_has_its_server_s_node_read() {
+        // As helm get values --all gives a one-host release: the chart's defaults, node "" and
+        // hostKinds {} among them.
+        let defaults: Value =
+            serde_saphyr::from_str(include_str!("../../../deploy/chart/lemonnetes/values.yaml"))
+                .unwrap();
+        let engines = json!({"engines": [{"name": "a", "model": "Qwen3-0.6B-GGUF", "tags": []}]});
+        assert_eq!(server_node(&engines, &defaults), None);
+        assert_eq!(server_node(&Value::Null, &defaults), None);
+        let mut hosts = defaults.clone();
+        hosts["node"] = json!("host-1");
+        assert_eq!(server_node(&engines, &hosts), None);
+        hosts["hostKinds"] = json!({"halo": {"backend": "rocm", "family": "gfx1151"}});
+        assert_eq!(server_node(&engines, &hosts), Some("host-1"));
+        assert_eq!(server_node(&json!({"node": ""}), &hosts), Some("host-1"));
+        let mut unnamed = hosts.clone();
+        unnamed["node"] = json!("");
+        assert_eq!(server_node(&engines, &unnamed), None);
     }
 
     #[test]
