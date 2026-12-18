@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Fails on each HIGH or CRITICAL vulnerability with a fix, outside trivyignore.yaml, that Trivy finds in IMAGE and not
+# in BASE, a vulnerability and package BASE lacks, and annotates each. Without BASE, on every one. IMAGE and BASE are
+# image references, or paths of image archives. Both scans share one Trivy database, so a disclosure that reaches both
+# fails neither. With FINDINGS set, it also writes the findings there as JSON.
+set -euo pipefail
+
+usage='usage: new-findings.sh IMAGE [BASE]'
+image=${1:?$usage}
+base=${2:-}
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+trivy=$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' "$repo/.github/pins/Dockerfile")
+cache=${RUNNER_TEMP:-/tmp}/trivy-cache
+mkdir -p "$cache"
+
+findings() {
+  local source=("$1") mount=() name=$1
+  if [ -f "$1" ]; then
+    name=${1##*/}
+    source=(--input /image.tar)
+    mount=(-v "$(realpath "$1"):/image.tar:ro")
+  fi
+  docker run --rm "${mount[@]}" -v "$cache:/root/.cache/trivy" -v "$repo/.github/trivyignore.yaml:/trivyignore.yaml:ro" "$trivy" \
+    image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /trivyignore.yaml --format json \
+    "${@:2}" "${source[@]}" |
+    jq -c --arg image "$name" '[.Results[]? | .Target as $target | .Vulnerabilities[]? | {image: $image, id: .VulnerabilityID,
+      package: .PkgName, installed: .InstalledVersion, fixed: .FixedVersion, target: $target, title: .Title}]'
+}
+
+found=$(findings "$image")
+known='[]'
+[ -z "$base" ] || known=$(findings "$base" --skip-db-update)
+new=$(jq -c --argjson known "$known" '[.[] | select([.id, .package] as $key | all($known[]; [.id, .package] != $key))]' <<< "$found")
+[ -z "${FINDINGS:-}" ] || printf '%s\n' "$new" > "$FINDINGS"
+jq -r '.[] | "::error title=\(.id) in \(.package) \(.installed)::\(.image): \(.target), fixed in \(.fixed). \(.title)"' <<< "$new"
+echo "$image: $(jq length <<< "$found") HIGH or CRITICAL with a fix outside trivyignore.yaml, $(jq length <<< "$new") of them${base:+ not in $base}"
+[ "$new" = '[]' ]
