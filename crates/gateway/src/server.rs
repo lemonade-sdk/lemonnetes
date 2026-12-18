@@ -1171,23 +1171,21 @@ impl Gateway {
         key: &KeyHash,
         model: &Name,
         until: Instant,
-        slots: usize,
     ) -> Result<Vec<Candidate>, Refusal> {
         match tokio::time::timeout_at(until, self.ready_held(key, model, None)).await {
             Ok(Ok(ready)) => Ok(ready),
             Ok(Err(reply)) => Err(reply.into()),
-            Err(_) => Err(self.stayed_full(model, slots)),
+            Err(_) => Err(self.stayed_full(model)),
         }
     }
 
-    /// The refusal of a request whose slot wait ran out, among however many engines of up to
-    /// `slots` slots each.
-    fn stayed_full(&self, model: &Name, slots: usize) -> Refusal {
+    /// The refusal of a request whose slot wait ran out, among however many engines.
+    fn stayed_full(&self, model: &Name) -> Refusal {
         Refusal::new(
             StatusCode::TOO_MANY_REQUESTS,
             "engine_busy",
             format!(
-                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {slots} slots; try again shortly",
+                "the engine serving {model} at this key's label stayed full: this request waited {} s for a slot; try again shortly",
                 self.slot_wait.as_secs(),
             ),
         )
@@ -1220,15 +1218,9 @@ impl Gateway {
         let until = Instant::now() + self.slot_wait;
         let mut room = None;
         loop {
-            let slots = opened
-                .candidates
-                .iter()
-                .map(|c| c.slots.unwrap_or(self.engine_parallel))
-                .max()
-                .unwrap_or(self.engine_parallel);
             // One slot wait in all, however many engines the request waits for.
             if Instant::now() >= until {
-                return Err(guard.refuse(self.stayed_full(model, slots)));
+                return Err(guard.refuse(self.stayed_full(model)));
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
@@ -1237,7 +1229,7 @@ impl Gateway {
                 Placed::Nowhere => return Err(guard.refuse(not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
-                        "every engine serving {model} at this key's label is full: each runs {slots} requests and has {ENGINE_WAITING} more waiting; try again shortly",
+                        "every engine serving {model} at this key's label is full: each has all its slots running and {ENGINE_WAITING} more waiting; try again shortly",
                     ))));
                 }
                 Placed::Admitted {
@@ -1264,13 +1256,13 @@ impl Gateway {
                 Waited::Slot(slot) => slot,
                 Waited::Gone => {
                     drop(place);
-                    opened.candidates = match self.reread(key, model, until, slots).await {
+                    opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
                     continue;
                 }
-                Waited::Full => return Err(guard.refuse(self.stayed_full(model, slots))),
+                Waited::Full => return Err(guard.refuse(self.stayed_full(model))),
             };
             let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
                 return Err(guard.refuse(not_ready()));
@@ -1295,7 +1287,7 @@ impl Gateway {
                     ..
                 }) => {
                     drop((place, slot));
-                    opened.candidates = match self.reread(key, model, until, slots).await {
+                    opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
@@ -4527,7 +4519,7 @@ mod tests {
                 let refusal: Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(
                     refusal["error"]["message"],
-                    "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for one of its 1 slots; try again shortly"
+                    "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for a slot; try again shortly"
                 );
                 Response::from_parts(
                     parts,
@@ -6640,7 +6632,7 @@ mod tests {
         let refusal: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             refusal["error"]["message"],
-            "every engine serving Qwen3-0.6B at this key's label is full: each runs 4 requests and has 32 more waiting; try again shortly"
+            "every engine serving Qwen3-0.6B at this key's label is full: each has all its slots running and 32 more waiting; try again shortly"
         );
         assert_eq!(refusal["error"]["code"], "engine_busy");
     }
