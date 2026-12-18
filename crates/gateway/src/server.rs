@@ -4667,6 +4667,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_replica_s_service_is_never_read_for_lemonade_s_metrics() {
+        let (control, engine) = replica(1);
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let relayed = gateway
+            .metrics(&Request::get("/metrics/lemonade").body(()).unwrap(), None)
+            .await;
+        assert_eq!(relayed.status(), StatusCode::OK);
+        let text = relayed.into_body().collect().await.unwrap().to_bytes();
+        assert!(
+            !String::from_utf8_lossy(&text).contains("lemonade-lemonade"),
+            "{text:?}"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), engine.accept())
+                .await
+                .is_err(),
+            "the gateway read the replica's metrics"
+        );
+    }
+
+    #[tokio::test]
     async fn the_metrics_port_serves_get_metrics_alone() {
         let gateway = Gateway::new(
             control().0,
