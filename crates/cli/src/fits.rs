@@ -1,7 +1,7 @@
 //! Before Helm's upgrade downloads models: what the download fetches, and whether the models fit
 //! their volume and the disk under it, and Lemonade's memory request a Node.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -457,11 +457,12 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
     ))
 }
 
-/// Each model's files in `manifests`, Helm's rendered objects, from the `ConfigMap`s Lemonade and
-/// its download read: the model's name, and its checkpoints and pins, which name the files it fetches,
-/// as the catalog or values resolve them.
-pub fn files(manifests: &[Value]) -> BTreeSet<(String, String)> {
-    let mut files = BTreeSet::new();
+/// The models' files in `manifests`, Helm's rendered objects, from the `ConfigMap`s Lemonade and its
+/// download read: each model's checkpoints, pins, and pinned revisions, which name the files it
+/// fetches, as the catalog or values resolve them, with the name of the first model that has them;
+/// models of other names with the same files share them on the volume.
+pub fn files(manifests: &[Value]) -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
     for data in manifests
         .iter()
         .filter(|m| m.get("kind").and_then(Value::as_str) == Some("ConfigMap"))
@@ -493,28 +494,28 @@ pub fn files(manifests: &[Value]) -> BTreeSet<(String, String)> {
                 })
                 .filter_map(|(_, pins)| pins.as_str())
                 .collect();
-            files.insert((
-                name.strip_prefix("user.").unwrap_or(name).to_owned(),
-                format!(
+            files
+                .entry(format!(
                     "{}\n{}",
                     model.get("checkpoints").unwrap_or(&Value::Null),
                     pins.into_iter().collect::<String>()
-                ),
-            ));
+                ))
+                .or_insert_with(|| name.strip_prefix("user.").unwrap_or(name).to_owned());
         }
     }
     files
 }
 
-/// The bytes of `now`'s files, each model's from `files`, that `other`'s don't hold, by each
-/// model's size in `sizes`, the models `now` comes from.
+/// The bytes of `now`'s files, from `files`, that `other`'s don't hold, by the size in `sizes`,
+/// the models `now` comes from, of the model each is named for.
 pub fn adding(
-    now: &BTreeSet<(String, String)>,
-    other: &BTreeSet<(String, String)>,
+    now: &BTreeMap<String, String>,
+    other: &BTreeMap<String, String>,
     sizes: &[Declared],
 ) -> u64 {
-    now.difference(other)
-        .filter_map(|(name, _)| sizes.iter().find(|m| &m.name == name)?.mib)
+    now.iter()
+        .filter(|(held, _)| !other.contains_key(*held))
+        .filter_map(|(_, name)| sizes.iter().find(|m| &m.name == name)?.mib)
         .sum::<u64>()
         << 20
 }
@@ -585,7 +586,7 @@ impl Fits {
         declared: &[Declared],
         catalog: &models::Catalog,
     ) -> Result<(), String> {
-        let total = declared.iter().filter_map(|m| m.mib).sum::<u64>() << 20;
+        let total = adding(&files(manifests), &BTreeMap::new(), declared);
         let claims: Api<PersistentVolumeClaim> =
             Api::namespaced(client.clone(), &settings.namespace);
         let existing = claims
@@ -1032,6 +1033,37 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_model_of_another_name_with_the_same_files_adds_nothing() {
+        // The catalog's Qwen3-0.6B-GGUF, under a name of its own, as the download tests' -Again.
+        let again = serde_json::json!({"name": "Qwen3-0.6B-Again", "recipe": "llamacpp", "weightsMiB": 365,
+            "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
+            "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {
+                "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}});
+        let held = |entries: Value| {
+            files(&rendered(
+                &chart(),
+                &["--set-json", &format!("models={entries}")],
+            ))
+        };
+        let sizes = [
+            Declared {
+                name: "Qwen3-0.6B-GGUF".to_owned(),
+                mib: Some(365),
+            },
+            Declared {
+                name: "Qwen3-0.6B-Again".to_owned(),
+                mib: Some(365),
+            },
+        ];
+        let deployed = held(serde_json::json!(["Qwen3-0.6B-GGUF"]));
+        let both = held(serde_json::json!(["Qwen3-0.6B-GGUF", again]));
+        assert_eq!(adding(&both, &deployed, &sizes), 0);
+        // Their files take the volume once.
+        assert_eq!(adding(&both, &BTreeMap::new(), &sizes), 365 << 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_model_pinned_to_another_revision_downloads_again() {
         let pinned = |revision: String| {
             let entry = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": 365,
@@ -1081,8 +1113,8 @@ mod tests {
                 serde_json::json!({ "models": entries }),
             )
         };
-        let added = |(now, values): &(BTreeSet<(String, String)>, Value),
-                     (deployed, _): &(BTreeSet<(String, String)>, Value)| {
+        let added = |(now, values): &(BTreeMap<String, String>, Value),
+                     (deployed, _): &(BTreeMap<String, String>, Value)| {
             adding(now, deployed, &declared(values, &catalog)) >> 20
         };
         let entries = serde_json::json!([
@@ -1153,7 +1185,7 @@ mod tests {
         ]);
         assert_eq!(added(&held(&chart(), more), &deployed), 142);
         // Against an empty volume, every model counts.
-        let none = (BTreeSet::new(), Value::Null);
+        let none = (BTreeMap::new(), Value::Null);
         assert_eq!(added(&held(&chart(), entries), &none), 2382 + 75 + 365);
     }
 
