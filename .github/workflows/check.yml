@@ -983,7 +983,7 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --language bash --count 3
           cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it/3.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
+          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
@@ -1532,7 +1532,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "Try it's Windows steps"
           trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=README step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          download="curl.exe -fsSL --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           install="l8s install "
           # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
           # names itself on the run's page.
@@ -1812,7 +1812,7 @@ jobs:
           block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
           [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
           [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
-          download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
           [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
             { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
@@ -3010,7 +3010,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "Your first hour's steps"
           dir=$RUNNER_TEMP/first-hour
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
+          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"

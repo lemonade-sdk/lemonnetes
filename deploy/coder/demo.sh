@@ -257,7 +257,7 @@ if [ -n "$server" ]; then
     : > .demo/key-exposed
   fi
 fi
-curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
 echo "bba93565fd7e55e64a258f61c419145fa07851853d19f5bf6d95bd4d7b2e20a2  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite

@@ -108,7 +108,7 @@ Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull requ
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-$arch.tar.gz
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-$arch.tar.gz
 case $arch in amd64) sum=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; arm64) sum=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; esac
 echo "$sum  helm.tar.gz" | sha256sum -c
 tar -xzf helm.tar.gz --strip-components=1 linux-$arch/helm
@@ -119,14 +119,14 @@ Put the CLI for your computer's architecture where the terminal finds it, on you
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
 sudo install l8s /usr/local/bin/
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](docs/security.md#the-clusters-own-hardening)).
 
-A package manager can install the `l8s` CLI in place of the lines before `l8s install`: on Debian or Ubuntu, `curl -fsSLO https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; or on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. The packages also come for arm64, as the `arm64` files, for an Arm computer, which runs Lemonade only with `--cpu`, as the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements) say, or manages a cluster elsewhere. The packages also install `l8s`'s completions for bash, zsh, and fish, and its manual page, `man l8s`.
+A package manager can install the `l8s` CLI in place of the lines before `l8s install`: on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; or on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. The packages also come for arm64, as the `arm64` files, for an Arm computer, which runs Lemonade only with `--cpu`, as the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements) say, or manages a cluster elsewhere. The packages also install `l8s`'s completions for bash, zsh, and fish, and its manual page, `man l8s`.
 
 Give alice a key, load the gateway's URL and certificate, and say hello. curl reads the key on its input, so it stays out of the process list other people on the computer see:
 
@@ -142,7 +142,7 @@ printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" 
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
-curl.exe -fsSL --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
 $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF

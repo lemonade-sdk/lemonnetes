@@ -59,8 +59,8 @@ Every file attached to the release, the `.deb` and `.rpm` among them, verifies t
 On a Mac, download the CLI in a terminal, with curl. macOS blocks a file a browser downloads, since the CLI isn't notarized yet. Check it against `SHA256SUMS` before it goes on your PATH. On an Intel Mac, use `l8s-macos-amd64`:
 
 ```bash
-curl -fsSLO https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-macos-arm64
-curl -fsSLO https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/SHA256SUMS
+curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-macos-arm64
+curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
 sudo install -d /usr/local/bin
 sudo install -m 0755 l8s-macos-arm64 /usr/local/bin/l8s
