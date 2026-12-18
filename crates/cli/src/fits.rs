@@ -157,9 +157,9 @@ pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64, PodSpec)> {
                     // Kubernetes takes a memory limit alone as the request too.
                     let request = c
                         .pointer("/resources/requests/memory")
-                        .or_else(|| c.pointer("/resources/limits/memory"))?
-                        .as_str()
-                        .and_then(bytes)?;
+                        .or_else(|| c.pointer("/resources/limits/memory"))
+                        // A quantity given as a number of bytes renders unquoted.
+                        .and_then(|q| q.as_str().map_or_else(|| q.as_f64(), bytes))?;
                     Some(match engines {
                         Some(engines)
                             if c.get("name").and_then(Value::as_str) == Some("lemonade") =>
@@ -908,6 +908,30 @@ mod tests {
                 "{before}{said}{after}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_quantity_given_as_a_number_of_bytes_counts_too() {
+        // Helm renders a number unquoted, as the chart's schema lets a memory request be.
+        let bytes = rendered(
+            &chart(),
+            &[
+                "--set-json",
+                r#"resources={"requests": {"memory": 8589934592}}"#,
+            ],
+        );
+        let requests = lemonade_requests(&bytes);
+        let [(name, requested, pod)] = requests.as_slice() else {
+            panic!("{requests:?}")
+        };
+        assert_eq!(name, "lemonade");
+        assert_eq!(*requested, 8.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2));
+        // Still pinned where the chart pins it.
+        assert!(
+            pod.affinity.is_some() && pod.node_selector.is_some(),
+            "{pod:?}"
+        );
     }
 
     #[cfg(target_os = "linux")]
