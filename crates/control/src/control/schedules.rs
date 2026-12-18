@@ -209,11 +209,11 @@ fn client(control: &Control, key: &KeyHash, end: End) {
     match (end, granted) {
         (End::Stream, Ok(_)) => return,
         (End::Complete, Ok(_)) => drop(control.complete_request(key, opened.request, Answer::Held)),
-        _ => drop(control.fail_request(key, opened.request)),
+        _ => drop(control.fail_request(key, opened.request, None)),
     }
     for again in [
         control.complete_request(key, opened.request, Answer::Held),
-        control.fail_request(key, opened.request),
+        control.fail_request(key, opened.request, None),
     ] {
         assert_eq!(again.unwrap_err().denial, Some(Denial::UnknownRequest));
     }
