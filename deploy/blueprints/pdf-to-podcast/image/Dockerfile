@@ -15,12 +15,14 @@
 FROM docker.io/amdenterpriseai/image-aimsb-pdf-to-podcast-application:0.3.0@sha256:7ad08461b24d798380cbf783470d14530022f0bdf5e77780197aacaf53ef9df0
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one Debian snapshot, with its security fixes, so a rebuild installs the same versions, and apt
-# checks the snapshot's signature. Move the date when a scan finds a fixed vulnerability.
+# checks the snapshot's signature. Move the date when a scan finds a fixed vulnerability. The kernel's headers go,
+# with the compilers and -dev packages that need them, which nothing here runs.
 RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T160000Z|' \
       /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot \
   && apt-get update \
   && apt-get upgrade -y \
+  && apt-get purge -y --auto-remove linux-libc-dev \
   && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/alternatives.log /var/log/dpkg.log /var/cache/ldconfig/aux-cache
 COPY requirements.txt /tmp/requirements.txt
 # docling's newer releases move its code into docling-slim, so the old docling goes first: removed after, it takes
