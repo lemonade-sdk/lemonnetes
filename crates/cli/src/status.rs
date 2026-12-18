@@ -905,17 +905,17 @@ pub fn pick(
         let yet = if part == Part::Lemonade { " yet" } else { "" };
         return Err(format!("no {name} pod in {namespace}{yet}"));
     }
-    let mut engines: Vec<&str> = pods
-        .iter()
-        .filter_map(|p| p.labels().get(ENGINE_LABEL).map(String::as_str))
-        .collect();
-    engines.sort_unstable();
-    engines.dedup();
-    if part == Part::Replica && engines.len() > 1 {
-        return Err(format!(
-            "replicas run for engines {}; pass --engine",
-            engines.join(" and ")
-        ));
+    if part == Part::Replica {
+        let engines: BTreeSet<&str> = pods
+            .iter()
+            .filter_map(|p| p.labels().get(ENGINE_LABEL).map(String::as_str))
+            .collect();
+        if engines.len() > 1 {
+            return Err(format!(
+                "replicas run for engines {}; pass --engine",
+                engines.into_iter().collect::<Vec<_>>().join(" and ")
+            ));
+        }
     }
     let node = |pod: &Pod| pod.spec.as_ref().and_then(|s| s.node_name.clone());
     let mut hosts: Vec<String> = pods.iter().filter_map(node).collect();

@@ -1066,8 +1066,9 @@ pub fn replica_refusal(
         .filter_map(|d| d.labels().get(ENGINE_LABEL))
         .map(|engine| {
             format!(
-                "kubectl -n {} rollout restart deployment/{}-replica-{engine}",
-                settings.namespace, settings.release
+                "kubectl -n {} rollout restart deployment -l {},{ENGINE_LABEL}={engine}",
+                settings.namespace,
+                settings.selector("replica")
             )
         })
         .collect();
@@ -1590,7 +1591,7 @@ mod tests {
                 &[deployment]
             )
             .unwrap(),
-            "Qwen4-Plasm is a replica model, loaded while its engines' pods run, so Lemonade neither loads nor unloads it; to load it again, restart its engines: kubectl -n lemonade rollout restart deployment/lemonade-replica-plasm"
+            "Qwen4-Plasm is a replica model, loaded while its engines' pods run, so Lemonade neither loads nor unloads it; to load it again, restart its engines: kubectl -n lemonade rollout restart deployment -l app.kubernetes.io/name=l8s,app.kubernetes.io/instance=lemonade,app.kubernetes.io/component=replica,l8s.lemonade-server.ai/engine=plasm"
         );
         assert_eq!(
             replica_refusal(&settings, "Qwen3-0.6B-GGUF", &[replica], &[]).unwrap(),
