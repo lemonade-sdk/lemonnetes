@@ -1,7 +1,7 @@
 //! Before Helm's upgrade downloads models: what the download fetches, and whether the models fit
 //! their volume and the disk under it, and Lemonade's memory request a Node.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -503,17 +503,35 @@ pub fn files(manifests: &[Value]) -> BTreeSet<(String, String)> {
     files
 }
 
-/// The bytes of `now`'s files, each model's from `files`, that `deployed`'s, those of the release's
-/// last deployed revision, don't hold, by each model's size in `sizes`, in MiB.
+/// The bytes of `now`'s files, each model's from `files`, that `other`'s don't hold, by each
+/// model's size in `sizes`, the models `now` comes from.
 pub fn adding(
     now: &BTreeSet<(String, String)>,
-    deployed: &BTreeSet<(String, String)>,
-    sizes: &BTreeMap<String, u64>,
+    other: &BTreeSet<(String, String)>,
+    sizes: &[Declared],
 ) -> u64 {
-    now.difference(deployed)
-        .filter_map(|(name, _)| sizes.get(name))
+    now.difference(other)
+        .filter_map(|(name, _)| sizes.iter().find(|m| &m.name == name)?.mib)
         .sum::<u64>()
         << 20
+}
+
+/// What an upgrade to `manifests`, Helm's rendered objects, of the models `declared`, adds to the
+/// volume, and what the volume keeps meanwhile of the files of `deployed`, the last deployed
+/// revision's objects, rendered with `values`, whose models `catalog` sizes: each side by its own
+/// sizes, as a replaced model's may differ under its name.
+pub fn adding_and_kept(
+    manifests: &[Value],
+    declared: &[Declared],
+    deployed: &[Value],
+    values: &Value,
+    catalog: &models::Catalog,
+) -> (u64, u64) {
+    let (now, before) = (files(manifests), files(deployed));
+    (
+        adding(&now, &before, declared),
+        adding(&before, &now, &self::declared(values, catalog)),
+    )
 }
 
 impl Fits {
@@ -596,16 +614,8 @@ impl Fits {
         let (adding, kept) = if existing.is_none() {
             (Some(total), 0)
         } else if let Some((deployed, values)) = deployed_release(settings)? {
-            let sizes: BTreeMap<String, u64> = declared
-                .iter()
-                .chain(&self::declared(&values, catalog))
-                .filter_map(|m| Some((m.name.clone(), m.mib?)))
-                .collect();
-            let (now, before) = (files(manifests), files(&deployed));
-            (
-                Some(adding(&now, &before, &sizes)),
-                adding(&before, &now, &sizes),
-            )
+            let (adding, kept) = adding_and_kept(manifests, declared, &deployed, &values, catalog);
+            (Some(adding), kept)
         } else {
             (None, 0)
         };
@@ -947,33 +957,58 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_replaced_model_s_files_count_against_the_volume_while_the_download_runs() {
-        let models = |name: &str| {
-            let set = format!(r#"models=["{name}"]"#);
-            files(&rendered(&chart(), &["--set-json", &set]))
-        };
-        let (before, now) = (
-            models("Qwen3-4B-Instruct-2507-GGUF"),
-            models("Qwen3-0.6B-GGUF"),
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some(chart().display().to_string()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::new(),
+                cache: PathBuf::new(),
+            },
         );
-        let sizes = BTreeMap::from([
-            ("Qwen3-4B-Instruct-2507-GGUF".to_owned(), 2382),
-            ("Qwen3-0.6B-GGUF".to_owned(), 365),
-        ]);
-        let kept = adding(&before, &now, &sizes);
-        assert_eq!(kept, 2382 << 20);
+        let catalog = models::catalog(&settings).unwrap();
+        let release = |entries: Value| {
+            let set = format!("models={entries}");
+            let values = serde_json::json!({ "models": entries });
+            (rendered(&chart(), &["--set-json", &set]), values)
+        };
+        let replaced = |(manifests, values): &(Vec<Value>, Value),
+                        (deployed, before): &(Vec<Value>, Value)| {
+            adding_and_kept(
+                manifests,
+                &declared(values, &catalog),
+                deployed,
+                before,
+                &catalog,
+            )
+        };
+        let before = release(serde_json::json!(["Qwen3-4B-Instruct-2507-GGUF"]));
+        let now = release(serde_json::json!(["Qwen3-0.6B-GGUF"]));
+        let (added, kept) = replaced(&now, &before);
+        assert_eq!((added, kept), (365 << 20, 2382 << 20));
+        // A model replaced under its name, larger now: each side counts at its own size.
+        let mine = |file: &str, mib: u64| {
+            serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": mib,
+                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0,
+                "checkpoints": {"main": {"checkpoint": format!("org/mine-GGUF:{file}"),
+                    "files": {file: "c".repeat(64)}}}}])
+        };
+        let grown = replaced(
+            &release(mine("mine-Q8_0.gguf", 4096)),
+            &release(mine("mine-Q4_0.gguf", 1024)),
+        );
+        assert_eq!(grown, (4096 << 20, 1024 << 20));
         let volume = 2.5 * 1024f64.powi(3);
         assert_eq!(
             volume_verdict(365 << 20, kept, volume, Some("ebs.csi.aws.com")),
             Err("the models take 365.0 MiB, and the volume keeps 2.3 GiB of the last deployed revision's files while the download runs, more than the models' volume, 2.5 GiB, which ebs.csi.aws.com holds it to: upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads, or give the volume more, where its storage class lets it grow".to_owned())
         );
         // Once an upgrade without the replaced model is the last deployed, the volume holds it.
+        let (_, nothing_kept) = replaced(&now, &(Vec::new(), Value::Null));
         assert_eq!(
-            volume_verdict(
-                365 << 20,
-                adding(&BTreeSet::new(), &now, &sizes),
-                volume,
-                Some("ebs.csi.aws.com")
-            ),
+            volume_verdict(365 << 20, nothing_kept, volume, Some("ebs.csi.aws.com")),
             Ok(None)
         );
     }
@@ -1022,13 +1057,8 @@ mod tests {
             )
         };
         let added = |(now, values): &(BTreeSet<(String, String)>, Value),
-                     (deployed, before): &(BTreeSet<(String, String)>, Value)| {
-            let sizes: BTreeMap<String, u64> = declared(values, &catalog)
-                .into_iter()
-                .chain(declared(before, &catalog))
-                .filter_map(|m| Some((m.name, m.mib?)))
-                .collect();
-            adding(now, deployed, &sizes) >> 20
+                     (deployed, _): &(BTreeSet<(String, String)>, Value)| {
+            adding(now, deployed, &declared(values, &catalog)) >> 20
         };
         let entries = serde_json::json!([
             "Qwen3-4B-Instruct-2507-GGUF",
