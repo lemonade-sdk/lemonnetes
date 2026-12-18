@@ -596,9 +596,9 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
             "Unless another l8s install or helm command is running on it now"
             in added.stderr
         )
-        assert f"helm -n lemonade rollback lemonade {revision}," in added.stderr, (
-            added.stderr
-        )
+        assert (
+            f"helm rollback lemonade {revision} --namespace lemonade" in added.stderr
+        ), added.stderr
         assert "rolling lemonade back" not in added.stderr, added.stderr
         held = release()
         assert held["version"] == revision + 1, (revision, held["version"])

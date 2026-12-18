@@ -2195,19 +2195,17 @@ pub fn check_release(settings: &Settings) -> Result<(), String> {
         .ok()
         .and_then(|history| serde_json::from_str(&history).ok())
         .unwrap_or_default();
-    Err(release_advice(
-        state,
-        &history,
-        &settings.release,
-        &settings.namespace,
-    ))
+    Err(release_advice(state, &history, settings))
 }
 
 /// What to say of a release Helm holds as `state`, such as `pending-upgrade`, with `history`, its
 /// revisions as `helm history -o json` lists them: how to free it, by the last revision Helm
 /// deployed, since a bare `helm rollback` returns to the one before the current, which after a
-/// stopped rollback can be the upgrade that failed.
-pub fn release_advice(state: &str, history: &[Value], release: &str, namespace: &str) -> String {
+/// stopped rollback can be the upgrade that failed. Each command reaches the cluster `settings`
+/// does, through its kubeconfig and context, as l8s's own Helm does.
+pub fn release_advice(state: &str, history: &[Value], settings: &Settings) -> String {
+    let (release, namespace) = (settings.release.as_str(), settings.namespace.as_str());
+    let helm = |args: &[&str]| helm(settings, args.iter().copied(), namespace).to_string();
     let deployed = history
         .iter()
         .rev()
@@ -2215,16 +2213,21 @@ pub fn release_advice(state: &str, history: &[Value], release: &str, namespace: 
         .and_then(|revision| revision["revision"].as_i64());
     let free = match (state, deployed) {
         ("uninstalling", _) => format!(
-            "finish the uninstall with helm -n {namespace} uninstall {release}, which keeps the models' volume"
+            "finish the uninstall with {}, which keeps the models' volume",
+            helm(&["uninstall", release])
         ),
         ("pending-upgrade" | "pending-rollback", Some(revision)) => format!(
-            "return it to revision {revision}, the last Helm deployed, with helm -n {namespace} rollback {release} {revision}, which starts Lemonade again if the upgrade stopped it"
+            "return it to revision {revision}, the last Helm deployed, with {}, which starts Lemonade again if the upgrade stopped it",
+            helm(&["rollback", release, &revision.to_string()])
         ),
         ("pending-upgrade" | "pending-rollback", None) => format!(
-            "return it to the revision you mean, from helm -n {namespace} history {release}, with helm -n {namespace} rollback {release} <revision>"
+            "return it to the revision you mean, from {}, with {} <revision>",
+            helm(&["history", release]),
+            helm(&["rollback", release])
         ),
         _ => format!(
-            "remove it with helm -n {namespace} uninstall {release}, which keeps the models' volume"
+            "remove it with {}, which keeps the models' volume",
+            helm(&["uninstall", release])
         ),
     };
     format!(
@@ -4907,48 +4910,64 @@ mod tests {
                 .map(|(status, revision)| json!({"revision": revision, "status": status}))
                 .collect()
         };
+        // l8s's own kubeconfig, which plain helm doesn't read, and a context it pinned.
+        let pinned = |namespace: &str| {
+            linux_settings(Flags {
+                kubeconfig: Some(PathBuf::from("/home/alice/.config/l8s/kubeconfig")),
+                context: Some("l8s's cluster".to_owned()),
+                namespace: Some(namespace.to_owned()),
+                ..Flags::default()
+            })
+        };
+        let flags = |namespace: &str| {
+            format!(
+                "--namespace {namespace} --kubeconfig /home/alice/.config/l8s/kubeconfig --kube-context 'l8s'\\''s cluster'"
+            )
+        };
         // A rollback that stopped after the upgrade it undid failed: a bare rollback would return to 3.
         let advice = release_advice(
             "pending-rollback",
             &history(&["superseded", "deployed", "failed", "pending-rollback"]),
-            "lemonade",
-            "lemonade",
+            &pinned("lemonade"),
         );
         assert!(
-            advice.contains(
-                "revision 2, the last Helm deployed, with helm -n lemonade rollback lemonade 2,"
-            ),
+            advice.contains(&format!(
+                "revision 2, the last Helm deployed, with helm rollback lemonade 2 {},",
+                flags("lemonade")
+            )),
             "{advice}"
         );
         let advice = release_advice(
             "pending-upgrade",
             &history(&["failed", "pending-upgrade"]),
-            "lemonade",
-            "lemonade",
+            &pinned("lemonade"),
         );
         assert!(
-            advice.contains("from helm -n lemonade history lemonade, with helm -n lemonade rollback lemonade <revision>"),
+            advice.contains(&format!(
+                "from helm history lemonade {0}, with helm rollback lemonade {0} <revision>",
+                flags("lemonade")
+            )),
             "{advice}"
         );
-        let advice = release_advice(
-            "uninstalling",
-            &history(&["uninstalling"]),
-            "lemonade",
-            "ai",
-        );
+        let advice = release_advice("uninstalling", &history(&["uninstalling"]), &pinned("ai"));
         assert!(
             advice.contains("as uninstalling")
-                && advice.contains("finish the uninstall with helm -n ai uninstall lemonade"),
+                && advice.contains(&format!(
+                    "finish the uninstall with helm uninstall lemonade {}",
+                    flags("ai")
+                )),
             "{advice}"
         );
         let advice = release_advice(
             "pending-install",
             &history(&["pending-install"]),
-            "lemonade",
-            "ai",
+            &pinned("ai"),
         );
         assert!(
-            advice.contains("remove it with helm -n ai uninstall lemonade"),
+            advice.contains(&format!(
+                "remove it with helm uninstall lemonade {}",
+                flags("ai")
+            )),
             "{advice}"
         );
     }
@@ -5130,7 +5149,9 @@ mod tests {
             "{refused}"
         );
         assert!(
-            refused.contains(&format!("helm -n {namespace} uninstall stuck")),
+            refused.contains(&format!(
+                "helm uninstall stuck --namespace {namespace} --kubeconfig "
+            )),
             "{refused}"
         );
     }
