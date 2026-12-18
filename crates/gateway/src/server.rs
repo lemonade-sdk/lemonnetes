@@ -1516,7 +1516,7 @@ impl Gateway {
             parts.status,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
         ) {
-            tracing::warn!(deployment = engine.deployment, status = %parts.status, "Lemonade refused the gateway's request");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, "the engine refused the gateway's request");
             return Err(Refusal::new(
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
@@ -1537,14 +1537,19 @@ impl Gateway {
         let streamed = media.starts_with("text/event-stream");
         // A failure whose body says nothing a client can show, as an empty one, gets the gateway's own.
         if !succeeded && !streamed && !media.starts_with("application/json") {
-            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "Lemonade answered a failure with no JSON body");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "the engine answered a failure with no JSON body");
             // An engine's failure, not a decision: the request ends as failed.
             return Err(Refusal::new(
                 parts.status,
                 "engine_error",
                 format!(
-                    "the model's engine answered {} with no JSON body to say why; l8s logs shows Lemonade's",
-                    parts.status.as_u16()
+                    "the model's engine answered {} with no JSON body to say why; {}",
+                    parts.status.as_u16(),
+                    if engine.replica {
+                        "l8s logs replica shows its server's"
+                    } else {
+                        "l8s logs shows Lemonade's"
+                    }
                 ),
             )
             .audited());
@@ -5982,6 +5987,32 @@ mod tests {
         );
         socket.write_all(rest.as_bytes()).await.unwrap();
         assert_eq!(answered(second, &engine).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_replica_s_failure_with_no_json_body_points_at_its_server_s_log() {
+        let (control, engine) = replica(1);
+        let (gateway, engine) = gateway_and_engine(control, engine);
+        let call = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        socket
+            .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\ncontent-length: 4\r\n\r\noops")
+            .await
+            .unwrap();
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains("l8s logs replica shows its server's"),
+            "{body}"
+        );
+        assert!(!body.contains("Lemonade"), "{body}");
     }
 
     #[tokio::test]
