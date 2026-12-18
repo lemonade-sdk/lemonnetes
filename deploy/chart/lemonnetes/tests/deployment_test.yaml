@@ -609,6 +609,50 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
 
+  - it: checks amdgpu's isolation where a vLLM model, which Lemonade runs on ROCm alone, shares its host with another label's engine
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: vulkan
+      models:
+        - Qwen3-0.6B-GGUF
+        - name: Qwen3-0.6B-vLLM
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                config.json: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      engines:
+        - {name: vllm, model: Qwen3-0.6B-vLLM, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+
+  - it: starts Kokoro engines of several labels on a ROCm backend without checking amdgpu's isolation, since Kokoro runs on the CPU
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: rocm
+      models: [kokoro-v1]
+      engines:
+        - {name: speech, model: kokoro-v1, tags: []}
+        - {name: speech-finance, model: kokoro-v1, tags: [finance]}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+
   - it: starts Vulkan engines of several labels without checking amdgpu's isolation, since each clears its own GPU local memory
     template: deployment.yaml
     set:

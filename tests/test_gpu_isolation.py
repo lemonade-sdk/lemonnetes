@@ -18,7 +18,8 @@ TEMPLATE = (
 )
 NOT_SET = "l8s: amdgpu's enforce_isolation isn't 1 on every partition"
 NO_CLEANER = "has no amdgpu cleaner shader"
-NO_FILE = "l8s: the host's amdgpu has no enforce_isolation"
+NO_FILE = "'s amdgpu has no enforce_isolation"
+NO_GPU = "l8s: the host has no amdgpu GPU"
 
 
 def check(drm: pathlib.Path) -> subprocess.CompletedProcess:
@@ -38,10 +39,17 @@ def check(drm: pathlib.Path) -> subprocess.CompletedProcess:
 
 
 def card(
-    drm: pathlib.Path, name: str, value: str | None, cleaner: bool = True
+    drm: pathlib.Path,
+    name: str,
+    value: str | None,
+    cleaner: bool = True,
+    driver: str = "amdgpu",
 ) -> pathlib.Path:
     device = drm / name / "device"
     device.mkdir(parents=True)
+    bound = drm.parent / "drivers" / driver
+    bound.mkdir(parents=True, exist_ok=True)
+    (device / "driver").symlink_to(bound)
     if cleaner:
         (device / "run_cleaner_shader").write_text("")
     if value is not None:
@@ -61,32 +69,57 @@ def card(
         ({"card1": "2\n"}, NOT_SET),
         ({"card1": ""}, NOT_SET),
         ({"card1": None}, NO_FILE),
+        ({}, NO_GPU),
     ],
 )
 def test_lemonade_starts_only_where_every_partition_of_every_amdgpu_gpu_isolates(
     tmp_path, cards, refused
 ):
+    drm = tmp_path / "drm"
     for name, value in cards.items():
-        card(tmp_path, name, value)
-    ran = check(tmp_path)
+        card(drm, name, value)
+    ran = check(drm)
     assert ran.returncode == (1 if refused else 0), ran
     if refused:
         assert refused in ran.stdout, ran
 
 
 def test_a_gpu_without_the_cleaner_shader_refuses_though_it_reads_1(tmp_path):
-    card(tmp_path, "card0", "1\n")
-    card(tmp_path, "card1", "1\n", cleaner=False)
-    ran = check(tmp_path)
+    drm = tmp_path / "drm"
+    card(drm, "card0", "1\n")
+    card(drm, "card1", "1\n", cleaner=False)
+    ran = check(drm)
     assert ran.returncode == 1, ran
-    assert f"{tmp_path}/card1/device {NO_CLEANER}" in ran.stdout, ran
+    assert f"{drm}/card1 {NO_CLEANER}" in ran.stdout, ran
+
+
+def test_an_amdgpu_gpu_without_the_setting_refuses_beside_one_that_reads_1(tmp_path):
+    drm = tmp_path / "drm"
+    card(drm, "card0", "1\n")
+    card(drm, "card1", None)
+    ran = check(drm)
+    assert ran.returncode == 1, ran
+    assert f"{drm}/card1{NO_FILE}" in ran.stdout, ran
+
+
+def test_other_drivers_cards_and_connectors_are_not_checked(tmp_path):
+    drm = tmp_path / "drm"
+    card(drm, "card1", "1\n")
+    card(drm, "card2", None, cleaner=False, driver="i915")
+    (drm / "card1-DP-1").mkdir()
+    assert check(drm).returncode == 0
+    no_amdgpu = tmp_path / "other" / "drm"
+    card(no_amdgpu, "card0", None, cleaner=False, driver="i915")
+    ran = check(no_amdgpu)
+    assert (ran.returncode, NO_GPU in ran.stdout) == (1, True), ran
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 def test_a_gpu_whose_value_can_t_be_read_refuses_beside_one_that_reads_1(tmp_path):
-    card(tmp_path, "card0", "1\n")
-    card(tmp_path, "card1", "1\n").chmod(0)
-    ran = check(tmp_path)
+    drm = tmp_path / "drm"
+    card(drm, "card0", "1\n")
+    card(drm, "card1", "1\n").chmod(0)
+    ran = check(drm)
     assert (ran.returncode, NOT_SET in ran.stdout) == (1, True), ran
 
 

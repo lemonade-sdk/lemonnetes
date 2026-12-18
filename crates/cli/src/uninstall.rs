@@ -311,8 +311,9 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         if let (true, Some(registries)) = (present, unmerged) {
             steps.extend(unmerged_steps(registries));
         }
-        // The release that needed the GPUs isolated is gone from the server K3s keeps running.
-        if here.has_release(options.keep_k3s) {
+        // The release that needed this host's GPUs isolated is gone from the K3s server here, which
+        // stays; a release on another cluster, as --context names, ran on its own hosts.
+        if here.k3s == (K3s::Server { present: true }) {
             steps.extend(GpuIsolation::Off.steps(
                 &here.gpu_isolation,
                 Rocm::No,
@@ -1609,8 +1610,10 @@ mod tests {
                 .find(&format!("[sudo]  sudo rm -f {GPU_ISOLATION_RULE}"))
                 .unwrap_or_else(|| panic!("{kept}"));
             assert!(reset < removed, "{kept}");
-            let none = plan(&host(SERVER, false), options, &ours()).to_string();
-            assert!(!none.contains("enforce_isolation"), "{none}");
+            for here in [host(SERVER, false), host(K3s::Elsewhere, true)] {
+                let none = plan(&here, options, &settings(None, Some("remote"))).to_string();
+                assert!(!none.contains("enforce_isolation"), "{none}");
+            }
         }
     }
 

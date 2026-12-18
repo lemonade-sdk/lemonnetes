@@ -89,6 +89,12 @@ memory between them; whether that also stops a Vulkan reader is untested, so any
 {{- if and (not $backend) (not $lemonade.host) }}
 {{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) }}
 {{- end }}
+{{- /* Kokoro runs on the CPU whatever the host's backend, and Lemonade runs vLLM on ROCm alone (its vLLM guide). */}}
+{{- if eq .recipe "kokoro" }}
+{{- $backend = "cpu" }}
+{{- else if and (eq .recipe "vllm") (not $backend) }}
+{{- $backend = "rocm" }}
+{{- end }}
 {{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}
 {{- end }}
 {{- $rocm := false }}
@@ -289,14 +295,19 @@ spec:
               {{- /* amdgpu limits a GPU to one process at a time, and clears its local memory between them, only with its cleaner shader, which it then lists. */}}
               drm=/sys/class/drm
               found=
-              for isolation in "$drm"/card*/device/enforce_isolation; do
-                [ -e "$isolation" ] || continue
+              for card in "$drm"/card*; do
+                driver=$(readlink "$card/device/driver" 2>/dev/null) || continue
+                [ "${driver##*/}" = amdgpu ] || continue
                 found=1
-                if [ ! -e "${isolation%/*}/run_cleaner_shader" ]; then
-                  echo "l8s: ${isolation%/*} has no amdgpu cleaner shader, so enforce_isolation can't clear a ROCm engine's GPU local memory before another label's engine runs: update the kernel and the GPU's firmware, or serve one label's engines on this host"
+                if [ ! -e "$card/device/enforce_isolation" ]; then
+                  echo "l8s: $card's amdgpu has no enforce_isolation, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory: update the kernel, or serve one label's engines on this host"
                   exit 1
                 fi
-                values=$(cat "$isolation") || values=
+                if [ ! -e "$card/device/run_cleaner_shader" ]; then
+                  echo "l8s: $card has no amdgpu cleaner shader, so enforce_isolation can't clear a ROCm engine's GPU local memory before another label's engine runs: update the kernel and the GPU's firmware, or serve one label's engines on this host"
+                  exit 1
+                fi
+                values=$(cat "$card/device/enforce_isolation") || values=
                 if [ -z "$values" ] || printf '%s\n' $values | grep -qvx 1; then
                   echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here can read a ROCm engine's GPU local memory. On the host, set it now:"
                   echo "  for f in /sys/class/drm/card*/device/enforce_isolation; do v=\$(sed s/[0-3]/1/g \"\$f\"); echo \"\$v\" | sudo tee \"\$f\"; done"
@@ -306,7 +317,7 @@ spec:
                 fi
               done
               if [ -z "$found" ]; then
-                echo "l8s: the host's amdgpu has no enforce_isolation, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory: update the kernel, or serve one label's engines on this host"
+                echo "l8s: the host has no amdgpu GPU, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory"
                 exit 1
               fi
               {{- end }}
