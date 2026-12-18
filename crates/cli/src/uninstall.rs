@@ -976,15 +976,20 @@ pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> 
             {
                 continue;
             }
-            let listed = Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
+            let listed = match Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
                 .list(&ListParams::default())
                 .await
-                .map_err(|e| {
-                    format!(
+            {
+                Ok(listed) => listed,
+                // Its definition went since discovery, and every object of the kind with it.
+                Err(kube::Error::Api(status)) if status.code == 404 => continue,
+                Err(e) => {
+                    return Err(format!(
                         "listing the {}s in {name}, to tell whether it's empty: {e}",
                         kind.kind
-                    )
-                })?;
+                    ));
+                }
+            };
             left.extend(
                 listed
                     .items
