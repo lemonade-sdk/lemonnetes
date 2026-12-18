@@ -363,7 +363,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'grep -qvx 1; then\n *echo "l8s: set amdgpu''s enforce_isolation to 1 on the host[^\n]*\n *exit 1\n'
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n'
         documentSelector:
           path: metadata.name
           value: lemonade-host-a

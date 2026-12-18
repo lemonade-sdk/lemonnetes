@@ -84,7 +84,12 @@ measured for each, so engines of different labels there need amdgpu to run one p
 memory between them; whether that also stops a Vulkan reader is untested, so any other label counts. */}}
 {{- $backends := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
-{{- $_ := set $backends .name (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | default $lemonade.backend | toString) }}
+{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) }}
+{{- /* On one host, whisper.cpp's and stable-diffusion.cpp's own settings pick theirs, as l8s.files passes them to Lemonade. */}}
+{{- if and (not $backend) (not $lemonade.host) }}
+{{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) }}
+{{- end }}
+{{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}
 {{- end }}
 {{- $rocm := false }}
 {{- $labels := dict }}
@@ -273,12 +278,27 @@ spec:
                 exit 1
               fi
               {{- if $isolated }}
+              {{- /* amdgpu limits a GPU to one process at a time, and clears its local memory between them, only with its cleaner shader, which it then lists. */}}
               drm=/sys/class/drm
-              isolation=$(cat "$drm"/card*/device/enforce_isolation 2>/dev/null || true)
-              if [ -z "$isolation" ]; then
-                echo "l8s: the host's amdgpu has no enforce_isolation, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory"
-              elif printf '%s\n' $isolation | grep -qvx 1; then
-                echo "l8s: set amdgpu's enforce_isolation to 1 on the host, now with echo 1 | sudo tee /sys/class/drm/card*/device/enforce_isolation, and from each boot with echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", ATTR{enforce_isolation}=\"1\"' | sudo tee /etc/udev/rules.d/90-l8s-gpu-isolation.rules, as l8s install does on a ROCm server; otherwise engines of different labels here can read a ROCm engine's GPU local memory"
+              found=
+              for isolation in "$drm"/card*/device/enforce_isolation; do
+                [ -e "$isolation" ] || continue
+                found=1
+                if [ ! -e "${isolation%/*}/run_cleaner_shader" ]; then
+                  echo "l8s: ${isolation%/*} has no amdgpu cleaner shader, so enforce_isolation can't clear a ROCm engine's GPU local memory before another label's engine runs: update the kernel and the GPU's firmware, or serve one label's engines on this host"
+                  exit 1
+                fi
+                values=$(cat "$isolation") || values=
+                if [ -z "$values" ] || printf '%s\n' $values | grep -qvx 1; then
+                  echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here can read a ROCm engine's GPU local memory. On the host, set it now:"
+                  echo "  for f in /sys/class/drm/card*/device/enforce_isolation; do v=\$(sed s/[0-3]/1/g \"\$f\"); echo \"\$v\" | sudo tee \"\$f\"; done"
+                  echo "and from each boot, as l8s install does on a ROCm server:"
+                  echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-l8s-gpu-isolation.rules"
+                  exit 1
+                fi
+              done
+              if [ -z "$found" ]; then
+                echo "l8s: the host's amdgpu has no enforce_isolation, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory: update the kernel, or serve one label's engines on this host"
                 exit 1
               fi
               {{- end }}

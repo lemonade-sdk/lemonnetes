@@ -36,7 +36,7 @@ use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
     GATEWAY_ARCHIVE, GPU_ISOLATION_RULE, GpuIsolation, K3S_ADMISSION, K3S_AUDIT_POLICY,
     K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
-    RANCHER_DESKTOP_CONTEXT, gpu_isolation_files, helm, kubelet_runs,
+    RANCHER_DESKTOP_CONTEXT, Rocm, gpu_isolation_files, helm, kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
@@ -311,6 +311,14 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         if let (true, Some(registries)) = (present, unmerged) {
             steps.extend(unmerged_steps(registries));
         }
+        // The release that needed the GPUs isolated is gone from the server K3s keeps running.
+        if here.has_release(options.keep_k3s) {
+            steps.extend(GpuIsolation::Off.steps(
+                &here.gpu_isolation,
+                Rocm::No,
+                here.gpu_isolation_rule,
+            ));
+        }
         // Whatever changed, as a run after one whose restart failed changes nothing.
         if present && options.keep_k3s == KeepK3s::Restarted {
             steps.push(Step::Run(Run::root(here.restart())));
@@ -370,7 +378,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
     }
-    steps.extend(GpuIsolation::Off.steps(&here.gpu_isolation, false, here.gpu_isolation_rule));
+    steps.extend(GpuIsolation::Off.steps(&here.gpu_isolation, Rocm::No, here.gpu_isolation_rule));
     if joined {
         steps.push(Step::JoinFirewall);
         if here.timesyncd {
@@ -1587,6 +1595,27 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn keeping_k3s_it_still_runs_gpu_processes_at_once_again_with_the_release_gone() {
+        for keep_k3s in [KeepK3s::Yes, KeepK3s::Restarted] {
+            let options = Options {
+                keep_k3s,
+                ..Options::default()
+            };
+            let kept = plan(&host(SERVER, true), options, &ours()).to_string();
+            let reset = kept
+                .find("[sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]")
+                .unwrap_or_else(|| panic!("{kept}"));
+            let removed = kept
+                .find(&format!("[sudo]  sudo rm -f {GPU_ISOLATION_RULE}"))
+                .unwrap_or_else(|| panic!("{kept}"));
+            assert!(reset < removed, "{kept}");
+            let none = plan(&host(SERVER, false), options, &ours()).to_string();
+            assert!(!none.contains("enforce_isolation"), "{none}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn once_k3s_is_gone_a_rerun_finishes_the_host_files_alone() {
         golden(
             "uninstall-linux-after-k3s",
@@ -1678,7 +1707,11 @@ mod tests {
         fs::write(&isolation, "0\n").unwrap();
         run_as_root(
             &root,
-            &GpuIsolation::On.steps(&gpu_isolation_files(&root.join("sys")), true, false),
+            &GpuIsolation::On.steps(
+                &gpu_isolation_files(&root.join("sys")),
+                Rocm::OneLabel,
+                false,
+            ),
         );
         let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
         assert_eq!(fs::read_to_string(&rule).unwrap(), GPU_ISOLATION_UDEV);

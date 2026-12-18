@@ -3,8 +3,8 @@ Steps that need root (each runs through sudo):
   sudo systemctl disable --now l8s-no-panic-reboot.service
   sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   sudo systemctl daemon-reload
-  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules
   sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]
+  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules
   sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here
   sudo rm -f /etc/systemd/timesyncd.conf.d/l8s.conf
   sudo systemctl restart systemd-timesyncd
@@ -15,8 +15,8 @@ Plan:
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   [sudo]  sudo systemctl daemon-reload
-  [sudo]  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules
   [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]
+  [sudo]  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules
   [sudo]  sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here
   [sudo]  sudo rm -f /etc/systemd/timesyncd.conf.d/l8s.conf
   [sudo]  sudo systemctl restart systemd-timesyncd

@@ -1,6 +1,7 @@
 """The check that stops a host's Lemonade when its ROCm engines serve more than one label and amdgpu
 doesn't isolate GPU processes, run as Lemonade's container runs it, on a sysfs tree made here."""
 
+import os
 import pathlib
 import re
 import subprocess
@@ -15,7 +16,9 @@ TEMPLATE = (
     / "templates"
     / "deployment.yaml"
 )
-REFUSED = "l8s: set amdgpu's enforce_isolation to 1 on the host"
+NOT_SET = "l8s: amdgpu's enforce_isolation isn't 1 on every partition"
+NO_CLEANER = "has no amdgpu cleaner shader"
+NO_FILE = "l8s: the host's amdgpu has no enforce_isolation"
 
 
 def check(drm: pathlib.Path) -> subprocess.CompletedProcess:
@@ -34,30 +37,66 @@ def check(drm: pathlib.Path) -> subprocess.CompletedProcess:
     )
 
 
+def card(
+    drm: pathlib.Path, name: str, value: str | None, cleaner: bool = True
+) -> pathlib.Path:
+    device = drm / name / "device"
+    device.mkdir(parents=True)
+    if cleaner:
+        (device / "run_cleaner_shader").write_text("")
+    if value is not None:
+        (device / "enforce_isolation").write_text(value)
+    return device / "enforce_isolation"
+
+
 @pytest.mark.parametrize(
     ("cards", "refused"),
     [
-        ({"card1": "0\n"}, True),
-        ({"card1": "1\n"}, False),
-        ({"card0": "1\n", "card1": "0\n"}, True),
-        ({"card0": "1\n", "card1": "1\n"}, False),
-        ({"card1": "1 1\n"}, False),
-        ({"card1": "1 0\n"}, True),
-        ({"card1": "2\n"}, True),
+        ({"card1": "0\n"}, NOT_SET),
+        ({"card1": "1\n"}, None),
+        ({"card0": "1\n", "card1": "0\n"}, NOT_SET),
+        ({"card0": "1\n", "card1": "1\n"}, None),
+        ({"card1": "1 1\n"}, None),
+        ({"card1": "1 0\n"}, NOT_SET),
+        ({"card1": "2\n"}, NOT_SET),
+        ({"card1": ""}, NOT_SET),
+        ({"card1": None}, NO_FILE),
     ],
 )
-def test_lemonade_starts_only_where_every_amdgpu_device_isolates(
+def test_lemonade_starts_only_where_every_partition_of_every_amdgpu_gpu_isolates(
     tmp_path, cards, refused
 ):
-    for card, value in cards.items():
-        (tmp_path / card / "device").mkdir(parents=True)
-        (tmp_path / card / "device" / "enforce_isolation").write_text(value)
+    for name, value in cards.items():
+        card(tmp_path, name, value)
     ran = check(tmp_path)
-    assert (ran.returncode, REFUSED in ran.stdout) == (int(refused), refused), ran
+    assert ran.returncode == (1 if refused else 0), ran
+    if refused:
+        assert refused in ran.stdout, ran
 
 
-def test_a_kernel_without_enforce_isolation_starts_lemonade_saying_so(tmp_path):
-    (tmp_path / "card1" / "device").mkdir(parents=True)
+def test_a_gpu_without_the_cleaner_shader_refuses_though_it_reads_1(tmp_path):
+    card(tmp_path, "card0", "1\n")
+    card(tmp_path, "card1", "1\n", cleaner=False)
     ran = check(tmp_path)
-    assert ran.returncode == 0, ran
-    assert "the host's amdgpu has no enforce_isolation" in ran.stdout, ran
+    assert ran.returncode == 1, ran
+    assert f"{tmp_path}/card1/device {NO_CLEANER}" in ran.stdout, ran
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_gpu_whose_value_can_t_be_read_refuses_beside_one_that_reads_1(tmp_path):
+    card(tmp_path, "card0", "1\n")
+    card(tmp_path, "card1", "1\n").chmod(0)
+    ran = check(tmp_path)
+    assert (ran.returncode, NOT_SET in ran.stdout) == (1, True), ran
+
+
+def test_the_refusal_s_commands_set_every_partition_of_every_gpu(tmp_path):
+    drm = tmp_path / "sys" / "class" / "drm"
+    files = [card(drm, "card0", "0 0 0\n"), card(drm, "card1", "0\n")]
+    ran = check(drm)
+    now = ran.stdout.splitlines()[1].strip()
+    assert now.startswith("for f in /sys/class/drm/card*/"), ran
+    command = now.replace("/sys/class/drm", str(drm)).replace("sudo ", "")
+    subprocess.run(["sh", "-c", command], check=True, capture_output=True)
+    assert [file.read_text() for file in files] == ["1 1 1\n", "1\n"]
+    assert check(drm).returncode == 0
