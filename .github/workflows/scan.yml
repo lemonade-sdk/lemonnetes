@@ -196,6 +196,10 @@ jobs:
     name: An issue listing main's vulnerabilities that trivyignore.yaml doesn't, each due a week after it's listed
     needs: images
     if: github.event_name != 'pull_request'
+    # One run at a time reads and writes the issue, so a push's and the schedule's can't open two or undo each other.
+    concurrency:
+      group: image-scan-issue
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
