@@ -23,8 +23,8 @@ spec:
 {{- if not .Values.metrics.namespace }}
 {{- fail "metrics.gatewayPodMonitor needs metrics.namespace, your Prometheus's namespace, whose pods alone reach the gateway's metrics" }}
 {{- end }}
-{{- /* Only against a cluster, which the namespace's default ServiceAccount shows to a namespace admin, or before the namespace exists, the API server's EndpointSlice; helm template and lint have no such capabilities. */}}
-{{- if and (or (lookup "v1" "ServiceAccount" .Release.Namespace "default") (lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "kubernetes")) (not (and (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PodMonitor") (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule"))) }}
+{{- /* Only against a cluster: its discovery, which anyone may read, lists each kind, as v1/ServiceAccount; helm template and lint list API versions alone. */}}
+{{- if and (.Capabilities.APIVersions.Has "v1/ServiceAccount") (not (and (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PodMonitor") (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule"))) }}
 {{- fail "metrics.gatewayPodMonitor needs the Prometheus Operator, whose PodMonitor and PrometheusRule (monitoring.coreos.com/v1) this cluster doesn't serve: install it as docs/playbooks/dashboards.md says, then install again, or set metrics.gatewayPodMonitor=false" }}
 {{- end }}
 ---
