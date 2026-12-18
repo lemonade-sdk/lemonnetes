@@ -195,7 +195,8 @@ jobs:
   report:
     name: An issue listing main's vulnerabilities that trivyignore.yaml doesn't, each due a week after it's listed
     needs: images
-    if: github.event_name != 'pull_request'
+    # Main's images only: a run dispatched on another branch renders that branch's chart.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     # One run at a time reads and writes the issue, so a push's and the schedule's can't open two or undo each other.
     concurrency:
       group: image-scan-issue
