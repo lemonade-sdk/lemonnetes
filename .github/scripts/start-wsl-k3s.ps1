@@ -41,7 +41,9 @@ $server = Join-Path $dir 'k3s-server.sh'
 [IO.File]::WriteAllText($server, "mount --make-rshared /`nexec k3s server --disable=traefik $networks --tls-san $address --write-kubeconfig-mode=0644 >>/var/log/k3s.log 2>&1`n")
 $wslDir = wsl.exe -d $Distro -u root -e wslpath -a $dir
 if ($LASTEXITCODE -ne 0) { throw "wslpath exited $LASTEXITCODE" }
-wsl.exe -d $Distro -u root -e env "INSTALL_K3S_VERSION=$k3sVersion" INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true sh "$wslDir/k3s-install.sh"
+$curlHome = wsl.exe -d $Distro -u root -e wslpath -a (Resolve-Path .github/curl).Path
+if ($LASTEXITCODE -ne 0) { throw "wslpath exited $LASTEXITCODE" }
+wsl.exe -d $Distro -u root -e env "INSTALL_K3S_VERSION=$k3sVersion" "CURL_HOME=$curlHome" INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true sh "$wslDir/k3s-install.sh"
 if ($LASTEXITCODE -ne 0) { throw "K3s's install.sh exited $LASTEXITCODE" }
 
 for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
