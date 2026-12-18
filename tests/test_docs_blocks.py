@@ -120,6 +120,12 @@ def test_an_exemption_without_a_reason_or_a_block_fails(tmp_path):
             ],
             [4, 5],
         ),
+        # A string that ends in @ opens no here-string, so the program after it is checked too.
+        (["Write-Output '@'", "kubectl get pods"], [1, 2]),
+        (['Write-Output "@"', "kubectl get pods"], [1, 2]),
+        (["Write-Output 'a @'", "kubectl get pods"], [1, 2]),
+        (["Write-Output 'it''s @'", "kubectl get pods"], [1, 2]),
+        (['Write-Output "say `"@"', "kubectl get pods"], [1, 2]),
     ],
 )
 def test_powershell_gets_a_check_after_each_complete_statement(lines, checks):
