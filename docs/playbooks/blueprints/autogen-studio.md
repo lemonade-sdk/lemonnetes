@@ -47,16 +47,16 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:67f67d8a645d5de69d09cef5c23cc119589cbd686ce1897d335229b9f2d8b658"'
+   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:2743c013ec01df3812cd5ab44068e5acfcae808e7d4ecc3d520b46bba431c1e9"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:67f67d8a645d5de69d09cef5c23cc119589cbd686ce1897d335229b9f2d8b658") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:2743c013ec01df3812cd5ab44068e5acfcae808e7d4ecc3d520b46bba431c1e9") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
    ```
 
-   The first build downloads about 1.5 GiB: the 363 MiB `python:3.12-bookworm`, Playwright's 886 MiB image for its Chromium, 216 MiB of Python packages, and 99 MB of Debian packages. It writes a 965 MiB archive, and took 2 minutes 47 seconds here.
+   The first build downloads about 1.2 GiB: the 43 MiB `python:3.12-slim-bookworm`, Playwright's 886 MiB image for its Chromium, 216 MiB of Python packages, and 114 MB of Debian packages. It writes a 649 MiB archive, and took 2 minutes 41 seconds here.
 
 4. Install it, and wait for it. The same lines run in either shell, with `$ns`:
 
@@ -71,7 +71,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 [The blueprint's folder](../../../deploy/blueprints/autogen-studio) sets, in [chart/values.yaml](../../../deploy/blueprints/autogen-studio/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/autogen-studio/chart/kustomization.yaml):
 
 - **The model server:** `llm.existingService`, the key sidecar's address, and the model, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says. `llm.apiKey` is a placeholder: the sidecar replaces it with bob's key. The chart writes the key it's given into each model of AMD's gallery, in AutoGen Studio's database, so the database holds only the placeholder.
-- **The image,** `l8s-bp-autogen-studio:0.5.9`, which step 3 builds: `python:3.12-bookworm`, by digest, with what the chart's start script installs as root: `gettext-base`, the packages of its `requirements.txt`, pinned by hash, and Playwright's Chromium with the libraries it needs, but not pip, which AutoGen Studio doesn't run, and whose vendored setuptools 70.3.0 Trivy flags. `imagePullPolicy: Never`, so Kubernetes never pulls it: a node without it shows `ErrImageNeverPull`. The chart names `python:3.12-bookworm` by tag alone, and pulls it at every start.
+- **The image,** `l8s-bp-autogen-studio:0.5.9`, which step 3 builds: `python:3.12-slim-bookworm`, by digest, without the compilers and kernel headers of the chart's `python:3.12-bookworm`, which nothing here runs, with what the chart's start script installs as root: `gettext-base`, the packages of its `requirements.txt`, pinned by hash, and Playwright's Chromium with the libraries it needs, but not pip, which AutoGen Studio doesn't run, and whose vendored setuptools 70.3.0 Trivy flags. `imagePullPolicy: Never`, so Kubernetes never pulls it: a node without it shows `ErrImageNeverPull`. The chart names `python:3.12-bookworm` by tag alone, and pulls it at every start.
 - **Memory:** 512 MiB requested, and 2 GiB at most, with a tenth of a CPU, in place of the chart's 2 GiB and a CPU. The app's peak under [Measured](#measured) was 312 MiB; the code the model writes, and the browsing team's Chromium, run in the same container.
 - **A start script without the installs.** The chart's script runs `apt-get`, `pip install`, and `playwright install` first, which fail as user 1000. The kustomization carries the rest of the script: make the database, add AMD's gallery, and start AutoGen Studio. It needs `llm.model`, so it never asks `/v1/models` for the first model.
 - **The key sidecar** in AutoGen Studio's pod, through the label `l8s.lemonade-server.ai/key-sidecar`.

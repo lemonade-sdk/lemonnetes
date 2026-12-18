@@ -7,7 +7,8 @@
 # playwright install checks no hash of what it downloads.
 FROM mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a AS playwright
 
-FROM docker.io/library/python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
+# The slim image, since the chart's python:3.12-bookworm holds compilers and kernel headers that nothing here runs.
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV PYTHONDONTWRITEBYTECODE=1
 # Packages come from one Debian snapshot, newer than the base's, with its security fixes, so a rebuild installs the
