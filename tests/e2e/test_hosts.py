@@ -1015,53 +1015,67 @@ def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builde
     ]:
         status, body = registry(f"/v2/{repository}/blobs/uploads/", "-X", "POST", *rocm)
         assert status == expected, (repository, status, body)
-    # A pod in another namespace doesn't reach zot at all.
+    # A pod in another namespace doesn't reach zot at all. Its output is read from its log once it ends, since
+    # kubectl run -i loses what the pod prints before its attach connects.
     name = f"reach-{os.urandom(3).hex()}"
-    reach = subprocess.run(
-        [
-            "kubectl",
-            "-n",
-            "default",
-            "run",
-            name,
-            "--rm",
-            "-i",
-            "--restart=Never",
-            f"--image={pinned('docker.io/library/busybox')}",
-            # The restricted Pod Security K3s enforces in default.
-            "--overrides="
-            + json.dumps(
-                {
-                    "spec": {
-                        "securityContext": {
-                            "runAsNonRoot": True,
-                            "runAsUser": 65534,
-                            "seccompProfile": {"type": "RuntimeDefault"},
-                        },
-                        "containers": [
-                            {
-                                "name": name,
-                                "image": pinned("docker.io/library/busybox"),
-                                "args": [
-                                    "sh",
-                                    "-c",
-                                    "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
-                                ],
-                                "securityContext": {
-                                    "allowPrivilegeEscalation": False,
-                                    "capabilities": {"drop": ["ALL"]},
-                                },
-                            }
-                        ],
+    pod = ["kubectl", "-n", "default"]
+    try:
+        subprocess.run(
+            [
+                *pod,
+                "run",
+                name,
+                "--restart=Never",
+                f"--image={pinned('docker.io/library/busybox')}",
+                # The restricted Pod Security K3s enforces in default.
+                "--overrides="
+                + json.dumps(
+                    {
+                        "spec": {
+                            "securityContext": {
+                                "runAsNonRoot": True,
+                                "runAsUser": 65534,
+                                "seccompProfile": {"type": "RuntimeDefault"},
+                            },
+                            "containers": [
+                                {
+                                    "name": name,
+                                    "image": pinned("docker.io/library/busybox"),
+                                    "args": [
+                                        "sh",
+                                        "-c",
+                                        "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
+                                    ],
+                                    "securityContext": {
+                                        "allowPrivilegeEscalation": False,
+                                        "capabilities": {"drop": ["ALL"]},
+                                    },
+                                }
+                            ],
+                        }
                     }
-                }
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert "blocked" in reach.stdout, reach
+                ),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                *pod,
+                "wait",
+                f"pod/{name}",
+                "--for=jsonpath={.status.phase}=Succeeded",
+                "--timeout=2m",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        reach = subprocess.run(
+            [*pod, "logs", name], capture_output=True, text=True, check=True
+        )
+    finally:
+        subprocess.run([*pod, "delete", "pod", name, "--wait=false"], check=False)
+    assert reach.stdout.strip() == "blocked", reach
 
 
 def available() -> dict[str, dict]:

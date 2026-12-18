@@ -318,12 +318,16 @@ def kubectl(*args: str) -> str:
     Returns:
         Its standard output.
     """
-    return subprocess.run(
-        ["kubectl", "-n", "lemonade", *args],
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-    ).stdout
+    try:
+        return subprocess.run(
+            ["kubectl", "-n", "lemonade", *args],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout
+    except subprocess.CalledProcessError as failed:
+        failed.add_note(f"kubectl said: {failed.stderr.strip()}")
+        raise
 
 
 def gateway_metrics(path: str = "/metrics") -> str:
