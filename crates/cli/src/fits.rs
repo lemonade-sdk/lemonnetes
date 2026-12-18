@@ -485,9 +485,12 @@ pub fn files(manifests: &[Value]) -> BTreeSet<(String, String)> {
                 continue;
             };
             let prefix = format!("model-{index}-");
+            // Its files' pins, and the revision any is pinned to, whose change downloads it again.
             let pins: BTreeSet<&str> = data
                 .iter()
-                .filter(|(k, _)| k.starts_with(&prefix) && k.ends_with(".sha256"))
+                .filter(|(k, _)| {
+                    k.starts_with(&prefix) && (k.ends_with(".sha256") || k.ends_with(".revision"))
+                })
                 .filter_map(|(_, pins)| pins.as_str())
                 .collect();
             files.insert((
@@ -1025,6 +1028,28 @@ mod tests {
         assert_eq!(local_disk(Some(disk), Some("rbd.csi.ceph.com")), None);
         assert_eq!(local_disk(Some(disk), None), None);
         assert_eq!(local_disk(None, Some("rancher.io/local-path")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_pinned_to_another_revision_downloads_again() {
+        let pinned = |revision: String| {
+            let entry = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": 365,
+                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0,
+                "checkpoints": {"main": {"checkpoint": "org/mine-GGUF:mine.gguf", "revision": revision,
+                    "files": {"mine.gguf": "c".repeat(64)}}}}]);
+            files(&rendered(
+                &chart(),
+                &["--set-json", &format!("models={entry}")],
+            ))
+        };
+        let sizes = [Declared {
+            name: "Mine-GGUF".to_owned(),
+            mib: Some(365),
+        }];
+        let (old, new) = (pinned("a".repeat(40)), pinned("b".repeat(40)));
+        assert_eq!(adding(&new, &old, &sizes), 365 << 20);
+        assert_eq!(adding(&old, &pinned("a".repeat(40)), &sizes), 0);
     }
 
     #[cfg(unix)]
