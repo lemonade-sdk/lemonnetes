@@ -17,7 +17,7 @@ use kube::api::ListParams;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::{Chart, File, OPERATORS, RELEASE_VERSION, Settings};
+use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
 use crate::models;
 use crate::plan::{Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
@@ -27,7 +27,8 @@ pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
 pub const K3S_INSTALL_SH_SHA256: &str =
     "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
-pub const K3S_IMAGES: &str = "/var/lib/rancher/k3s/agent/images";
+/// Where `--image-archive` puts the gateway's image, for K3s to import as it starts.
+pub const GATEWAY_ARCHIVE: &str = "/var/lib/rancher/k3s/agent/images/l8s-gateway.tar";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
 pub const K3S_DATA: &str = "/var/lib/rancher/k3s";
 pub const K3S_BINARY: &str = "/usr/local/bin/k3s";
@@ -42,15 +43,22 @@ const K3S_SERVER_ARGS: &str = include_str!("k3s/server.args");
 /// The kernel settings the kubelet sets itself unless `--protect-kernel-defaults` has it only
 /// check them, all six, though K3s's hardening guide lists four.
 const KUBELET_SYSCTLS: &str = include_str!("k3s/90-kubelet.conf");
-const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
-const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
-const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
+pub const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
+/// The kernel's settings that file sets, as they were before l8s first changed them, for l8s
+/// uninstall to restore; not a .conf, so no boot applies it. It's there only where l8s found no
+/// such file, so it shows that file is l8s's.
+pub const KERNEL_BEFORE: &str = "/etc/sysctl.d/90-kubelet.conf.before";
+/// The kernel's own defaults for those settings, which `KERNEL_BEFORE` holds where a kubelet ran
+/// before l8s, so the settings l8s found were the kubelet's.
+pub const KERNEL_DEFAULTS: &str = "vm.panic_on_oom=0\nvm.overcommit_memory=0\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=1000000\nkernel.keys.root_maxbytes=25000000\n";
+pub const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
+pub const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
 /// The K3s server's own directory, which K3s keeps for root alone and `k3s-uninstall.sh` removes with the
 /// cluster, and the files the API server
 /// reads there, at the paths K3s's hardening guide gives them.
 pub const K3S_SERVER: &str = "/var/lib/rancher/k3s/server";
-const K3S_AUDIT_POLICY: &str = "/var/lib/rancher/k3s/server/audit.yaml";
-const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
+pub const K3S_AUDIT_POLICY: &str = "/var/lib/rancher/k3s/server/audit.yaml";
+pub const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
 /// Each request's metadata, its user, verb, object, and answer's code, never a body, so a Secret's
 /// value never reaches the log; Leases, which every host and controller renews every few seconds,
 /// would crowd out the rest.
@@ -179,7 +187,7 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
 }
 
 /// Where K3s's installer reads the proxy from, and so K3s and its containerd, as K3s's docs say.
-const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
+pub const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
 /// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
 const PROXY_SECRET: &str = "l8s-proxy";
 /// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
@@ -371,6 +379,8 @@ pub struct Host {
     pub render_gid: Option<u32>,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
+    pub kernel_before: Option<String>,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
     pub gpu_memory_mib: Option<u64>,
     /// The address other hosts reach this one at, where l8s installs K3s: its route's source.
@@ -395,6 +405,15 @@ pub enum K3sHere {
 }
 
 impl K3sHere {
+    /// How the K3s server l8s install sets up from this came to be, by config.json's `recorded`
+    /// origin: created where there was none, else as recorded, or adopted with no record.
+    fn origin(self, recorded: Option<K3sOrigin>) -> K3sOrigin {
+        match self {
+            Self::None => K3sOrigin::Created,
+            Self::Server | Self::NoServer => recorded.unwrap_or(K3sOrigin::Adopted),
+        }
+    }
+
     pub fn this() -> Self {
         if Path::new(K3S_KUBECONFIG).exists() {
             Self::Server
@@ -883,6 +902,9 @@ impl Host {
             login,
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
+            kernel_before: (os == Os::Linux)
+                .then(|| kernel_before(Path::new("/")))
+                .flatten(),
             gpu_memory_mib: local_gpu
                 .then(|| crate::live::gpu_memory_mib(sysfs))
                 .flatten(),
@@ -1030,6 +1052,68 @@ pub fn panic_unit_here() -> bool {
     Path::new(NO_PANIC_REBOOT_UNIT).exists()
 }
 
+/// The settings `KUBELET_SYSCTLS` names, one `name=value` a line, as the kernel of the host whose
+/// root directory is `root` has them now; or, if K3s or a kubelet was here before l8s, or its
+/// settings still are, the kernel's defaults; or none, where `KERNEL_BEFORE` holds them already, from an earlier install
+/// or join, or `KUBELET_SYSCTLS_FILE` is someone else's.
+pub fn kernel_before(root: &Path) -> Option<String> {
+    let [record, sysctls, k3s] = [KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, K3S_BINARY]
+        .map(|path| root.join(path.trim_start_matches('/')));
+    if record.exists() || sysctls.exists() {
+        return None;
+    }
+    let proc_sys = root.join("proc/sys");
+    let [panic, oops] = ["kernel/panic", "kernel/panic_on_oops"]
+        .map(|path| fs::read_to_string(proc_sys.join(path)).map(|value| value.trim().to_owned()));
+    // The kubelet's pair, which no distribution sets, stays until a reboot, as after
+    // k3s-uninstall.sh.
+    if k3s.exists()
+        || kubelet_runs(&root.join("proc")).is_some()
+        || (panic.is_ok_and(|panic| panic == "10") && oops.is_ok_and(|oops| oops == "1"))
+    {
+        return Some(KERNEL_DEFAULTS.to_owned());
+    }
+    Some(
+        KUBELET_SYSCTLS
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .filter_map(|(name, _)| {
+                let value = fs::read_to_string(proc_sys.join(name.replace('.', "/"))).ok()?;
+                Some(format!("{name}={}\n", value.trim()))
+            })
+            .collect(),
+    )
+}
+
+/// A process under `proc` that is a kubelet, or K3s or RKE2, which run their own: its command and
+/// process ID.
+pub fn kubelet_runs(proc: &Path) -> Option<String> {
+    fs::read_dir(proc).ok()?.flatten().find_map(|entry| {
+        let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+        let line = fs::read(entry.path().join("cmdline")).ok()?;
+        let command = String::from_utf8_lossy(line.split(|byte| *byte == 0).next()?).into_owned();
+        // K3s retitles itself, as "k3s server", in one argument.
+        let program = command.split_whitespace().next()?.rsplit('/').next()?;
+        ["kubelet", "k3s", "rke2"]
+            .contains(&program)
+            .then(|| format!("{command} (process {pid})"))
+    })
+}
+
+/// Root keeps `before`, the kernel's settings before the kubelet's, for l8s uninstall.
+pub fn kernel_record(before: Option<&str>) -> Option<Step> {
+    let before = before?;
+    Some(root_file(
+        KERNEL_BEFORE,
+        "0644",
+        before,
+        format!(
+            "the kernel's settings before K3s, which l8s uninstall restores: {}",
+            before.trim_end().replace('\n', ", ")
+        ),
+    ))
+}
+
 /// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
 pub fn check_ptrace_scope() -> Result<(), String> {
     let scope = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
@@ -1152,6 +1236,7 @@ pub fn plan(
     let mut file = File {
         kubeconfig,
         context: settings.context.clone(),
+        k3s: k3s.then(|| host.k3s.origin(settings.file.k3s)),
         namespace: Some(settings.namespace.clone()),
         release: Some(settings.release.clone()),
         chart: named.then(|| chart.clone()),
@@ -1245,14 +1330,7 @@ fn before_k3s(
     ];
     steps.extend(registries_steps(&host.registries, &registry)?);
     if let Some(archive) = &options.image_archive {
-        let mut import = Run::root([
-            "install",
-            "-D",
-            "-m",
-            "0600",
-            "/dev/stdin",
-            &format!("{K3S_IMAGES}/l8s-gateway.tar"),
-        ]);
+        let mut import = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", GATEWAY_ARCHIVE]);
         import.stdin = Some(Input::File(archive.clone()));
         steps.push(Step::Run(import));
     }
@@ -2105,6 +2183,7 @@ fn k3s_server_steps(
         K3S_VERSION,
         before
             .into_iter()
+            .chain(kernel_record(host.kernel_before.as_deref()))
             .chain(panic.steps("k3s", host.panic_unit))
             .chain(server_files),
         // A K3s of the same version restarts only when forced, and its containerd reads
@@ -2272,6 +2351,83 @@ mod tests {
         )
     }
 
+    #[test]
+    fn the_kernel_s_settings_before_the_kubelet_s_are_read_from_proc_sys_unless_a_kubelet_was_there()
+     {
+        let root = std::env::temp_dir().join(format!("l8s-kernel-before-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        };
+        for (path, value) in [
+            ("vm/panic_on_oom", "0\n"),
+            ("vm/overcommit_memory", "2\n"),
+            ("kernel/panic", "0\n"),
+            ("kernel/panic_on_oops", "0\n"),
+            ("kernel/keys/root_maxkeys", "200\n"),
+            ("kernel/keys/root_maxbytes", "20000\n"),
+        ] {
+            write(&format!("proc/sys/{path}"), value);
+        }
+        write("proc/1/cmdline", "/sbin/init\0splash\0");
+        assert_eq!(
+            kernel_before(&root).as_deref(),
+            Some(
+                "vm.panic_on_oom=0\nvm.overcommit_memory=2\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n"
+            )
+        );
+        write("proc/sys/kernel/panic", "10\n");
+        assert_eq!(
+            kernel_before(&root).as_deref(),
+            Some(
+                "vm.panic_on_oom=0\nvm.overcommit_memory=2\nkernel.panic=10\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=200\nkernel.keys.root_maxbytes=20000\n"
+            )
+        );
+        // As a kubelet left them, after k3s-uninstall.sh and no reboot.
+        write("proc/sys/kernel/panic_on_oops", "1\n");
+        assert_eq!(kernel_before(&root).as_deref(), Some(KERNEL_DEFAULTS));
+        write("proc/sys/kernel/panic", "0\n");
+        write("proc/sys/kernel/panic_on_oops", "0\n");
+        write("proc/4242/cmdline", "k3s server\0\0\0");
+        assert_eq!(kernel_before(&root).as_deref(), Some(KERNEL_DEFAULTS));
+        fs::remove_dir_all(root.join("proc/4242")).unwrap();
+        write("usr/local/bin/k3s", "");
+        assert_eq!(kernel_before(&root).as_deref(), Some(KERNEL_DEFAULTS));
+        write("etc/sysctl.d/90-kubelet.conf", KUBELET_SYSCTLS);
+        assert_eq!(kernel_before(&root), None);
+        fs::remove_file(root.join("etc/sysctl.d/90-kubelet.conf")).unwrap();
+        write("etc/sysctl.d/90-kubelet.conf.before", KERNEL_DEFAULTS);
+        assert_eq!(kernel_before(&root), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_kubelet_k3s_or_rke2_is_found_by_its_command() {
+        let proc = std::env::temp_dir().join(format!("l8s-proc-{}", std::process::id()));
+        let process = |pid: &str, args: &[&str]| {
+            let dir = proc.join(pid);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("cmdline"), args.join("\0") + "\0").unwrap();
+        };
+        process("1", &["/sbin/init"]);
+        process("17", &["/usr/bin/kubelet-wrapper", "kubelet"]);
+        fs::create_dir_all(proc.join("self")).unwrap();
+        assert_eq!(kubelet_runs(&proc), None);
+        process(
+            "4242",
+            &[
+                "/var/lib/rancher/rke2/bin/kubelet",
+                "--config=/var/lib/kubelet/config.yaml",
+            ],
+        );
+        assert_eq!(
+            kubelet_runs(&proc).as_deref(),
+            Some("/var/lib/rancher/rke2/bin/kubelet (process 4242)")
+        );
+        fs::remove_dir_all(&proc).unwrap();
+    }
+
     fn linux() -> Host {
         Host {
             os: Os::Linux,
@@ -2279,6 +2435,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: Some(64_042),
             address: Some("192.0.2.10".to_owned()),
@@ -2361,6 +2518,7 @@ mod tests {
     fn a_reinstall_without_no_panic_reboot_removes_its_unit_and_reboots_on_a_panic() {
         let host = Host {
             panic_unit: true,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             ..linux()
         };
         let options = Options {
@@ -2991,6 +3149,30 @@ mod tests {
         );
         let agent = plan_on(K3sHere::NoServer).unwrap_err();
         assert!(agent.contains("l8s install --no-k3s"), "{agent}");
+        // config.json records whether l8s created K3s, and a rerun on its own K3s keeps that.
+        let recorded = |steps: &[Step]| {
+            steps.iter().find_map(|step| match step {
+                Step::Write { file, .. } => Some(file.k3s),
+                _ => None,
+            })
+        };
+        assert_eq!(recorded(&fresh), Some(Some(K3sOrigin::Created)));
+        assert_eq!(recorded(&steps), Some(Some(K3sOrigin::Adopted)));
+        for origin in [K3sOrigin::Created, K3sOrigin::Adopted] {
+            let mut settings = linux_settings(local_chart());
+            settings.file.k3s = Some(origin);
+            let (Plan(rerun), _) = plan(
+                &Host {
+                    k3s: K3sHere::Server,
+                    ..linux()
+                },
+                &Options::default(),
+                &settings,
+                None,
+            )
+            .unwrap();
+            assert_eq!(recorded(&rerun), Some(Some(origin)));
+        }
     }
 
     #[test]
@@ -3508,6 +3690,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
             address: None,
@@ -3772,6 +3955,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
             address: None,

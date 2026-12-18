@@ -320,6 +320,94 @@ pub fn certificate(dir: &Path, host: &str, namespace: &str) -> Result<(String, S
     Ok((cert.pem(), pair.serialize_pem()))
 }
 
+/// registries.yaml once `l8s uninstall` takes out the entries l8s wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unmerged {
+    /// As `REGISTRIES_BACKUP` holds it, since only l8s changed it after.
+    Backup,
+    /// The file's other entries, as they are now.
+    Text(String),
+    /// Nothing: it held l8s's entries alone.
+    Gone,
+}
+
+/// registries.yaml, as `text` holds it, without the entries `owned` names: `backup`, as l8s found
+/// the file, if that's what's left.
+pub fn unmerged(
+    text: Option<&str>,
+    owned: &Owned,
+    backup: Option<&str>,
+) -> Result<Unmerged, String> {
+    // An empty section, or an empty file, is as none.
+    let parsed = |text: Option<&str>,
+                  path: &str,
+                  strip: bool|
+     -> Result<Map<String, Value>, String> {
+        let mut file = match text.filter(|text| !text.trim().is_empty()) {
+            Some(text) => match serde_saphyr::from_str(text).map_err(|e| format!("{path}: {e}"))? {
+                Value::Object(file) => file,
+                Value::Null => Map::new(),
+                _ => return Err(format!("{path} isn't a mapping")),
+            },
+            None => Map::new(),
+        };
+        for section in SECTIONS {
+            if let (true, Some(Value::Object(entries))) = (strip, file.get_mut(section)) {
+                for key in owned.section(section) {
+                    entries.remove(key);
+                }
+            }
+            if file.get(section).is_some_and(|entries| {
+                entries.is_null() || entries.as_object().is_some_and(Map::is_empty)
+            }) {
+                file.remove(section);
+            }
+        }
+        Ok(file)
+    };
+    let left = parsed(text, REGISTRIES, true)?;
+    // The backup goes back whole, so only one holding none of l8s's entries, and just what's left.
+    if backup.is_some() && parsed(backup, REGISTRIES_BACKUP, false)? == left {
+        return Ok(Unmerged::Backup);
+    }
+    if left.is_empty() {
+        return Ok(Unmerged::Gone);
+    }
+    let text = serde_json::to_string_pretty(&left).map_err(|e| e.to_string())?;
+    Ok(Unmerged::Text(format!("{text}\n")))
+}
+
+/// The steps that write registries.yaml as `unmerged` says, for root alone to read, as others'
+/// entries may hold a registry's password, then remove `REGISTRIES_OWNED`, the copy, and the
+/// registry's CA, which only l8s's entries name.
+pub fn unmerged_steps(unmerged: &Unmerged) -> Vec<Step> {
+    let mut steps = match unmerged {
+        Unmerged::Backup => vec![Step::Run(Run::root([
+            "mv",
+            "-f",
+            REGISTRIES_BACKUP,
+            REGISTRIES,
+        ]))],
+        Unmerged::Text(text) => {
+            let mut run = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", REGISTRIES]);
+            run.stdin = Some(Input::Bytes {
+                bytes: text.clone().into_bytes(),
+                shown: "registries.yaml: its entries as they are, without l8s's".to_owned(),
+            });
+            vec![Step::Run(run)]
+        }
+        Unmerged::Gone => vec![Step::Run(Run::root(["rm", "-f", REGISTRIES]))],
+    };
+    steps.push(Step::Run(Run::root([
+        "rm",
+        "-f",
+        REGISTRIES_BACKUP,
+        REGISTRIES_OWNED,
+        REGISTRY_CA,
+    ])));
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,6 +558,28 @@ mod tests {
             written(&steps, REGISTRIES).unwrap(),
             registries_yaml("server.example.lan:30500")
         );
+    }
+
+    #[test]
+    fn a_backup_holding_l8s_s_own_entries_is_never_restored() {
+        // Installed with the registry at A, then B, then A again: the second install backed up
+        // A's entries, which are l8s's again now.
+        let a = "mirrors:\n  \"*\": {}\n  192.0.2.10:30500:\n    endpoint: [\"https://192.0.2.10:30500\"]\nconfigs:\n  192.0.2.10:30500:\n    tls: {ca_file: /etc/rancher/k3s/l8s-registry-ca.crt}\n";
+        let owned = Owned {
+            mirrors: ["*".to_owned(), "192.0.2.10:30500".to_owned()].into(),
+            configs: ["192.0.2.10:30500".to_owned()].into(),
+        };
+        assert!(matches!(
+            unmerged(Some(a), &owned, Some(a)).unwrap(),
+            Unmerged::Gone
+        ));
+        // A backup as l8s found the file, without its entries, still goes back.
+        let theirs = "mirrors:\n  docker.io: {endpoint: [\"https://mirror.example\"]}\n";
+        let merged = format!("{theirs}{}", a.trim_start_matches("mirrors:\n"));
+        assert!(matches!(
+            unmerged(Some(&merged), &owned, Some(theirs)).unwrap(),
+            Unmerged::Backup
+        ));
     }
 
     #[test]
