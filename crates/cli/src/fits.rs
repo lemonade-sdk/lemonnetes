@@ -242,9 +242,9 @@ pub fn volume_request(manifests: &[Value], release: &str) -> Option<f64> {
             m.get("kind").and_then(Value::as_str) == Some("PersistentVolumeClaim")
                 && m.pointer("/metadata/name").and_then(Value::as_str) == Some(&name)
         })?
-        .pointer("/spec/resources/requests/storage")?
-        .as_str()
-        .and_then(bytes)
+        .pointer("/spec/resources/requests/storage")
+        // A size in bytes renders unquoted, so YAML reads a number.
+        .and_then(|q| q.as_str().map_or_else(|| q.as_f64(), bytes))
 }
 
 /// The free bytes on the disk under `path`, or under the nearest directory above it that exists,
@@ -932,6 +932,12 @@ mod tests {
             pod.affinity.is_some() && pod.node_selector.is_some(),
             "{pod:?}"
         );
+        // A volume's size in bytes, a string in values, which the PVC's template renders unquoted.
+        let sized = rendered(
+            &chart(),
+            &["--set-json", r#"storage={"size": "1073741824"}"#],
+        );
+        assert_eq!(volume_request(&sized, "lemonade"), Some(1024f64.powi(3)));
     }
 
     #[cfg(target_os = "linux")]
