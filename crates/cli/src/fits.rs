@@ -636,8 +636,8 @@ impl Fits {
 }
 
 /// The rendered objects and values of the release's last revision Helm deployed: `None` for a
-/// release Helm doesn't know, whose volume stays from before; none with no such revision, as after
-/// a failed first download.
+/// release Helm doesn't know, whose volume stays from before, or with no deployed revision, as after
+/// a failed first install, whose download may have left any of its files.
 fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value)>, String> {
     let history = match helm_output(settings, &["history", &settings.release, "-o", "json"]) {
         Ok(history) => history,
@@ -651,7 +651,7 @@ fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value)>, 
         .filter_map(|r| r.get("revision").and_then(Value::as_u64))
         .max()
     else {
-        return Ok(Some((Vec::new(), Value::Null)));
+        return Ok(None);
     };
     let release = helm_output(
         settings,
@@ -1127,9 +1127,46 @@ mod tests {
             "Whisper-Base"
         ]);
         assert_eq!(added(&held(&chart(), more), &deployed), 142);
-        // With no deployed revision, as after a failed first download, every model counts.
+        // Against an empty volume, every model counts.
         let none = (BTreeSet::new(), Value::Null);
         assert_eq!(added(&held(&chart(), entries), &none), 2382 + 75 + 365);
+    }
+
+    #[test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
+    fn a_release_that_never_deployed_leaves_what_its_volume_holds_unknown() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-fits-never-{}", std::process::id()));
+        // A chart whose one object the API server refuses, so Helm records a failed install.
+        fs::create_dir_all(dir.join("chart/templates")).unwrap();
+        fs::write(
+            dir.join("chart/Chart.yaml"),
+            "apiVersion: v2\nname: never\nversion: 0.1.0\n",
+        )
+        .unwrap();
+        let refused = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: Not_A_Name\n";
+        fs::write(dir.join("chart/templates/refused.yaml"), refused).unwrap();
+        let settings = Settings::resolve(
+            Flags {
+                kubeconfig: Some(PathBuf::from(kubeconfig)),
+                namespace: Some("default".to_owned()),
+                release: Some(format!("l8s-never-{}", std::process::id())),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: dir.join("config"),
+                cache: dir.join("cache"),
+            },
+        );
+        let chart = dir.join("chart").display().to_string();
+        let installed = helm_output(&settings, &["install", &settings.release, &chart]);
+        let deployed = deployed_release(&settings);
+        helm_output(&settings, &["uninstall", &settings.release]).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(installed.is_err(), "{installed:?}");
+        assert!(matches!(deployed, Ok(None)), "{deployed:?}");
     }
 
     #[test]
