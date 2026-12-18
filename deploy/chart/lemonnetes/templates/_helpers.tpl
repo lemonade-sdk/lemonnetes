@@ -1270,8 +1270,11 @@ precheck() {
     passed=
     missing=
     : > "$state/differ"
+    revision=/etc/lemonade/${pins%.sha256}.revision
     for snapshot in "$hub/$repo"/snapshots/*; do
       [ -d "$snapshot" ] || continue
+      {{- /* Only the pinned revision's, which check_pins requires, not one the download Job fetched before its pin arrives. */}}
+      [ ! -e "$revision" ] || [ "${snapshot##*/}" = "$(cat "$revision")" ] || continue
       (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
       grep -v ': OK$' "$state/sums" >> "$state/differ"
       [ "$snapshot" != "$served" ] || grep -q ': FAILED$' "$state/sums" || missing=$snapshot

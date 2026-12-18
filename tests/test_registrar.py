@@ -259,3 +259,34 @@ def test_a_revision_pin_alone_changes_the_model_s_tag(tmp_path, rendered):
     _, before = registrar(tmp_path, rendered, "a-served", call, revision="a-served")
     _, after = registrar(tmp_path, rendered, "a-served", call, revision="b-pinned")
     assert before.splitlines()[0] != after.splitlines()[0], (before, after)
+
+
+def test_a_snapshot_of_another_revision_is_not_the_pinned_one(tmp_path, rendered):
+    snapshot(tmp_path, "b-pinned-next", PINNED)
+    status, said = registrar(
+        tmp_path,
+        rendered,
+        "a-served",
+        f"precheck {MODEL} {tmp_path}/etc/model-0.json",
+        revision="a-served",
+    )
+    assert status == 3, said
+    assert (
+        f"l8s: {MODEL}'s main files are missing from {tmp_path}/hub/{REPO}/snapshots/a-served"
+        in said
+    )
+
+
+def test_the_pinned_revision_s_snapshot_passes(tmp_path, rendered):
+    snapshot(tmp_path, "b-pinned-next", PINNED)
+    status, said = registrar(
+        tmp_path,
+        rendered,
+        "a-served",
+        f"precheck {MODEL} {tmp_path}/etc/model-0.json",
+        revision="b-pinned-next",
+    )
+    assert status == 0, said
+    assert (
+        tmp_path / "state" / "roots" / MODEL
+    ).read_text() == f"main {tmp_path}/hub/{REPO}/snapshots/b-pinned-next\n"
