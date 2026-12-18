@@ -24,9 +24,9 @@ use x509_cert::der::Decode;
 use crate::config::Settings;
 use crate::hardware::{HARDWARE, Report};
 use crate::install::{
-    GPU_ISOLATION_RULE, GpuIsolation, K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic,
-    check_ptrace_scope, gpu_isolation_files, k3s_network, k3s_steps, kernel_before, kernel_record,
-    on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
+    K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic, check_ptrace_scope, k3s_network,
+    k3s_steps, kernel_before, kernel_record, on_k3s_networks, panic_unit_here, render_gid,
+    root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
 use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
@@ -524,10 +524,6 @@ pub async fn issue(
 }
 
 /// What `l8s join` depends on about this host.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says whether K3s, ufw, or a file l8s writes is on the host"
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewHost {
     pub os: Os,
@@ -537,10 +533,6 @@ pub struct NewHost {
     pub ufw: bool,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
-    /// Each amdgpu GPU's `enforce_isolation` file, with how many partitions it sets.
-    pub gpu_isolation: Vec<(PathBuf, usize)>,
-    /// The udev rule an earlier l8s install or join wrote to keep it at 1 is here.
-    pub gpu_isolation_rule: bool,
     /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
     pub kernel_before: Option<String>,
     /// The proxy this host reaches the internet through, if any.
@@ -563,8 +555,6 @@ impl NewHost {
             ufw: fs::read_to_string(UFW)
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
-            gpu_isolation: gpu_isolation_files(Path::new("/sys")),
-            gpu_isolation_rule: os == Os::Linux && Path::new(GPU_ISOLATION_RULE).exists(),
             kernel_before: (os == Os::Linux)
                 .then(|| kernel_before(Path::new("/")))
                 .flatten(),
@@ -646,14 +636,13 @@ fn ufw_steps(lan: &str) -> Vec<Step> {
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
 /// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
 /// networks, and its ports from `lan`, the hosts' LAN; the registry's entries go into `host`'s
-/// registries.yaml as it is, and a kernel panic then does as `panic` says on `host`. A cluster
-/// admin makes a host `ROCm` in values after it joins, so `gpu_isolation` sets up every AMD GPU.
+/// registries.yaml as it is, and a kernel panic then does as `panic` says on `host`.
 pub fn plan(
     token: &JoinToken,
     name: &str,
     time_server: Option<&str>,
     lan: Option<&str>,
-    (panic, gpu_isolation): (Panic, GpuIsolation),
+    panic: Panic,
     host: &NewHost,
     settings: &Settings,
 ) -> Result<Plan, String> {
@@ -699,7 +688,6 @@ pub fn plan(
     }
     before.extend(kernel_record(host.kernel_before.as_deref()));
     before.extend(panic.steps("k3s-agent", host.panic_unit));
-    before.extend(gpu_isolation.steps(&host.gpu_isolation, true, host.gpu_isolation_rule));
     let mut steps = k3s_steps(
         settings,
         &token.k3s,
@@ -761,7 +749,6 @@ pub async fn join(
     token_file: Option<PathBuf>,
     time_server: Option<&str>,
     panic: Panic,
-    gpu_isolation: GpuIsolation,
     dry_run: bool,
 ) -> Result<(), String> {
     let host = NewHost::this()?;
@@ -792,7 +779,7 @@ pub async fn join(
         name,
         time_server,
         lan.as_deref(),
-        (panic, gpu_isolation),
+        panic,
         &host,
         settings,
     )?;
@@ -915,11 +902,6 @@ mod tests {
             k3s: false,
             ufw: false,
             panic_unit: false,
-            gpu_isolation: vec![(
-                PathBuf::from("/sys/class/drm/card1/device/enforce_isolation"),
-                1,
-            )],
-            gpu_isolation_rule: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             report: halo(),
@@ -935,7 +917,7 @@ mod tests {
             "host-2",
             None,
             None,
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &linux(),
             &settings(Flags::default()),
         )
@@ -952,7 +934,7 @@ mod tests {
             "host-3",
             Some("server.example.lan"),
             Some("192.168.1.0/24"),
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &linux(),
             &settings(Flags::default()),
         )
@@ -968,7 +950,7 @@ mod tests {
             "host-2",
             None,
             None,
-            (Panic::Hang, GpuIsolation::On),
+            Panic::Hang,
             &linux(),
             &settings(Flags::default()),
         )
@@ -988,7 +970,7 @@ mod tests {
             "host-2",
             None,
             None,
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &earlier,
             &settings(Flags::default()),
         )
@@ -996,51 +978,6 @@ mod tests {
         .to_string();
         assert!(joined.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"));
         assert!(joined.contains("--protect-kernel-defaults"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_host_with_an_amd_gpu_joins_running_one_gpu_process_at_a_time_unless_told_not_to() {
-        let joined = |gpu_isolation, host: &NewHost| {
-            plan(
-                &token(),
-                "host-2",
-                None,
-                None,
-                (Panic::Reboot, gpu_isolation),
-                host,
-                &settings(Flags::default()),
-            )
-            .unwrap()
-        };
-        let isolated = joined(GpuIsolation::On, &linux()).to_string();
-        assert!(
-            isolated.contains(&format!(
-                "sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1 on each GPU as it binds]\n  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [1]\n"
-            )),
-            "{isolated}"
-        );
-        let earlier = NewHost {
-            gpu_isolation_rule: true,
-            ..linux()
-        };
-        golden(
-            "join-linux-no-gpu-isolation",
-            &joined(GpuIsolation::Off, &earlier),
-        );
-        for (gpu_isolation, host) in [
-            (GpuIsolation::Off, linux()),
-            (
-                GpuIsolation::On,
-                NewHost {
-                    gpu_isolation: Vec::new(),
-                    ..linux()
-                },
-            ),
-        ] {
-            let planned = joined(gpu_isolation, &host).to_string();
-            assert!(!planned.contains("enforce_isolation"), "{planned}");
-        }
     }
 
     #[cfg(unix)]
@@ -1060,7 +997,7 @@ mod tests {
             "host-2",
             None,
             None,
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &host,
             &settings(Flags::default()),
         )
@@ -1080,7 +1017,7 @@ mod tests {
             "host-3",
             None,
             Some("192.168.1.0/24"),
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &linux(),
             &settings(Flags::default()),
         )
@@ -1095,7 +1032,7 @@ mod tests {
                 "host-3",
                 None,
                 None,
-                (Panic::Reboot, GpuIsolation::On),
+                Panic::Reboot,
                 &linux(),
                 &settings(Flags::default())
             )
@@ -1124,7 +1061,7 @@ mod tests {
             "host-2",
             None,
             Some("192.168.1.0/24"),
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &linux(),
             &settings(Flags::default()),
         )
@@ -1139,7 +1076,7 @@ mod tests {
                 "host-2",
                 None,
                 None,
-                (Panic::Reboot, GpuIsolation::On),
+                Panic::Reboot,
                 &linux(),
                 &settings(Flags::default())
             )
@@ -1163,7 +1100,7 @@ mod tests {
             "host-2",
             None,
             None,
-            (Panic::Reboot, GpuIsolation::On),
+            Panic::Reboot,
             &linux(),
             &settings(Flags::default()),
         )

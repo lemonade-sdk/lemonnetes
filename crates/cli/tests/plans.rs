@@ -1,6 +1,6 @@
-//! The plans `l8s install` and `l8s join` print: `--no-panic-reboot` and `--no-gpu-isolation`
-//! reach them, and the former's absence keeps K3s's CIS kernel settings; the shell's proxy reaches
-//! K3s and the chart's Jobs, with its password hidden.
+//! The plans `l8s install` and `l8s join` print: `--no-panic-reboot` reaches them, and its absence
+//! keeps K3s's CIS kernel settings; `--no-gpu-isolation` reaches install's; the shell's proxy
+//! reaches K3s and the chart's Jobs, with its password hidden.
 #![cfg(target_os = "linux")]
 
 use std::fs;
@@ -203,7 +203,7 @@ fn join_takes_no_panic_reboot() {
 }
 
 #[test]
-fn install_and_join_take_no_gpu_isolation() {
+fn install_takes_no_gpu_isolation() {
     if !runs_here("systemd", Path::new(SYSTEMD).exists()) {
         return;
     }
@@ -216,11 +216,6 @@ fn install_and_join_take_no_gpu_isolation() {
         "{plan}"
     );
     assert!(!plan.contains("< [1]"), "{plan}");
-    if joins_here() {
-        let plan = join(&dir, &["--no-gpu-isolation"], None);
-        assert!(!plan.contains("< [1]"), "{plan}");
-        assert!(plan.contains("agent --node-name=host-2"), "{plan}");
-    }
     fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -188,7 +188,7 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
 
 /// The udev rule that keeps amdgpu's `enforce_isolation` at 1 on each GPU, from the moment it binds.
 pub const GPU_ISOLATION_RULE: &str = "/etc/udev/rules.d/90-l8s-gpu-isolation.rules";
-/// The rule itself, which l8s install and join write there.
+/// The rule itself, which l8s install writes there.
 pub const GPU_ISOLATION_UDEV: &str =
     "ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", ATTR{enforce_isolation}=\"1\"\n";
 
@@ -483,7 +483,7 @@ pub struct Host {
     pub panic_unit: bool,
     /// Each amdgpu GPU's `enforce_isolation` file, with how many partitions it sets.
     pub gpu_isolation: Vec<(PathBuf, usize)>,
-    /// The udev rule an earlier l8s install or join wrote to keep it at 1 is here.
+    /// The udev rule an earlier l8s install wrote to keep it at 1 is here.
     pub gpu_isolation_rule: bool,
     /// The values given, or the release's, run engines here on `ROCm`.
     pub rocm: bool,
@@ -3376,7 +3376,7 @@ mod tests {
             assert!(doc.contains(&rule), "{rule}");
         }
         let check = format!(
-            "the rule {} in {GPU_ISOLATION_RULE}",
+            "echo '{}' | sudo tee {GPU_ISOLATION_RULE}",
             GPU_ISOLATION_UDEV.trim_end().replace('"', "\\\"")
         );
         assert!(

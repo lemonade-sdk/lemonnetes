@@ -79,8 +79,9 @@ namespace admin, who installs with clusterResources=false, can't read Nodes. */}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* A ROCm engine leaves its GPU local memory to any engine running beside it, ROCm or Vulkan, so engines of
-different labels there need amdgpu to run one process at a time and clear that memory between them. */}}
+{{- /* A ROCm engine leaves its GPU local memory to a ROCm or Vulkan process running beside it, as findings.md
+measured for each, so engines of different labels there need amdgpu to run one process at a time and clear that
+memory between them; whether that also stops a Vulkan reader is untested, so any other label counts. */}}
 {{- $backends := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $backends .name (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | default $lemonade.backend | toString) }}
@@ -275,9 +276,9 @@ spec:
               drm=/sys/class/drm
               isolation=$(cat "$drm"/card*/device/enforce_isolation 2>/dev/null || true)
               if [ -z "$isolation" ]; then
-                echo "l8s: the host's amdgpu has no enforce_isolation, so nothing stops this host's ROCm engines, which serve more than one label, from reading each other's GPU local memory"
+                echo "l8s: the host's amdgpu has no enforce_isolation, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory"
               elif printf '%s\n' $isolation | grep -qvx 1; then
-                echo "l8s: set amdgpu's enforce_isolation to 1 on the host, with echo 1 | sudo tee /sys/class/drm/card*/device/enforce_isolation, and keep it with the rule ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", ATTR{enforce_isolation}=\"1\" in /etc/udev/rules.d/90-l8s-gpu-isolation.rules, as l8s install does; otherwise this host's ROCm engines, which serve more than one label, can read each other's GPU local memory"
+                echo "l8s: set amdgpu's enforce_isolation to 1 on the host, now with echo 1 | sudo tee /sys/class/drm/card*/device/enforce_isolation, and from each boot with echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", ATTR{enforce_isolation}=\"1\"' | sudo tee /etc/udev/rules.d/90-l8s-gpu-isolation.rules, as l8s install does on a ROCm server; otherwise engines of different labels here can read a ROCm engine's GPU local memory"
                 exit 1
               fi
               {{- end }}

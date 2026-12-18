@@ -132,7 +132,7 @@ pub struct ThisHost {
     pub adopted: bool,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
-    /// The udev rule l8s install or join wrote to keep amdgpu's `enforce_isolation` at 1 is here.
+    /// The udev rule l8s install wrote to keep amdgpu's `enforce_isolation` at 1 is here.
     pub gpu_isolation_rule: bool,
     /// Each amdgpu GPU's `enforce_isolation` file, with how many partitions it sets.
     pub gpu_isolation: Vec<(PathBuf, usize)>,

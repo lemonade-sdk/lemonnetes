@@ -150,7 +150,7 @@ enum Command {
         #[arg(long, requires = "several_hosts")]
         yes: bool,
         #[command(flatten)]
-        host: HostArgs,
+        host: HostFlags,
         /// Let an upgrade with --values remove models and engines the release has, which it
         /// otherwise refuses, naming them.
         #[arg(long)]
@@ -233,37 +233,22 @@ enum Command {
     },
 }
 
+/// What a kernel panic does to the host `l8s install` sets up, and whether its GPU runs one process
+/// at a time.
 #[derive(Args)]
-struct Join {
-    /// The host's Node name, such as host-2, which can't change once it joins.
-    #[arg(long)]
-    name: String,
-    /// A file holding the join token [default: standard input].
-    #[arg(long, value_name = "FILE")]
-    token_file: Option<PathBuf>,
-    /// A time server for this host's timesyncd, such as one on the K3s server.
-    #[arg(long, value_name = "HOST")]
-    time_server: Option<String>,
-    #[command(flatten)]
-    host: HostArgs,
-}
-
-/// What a kernel panic does to the host `l8s install` or `l8s join` sets up, and whether its GPU
-/// runs one process at a time.
-#[derive(Args)]
-struct HostArgs {
+struct HostFlags {
     /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
     /// sets the kernel to reboot as it starts, and a unit sets it back.
     #[arg(long)]
     no_panic_reboot: bool,
     #[arg(
         long,
-        help = "Leave amdgpu's process isolation off, which l8s install turns on where engines run on ROCm, and l8s join on every AMD GPU: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it. Removes the udev rule an earlier l8s install or join wrote"
+        help = "Leave amdgpu's process isolation off where engines run on ROCm: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and Lemonade won't start where it shares the host with another label's engines. Removes the udev rule an earlier l8s install wrote"
     )]
     no_gpu_isolation: bool,
 }
 
-impl HostArgs {
+impl HostFlags {
     fn panic(&self) -> Panic {
         if self.no_panic_reboot {
             Panic::Hang
@@ -279,6 +264,23 @@ impl HostArgs {
             GpuIsolation::On
         }
     }
+}
+
+#[derive(Args)]
+struct Join {
+    /// The host's Node name, such as host-2, which can't change once it joins.
+    #[arg(long)]
+    name: String,
+    /// A file holding the join token [default: standard input].
+    #[arg(long, value_name = "FILE")]
+    token_file: Option<PathBuf>,
+    /// A time server for this host's timesyncd, such as one on the K3s server.
+    #[arg(long, value_name = "HOST")]
+    time_server: Option<String>,
+    /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
+    /// sets the kernel to reboot as it starts, and a unit sets it back.
+    #[arg(long)]
+    no_panic_reboot: bool,
 }
 
 #[derive(Subcommand)]
@@ -677,13 +679,17 @@ impl NodeCommand {
 impl Join {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let time_server = self.time_server.as_deref();
+        let panic = if self.no_panic_reboot {
+            Panic::Hang
+        } else {
+            Panic::Reboot
+        };
         join::join(
             settings,
             &self.name,
             self.token_file,
             time_server,
-            self.host.panic(),
-            self.host.gpu_isolation(),
+            panic,
             dry_run,
         )
         .await
