@@ -135,6 +135,103 @@ async fn status_reports_a_refused_list_instead_of_no_engines() {
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn status_lists_a_release_of_replicas_with_no_lemonade_as_installed() {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = Config::from_custom_kubeconfig(
+        Kubeconfig::read_from(&path).unwrap(),
+        &KubeConfigOptions::default(),
+    )
+    .await
+    .unwrap();
+    let client = Client::try_from(config).unwrap();
+    let apply = PatchParams::apply("l8s-cli-test").force();
+    define_kinds(client.clone(), &apply).await;
+    let namespace = format!("l8s-cli-replicas-{}", std::process::id());
+    let namespaces = Api::<Namespace>::all(client.clone());
+    namespaces
+        .patch(
+            &namespace,
+            &apply,
+            &Patch::Apply(
+                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
+            ),
+        )
+        .await
+        .unwrap();
+    let labels = json!({
+        "app.kubernetes.io/name": "l8s", "app.kubernetes.io/instance": "lemonade",
+        "app.kubernetes.io/component": "replica", "l8s.lemonade-server.ai/engine": "chat"
+    });
+    let objects = [
+        json!({
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "lemonade-replica-chat", "labels": labels},
+            "spec": {
+                "replicas": 0,
+                "selector": {"matchLabels": labels},
+                "template": {"metadata": {"labels": labels},
+                             "spec": {"containers": [{"name": "server", "image": "example.com/server:test"}]}}
+            }
+        }),
+        json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Model",
+            "metadata": {"name": "lemonade-qwen3-replica"},
+            "spec": {"name": "Qwen3-0.6B-Replica", "recipe": "llama-server", "engine": "replica",
+                     "routes": ["/v1/chat/completions"], "approvedFor": [],
+                     "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0",
+                                              "files": {"Qwen3-0.6B-Q4_0.gguf": "ab".repeat(32)}}}}
+        }),
+        json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "ModelDeployment",
+            "metadata": {"name": "lemonade-chat-0f20ec7b", "labels": {"l8s.lemonade-server.ai/engine": "chat"}},
+            "spec": {"node": "host-1", "model": "lemonade-qwen3-replica", "trustedFor": [],
+                     "engineService": {"name": "lemonade-replica-chat"}, "slots": 1}
+        }),
+    ];
+    for object in objects {
+        let object: DynamicObject = serde_json::from_value(object).unwrap();
+        let types = object.types.clone().unwrap();
+        let gvk = GroupVersionKind::try_from(&types).unwrap();
+        let api: Api<DynamicObject> =
+            Api::namespaced_with(client.clone(), &namespace, &ApiResource::from_gvk(&gvk));
+        api.patch(&object.name_any(), &apply, &Patch::Apply(&object))
+            .await
+            .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args(["status", "-n", &namespace])
+        .env("L8S_KUBECONFIG", &path)
+        .env("XDG_CONFIG_HOME", std::env::temp_dir().join(&namespace))
+        .output()
+        .unwrap();
+    namespaces
+        .delete(&namespace, &DeleteParams::default())
+        .await
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("not installed"), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.starts_with("Replica chat") && l.contains("0/0")),
+        "{stdout}"
+    );
+    let engine = stdout
+        .lines()
+        .find(|l| l.starts_with("lemonade-chat-0f20ec7b"))
+        .unwrap_or_else(|| panic!("{stdout}"));
+    let columns: Vec<&str> = engine.split_whitespace().collect();
+    assert_eq!(
+        columns.get(1..7),
+        Some(&["host-1", "Qwen3-0.6B-Replica", "public", "-", "no", "?/1"][..]),
+        "{stdout}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
 async fn env_and_forward_agree_on_the_service_s_port() {
     let path = std::env::var("L8S_KUBECONFIG")
         .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");

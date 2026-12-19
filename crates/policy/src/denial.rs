@@ -27,6 +27,13 @@ pub enum Denial {
     NoDeploymentForLabel {
         model: String,
     },
+    /// The engines of `model` at the session's label don't serve the route the request came on,
+    /// `route`; they serve `served`.
+    RouteNotServed {
+        model: String,
+        route: String,
+        served: Vec<String>,
+    },
     /// The deployment doesn't serve `model`, which the request named.
     DeploymentServesOtherModel {
         model: String,
@@ -70,6 +77,7 @@ impl Denial {
             Denial::UnknownDeployment => "unknown_deployment",
             Denial::DeploymentServesOtherLabel => "deployment_serves_other_label",
             Denial::NoDeploymentForLabel { .. } => "no_deployment_for_label",
+            Denial::RouteNotServed { .. } => "route_not_served",
             Denial::DeploymentServesOtherModel { .. } => "deployment_serves_other_model",
             Denial::NodeNotReady { .. } => "node_not_ready",
             Denial::NodeNotTrusted { .. } => "node_not_trusted",

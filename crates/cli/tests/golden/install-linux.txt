@@ -45,6 +45,6 @@ Plan:
   [check] sha256 /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz == 791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695
   [helm]  helm upgrade --install amd-gpu /home/alice/.cache/l8s/amd-gpu-0.22.0.tgz --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5 --labels l8s.lemonade-server.ai/installed-by=l8s --namespace kube-system --kubeconfig /home/alice/.config/l8s/kubeconfig
   [helm]  helm upgrade --install --skip-crds lemonade deploy/chart/lemonnetes --reset-then-reuse-values --timeout 30m --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'gateway.image="l8s-gateway:dev"' --set-json 'slimImage="l8s-lemonade:dev"' --set-json 'deviceGroups=[992]' --set-json gpuMemoryMiB=64042 --namespace lemonade --kubeconfig /home/alice/.config/l8s/kubeconfig
-  [kube]  wait for each host's Lemonade Deployment in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node it may run on has
+  [kube]  wait for each host's Lemonade Deployment, or each replica engine's, in lemonade to roll out, for at most 15 min, unless a pod requests more memory than any Node it may run on has
   [kube]  wait for Deployment lemonade/lemonade-gateway to roll out, if the release has it, for at most 15 min, unless its pod requests more memory than any Node it may run on has
   [kube]  wait for each of the release's engines' ModelDeployments in lemonade to be Ready, if the release has the gateway, for at most 15 min

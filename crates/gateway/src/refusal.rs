@@ -84,6 +84,16 @@ impl Refusal {
         if matches!(reply.denial, Some(Denial::WatchFailing)) {
             return Self::decided(&ErrorReply::from(ErrorCode::Unavailable));
         }
+        if let Some(Denial::RouteNotServed { route, served, .. }) = &reply.denial {
+            return Self::new(
+                StatusCode::BAD_REQUEST,
+                "route_not_served",
+                format!(
+                    "that model's engines at this key's tags don't serve {route}; they serve {}. Send the request there, or use a model that serves {route}",
+                    served.join(", ")
+                ),
+            );
+        }
         match reply.code {
             ErrorCode::Denied => Self::new(
                 StatusCode::FORBIDDEN,

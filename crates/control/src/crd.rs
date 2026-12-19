@@ -69,6 +69,10 @@ pub struct SessionSpec {
 /// The Node label a cluster admin sets to make a Node a host of a kind, which `NodeRestriction`
 /// refuses to the node's own credential.
 pub const HOST_KIND_LABEL: &str = "node-restriction.kubernetes.io/l8s-host-kind";
+/// On a `ModelDeployment`, and a replica's Deployment, pod, and Service, the engine it is a version
+/// of: the chart names each version of an engine anew, and labels each with the engine's name in
+/// values.
+pub const ENGINE_LABEL: &str = "l8s.lemonade-server.ai/engine";
 /// The prefix of the Node labels, each set to `true`, that trust a host for a tag.
 pub const TAG_LABEL_PREFIX: &str = "node-restriction.kubernetes.io/l8s-tag-";
 
@@ -120,6 +124,11 @@ pub struct ModelDeploymentSpec {
         pattern(r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")
     )]
     pub host_kind: Option<String>,
+    /// Requests the engine works on at once, which the gateway admits to it. Unset: the gateway's
+    /// own count, which the chart sets to a Lemonade engine's slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 256))]
+    pub slots: Option<u16>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, KubeSchema)]
@@ -130,8 +139,9 @@ pub struct ServiceRef {
     pub name: String,
 }
 
-/// An approved model, named by `metadata.name`, in Lemonade's own terms: its recipe, labels, and
-/// checkpoints pass through to Lemonade untouched, whatever engine the recipe names.
+/// An approved model, named by `metadata.name`. A Lemonade model is in Lemonade's own terms: its
+/// recipe, labels, and checkpoints pass through to Lemonade untouched, whatever engine the recipe
+/// names. A replica model's engines are each a server of their own, in a pod of their own.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
     group = "l8s.lemonade-server.ai",
@@ -146,17 +156,27 @@ pub struct ServiceRef {
     printcolumn = r#"{"name":"Available","type":"string","jsonPath":".status.conditions[?(@.type==\"Available\")].status"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-#[x_kube(validation = Rule::new("self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor")
-    .message("source, checkpoints, and approvedFor are immutable: create a new Model"))]
+#[x_kube(validation = Rule::new("self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor && self.engine == oldSelf.engine")
+    .message("source, checkpoints, approvedFor, and engine are immutable: create a new Model"))]
+#[x_kube(validation = Rule::new("self.engine == 'replica' ? has(self.routes) : !has(self.routes)")
+    .message("a replica model lists the routes its engines serve, and only a replica model does"))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
     /// The model name clients request, and the `NAME` Lemonade registers it under (`user.NAME`,
     /// its key in `user_models.json`). When two Models share it, only the older is served.
     #[schemars(with = "Name")]
     pub name: String,
-    /// Lemonade's recipe, such as `llamacpp`, `whispercpp`, or `sd-cpp`.
+    /// Lemonade's recipe, such as `llamacpp`, `whispercpp`, or `sd-cpp`; for a replica model, the
+    /// name of its server, such as `plasm` or `llama-server`.
     #[schemars(length(min = 1, max = 63))]
     pub recipe: String,
+    /// What runs its engines: Lemonade, or a replica, a server of its own per engine.
+    #[serde(default)]
+    pub engine: EngineKind,
+    /// The gateway's routes a replica model's engines serve, by path; the gateway refuses the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Routes>")]
+    pub routes: Option<Vec<String>>,
     /// Lemonade's `recipe_options` for this model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Options")]
@@ -188,6 +208,45 @@ pub struct ModelSpec {
     /// turns thinking on, beside the fields it sets itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_sampling: Option<Sampling>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineKind {
+    #[default]
+    Lemonade,
+    Replica,
+}
+
+/// The paths of the gateway's engine routes, each a route a replica model's engines may serve.
+pub const ROUTES: [&str; 8] = [
+    "/v1/chat/completions",
+    "/v1/responses",
+    "/v1/messages",
+    "/v1/embeddings",
+    "/v1/rerank",
+    "/v1/audio/transcriptions",
+    "/v1/audio/speech",
+    "/v1/images/generations",
+];
+
+/// The schema of `ModelSpec::routes`: a set of at least one of `ROUTES`.
+struct Routes;
+
+impl JsonSchema for Routes {
+    fn schema_name() -> Cow<'static, str> {
+        "Routes".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "array",
+            "minItems": 1,
+            "maxItems": ROUTES.len(),
+            "x-kubernetes-list-type": "set",
+            "items": {"type": "string", "enum": ROUTES},
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]

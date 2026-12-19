@@ -1010,11 +1010,30 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
             {"engineService": {"name": "elsewhere"}},
             "a ModelDeployment never changes",
         ),
-        ("model", {"approvedFor": ["legal"]}, "approvedFor are immutable"),
+        (
+            "model",
+            {"approvedFor": ["legal"]},
+            "source, checkpoints, approvedFor, and engine are immutable",
+        ),
+        (
+            "model",
+            {"engine": "replica", "routes": ["/v1/chat/completions"]},
+            "source, checkpoints, approvedFor, and engine are immutable",
+        ),
     ],
 )
 def test_no_engine_changes_its_label_or_service_in_place(gateway, kind, spec, refusal):
-    name = kubectl("get", kind, "-o", "jsonpath={.items[0].metadata.name}")
+    items = json.loads(kubectl("get", kind, "-o", "json"))["items"]
+    if kind == "model":
+        # A replica Model already has the engine one case changes to.
+        items = [i for i in items if i["spec"].get("engine", "lemonade") == "lemonade"]
+    if not items:
+        pytest.skip(
+            "this install has no Model on Lemonade, whose engine a case could change"
+            if kind == "model"
+            else f"this install has no {kind}"
+        )
+    name = items[0]["metadata"]["name"]
     before = kubectl("get", kind, name, "-o", "jsonpath={.spec}")
     with pytest.raises(subprocess.CalledProcessError) as patched:
         kubectl("patch", kind, name, "--type=merge", "-p", json.dumps({"spec": spec}))

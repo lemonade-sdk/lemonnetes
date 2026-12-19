@@ -48,6 +48,8 @@ fn requests_racing_for_the_last_places_take_one_on_each_engine_and_no_more() {
             node: format!("node-{i}"),
             endpoint: format!("192.0.2.{}:8000", i + 1),
             thinking: None,
+            replica: false,
+            slots: None,
         })
         .collect();
     let mut config = Config::new();
@@ -56,7 +58,7 @@ fn requests_racing_for_the_last_places_take_one_on_each_engine_and_no_more() {
         let _entered = runtime.enter();
         let gateway = Arc::new(Gateway::new(
             control.clone(),
-            "lemonade-key".to_owned(),
+            Some("lemonade-key".to_owned()),
             1 << 20,
             Duration::from_secs(60),
             1,
@@ -64,7 +66,7 @@ fn requests_racing_for_the_last_places_take_one_on_each_engine_and_no_more() {
         for engine in ENGINES {
             gateway.engines.lock().insert(
                 engine.to_owned(),
-                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(1))),
+                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(1)), 1),
             );
         }
         let requests: Vec<_> = (0..3)

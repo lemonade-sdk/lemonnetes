@@ -20,7 +20,7 @@ spec:
       storage: {{ .Values.storage.size }}
 {{- end }}
 {{ include "l8s.volumeClaim" . }}
-{{- if and .Values.models (include "l8s.downloadsFirst" .) }}
+{{- if and .Values.models (include "l8s.downloadsFirst" .) (not (include "l8s.replicaRelease" .)) }}
 ---
 {{- /* On one host, an install's download runs before Helm makes the release's resources, so this makes the volume
 first, if it isn't there, with the release's own labels, which Helm then takes it over by. Its rights go once the

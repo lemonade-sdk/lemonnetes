@@ -132,6 +132,7 @@ flowchart LR
 | 12 | The code runner and its sandboxes | Their own namespace, restricted, denying all traffic; the runner's Role there alone, to claim, read, list, watch, and delete SandboxClaims, read Sandboxes, and exec in pods (`create` and `get` on `pods/exec`); a sandbox per call, cut off before use and deleted after ([threats](#threats)) |
 | 13 | The docs fetcher and the internet | The fetcher's host list, enforced again by [an egress proxy and NetworkPolicies](design.md#the-docs-fetcher) ([threats](#threats)) |
 | 14 | With several hosts, a host and the tags it isn't trusted for | Node labels only a cluster admin sets, read by Helm at each install and upgrade and by control at each decision; pods holding keys pinned to the K3s server; static pods' mirrors refused ([threats](#threats)) |
+| 15 | The gateway and a [replica engine](design.md#replica-engines) | A NetworkPolicy that admits only the gateway, and lets the replica reach nothing; no key; exact-label routing, through a Service that lists only its own ModelDeployment's pod, so a retagged engine's label never reaches the pod that served the old one; each model file checked against its SHA-256 in the pod before the server starts; a pod and a process per engine, with its own devices |
 
 Two boundaries have nothing holding them: the host's root and the pods on it, and, beyond Claude Code's own settings, an agent's runs and the workspace files they leave for the next run.
 
@@ -232,6 +233,8 @@ Run again on a host whose K3s it installed with pods and Services in 198.18.0.0/
 | DNS lookups are a way out for a compromised gateway or engine | [The DNS allowlist](proposals/dns-allowlist.md) |
 | Engines in the Lemonade pod trust each other against a compromise, each holds both of Lemonade's keys, and the pod isn't user-namespaced | [Engines as their own pods](proposals/engine-pods.md); [Lemonade's keys kept from its engines](../ROADMAP.md#engines-and-hardware) |
 | With `--no-gpu-isolation`, or on a GPU that can't isolate, a ROCm engine's GPU local memory reaches a workstation owner's GPU programs running beside it | None yet |
+| Plasm, a KFD process, may leave its GPU local memory to the next engine on the same GPU, as when a retag starts a new one; nothing here tests whether amdgpu's isolation clears it for Plasm | None yet; a test of the kernel's isolation mode |
+| Plasm is unreleased and unaudited assembly that drives the GPU through raw KFD calls, pinned by commit and built from source; a fault can stop the GPU, and within a label, a request's K/V stays in its process's GPU memory, which Plasm says no later request reads, which nothing here tests | None yet |
 | An engine past the GPU's memory that the chart's check misses, such as one `l8s models load` adds, spills silently, and an OOM kill in the Lemonade pod ends every engine | [GPU memory that Kubernetes counts](proposals/gpu-memory-ledger.md) |
 | A workstation owner's desktop has no CPU priority over pods | [Several hosts](proposals/several-hosts.md), whose join writes it |
 | A pasted image reaches the engine's image decoding; a text-only model answers it with HTTP 500 | None yet |

@@ -117,7 +117,7 @@ where
 
 /// What the chart passes the gateway in its environment.
 struct Settings {
-    lemonade_key: String,
+    lemonade_key: Option<String>,
     max_session: Duration,
     idle: Duration,
     per_source: usize,
@@ -133,7 +133,7 @@ impl Settings {
         let seconds = |name, default: u64| setting(name, Some(default)).map(Duration::from_secs);
         let max_days: u64 = setting("L8S_MAX_SESSION_DAYS", None)?;
         Ok(Self {
-            lemonade_key: setting("LEMONADE_API_KEY", None)?,
+            lemonade_key: std::env::var("LEMONADE_API_KEY").ok(),
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),
             idle: seconds("L8S_IDLE_TIMEOUT_SECONDS", IDLE_TIMEOUT_SECONDS)?,
             per_source: setting("L8S_CONNECTIONS_PER_SOURCE", Some(CONNECTIONS_PER_SOURCE))?,

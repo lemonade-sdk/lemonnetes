@@ -40,12 +40,14 @@ spec:
       {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
   podMetricsEndpoints:
     - port: metrics
+    {{- if not (include "l8s.replicaRelease" .) }}
     # Lemonade's own metrics, which the gateway reads with Lemonade's key, as a job of their own.
     - port: metrics
       path: /metrics/lemonade
       relabelings:
         - targetLabel: job
           replacement: {{ .Release.Namespace }}/{{ .Release.Name }}-lemonade
+    {{- end }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

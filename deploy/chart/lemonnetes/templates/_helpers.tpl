@@ -48,6 +48,16 @@ options listed here, and in its recipe's arguments, only the flags listed here. 
 {{- end }}
 {{- /* Lemonade registers a model and an engine alike as user.NAME, and control tells an engine draining in Lemonade
 from a model's own registration by name, so no model takes an engine's name. */}}
+{{- $replicas := list }}
+{{- range $models }}
+{{- if .replica }}
+{{- $replicas = append $replicas .name }}
+{{- include "l8s.replicaModel" (list $ .) }}
+{{- end }}
+{{- end }}
+{{- if and $replicas (ne (len $replicas) (len $models)) }}
+{{- fail (printf "models mixes replica models (%s) with Lemonade's: a release serves one or the other, for now" (join ", " $replicas)) }}
+{{- end }}
 {{- range $models }}
 {{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
 {{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
@@ -64,6 +74,80 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- toJson $models }}
 {{- end }}
 
+{{- /* Refuses a replica model (index . 1) the chart can't serve safely, each with its fix. */}}
+{{- define "l8s.replicaModel" -}}
+{{- $root := index . 0 }}
+{{- $model := index . 1 }}
+{{- $replica := $model.replica }}
+{{- if not $root.Values.gateway.enabled }}
+{{- fail (printf "model %s is a replica, whose engines only the gateway reaches: keep gateway.enabled" $model.name) }}
+{{- end }}
+{{- if $root.Values.hostKinds }}
+{{- fail (printf "model %s is a replica, which runs on one host only, for now: unset hostKinds" $model.name) }}
+{{- end }}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" ($replica.image | default "")) }}
+{{- fail (printf "model %s's replica.image is %s: name it by its digest, as name@sha256:<64 hex digits>, so the pod runs the image you checked" $model.name ($replica.image | default "unset")) }}
+{{- end }}
+{{- if ne (keys $model.checkpoints | sortAlpha | join ",") "main" }}
+{{- fail (printf "model %s is a replica, whose files come from one checkpoint, main, for now" $model.name) }}
+{{- end }}
+{{- if not (and $model.checkpoints.main.revision $model.checkpoints.main.files) }}
+{{- fail (printf "model %s is a replica: give checkpoints.main its revision, the Hugging Face commit its files come from, and its files, each with its SHA-256, which its pod checks before it starts (docs/playbooks/plasm.md)" $model.name) }}
+{{- end }}
+{{- $flags := include "l8s.llamaArgs" ($replica.args | default list) | fromJson }}
+{{- include "l8s.refuseSharedCache" (list $flags (printf "model %s's replica.args" $model.name)) }}
+{{- include "l8s.refuseBodyLogs" (list $flags (printf "model %s's replica.args" $model.name)) }}
+{{- range $flag := list "--cache-ram" "-cram" }}
+{{- range get $flags $flag | default list }}
+{{- if ne . "0" }}
+{{- fail (printf "model %s's replica.args sets llama-server's host-memory prompt cache, %s %s, which can restore one conversation into another (llama.cpp issue 27148): set it to 0" $model.name $flag .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (eq $model.recipe "llama-server") (not (or (hasKey $flags "--cache-ram") (hasKey $flags "-cram"))) }}
+{{- fail (printf "model %s is a llama-server replica: give its replica.args --cache-ram 0, since llama-server keeps a host-memory prompt cache by default, which can restore one conversation into another (llama.cpp issue 27148)" $model.name) }}
+{{- end }}
+{{- end }}
+
+{{- /* "true" when every model in values is a replica, so no Lemonade runs; otherwise empty. A catalog name is never a
+replica, so values alone say, and l8s.models checks the entries. */}}
+{{- define "l8s.replicaRelease" -}}
+{{- $replicas := 0 }}
+{{- range .Values.models }}
+{{- if and (kindIs "map" .) .replica }}
+{{- $replicas = add1 $replicas }}
+{{- end }}
+{{- end }}
+{{- if and .Values.models (eq (int $replicas) (len .Values.models)) }}true{{ end }}
+{{- end }}
+
+{{- /* Each replica engine, as JSON: an engine of a replica model, on node, with its Deployment's name, its version, a hash
+of its ModelDeployment and registration, which its pod carries, and the Service of that version alone, which selects
+it, so a changed engine's ModelDeployment never names a Service that lists the pod of the engine it replaces. */}}
+{{- define "l8s.replicas" -}}
+{{- $replicas := list }}
+{{- $models := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $_ := set $models .name . }}
+{{- end }}
+{{- if include "l8s.replicaRelease" . }}
+{{- $node := include "l8s.node" . }}
+{{- range include "l8s.engines" . | fromJsonArray }}
+{{- if or .ctxSize .thinking .hostKind }}
+{{- fail (printf "engine %s serves a replica model, which takes no ctxSize, thinking, or hostKind: its server sets its own context and thinking, and it runs on node" .name) }}
+{{- end }}
+{{- $deployment := printf "%s-replica-%s" $.Release.Name .name }}
+{{- if gt (len $deployment) 54 }}
+{{- fail (printf "engine %s's Service would be %s and a hash, longer than Kubernetes's 63 characters; use a shorter release or engine name" .name $deployment) }}
+{{- end }}
+{{- $engine := merge (dict "node" $node "service" $deployment "replica" (get $models .model).replica "checkpoint" (get $models .model).checkpoints.main) (deepCopy .) }}
+{{- $version := include "l8s.deploymentObject" (list $ $engine) | trunc -8 }}
+{{- $replicas = append $replicas (merge (dict "deployment" $deployment "service" (printf "%s-%s" $deployment $version) "version" $version) $engine) }}
+{{- end }}
+{{- end }}
+{{- toJson $replicas }}
+{{- end }}
+
 {{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
 chat, for the public label. An engine of a recipe that takes a context, and sets none, gets its
 model's ctxSize on a device, or else 16,384, which holds an agent's first request, and whose four
@@ -78,7 +162,7 @@ memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host
 {{- $engines := list }}
 {{- range .Values.engines }}
 {{- $model := get $models .model | default dict }}
-{{- if and (not $.Values.hostKinds) (not (hasKey . "ctxSize")) (has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
+{{- if and (not $.Values.hostKinds) (not (hasKey . "ctxSize")) (not $model.replica) (has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
 {{- $engines = append $engines (merge (dict "ctxSize" (ternary 4096 ($model.ctxSize | default 16384) $onCPU)) .) }}
 {{- else }}
 {{- $engines = append $engines . }}
@@ -87,14 +171,14 @@ memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host
 {{- if and .Values.gateway.enabled (not $engines) }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
-{{- if and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) }}
+{{- if or (and .replica (has "/v1/chat/completions" (.replica.routes | default list))) (and (not .replica) (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels))) }}
 {{- $name := regexReplaceAll "[^a-z0-9]+" (lower .name) "-" | trimAll "-" }}
 {{- /* A name changed to fit, or one ending as a changed one does, takes a hash of the model's, so two models never get the same engine name. */}}
 {{- if or (ne $name .name) (gt (len $name) 40) (regexMatch "-[0-9a-f]{6}$" $name) }}
 {{- $name = printf "%s-%s" ($name | trunc 33 | trimSuffix "-") (sha256sum .name | trunc 6) }}
 {{- end }}
 {{- $engine := dict "name" $name "model" .name "tags" list }}
-{{- if not $.Values.hostKinds }}
+{{- if not (or $.Values.hostKinds .replica) }}
 {{- $_ := set $engine "ctxSize" (ternary 4096 (.ctxSize | default 16384) $onCPU) }}
 {{- end }}
 {{- $engines = append $engines $engine }}
@@ -122,6 +206,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: lemonade
 {{- end }}
 
+{{- define "l8s.replicaSelectorLabels" -}}
+app.kubernetes.io/name: l8s
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: replica
+{{- end }}
+
 {{- define "l8s.chartLabels" -}}
 app.kubernetes.io/version: {{ .Chart.Version | replace "+" "_" | quote }}
 app.kubernetes.io/part-of: l8s
@@ -136,11 +226,12 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 
 {{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
 but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for, and without
-the gateway, whose clients reach every declared model, for any vLLM model. */}}
+the gateway, whose clients reach every declared model, for any vLLM model; and in a release of replicas, which runs
+no Lemonade, image, for helm test's pod alone. */}}
 {{- define "l8s.lemonadeImage" -}}
 {{- $root := index . 0 }}
 {{- $image := $root.Values.image }}
-{{- if $root.Values.slim }}
+{{- if and $root.Values.slim (not (include "l8s.replicaRelease" $root)) }}
 {{- $image = required "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image" $root.Values.slimImage }}
 {{- $recipes := dict }}
 {{- range include "l8s.models" $root | fromJsonArray }}
@@ -202,7 +293,8 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- define "l8s.lemonades" -}}
 {{- $engines := include "l8s.engines" . | fromJsonArray }}
 {{- $lemonades := list }}
-{{- if not .Values.hostKinds }}
+{{- if include "l8s.replicaRelease" . }}
+{{- else if not .Values.hostKinds }}
 {{- $node := include "l8s.node" . }}
 {{- range $engines }}
 {{- if .hostKind }}
@@ -709,7 +801,11 @@ new objects in place of the old, and no live object changes its label. */}}
 {{- $fixed := "" }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- if eq .name $name }}
-{{- $fixed = toJson (dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray)) }}
+{{- $object := dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray) }}
+{{- if .replica }}
+{{- $_ := set $object "engine" "replica" }}
+{{- end }}
+{{- $fixed = toJson $object }}
 {{- end }}
 {{- end }}
 {{- printf "%s-%s" $root.Release.Name (regexReplaceAll "[^a-z0-9.-]+" (lower $name) "-") | trunc 244 | trimSuffix "-" | trimSuffix "." }}-{{ sha256sum $fixed | trunc 8 }}
@@ -746,6 +842,9 @@ otherwise every tag its engines serve. */}}
 {{- with $engine.hostKind }}
 {{- $_ := set $spec "hostKind" . }}
 {{- end }}
+{{- with $engine.replica }}
+{{- $_ := set $spec "slots" (int .slots) }}
+{{- end }}
 {{- toJson $spec }}
 {{- end }}
 
@@ -770,6 +869,9 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- if not $model }}
 {{- fail (printf "engine %s serves %s, which models doesn't list" $engine.name $engine.model) }}
 {{- end }}
+{{- if $model.replica }}
+{{- toJson (dict "replica" $model.replica "checkpoints" $model.checkpoints) }}
+{{- else }}
 {{- $checkpoints := dict }}
 {{- range $role, $checkpoint := $model.checkpoints }}
 {{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
@@ -824,6 +926,7 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $_ := set $definition "labels" . }}
 {{- end }}
 {{- toJson $definition }}
+{{- end }}
 {{- end }}
 
 {{- define "l8s.tlsSource" -}}
@@ -1157,17 +1260,22 @@ answers: verbosity past trace, at which llama-server logs each request and strea
 {{- end }}
 
 {{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
-build_custom_args_map read them, as JSON: each flag, without an =value and with a long option's underscores
-as dashes, to its last occurrence's values.
-Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
+build_custom_args_map read them, or a replica's argv, a list, as JSON: each flag, without an =value and with a long
+option's underscores as dashes, to its last occurrence's values.
+A string's tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048; an
+argv's are its elements, as the server gets them. */}}
 {{- define "l8s.llamaArgs" -}}
 {{- $args := . }}
-{{- if not (kindIs "string" .) }}
+{{- if kindIs "map" . }}
 {{- $args = get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe | default "") | default "" }}
 {{- end }}
 {{- $tokens := list }}
 {{- $current := "" }}
 {{- $quote := "" }}
+{{- if kindIs "slice" $args }}
+{{- $tokens = $args }}
+{{- $args = "" }}
+{{- end }}
 {{- range $char := splitList "" $args }}
 {{- if and (not $quote) (has $char (list "\"" "'")) }}
 {{- $quote = $char }}
@@ -1197,7 +1305,7 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- $flag = replace "_" "-" $flag }}
 {{- end }}
 {{- /* Lemonade sorts the arguments it passes on, so of two spellings of one flag, either may come last. */}}
-{{- if and (hasKey $spellings $flag) (ne (get $spellings $flag) $parts._0) }}
+{{- if and (not (kindIs "slice" $)) (hasKey $spellings $flag) (ne (get $spellings $flag) $parts._0) }}
 {{- $whose := "Lemonade's settings'" }}
 {{- if not (kindIs "string" $) }}
 {{- $whose = printf "model %s's" $.name }}

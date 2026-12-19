@@ -395,10 +395,12 @@ pub enum Kube {
         path: PathBuf,
         chart: PathBuf,
     },
-    /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
+    /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host; or
+    /// in a release of replicas, each replica engine's, by `replicas`.
     Lemonades {
         namespace: String,
         selector: String,
+        replicas: String,
     },
     /// Labels the K3s server's Node so `ServiceLB` publishes the gateway's address there alone, as
     /// it does on one host, once other hosts join.
@@ -564,7 +566,7 @@ impl fmt::Display for Kube {
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
-                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node it may run on has",
+                "wait for each host's Lemonade Deployment, or each replica engine's, in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Crds { path, .. } => write!(
@@ -1282,7 +1284,8 @@ impl Kube {
             Kube::Lemonades {
                 namespace,
                 selector,
-            } => lemonades(client, namespace, selector).await,
+                replicas,
+            } => lemonades(client, namespace, selector, replicas).await,
             Kube::EnableLb => enable_lb(client).await,
             Kube::RegistryTls {
                 config,
@@ -1322,22 +1325,32 @@ impl Kube {
 }
 
 /// Waits for each of Lemonade's Deployments in `namespace`, by `selector`, to roll out.
-async fn lemonades(client: Client, namespace: &str, selector: &str) -> Result<(), String> {
+async fn lemonades(
+    client: Client,
+    namespace: &str,
+    selector: &str,
+    replicas: &str,
+) -> Result<(), String> {
     let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
-    let names: Vec<String> = api
-        .list(&ListParams::default().labels(selector))
-        .await
-        .map_err(|e| format!("listing Lemonade's Deployments: {e}"))?
-        .items
-        .into_iter()
-        .filter_map(|d| d.metadata.name)
-        .collect();
-    if names.is_empty() {
-        return Err(format!("{namespace} has no Deployment of Lemonade"));
+    let mut names = Vec::new();
+    for selector in [selector, replicas] {
+        names.extend(
+            api.list(&ListParams::default().labels(selector))
+                .await
+                .map_err(|e| format!("listing the engines' Deployments: {e}"))?
+                .items
+                .into_iter()
+                .filter_map(|d| d.metadata.name),
+        );
     }
-    let waiting = Waiting::start(format!("waiting for Lemonade in {namespace} to roll out"));
+    if names.is_empty() {
+        return Err(format!(
+            "{namespace} has no Deployment of Lemonade, nor of a replica engine"
+        ));
+    }
+    let waiting = Waiting::start(format!("waiting for {namespace}'s engines to roll out"));
     rollout(client, namespace, &names, &waiting).await?;
-    waiting.done(&format!("Lemonade in {namespace} rolled out"));
+    waiting.done(&format!("{namespace}'s engines rolled out"));
     Ok(())
 }
 

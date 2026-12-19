@@ -1,6 +1,6 @@
 # Proposal: engines as their own pods
 
-Status: on the [roadmap](../../ROADMAP.md#engines-and-hardware), discussed in [issue 32](https://github.com/lemonade-sdk/lemonnetes/issues/32); not built.
+Status: built in part, as [replica engines](../design.md#replica-engines): a server that holds its devices whole, such as Plasm, runs each engine as a pod of its own, with no Lemonade, which Kubernetes places, stops, and restarts, and whose labels share no process. What remains is below, for Lemonade's engines: pods that share one GPU, and scaling them to zero. On the [roadmap](../../ROADMAP.md#engines-and-hardware), discussed in [issue 32](https://github.com/lemonade-sdk/lemonnetes/issues/32).
 
 ## The problem
 

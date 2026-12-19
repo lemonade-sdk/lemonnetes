@@ -134,7 +134,7 @@ fn world(client: Client, placed_by_labels: bool) -> World {
             .unwrap();
     deployment
         .labels_mut()
-        .insert(super::ENGINE.to_owned(), "engine".to_owned());
+        .insert(crate::crd::ENGINE_LABEL.to_owned(), "engine".to_owned());
     let node: Node = serde_json::from_value(serde_json::json!({
         "metadata": {"name": "node", "uid": "uid-node", "labels": {HOST_KIND_LABEL: "cpu"}},
         "status": {"conditions": [{"type": "Ready", "status": "True"}]},
@@ -199,7 +199,7 @@ enum End {
 /// A gateway serving one request under `key`: opens it, dispatches it, and ends it as `end`
 /// says; once ended, ending it again must find it gone.
 fn client(control: &Control, key: &KeyHash, end: End) {
-    let Ok(opened) = control.open_request(key, None) else {
+    let Ok(opened) = control.open_request(key, None, None) else {
         return;
     };
     if let End::Hold = end {

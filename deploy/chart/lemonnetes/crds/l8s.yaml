@@ -262,6 +262,14 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "slots": {
+                    "description": "Requests the engine works on at once, which the gateway admits to it. Unset: the gateway's\nown count, which the chart sets to a Lemonade engine's slots.",
+                    "format": "uint16",
+                    "maximum": 256.0,
+                    "minimum": 1.0,
+                    "nullable": true,
+                    "type": "integer"
+                  },
                   "trustedFor": {
                     "description": "Tags this engine serves. The engine's label is the tags both here and in its Model's\n`approvedFor`, and it serves only sessions of exactly that label: a `[finance]` session\nnever goes to a `[finance, legal]` engine. Empty: public sessions only.",
                     "items": {
@@ -416,7 +424,7 @@
             "description": "Auto-generated derived type for ModelSpec via `CustomResource`",
             "properties": {
               "spec": {
-                "description": "An approved model, named by `metadata.name`, in Lemonade's own terms: its recipe, labels, and\ncheckpoints pass through to Lemonade untouched, whatever engine the recipe names.",
+                "description": "An approved model, named by `metadata.name`. A Lemonade model is in Lemonade's own terms: its\nrecipe, labels, and checkpoints pass through to Lemonade untouched, whatever engine the recipe\nnames. A replica model's engines are each a server of their own, in a pod of their own.",
                 "properties": {
                   "approvedFor": {
                     "description": "Tags whose data this model is approved to receive. Each engine of it serves the tags both\nhere and in its own `trustedFor`, and only sessions of exactly that label.",
@@ -482,6 +490,15 @@
                       }
                     ]
                   },
+                  "engine": {
+                    "default": "lemonade",
+                    "description": "What runs its engines: Lemonade, or a replica, a server of its own per engine.",
+                    "enum": [
+                      "lemonade",
+                      "replica"
+                    ],
+                    "type": "string"
+                  },
                   "labels": {
                     "description": "Lemonade's labels for this model, such as `vision` or `embeddings`.",
                     "items": {
@@ -500,7 +517,7 @@
                     "type": "string"
                   },
                   "recipe": {
-                    "description": "Lemonade's recipe, such as `llamacpp`, `whispercpp`, or `sd-cpp`.",
+                    "description": "Lemonade's recipe, such as `llamacpp`, `whispercpp`, or `sd-cpp`; for a replica model, the\nname of its server, such as `plasm` or `llama-server`.",
                     "maxLength": 63,
                     "minLength": 1,
                     "type": "string"
@@ -509,6 +526,27 @@
                     "description": "Lemonade's `recipe_options` for this model.",
                     "type": "object",
                     "x-kubernetes-preserve-unknown-fields": true
+                  },
+                  "routes": {
+                    "description": "The gateway's routes a replica model's engines serve, by path; the gateway refuses the others.",
+                    "items": {
+                      "enum": [
+                        "/v1/chat/completions",
+                        "/v1/responses",
+                        "/v1/messages",
+                        "/v1/embeddings",
+                        "/v1/rerank",
+                        "/v1/audio/transcriptions",
+                        "/v1/audio/speech",
+                        "/v1/images/generations"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "minItems": 1,
+                    "nullable": true,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   },
                   "sampling": {
                     "description": "Its card's sampling for an answer without thinking, which the gateway adds to a request\nthat turns thinking off, beside the fields it sets itself.",
@@ -603,8 +641,12 @@
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "source, checkpoints, and approvedFor are immutable: create a new Model",
-                    "rule": "self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor"
+                    "message": "source, checkpoints, approvedFor, and engine are immutable: create a new Model",
+                    "rule": "self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor && self.engine == oldSelf.engine"
+                  },
+                  {
+                    "message": "a replica model lists the routes its engines serve, and only a replica model does",
+                    "rule": "self.engine == 'replica' ? has(self.routes) : !has(self.routes)"
                   }
                 ]
               },

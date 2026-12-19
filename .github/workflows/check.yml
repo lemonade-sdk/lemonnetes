@@ -99,6 +99,7 @@ jobs:
           helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
+          helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/replicas-values.yaml
           # Catalog entries join models after the schema checks values, so each goes through it here.
           catalog=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 .models < deploy/chart/lemonnetes/catalog.yaml)
           helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set "deviceGroups={992}" \
@@ -109,6 +110,8 @@ jobs:
             helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$RUNNER_TEMP/every.yaml"
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
+            echo ---
+            helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/replicas-values.yaml
           } > "$RUNNER_TEMP/chart.yaml"
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -
@@ -269,7 +272,7 @@ jobs:
             grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
           done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
+            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git deploy/plasm/*.sh tests/e2e/workspace/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 
@@ -1021,6 +1024,91 @@ jobs:
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3s
 
+  e2e-replicas:
+    name: End-to-end on K3s, a release of replica engines, llama-server on the CPU, with no Lemonade
+    needs: [build, lint, comment-slop]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: K3s
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh "K3s"
+          bash .github/scripts/cluster.sh k3s
+
+      - *download-build
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: The tests' Python packages, pinned by hash
+        run: |
+          source .github/scripts/annotate-failures.sh "the tests' Python packages"
+          python -m pip install --require-hashes -r tests/requirements.txt
+
+      - name: Install a release of one replica engine, then place its model's files as the Plasm playbook does
+        run: |
+          source .github/scripts/annotate-failures.sh "install"
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          install -D -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/l8s"
+          bash .github/scripts/load-image.sh k3s l8s-gateway:ci
+          kubectl create namespace lemonade
+          kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade -f tests/e2e/replicas.yaml \
+            --set "models[0].replica.image=$(grep -om1 'ghcr.io/ggml-org/llama.cpp:[^ ]*' .github/pins/Dockerfile)" \
+            --set gateway.image=l8s-gateway:ci --set service.type=ClusterIP
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/plasm.md "## Place the model's files" "$RUNNER_TEMP/place" \
+            --language bash --count 1
+          bash -euo pipefail "$RUNNER_TEMP/place/1.sh"
+          kubectl -n lemonade rollout status deploy/lemonade-replica-replica --timeout=10m
+          kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+          # A release of replicas runs no Lemonade, and holds no key of Lemonade's.
+          [ -z "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" ]
+          if kubectl -n lemonade get secret lemonade-api-key; then exit 1; fi
+
+      - name: The gateway routes to the replica, admits it one request at a time, refuses what it doesn't serve, and drains it; l8s says what runs
+        run: |
+          source .github/scripts/annotate-failures.sh "replica tests"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          l8s user add alice
+          KEY_REPLICA=$(L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h)
+          export KEY_REPLICA
+          l8s forward >"$RUNNER_TEMP/port-forward-gateway.log" 2>&1 &
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          export GATEWAY_CA=$L8S_CA
+          curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
+          l8s status | tee "$RUNNER_TEMP/status.txt"
+          grep -q '^Replica replica ' "$RUNNER_TEMP/status.txt"
+          if grep -q 'not installed' "$RUNNER_TEMP/status.txt"; then exit 1; fi
+          if refused=$(l8s models load Qwen3-0.6B-Replica 2>&1); then echo "::error::l8s models load loaded a replica's model"; exit 1; fi
+          grep -F 'is a replica model, loaded while its engines' <<< "$refused"
+          python -m pytest tests/e2e/test_replicas.py --gateway https://localhost:13308
+
+      - name: The measurement script runs end to end, on the CPU, where the GPU's readings aren't exposed
+        run: |
+          source .github/scripts/annotate-failures.sh "measure-engines.py"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h > "$RUNNER_TEMP/key.txt"
+          # The last step's l8s forward still serves the gateway at localhost.
+          eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
+          pod=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=replica -o jsonpath='{.items[0].metadata.name}')
+          python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file "$RUNNER_TEMP/key.txt" \
+            --model Qwen3-0.6B-Replica --pod "lemonade/$pod" --runs 1 --lengths 128,2000 --idle-seconds 5 --note "CI, llama-server on the CPU" |
+            tee "$RUNNER_TEMP/measured.txt"
+          grep -qE '^short +[0-9]+ +[01]/1 ' "$RUNNER_TEMP/measured.txt"
+          grep -qE '^Pod CPU +[0-9.]+ cores mean' "$RUNNER_TEMP/measured.txt"
+
   readme:
     name: The README's steps, on K3s on the CPU
     runs-on: ubuntu-24.04
@@ -1294,11 +1382,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [lemonade]=deploy/lemonade [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code)
+          declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [lemonade]=deploy/lemonade [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code
+            [plasm]=deploy/plasm)
           # The files that decide what Trivy finds in each: every download is pinned, and the gateway's crates come from Cargo.lock,
           # with the manifests choosing which of its crates each binary links.
           declare -A inputs=([gateway]="crates/Dockerfile crates/Cargo.lock :(glob)crates/**/Cargo.toml" [docs-fetch]="deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
-            [lemonade]="deploy/lemonade/Dockerfile deploy/lemonade/sources.txt" [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile)
+            [lemonade]="deploy/lemonade/Dockerfile deploy/lemonade/sources.txt" [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile
+            [plasm]="deploy/plasm/Dockerfile deploy/plasm/entrypoint.sh")
           failed=
           for image in "$RUNNER_TEMP"/build/*.tar; do
             name=$(basename "$image" .tar)
@@ -1340,6 +1430,89 @@ jobs:
           name: build
           path: ${{ runner.temp }}/build
           retention-days: 1
+
+  plasm-image:
+    # Operators build it themselves, so no job waits for it, and its cache stays out of the build job's.
+    name: Plasm's image, which operators build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge and main's head, its first parent, whose images the scan compares.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - *buildkit
+
+      # Keyed on the files that decide the image, so a run that changes none of them builds from the cache and downloads
+      # none of its toolchains: a pull request reads main's, and a run whose files no cache has saves one, in its own ref.
+      - id: plasm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache/plasm
+          key: plasm-buildx-${{ hashFiles('deploy/plasm/**') }}
+          restore-keys: plasm-buildx-
+
+      - name: Build it
+        env:
+          SAVE_CACHE: ${{ steps.plasm-cache.outputs.cache-hit != 'true' }}
+        run: |
+          cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/plasm")
+          if [ "$SAVE_CACHE" = true ]; then
+            cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new/plasm,mode=max")
+          fi
+          mkdir -p "$RUNNER_TEMP/build"
+          docker buildx build "${cache[@]}" -t l8s-plasm:ci --output "type=docker,dest=$RUNNER_TEMP/build/plasm.tar" deploy/plasm
+          echo "::notice title=timing::build took $SECONDS s"
+
+      - *scan
+
+      - name: It refuses to start without a GPU's render node, and says why
+        run: |
+          docker load -i "$RUNNER_TEMP/build/plasm.tar"
+          if said=$(docker run --rm --read-only -e L8S_MODEL_DIR=/models -e L8S_MODEL=m -e L8S_PORT=8080 l8s-plasm:ci 2>&1); then
+            echo "::error::Plasm's image started with no GPU"
+            exit 1
+          fi
+          grep -F "this pod has no GPU's render node" <<< "$said"
+
+      # A Strix Halo's render node and KFD topology stand in for the GPU, so the entrypoint goes on to the model's files. The
+      # topology goes over /sys/class, which every host has, since a runner has no /sys/class/kfd to mount on.
+      - name: It serves its model's pinned files alone, though the snapshot holds another GGUF
+        run: |
+          fake=$RUNNER_TEMP/plasm-files
+          nodes=$fake/class/kfd/kfd/topology/nodes
+          mkdir -p "$nodes/0" "$nodes/1" "$fake/snap/Q2_K" "$fake/snap/UD-Q4_K_M"
+          echo 0 > "$nodes/0/gpu_id"
+          echo 1 > "$nodes/1/gpu_id"
+          printf 'drm_render_minor 128\ngfx_target_version 110501\n' > "$nodes/1/properties"
+          : > "$fake/render"
+          for file in Q2_K/m-Q2_K-00001-of-00001.gguf UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf UD-Q4_K_M/m-UD-Q4_K_M-00002-of-00002.gguf; do
+            echo "$file" > "$fake/snap/$file"
+          done
+          chmod -R a+rX "$fake"
+          traced=$(timeout 120 docker run --rm --read-only --network none --tmpfs /tmp:mode=1777 -v "$fake/render:/dev/dri/renderD128:ro" \
+            -v "$fake/class:/sys/class:ro" -v "$fake/snap:/models/snap:ro" -e L8S_MODEL_DIR=/models/snap \
+            -e "L8S_MODEL_FILES=UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf UD-Q4_K_M/m-UD-Q4_K_M-00002-of-00002.gguf" \
+            -e L8S_MODEL=m -e L8S_PORT=8080 --entrypoint sh l8s-plasm:ci -x /opt/plasm/entrypoint.sh 2>&1 || true)
+          if ! grep -qF -- "--gguf /models/snap/UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf " <<< "$traced" || grep -qF Q2_K <<< "$traced"; then
+            echo "$traced"
+            echo "::error::Plasm's entrypoint reached a GGUF other than the model's pinned ones, or served another than the first"
+            exit 1
+          fi
+
+      - name: This build's cache, in place of the one it read
+        if: steps.plasm-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/buildx-cache/plasm"
+          mv "$RUNNER_TEMP/buildx-cache-new/plasm" "$RUNNER_TEMP/buildx-cache/plasm"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.plasm-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/buildx-cache/plasm
+          key: ${{ steps.plasm-cache.outputs.cache-primary-key }}
 
   # Each build cache is about 3.5 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
   # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
@@ -3783,7 +3956,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, prune-build-cache, plasm-image, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

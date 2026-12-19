@@ -62,6 +62,10 @@
               {
                 "if": {"properties": {"recipe": {"not": {"enum": ["vllm", "flm"]}}}},
                 "then": {"properties": {"checkpoints": {"additionalProperties": {"required": ["files"]}}}}
+              },
+              {
+                "if": {"not": {"required": ["replica"]}},
+                "then": {"properties": {"recipe": {"enum": ["llamacpp", "llamacpp-hrx", "vllm", "flm", "whispercpp", "kokoro", "sd-cpp"]}}}
               }
             ],
             "properties": {
@@ -70,7 +74,53 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
               },
               "recipe": {
-                "enum": ["llamacpp", "llamacpp-hrx", "vllm", "flm", "whispercpp", "kokoro", "sd-cpp"]
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                "maxLength": 63
+              },
+              "replica": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["image", "slots", "routes", "memoryMiB"],
+                "properties": {
+                  "image": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "slots": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "routes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": ["/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/embeddings", "/v1/rerank", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/images/generations"]
+                    }
+                  },
+                  "devices": {
+                    "type": ["object", "null"],
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "memoryMiB": {
+                    "type": "integer",
+                    "minimum": 64
+                  },
+                  "healthPath": {
+                    "type": "string",
+                    "pattern": "^/[A-Za-z0-9._~/-]*$"
+                  }
+                }
               },
               "recipeOptions": {
                 "type": "object"

@@ -89,6 +89,7 @@ updates:
       - /deploy/coder/claude-code
       - /deploy/docs-fetch
       - /deploy/open-webui
+      - /deploy/plasm
       - /tests/e2e/workspace
     schedule:
       interval: weekly

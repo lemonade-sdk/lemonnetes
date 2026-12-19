@@ -1,19 +1,25 @@
+{{- /* The engines' pods: Lemonade's, or in a release of replicas, theirs. */}}
+{{- $engines := include "l8s.selectorLabels" . }}
+{{- if include "l8s.replicaRelease" . }}
+{{- $engines = include "l8s.replicaSelectorLabels" . }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}
   labels:
-    {{- include "l8s.labels" . | nindent 4 }}
+    {{- $engines | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.selectorLabels" . | nindent 6 }}
-  # Lemonade reaches nothing: the download Job fetches what it serves.
+      {{- $engines | nindent 6 }}
+  # The engines reach nothing: the download Job, or the operator, places what they serve.
   policyTypes:
     - Ingress
     - Egress
   {{- if .Values.gateway.enabled }}
-  # Only the gateway reaches Lemonade.
+  # Only the gateway reaches them.
   ingress:
     - from:
         - podSelector:
@@ -51,13 +57,13 @@ spec:
       ports:
         - port: metrics
     {{- end }}
-  # Cluster DNS, Lemonade, agentgateway with tools, and the API server, which control watches: nothing else.
+  # Cluster DNS, the engines, agentgateway with tools, and the API server, which control watches: nothing else.
   egress:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.selectorLabels" . | nindent 14 }}
+              {{- $engines | nindent 14 }}
       ports:
         - port: http
     {{- if .Values.tools.enabled }}
