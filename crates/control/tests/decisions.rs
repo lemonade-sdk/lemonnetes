@@ -13,8 +13,8 @@ use common::{
     session, user, user_with_uid,
 };
 use control::crd::{HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
-use control::policy::{Denial, Label};
-use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
+use control::policy::Denial;
+use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, STALE_AFTER};
 use k8s_openapi::api::discovery::v1::EndpointPort;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
@@ -173,108 +173,335 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn a_narrowed_clearance_refuses_the_session_and_its_started_requests() {
-    let mut world = World::new();
-    let alice = user("alice", &["finance", "legal"]);
-    put(&mut world.sessions, session("key-l", &alice, &["legal"]));
-    put(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["legal"]),
-    );
-    let legal = started(&world, "key-l", DEPLOYMENT);
-    let finance = started(&world, "key-a", OTHER_DEPLOYMENT);
-
-    put(&mut world.users, user("alice", &["finance"]));
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-l"), legal, Answer::Held)
-        ),
-        Denial::LabelExceedsClearance {
-            requested: Label::new(["legal"]),
-            clearance: Label::new(["finance"]),
-        }
-    );
-    assert!(matches!(
-        denial(world.control.open_request(&key_hash("key-l"), None)),
-        Denial::LabelExceedsClearance { .. }
-    ));
-    world
+/// What a key's next request on `deployment` comes to: "ok", its denial's reason, or its code.
+fn next_on(world: &World, key: &str, deployment: &str) -> String {
+    let dispatched = world
         .control
-        .complete_request(&key_hash("key-a"), finance, Answer::Held)
-        .unwrap();
+        .open_request(&key_hash(key), Some(&name(MODEL)))
+        .and_then(|opened| {
+            world
+                .control
+                .dispatch(&key_hash(key), opened.request, &name(deployment))
+        });
+    outcome(dispatched)
 }
 
-#[tokio::test]
-async fn deleting_a_user_refuses_their_keys_and_started_requests_for_good() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-
-    remove(&mut world.users, user("bob", &["finance"]));
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::UserRevoked
-    );
-    assert_eq!(
-        code(world.control.check_key(&key_hash("key-b"))),
-        ErrorCode::InvalidApiKey
-    );
-    put(
-        &mut world.users,
-        user_with_uid("bob", "uid-bob-again", &["finance"]),
-    );
-    assert_eq!(
-        code(world.control.check_key(&key_hash("key-b"))),
-        ErrorCode::InvalidApiKey,
-        "a User created again is someone new"
-    );
-    world.control.check_key(&key_hash("key-a")).unwrap();
-}
-
-#[tokio::test]
-async fn a_user_or_session_being_deleted_is_refused_with_its_started_requests() {
-    let mut world = World::new();
-    let alices = started(&world, "key-a", DEPLOYMENT);
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-    let terminating = Some(Time(Timestamp::now()));
-
-    let mut alice = user("alice", &["finance", "legal"]);
-    alice.meta_mut().deletion_timestamp.clone_from(&terminating);
-    put(&mut world.users, alice);
-    let mut bobs_session = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    bobs_session.meta_mut().deletion_timestamp = terminating;
-    put(&mut world.sessions, bobs_session);
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), alices, Answer::Held)
-        ),
-        Denial::UserRevoked
-    );
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::SessionClosed
-    );
-    for key in ["key-a", "key-b"] {
-        assert_eq!(
-            code(world.control.check_key(&key_hash(key))),
-            ErrorCode::InvalidApiKey
-        );
+fn outcome<T>(result: Result<T, ErrorReply>) -> String {
+    match result {
+        Ok(_) => "ok".to_owned(),
+        Err(ErrorReply {
+            denial: Some(denial),
+            ..
+        }) => denial.reason().to_owned(),
+        Err(reply) => format!("{:?}", reply.code),
     }
+}
+
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one change a row")]
+async fn each_change_is_checked_at_a_started_requests_end_and_at_the_keys_next_request() {
+    type Change = Box<dyn Fn(&mut World)>;
+    // What's done before the requests start, the change after, and bob's end, bob's next, and alice's end.
+    type Row = (
+        &'static str,
+        Option<Change>,
+        Change,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+    let bob = || user("bob", &["finance"]);
+    let bobs = |change: Box<dyn Fn(&mut control::crd::Session)>| -> Change {
+        Box::new(move |world: &mut World| {
+            let mut changed = session("key-b", &bob(), &["finance"]);
+            change(&mut changed);
+            put(&mut world.sessions, changed);
+        })
+    };
+    let maximum = SignedDuration::try_from(DEFAULT_MAX_SESSION_LIFETIME).unwrap();
+    // Bob's request runs on engine-test on node-a, and alice's on engine-other on node-b.
+    let rows: Vec<Row> = vec![
+        (
+            "bob's User deleted",
+            None,
+            Box::new(move |w| remove(&mut w.users, bob())),
+            "user_revoked",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's User being deleted",
+            None,
+            Box::new(move |w| {
+                let mut going = bob();
+                going.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
+                put(&mut w.users, going);
+            }),
+            "user_revoked",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's User made again",
+            None,
+            Box::new(|w| {
+                put(
+                    &mut w.users,
+                    user_with_uid("bob", "uid-bob-again", &["finance"]),
+                );
+            }),
+            "user_revoked",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's clearance narrowed",
+            None,
+            Box::new(|w| put(&mut w.users, user("bob", &[]))),
+            "label_exceeds_clearance",
+            "label_exceeds_clearance",
+            "ok",
+        ),
+        (
+            "bob's Session being deleted",
+            None,
+            bobs(Box::new(|s| {
+                s.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
+            })),
+            "session_closed",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's Session made again",
+            None,
+            bobs(Box::new(|s| {
+                s.meta_mut().uid = Some("session-key-b-again".to_owned());
+            })),
+            "session_closed",
+            "ok",
+            "ok",
+        ),
+        (
+            "bob's Session expired",
+            None,
+            bobs(Box::new(|s| {
+                s.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
+            })),
+            "session_expired",
+            "session_expired",
+            "ok",
+        ),
+        (
+            "bob's Session past the maximum lifetime",
+            None,
+            bobs(Box::new(move |s| {
+                let created = s.creation_timestamp().unwrap().0;
+                s.spec.expires_at = Time(created + maximum + SignedDuration::from_hours(1));
+            })),
+            "expiry_beyond_maximum",
+            "expiry_beyond_maximum",
+            "ok",
+        ),
+        (
+            "bob's engine retagged",
+            None,
+            Box::new(|w| {
+                put(
+                    &mut w.deployments,
+                    deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
+                );
+            }),
+            "deployment_serves_other_label",
+            "deployment_serves_other_label",
+            "ok",
+        ),
+        (
+            "bob's engine made again at its label",
+            None,
+            Box::new(|w| {
+                let mut again = deployment(DEPLOYMENT, NODE, &["finance"]);
+                again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
+                put(&mut w.deployments, again);
+            }),
+            "ok",
+            "ok",
+            "ok",
+        ),
+        (
+            "bob's engine made again at another label",
+            None,
+            Box::new(|w| {
+                let mut again = deployment(DEPLOYMENT, NODE, &["finance", "legal"]);
+                again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
+                put(&mut w.deployments, again);
+            }),
+            "request_cut",
+            "deployment_serves_other_label",
+            "ok",
+        ),
+        (
+            "bob's engine deleted",
+            None,
+            Box::new(|w| {
+                remove(
+                    &mut w.deployments,
+                    deployment(DEPLOYMENT, NODE, &["finance"]),
+                );
+            }),
+            "ok",
+            "unknown_deployment",
+            "ok",
+        ),
+        (
+            "bob's node not ready",
+            None,
+            Box::new(|w| put(&mut w.nodes, node(NODE, "uid-node-a", false, false))),
+            "ok",
+            "node_not_ready",
+            "ok",
+        ),
+        (
+            "bob's node cordoned",
+            None,
+            Box::new(|w| put(&mut w.nodes, node(NODE, "uid-node-a", true, true))),
+            "ok",
+            "node_not_ready",
+            "ok",
+        ),
+        (
+            "bob's node deleted",
+            None,
+            Box::new(|w| remove(&mut w.nodes, node(NODE, "uid-node-a", true, false))),
+            "ok",
+            "node_not_ready",
+            "ok",
+        ),
+        // Without a host kind, a Node's identity carries no trust, and its deletion ends its pods.
+        (
+            "bob's node made again",
+            None,
+            Box::new(|w| put(&mut w.nodes, node(NODE, "uid-node-a-again", true, false))),
+            "ok",
+            "ok",
+            "ok",
+        ),
+        (
+            "the model made again",
+            None,
+            Box::new(|w| {
+                let mut again = model("qwen3", MODEL, &["finance", "legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                put(&mut w.models, again);
+            }),
+            "ok",
+            "ok",
+            "ok",
+        ),
+        (
+            "the model made again with narrower approvals",
+            None,
+            Box::new(|w| {
+                let mut again = model("qwen3", MODEL, &["legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                put(&mut w.models, again);
+            }),
+            "deployment_serves_other_label",
+            "no_deployment_for_label",
+            "deployment_serves_other_label",
+        ),
+        (
+            "the model deleted",
+            None,
+            Box::new(|w| remove(&mut w.models, model("qwen3", MODEL, &["finance", "legal"]))),
+            "ok",
+            "no_deployment_for_label",
+            "ok",
+        ),
+        (
+            "the model made again narrower, behind an older Model of its served name",
+            None,
+            Box::new(|w| {
+                let at = |s: i64| Some(Time(Timestamp::from_second(s).unwrap()));
+                let mut copy = model("qwen3-copy", MODEL, &["finance", "legal"]);
+                copy.meta_mut().creation_timestamp = at(2_000);
+                put(&mut w.models, copy);
+                let mut again = model("qwen3", MODEL, &["legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                again.meta_mut().creation_timestamp = at(3_000);
+                put(&mut w.models, again);
+            }),
+            "deployment_serves_other_label",
+            "no_deployment_for_label",
+            "deployment_serves_other_label",
+        ),
+        (
+            "bob's engine deleted, then the model made again narrower",
+            None,
+            Box::new(|w| {
+                remove(
+                    &mut w.deployments,
+                    deployment(DEPLOYMENT, NODE, &["finance"]),
+                );
+                let mut again = model("qwen3", MODEL, &["legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                put(&mut w.models, again);
+            }),
+            "deployment_serves_other_label",
+            "no_deployment_for_label",
+            "deployment_serves_other_label",
+        ),
+        (
+            "bob's host-kind node made again by its kubelet, without its labels",
+            Some(Box::new(|w| {
+                let mut placed = deployment(DEPLOYMENT, NODE, &["finance"]);
+                placed.spec.host_kind = Some("cpu".to_owned());
+                put(&mut w.deployments, placed);
+                put(
+                    &mut w.nodes,
+                    labeled(&[(HOST_KIND_LABEL, "cpu"), FINANCE_TAG]),
+                );
+            })),
+            Box::new(|w| {
+                remove(
+                    &mut w.nodes,
+                    labeled(&[(HOST_KIND_LABEL, "cpu"), FINANCE_TAG]),
+                );
+                put(&mut w.nodes, node(NODE, "uid-node-a-again", true, false));
+            }),
+            "node_not_trusted",
+            "node_not_trusted",
+            "ok",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, before, change, bobs_end, bobs_next, alices_end) in rows {
+        let mut world = World::new();
+        if let Some(before) = before {
+            before(&mut world);
+        }
+        let bobs_request = started(&world, "key-b", DEPLOYMENT);
+        let alices_request = started(&world, "key-a", OTHER_DEPLOYMENT);
+        change(&mut world);
+        let end = |key: &str, request| {
+            outcome(
+                world
+                    .control
+                    .complete_request(&key_hash(key), request, Answer::Held),
+            )
+        };
+        let got = [
+            end("key-b", bobs_request),
+            next_on(&world, "key-b", DEPLOYMENT),
+            end("key-a", alices_request),
+        ];
+        if got != [bobs_end, bobs_next, alices_end] {
+            wrong.push(format!(
+                "{what}: bob's end, bob's next, and alice's end were {got:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
@@ -300,73 +527,6 @@ async fn a_session_has_exactly_one_owner_and_it_is_a_user() {
             ErrorCode::InvalidApiKey
         );
     }
-}
-
-#[tokio::test]
-async fn an_expired_session_is_refused_with_its_started_requests() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-
-    let mut expired = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
-    put(&mut world.sessions, expired);
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::SessionExpired
-    );
-    let refused = world.control.check_key(&key_hash("key-b"));
-    assert_eq!(refused.clone().unwrap_err().code, ErrorCode::InvalidApiKey);
-    assert_eq!(denial(refused), Denial::SessionExpired);
-    world.control.check_key(&key_hash("key-a")).unwrap();
-}
-
-#[tokio::test]
-async fn a_session_however_created_is_refused_past_the_maximum_lifetime() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-    let maximum = SignedDuration::try_from(DEFAULT_MAX_SESSION_LIFETIME).unwrap();
-
-    let mut over = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    let created = over.creation_timestamp().unwrap().0;
-    over.spec.expires_at = Time(created + maximum + SignedDuration::from_hours(1));
-    put(&mut world.sessions, over);
-
-    assert!(matches!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::ExpiryBeyondMaximum { .. }
-    ));
-    assert!(matches!(
-        denial(world.control.check_key(&key_hash("key-b"))),
-        Denial::ExpiryBeyondMaximum { .. }
-    ));
-}
-
-#[tokio::test]
-async fn a_session_replaced_under_the_same_key_refuses_the_old_ones_requests() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-
-    let mut again = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    again.meta_mut().uid = Some("session-key-b-again".to_owned());
-    put(&mut world.sessions, again);
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::SessionClosed
-    );
 }
 
 #[tokio::test]
@@ -469,26 +629,6 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
         );
     }
     started(&world, "key-a", DEPLOYMENT);
-}
-
-#[tokio::test]
-async fn a_request_is_refused_when_its_engine_comes_to_serve_another_label() {
-    let mut world = World::new();
-    let finance = started(&world, "key-a", DEPLOYMENT);
-
-    put(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
-    );
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), finance, Answer::Held)
-        ),
-        Denial::DeploymentServesOtherLabel
-    );
 }
 
 #[tokio::test]
@@ -696,103 +836,7 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
     assert_eq!(authorized.endpoint, "10.42.1.9:13305");
 }
 
-#[tokio::test]
-async fn a_cordoned_or_unready_node_takes_no_new_work_but_lets_started_streams_finish() {
-    for (ready, cordoned) in [(false, false), (true, true)] {
-        let mut world = World::new();
-        let request = started(&world, "key-a", DEPLOYMENT);
-
-        put(&mut world.nodes, node(NODE, "uid-node-a", ready, cordoned));
-
-        let next = world
-            .control
-            .open_request(&key_hash("key-a"), None)
-            .unwrap()
-            .request;
-        let refused = world
-            .control
-            .dispatch(&key_hash("key-a"), next, &name(DEPLOYMENT));
-        assert_eq!(refused.clone().unwrap_err().code, ErrorCode::NotReady);
-        assert_eq!(
-            denial(refused),
-            Denial::NodeNotReady {
-                node: NODE.to_owned()
-            }
-        );
-        world
-            .control
-            .complete_request(&key_hash("key-a"), request, Answer::Held)
-            .unwrap();
-    }
-}
-
-#[tokio::test]
-async fn a_node_or_model_created_again_cuts_a_request_only_if_its_label_or_trust_changed() {
-    let mut world = World::new();
-    let deleted = started(&world, "key-a", DEPLOYMENT);
-    let rejoined = started(&world, "key-b", OTHER_DEPLOYMENT);
-    remove(&mut world.nodes, node(NODE, "uid-node-a", true, false));
-    put(
-        &mut world.nodes,
-        node(OTHER_NODE, "uid-node-b-again", true, false),
-    );
-    let mut again = model("qwen3", MODEL, &["finance", "legal"]);
-    again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
-    put(&mut world.models, again);
-    // Without a host kind, a Node's identity carries no trust, and its deletion ends its pods.
-    for (key, request) in [("key-a", deleted), ("key-b", rejoined)] {
-        assert_eq!(
-            world
-                .control
-                .complete_request(&key_hash(key), request, Answer::Held),
-            Ok(())
-        );
-    }
-
-    let narrowed = started(&world, "key-b", OTHER_DEPLOYMENT);
-    let mut again = model("qwen3", MODEL, &["legal"]);
-    again.meta_mut().uid = Some("uid-qwen3-narrowed".to_owned());
-    put(&mut world.models, again);
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), narrowed, Answer::Held)
-        ),
-        Denial::DeploymentServesOtherLabel
-    );
-
-    // Made again narrower behind an older Model of its served name, its engine is no longer
-    // accepted, and its deployment, once deleted, is no longer there: either way, still cut.
-    let at = |s: i64| Some(Time(Timestamp::from_second(s).unwrap()));
-    for delete_engine in [false, true] {
-        let mut world = World::new();
-        let request = started(&world, "key-b", DEPLOYMENT);
-        if delete_engine {
-            remove(
-                &mut world.deployments,
-                deployment(DEPLOYMENT, NODE, &["finance"]),
-            );
-        } else {
-            let mut copy = model("qwen3-copy", MODEL, &["finance", "legal"]);
-            copy.meta_mut().creation_timestamp = at(2_000);
-            put(&mut world.models, copy);
-        }
-        let mut again = model("qwen3", MODEL, &["legal"]);
-        again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
-        again.meta_mut().creation_timestamp = at(3_000);
-        put(&mut world.models, again);
-        assert_eq!(
-            denial(
-                world
-                    .control
-                    .complete_request(&key_hash("key-b"), request, Answer::Held)
-            ),
-            Denial::DeploymentServesOtherLabel,
-            "engine deleted: {delete_engine}"
-        );
-    }
-}
+const FINANCE_TAG: (&str, &str) = ("node-restriction.kubernetes.io/l8s-tag-finance", "true");
 
 /// Node-a, Ready, with `labels`.
 fn labeled(labels: &[(&str, &str)]) -> k8s_openapi::api::core::v1::Node {
@@ -907,67 +951,6 @@ async fn an_engine_not_placed_by_host_labels_ignores_its_nodes_labels() {
     let mut world = World::new();
     put(&mut world.nodes, labeled(&[(HOST_KIND_LABEL, "cpu")]));
     started(&world, "key-a", DEPLOYMENT);
-}
-
-#[tokio::test]
-async fn a_deployment_created_again_cuts_its_requests_only_at_another_label() {
-    for (tags, refused) in [
-        (&["finance"][..], None),
-        (&["finance", "legal"][..], Some(Denial::RequestCut)),
-    ] {
-        let mut world = World::new();
-        let request = started(&world, "key-a", DEPLOYMENT);
-        let mut again = deployment(DEPLOYMENT, NODE, tags);
-        again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
-        put(&mut world.deployments, again);
-        assert_eq!(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), request, Answer::Held)
-                .map_err(|e| e.denial.unwrap())
-                .err(),
-            refused,
-            "created again at {tags:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_deleted_deployment_or_model_takes_no_new_request_but_lets_open_ones_finish() {
-    let mut world = World::new();
-    let on_deleted = started(&world, "key-a", DEPLOYMENT);
-    let unstarted = world
-        .control
-        .open_request(&key_hash("key-a"), None)
-        .unwrap()
-        .request;
-    let on_other = started(&world, "key-b", OTHER_DEPLOYMENT);
-
-    remove(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance"]),
-    );
-    assert_eq!(
-        denial(
-            world
-                .control
-                .dispatch(&key_hash("key-a"), unstarted, &name(DEPLOYMENT))
-        ),
-        Denial::UnknownDeployment
-    );
-    world
-        .control
-        .complete_request(&key_hash("key-a"), on_deleted, Answer::Held)
-        .unwrap();
-
-    remove(
-        &mut world.models,
-        model("qwen3", MODEL, &["finance", "legal"]),
-    );
-    world
-        .control
-        .complete_request(&key_hash("key-b"), on_other, Answer::Held)
-        .unwrap();
 }
 
 #[tokio::test]
