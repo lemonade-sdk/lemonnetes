@@ -4,7 +4,7 @@
 #   --generate-hashes --no-header --no-annotate -o requirements.txt
 # Wheels only, chosen for the target's platform, so --platform linux/amd64,linux/arm64 builds both on either. Each
 # download below is retried, as PyPI and snapshot.debian.org can be slow or refuse a burst, and still checked by hash.
-FROM --platform=$BUILDPLATFORM docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
 ARG TARGETARCH
 COPY requirements.txt /
 RUN case $TARGETARCH in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; esac; \
