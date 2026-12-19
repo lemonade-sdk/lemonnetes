@@ -29,7 +29,7 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 
 You need what [Set up a namespace](README.md#set-up-a-namespace) lists, and Docker for step 4.
 
-1. Declare MedGemma 4B in Lemonnetes, the same in either shell. A values file's models replace the install's, so if it serves others, add them to the file first:
+1. Declare MedGemma 4B in Lemonnetes, the same in either shell. A values file's models replace the install's, so if it serves others, add them to the file first. If the install declares `engines`, the chart makes no engine for a new model: add the install's engines to the file too, with one for MedGemma, such as `{name: medgemma, model: MedGemma-4b-it-GGUF, tags: []}`, as [Give each person a key](../lemonade-on-kubernetes.md#give-each-person-a-key) shows:
 
    ```bash
    l8s install --values deploy/blueprints/clinical-diagnostic-assistant/medgemma-4b.yaml
