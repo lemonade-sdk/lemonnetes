@@ -776,20 +776,11 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
                 .unwrap();
             // Until then, control reads it as approving no tool, rather than failing every Tool's watch.
             let spec: crd::ToolSpec = serde_json::from_value(created.data["spec"].clone()).unwrap();
-            assert!(
-                spec.tools.is_empty() && spec.input_schemas.is_empty(),
-                "{spec:?}"
-            );
+            assert!(spec.tools.is_empty(), "{spec:?}");
         }
     }
     // Helm's upgrade gives the Tool its tools; their names never change after.
-    let named = |tool: &str| {
-        json!({"spec": {
-            "tools": [tool],
-            "descriptions": {tool: "Fetches a page."},
-            "inputSchemas": {tool: {"type": "object"}},
-        }})
-    };
+    let named = |tool: &str| json!({"spec": {"tools": [{"name": tool, "description": "Fetches a page.", "inputSchema": {}}]}});
     tools
         .patch(
             "docs",
@@ -1478,49 +1469,63 @@ async fn the_api_server_enforces_the_tool_rules() {
         "capabilities": {"internet": false},
         "approvedFor": ["finance"],
         "isolation": "perCall",
-        "tools": ["run"],
-        "descriptions": {"run": "Runs code."},
-        "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+        "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
     });
+    let with = |field: &str, value: Value| {
+        let mut changed = spec.clone();
+        changed[field] = value;
+        changed
+    };
+    let run =
+        |description: String| json!({"name": "run", "description": description, "inputSchema": {}});
     let mut unnamed = spec.clone();
     unnamed.as_object_mut().unwrap().remove("tools");
-    let mut none = spec.clone();
-    none["tools"] = json!([]);
-    let mut undescribed = spec.clone();
-    undescribed["descriptions"] = json!({"list": "Lists notes."});
-    let mut unschemed = spec.clone();
-    unschemed["inputSchemas"] = json!({"list": {"type": "object"}});
-    let mut odd_tool = spec.clone();
-    odd_tool["tools"] = json!(["run code"]);
-    let mut unstated = spec.clone();
-    unstated["capabilities"] = json!({});
-    let mut shared = spec.clone();
-    shared["isolation"] = json!("shared");
-    let mut per_label = spec.clone();
-    per_label["isolation"] = json!("perLabel");
-    let mut odd_name = spec.clone();
-    odd_name["descriptions"] = json!({"run code": "Runs code."});
-    let mut long = spec.clone();
-    long["descriptions"] = json!({"run": "x".repeat(4097)});
-    let mut many = spec.clone();
-    many["descriptions"] = json!({"run": "x".repeat(4096), "list": "x".repeat(4096), "stop": "x"});
+    let twice = json!([run("a".to_owned()), run("b".to_owned())]);
+    let max = json!([
+        run("x".repeat(4096)),
+        {"name": "list", "description": "x".repeat(4096), "inputSchema": {}},
+        {"name": "stop", "description": "x", "inputSchema": {}},
+    ]);
     for (name, spec, refused) in [
         ("code_runner", spec.clone(), "DNS label"),
-        ("runner", unnamed, "tools"),
-        ("runner", none, "should have at least 1 items"),
-        ("runner", odd_tool, "should match"),
-        ("runner", undescribed, "descriptions needs one"),
-        ("runner", unschemed, "inputSchemas needs one"),
-        ("runner", unstated, "internet"),
-        ("runner", shared, "isolation"),
+        ("runner", unnamed, "spec.tools: Required value"),
         (
             "runner",
-            per_label,
-            "isolation perLabel is built only for a Tool that reaches the internet",
+            with("tools", json!([])),
+            "should have at least 1 items",
         ),
-        ("runner", odd_name, "a tool's name is letters"),
-        ("runner", long, "4096"),
-        ("runner", many, "8,192 characters together"),
+        (
+            "runner",
+            with(
+                "tools",
+                json!([{"name": "run code", "description": "x", "inputSchema": {}}]),
+            ),
+            "should match",
+        ),
+        (
+            "runner",
+            with("tools", json!([{"name": "run", "inputSchema": {}}])),
+            "description: Required value",
+        ),
+        (
+            "runner",
+            with("tools", json!([{"name": "run", "description": "x"}])),
+            "inputSchema: Required value",
+        ),
+        ("runner", with("tools", twice), "Duplicate value"),
+        ("runner", with("capabilities", json!({})), "internet"),
+        ("runner", with("isolation", json!("shared")), "isolation"),
+        (
+            "runner",
+            with("isolation", json!("perLabel")),
+            "perLabel is built only",
+        ),
+        (
+            "runner",
+            with("tools", json!([run("x".repeat(4097))])),
+            "4096",
+        ),
+        ("runner", with("tools", max), "8,192 characters together"),
     ] {
         let (code, message) = refusal(raw.create(&PostParams::default(), &tool(name, spec)).await);
         assert_eq!(code, 422, "{message}");
@@ -1538,7 +1543,7 @@ async fn the_api_server_enforces_the_tool_rules() {
         json!({"spec": {"capabilities": {"internet": true}}}),
         json!({"spec": {"server": {"port": 9090}}}),
         json!({"spec": {"isolation": "perLabel"}}),
-        json!({"spec": {"tools": ["run", "export"]}}),
+        json!({"spec": {"tools": [{"name": "export", "description": "x", "inputSchema": {}}]}}),
     ] {
         let (code, message) = refusal(
             tools
@@ -1547,22 +1552,18 @@ async fn the_api_server_enforces_the_tool_rules() {
         );
         assert_eq!(code, 422, "{change}");
         assert!(
-            message.contains("only descriptions and inputSchemas change"),
+            message.contains("only each tool's description and inputSchema change"),
             "{change}: {message}"
         );
     }
-    for change in [
-        json!({"spec": {"descriptions": {"run": "Runs Python."}}}),
-        json!({"spec": {"inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string", "description": "A Python program."}}}}}}),
-    ] {
-        tools
-            .patch("runner", &PatchParams::default(), &Patch::Merge(&change))
-            .await
-            .unwrap();
-    }
+    let described = json!({"spec": {"tools": [{"name": "run", "description": "Runs Python.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string", "description": "A Python program."}}}}]}});
+    tools
+        .patch("runner", &PatchParams::default(), &Patch::Merge(&described))
+        .await
+        .unwrap();
     let stored = tools.get("runner").await.unwrap();
     assert_eq!(
-        stored.spec.input_schemas["run"]["properties"]["code"]["description"],
+        stored.spec.tools[0].input_schema["properties"]["code"]["description"],
         "A Python program."
     );
 
@@ -1593,9 +1594,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
                 "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
                 "isolation": "perCall",
-                "tools": ["run"],
-                "descriptions": {"run": "Runs code."},
-                "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+                "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
             },
         }))
         .unwrap();

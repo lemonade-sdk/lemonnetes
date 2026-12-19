@@ -755,9 +755,14 @@ def apply_tool(name: str, tools: list[str]) -> None:
             "capabilities": {"internet": False},
             "approvedFor": [],
             "isolation": "perCall",
-            "tools": tools,
-            "descriptions": {t: "Runs code." for t in tools},
-            "inputSchemas": {t: {"type": "object"} for t in tools},
+            "tools": [
+                {
+                    "name": t,
+                    "description": "Runs code.",
+                    "inputSchema": {"type": "object"},
+                }
+                for t in tools
+            ],
         },
     }
     kubectl("apply", "-f", "-", stdin=json.dumps(tool))
@@ -866,9 +871,13 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
             "capabilities": {"internet": False},
             "approvedFor": [],
             "isolation": "perCall",
-            "tools": ["echo"],
-            "descriptions": {"echo": "Echoes text."},
-            "inputSchemas": {"echo": {"type": "object"}},
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echoes text.",
+                    "inputSchema": {"type": "object"},
+                }
+            ],
         },
     }
     hello = {

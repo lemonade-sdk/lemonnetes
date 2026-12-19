@@ -251,7 +251,7 @@ pub struct Checkpoint {
     pub revision: Option<String>,
 }
 
-/// The schema of `ModelSpec::recipe_options`: any object, kept as it is.
+/// The schema of any object, kept as it is.
 struct Options;
 
 impl JsonSchema for Options {
@@ -331,12 +331,10 @@ impl JsonSchema for Files {
     printcolumn = r#"{"name":"Ready","type":"string","jsonPath":".status.conditions[?(@.type==\"Ready\")].status"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-#[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools == oldSelf.tools)")
-    .message("only descriptions and inputSchemas change, and tools only on a Tool without them: create a new Tool"))]
-#[x_kube(validation = Rule::new("self.tools.all(t, t in self.descriptions)")
-    .message("descriptions needs one for each tool in tools"))]
-#[x_kube(validation = Rule::new("self.tools.all(t, t in self.inputSchemas)")
-    .message("inputSchemas needs one for each tool in tools"))]
+#[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools.all(t, oldSelf.tools.exists(o, o.name == t.name)) && oldSelf.tools.all(o, self.tools.exists(t, t.name == o.name)))")
+    .message("only each tool's description and inputSchema change, and tools only on a Tool without them: create a new Tool"))]
+#[x_kube(validation = Rule::new("self.tools.map(t, t.description.size()).sum() <= 8192")
+    .message("a Tool's descriptions hold at most 8,192 characters together"))]
 #[x_kube(validation = Rule::new("self.isolation == 'perCall' || self.capabilities.internet")
     .message("isolation perLabel is built only for a Tool that reaches the internet: use perCall"))]
 #[serde(rename_all = "camelCase")]
@@ -353,106 +351,45 @@ pub struct ToolSpec {
     /// `perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance
     /// per label in use, built only for a Tool that reaches the internet, whose one label is public.
     pub isolation: Isolation,
-    /// The server's tools this Tool approves, by the server's names, such as `fetch`. agentgateway
-    /// lists and calls no other, so a tool the server adds later needs a new Tool.
+    /// The server's tools this Tool approves, which agentgateway alone lists and calls, so a tool
+    /// the server adds later needs a new Tool. Their descriptions and argument schemas fit
+    /// agentgateway's configuration in one `ConfigMap`.
     #[serde(default)]
-    #[schemars(with = "ToolNames")]
-    pub tools: Vec<String>,
-    /// Descriptions for each tool in `tools`, by the server's name, which a model reads in place
-    /// of the server's own, so a server can't change what an approved tool says.
-    #[serde(default)]
-    #[schemars(with = "Descriptions")]
-    pub descriptions: BTreeMap<String, String>,
-    /// The JSON Schema of each tool's arguments, by the server's name, which a model reads in place
-    /// of the server's own, so a server can't change what an approved tool's arguments say.
-    #[serde(default)]
-    #[schemars(with = "InputSchemas")]
-    pub input_schemas: BTreeMap<String, Map<String, Value>>,
+    #[schemars(
+        length(min = 1, max = 32),
+        extend("x-kubernetes-list-type" = "map", "x-kubernetes-list-map-keys" = ["name"])
+    )]
+    pub tools: Vec<ApprovedTool>,
 }
 
-/// Requires `tools`, `descriptions`, and `inputSchemas` of every Tool the API server admits, which
-/// control reads as empty only on a Tool made before they existed.
+/// Requires `tools` of every Tool the API server admits, which control reads as empty only on a
+/// Tool made before it existed.
 fn required_of_new_tools(schema: &mut Schema) {
-    const NEW: [&str; 3] = ["tools", "descriptions", "inputSchemas"];
-    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-        for field in NEW {
-            if let Some(Value::Object(property)) = properties.get_mut(field) {
-                property.remove("default");
-            }
-        }
+    if let Some(Value::Object(tools)) = schema
+        .get_mut("properties")
+        .and_then(|properties| properties.get_mut("tools"))
+    {
+        tools.remove("default");
     }
     if let Some(Value::Array(required)) = schema.get_mut("required") {
-        required.extend(NEW.map(Value::from));
+        required.push("tools".into());
         required.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
     }
 }
 
-/// The schema of `ToolSpec::tools`: a set of 1 to 32 names, as the server names its tools.
-struct ToolNames;
-
-impl JsonSchema for ToolNames {
-    fn schema_name() -> Cow<'static, str> {
-        "ToolNames".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 32,
-            "x-kubernetes-list-type": "set",
-            "items": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$"},
-        })
-    }
-}
-
-/// The schema of `ToolSpec::descriptions`: at most 32, each of at most 4,096 characters, and
-/// 8,192 together, so every Tool's fit agentgateway's configuration in one `ConfigMap`.
-struct Descriptions;
-
-impl JsonSchema for Descriptions {
-    fn schema_name() -> Cow<'static, str> {
-        "Descriptions".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "type": "object",
-            "maxProperties": 32,
-            "additionalProperties": {"type": "string", "maxLength": 4096},
-            "x-kubernetes-validations": [
-                {
-                    "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))",
-                    "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
-                },
-                {
-                    "rule": "self.map(tool, self[tool].size()).sum() <= 8192",
-                    "message": "a Tool's descriptions hold at most 8,192 characters together",
-                },
-            ],
-        })
-    }
-}
-
-/// The schema of `ToolSpec::input_schemas`: at most 32 JSON Schemas, each an object.
-struct InputSchemas;
-
-impl JsonSchema for InputSchemas {
-    fn schema_name() -> Cow<'static, str> {
-        "InputSchemas".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "type": "object",
-            "maxProperties": 32,
-            "additionalProperties": {"type": "object", "x-kubernetes-preserve-unknown-fields": true},
-            "x-kubernetes-validations": [{
-                "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))",
-                "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
-            }],
-        })
-    }
+/// One of the server's tools, as a model reads it in place of what the server says, so a server
+/// can't change what an approved tool says or takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedTool {
+    /// The server's name for it, such as `fetch`.
+    #[schemars(length(max = 128), pattern(r"^[A-Za-z0-9_.-]+$"))]
+    pub name: String,
+    #[schemars(length(max = 4096))]
+    pub description: String,
+    /// The JSON Schema of its arguments.
+    #[schemars(with = "Options")]
+    pub input_schema: Map<String, Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, KubeSchema)]

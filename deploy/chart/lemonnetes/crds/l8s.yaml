@@ -763,40 +763,6 @@
                     ],
                     "type": "object"
                   },
-                  "descriptions": {
-                    "additionalProperties": {
-                      "maxLength": 4096,
-                      "type": "string"
-                    },
-                    "description": "Descriptions for each tool in `tools`, by the server's name, which a model reads in place\nof the server's own, so a server can't change what an approved tool says.",
-                    "maxProperties": 32,
-                    "type": "object",
-                    "x-kubernetes-validations": [
-                      {
-                        "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
-                        "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))"
-                      },
-                      {
-                        "message": "a Tool's descriptions hold at most 8,192 characters together",
-                        "rule": "self.map(tool, self[tool].size()).sum() <= 8192"
-                      }
-                    ]
-                  },
-                  "inputSchemas": {
-                    "additionalProperties": {
-                      "type": "object",
-                      "x-kubernetes-preserve-unknown-fields": true
-                    },
-                    "description": "The JSON Schema of each tool's arguments, by the server's name, which a model reads in place\nof the server's own, so a server can't change what an approved tool's arguments say.",
-                    "maxProperties": 32,
-                    "type": "object",
-                    "x-kubernetes-validations": [
-                      {
-                        "message": "a tool's name is letters, digits, dots, hyphens, and underscores",
-                        "rule": "self.all(tool, tool.size() <= 128 && tool.matches('^[A-Za-z0-9_.-]+$'))"
-                      }
-                    ]
-                  },
                   "isolation": {
                     "description": "`perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance\nper label in use, built only for a Tool that reaches the internet, whose one label is public.",
                     "enum": [
@@ -845,23 +811,45 @@
                     "type": "object"
                   },
                   "tools": {
-                    "description": "The server's tools this Tool approves, by the server's names, such as `fetch`. agentgateway\nlists and calls no other, so a tool the server adds later needs a new Tool.",
+                    "description": "The server's tools this Tool approves, which agentgateway alone lists and calls, so a tool\nthe server adds later needs a new Tool. Their descriptions and argument schemas fit\nagentgateway's configuration in one `ConfigMap`.",
                     "items": {
-                      "maxLength": 128,
-                      "pattern": "^[A-Za-z0-9_.-]+$",
-                      "type": "string"
+                      "description": "One of the server's tools, as a model reads it in place of what the server says, so a server\ncan't change what an approved tool says or takes.",
+                      "properties": {
+                        "description": {
+                          "maxLength": 4096,
+                          "type": "string"
+                        },
+                        "inputSchema": {
+                          "description": "The JSON Schema of its arguments.",
+                          "type": "object",
+                          "x-kubernetes-preserve-unknown-fields": true
+                        },
+                        "name": {
+                          "description": "The server's name for it, such as `fetch`.",
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]+$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "description",
+                        "inputSchema",
+                        "name"
+                      ],
+                      "type": "object"
                     },
                     "maxItems": 32,
                     "minItems": 1,
                     "type": "array",
-                    "x-kubernetes-list-type": "set"
+                    "x-kubernetes-list-map-keys": [
+                      "name"
+                    ],
+                    "x-kubernetes-list-type": "map"
                   }
                 },
                 "required": [
                   "approvedFor",
                   "capabilities",
-                  "descriptions",
-                  "inputSchemas",
                   "isolation",
                   "server",
                   "tools"
@@ -869,16 +857,12 @@
                 "type": "object",
                 "x-kubernetes-validations": [
                   {
-                    "message": "only descriptions and inputSchemas change, and tools only on a Tool without them: create a new Tool",
-                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools == oldSelf.tools)"
+                    "message": "only each tool's description and inputSchema change, and tools only on a Tool without them: create a new Tool",
+                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools.all(t, oldSelf.tools.exists(o, o.name == t.name)) && oldSelf.tools.all(o, self.tools.exists(t, t.name == o.name)))"
                   },
                   {
-                    "message": "descriptions needs one for each tool in tools",
-                    "rule": "self.tools.all(t, t in self.descriptions)"
-                  },
-                  {
-                    "message": "inputSchemas needs one for each tool in tools",
-                    "rule": "self.tools.all(t, t in self.inputSchemas)"
+                    "message": "a Tool's descriptions hold at most 8,192 characters together",
+                    "rule": "self.tools.map(t, t.description.size()).sum() <= 8192"
                   },
                   {
                     "message": "isolation perLabel is built only for a Tool that reaches the internet: use perCall",

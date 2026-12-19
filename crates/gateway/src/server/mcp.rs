@@ -584,9 +584,7 @@ mod tests {
                     "capabilities": {"internet": internet},
                     "approvedFor": ["finance"],
                     "isolation": "perCall",
-                    "tools": ["run"],
-                    "descriptions": {"run": "Runs code."},
-                    "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+                    "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}],
                 },
             }))
             .unwrap();

@@ -83,7 +83,7 @@ impl Control {
                         .get(&self.inner.stores.tools, tool.as_str())
                         .filter(|t| {
                             t.metadata.deletion_timestamp.is_none()
-                                && t.spec.tools.iter().any(|n| n == name)
+                                && t.spec.tools.iter().any(|t| t.name == name)
                         })
                         .ok_or(Denial::UnknownTool)?;
                     policy::tool_receives(
@@ -144,10 +144,11 @@ impl Control {
                     json!(approved)
                 )
             };
+            let names: Vec<&str> = tool.spec.tools.iter().map(|t| t.name.as_str()).collect();
             rules.push(json!({"allow": format!(
                 "mcp.tool.target == {} && mcp.tool.name in {} && {receives}",
                 json!(name),
-                json!(tool.spec.tools)
+                json!(names)
             )}));
         }
         let routes = if tools.is_empty() {
@@ -164,12 +165,10 @@ impl Control {
             let stated: Vec<(String, Value)> = tools
                 .iter()
                 .flat_map(|tool| {
-                    tool.spec.tools.iter().filter_map(move |name| {
-                        let description = tool.spec.descriptions.get(name)?;
-                        let schema = tool.spec.input_schemas.get(name)?;
-                        let listed = format!("{}_{name}", tool.name_any());
-                        let entry = json!({"name": listed, "description": description, "inputSchema": schema});
-                        Some((listed, entry))
+                    tool.spec.tools.iter().map(move |t| {
+                        let listed = format!("{}_{}", tool.name_any(), t.name);
+                        let entry = json!({"name": listed, "description": t.description, "inputSchema": t.input_schema});
+                        (listed, entry)
                     })
                 })
                 .collect();
@@ -312,9 +311,7 @@ mod tests {
                 "capabilities": {"internet": internet},
                 "approvedFor": approved_for,
                 "isolation": "perCall",
-                "tools": ["run"],
-                "descriptions": {"run": "Runs code."},
-                "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+                "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}],
             },
         }))
         .unwrap()
@@ -415,17 +412,11 @@ mod tests {
     async fn a_tool_is_listed_with_only_its_name_and_its_tools_description_and_input_schema() {
         let mut world = world(&[]);
         let mut fetch = tool("docs-fetch", &[], true);
-        fetch.spec.tools = vec!["fetch".to_owned()];
-        fetch.spec.descriptions = [(
-            "fetch".to_owned(),
-            "Fetches \"kubernetes.io\" only.".to_owned(),
-        )]
-        .into();
-        fetch.spec.input_schemas = serde_json::from_value(json!({"fetch": {
-            "type": "object",
-            "properties": {"url": {"type": "string"}},
-            "required": ["url"],
-        }}))
+        fetch.spec.tools = serde_json::from_value(json!([{
+            "name": "fetch",
+            "description": "Fetches \"kubernetes.io\" only.",
+            "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+        }]))
         .unwrap();
         for tool in [fetch, tool("runner", &[], false)] {
             world
