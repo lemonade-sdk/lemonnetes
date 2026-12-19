@@ -1008,8 +1008,11 @@ jobs:
             exit 0
           fi
           previous=$(git show "FETCH_HEAD:$chart" | sed -n 's/^version: //p')
+          # Without --exit-code, git ls-remote fails only when it can't reach origin, so a retry never reads a missing
+          # tag as an error, and a lookup that never succeeds stops the step rather than reading as no tag.
+          tagged=$("$GITHUB_WORKSPACE/.github/scripts/retry.sh" git ls-remote --tags origin "refs/tags/v$VERSION")
           if [[ $VERSION != "$previous" ]] && python3 -I .github/scripts/release-version.py check "$VERSION" >/dev/null &&
-            ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            [ -z "$tagged" ]; then
             echo "draft=true" >> "$GITHUB_OUTPUT"
             echo "This drafts v$VERSION: the version was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
           else
