@@ -18,9 +18,9 @@
     <rect x="340" y="16" width="280" height="248" rx="18" fill="#F2F6FE" stroke="#2B5FD0" stroke-width="2.5"/>
     <text x="354" y="38" font-size="13.5" font-weight="700" fill="#2B5FD0">Namespace agents</text>
     <rect x="352" y="44" width="256" height="80" rx="10" fill="#F1F3F5" stroke="#1F2328" stroke-width="1.5"/>
-    <text x="364" y="63" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" fill="#1F2328">Secret l8s-key-&lt;Coder user ID&gt;</text>
+    <text x="364" y="63" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#1F2328">Secret l8s-key-&lt;Coder user ID&gt;</text>
     <text x="364" y="79" font-size="12.5" fill="#57606A">the person's key</text>
-    <text x="364" y="98" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" fill="#1F2328">ConfigMap l8s-ca</text>
+    <text x="364" y="98" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#1F2328">ConfigMap l8s-ca</text>
     <text x="364" y="114" font-size="12.5" fill="#57606A">the gateway's CA</text>
     <path d="M480 124 V144" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
     <rect x="352" y="148" width="256" height="100" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
