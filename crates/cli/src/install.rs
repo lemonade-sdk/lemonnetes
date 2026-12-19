@@ -3159,6 +3159,26 @@ mod tests {
         pod.metadata.name.unwrap()
     }
 
+    /// The Nodes a kubelet registered, which label themselves, unlike those other tests make and
+    /// delete, each with its own `k3s.io/hostname`, to put back at the end.
+    async fn registered_nodes(client: &Client) -> Vec<(String, Value)> {
+        Api::<Node>::all(client.clone())
+            .list(&ListParams::default().labels("kubernetes.io/hostname"))
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|node| {
+                let hostname = node
+                    .metadata
+                    .annotations
+                    .as_ref()
+                    .and_then(|a| a.get("k3s.io/hostname").cloned());
+                (node.metadata.name.unwrap(), json!(hostname))
+            })
+            .collect()
+    }
+
     /// Namespace `name`, made after deleting what an earlier run that stopped partway left: its
     /// Lemonade pods, which count on their Nodes, and their namespaces.
     async fn fresh_namespace(client: &Client, name: &str) -> String {
@@ -3217,23 +3237,8 @@ mod tests {
         use kube::api::{DeleteParams, Patch, PatchParams};
         let client = test_cluster().await;
         let nodes = Api::<Node>::all(client.clone());
-        let listed = nodes.list(&ListParams::default()).await.unwrap().items;
-        let names: Vec<String> = listed
-            .iter()
-            .map(|node| node.metadata.name.clone().unwrap())
-            .collect();
-        // Each Node's own annotation, put back at the end, as on a K3s cluster that has them.
-        let before: Vec<Value> = listed
-            .iter()
-            .map(|node| {
-                json!(
-                    node.metadata
-                        .annotations
-                        .as_ref()
-                        .and_then(|a| a.get("k3s.io/hostname"))
-                )
-            })
-            .collect();
+        let before = registered_nodes(&client).await;
+        let names: Vec<String> = before.iter().map(|(name, _)| name.clone()).collect();
         let node = names.first().expect("the test cluster has no Node").clone();
         // K3s annotates its Node with its host's name; the first Node takes one made up here.
         let hostname = format!("l8s-gpu-test-{}", std::process::id());
@@ -3313,11 +3318,16 @@ mod tests {
             .delete(&other, &DeleteParams::default())
             .await
             .unwrap();
-        for (name, value) in names.iter().zip(before) {
-            nodes
-                .patch(name, &PatchParams::default(), &annotate(value))
+        for (name, value) in before {
+            match nodes
+                .patch(&name, &PatchParams::default(), &annotate(value))
                 .await
-                .unwrap();
+            {
+                Ok(_) => {}
+                // Gone since the list, as another test's Node may be.
+                Err(kube::Error::Api(status)) if status.code == 404 => {}
+                Err(e) => panic!("{name}: {e}"),
+            }
         }
         fs::remove_dir_all(&root).unwrap();
     }
