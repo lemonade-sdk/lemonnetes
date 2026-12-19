@@ -1,6 +1,6 @@
 # Serve models
 
-Choose the models Lemonnetes serves, pin their files, and size their engines to fit your memory. You need a running install, as [Your first hour](first-hour.md) sets up.
+Choose the models Lemonnetes serves, pin their files, and size their engines to fit your memory. You need a running install, as the [Quickstart](quickstart.md) sets up.
 
 ## Declare models
 
