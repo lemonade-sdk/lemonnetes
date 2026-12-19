@@ -8,7 +8,7 @@ Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 1
 
 ## 1. Install
 
-Pick the computer that becomes the host, the one that runs Lemonade. `l8s`, the Lemonnetes command, installs Kubernetes and Lemonnetes there, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB. Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](lemonade-on-kubernetes.md#behind-a-corporate-proxy) says. To check your download, [verify the release](lemonade-on-kubernetes.md#verify-a-release).
+Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonnetes command, installs Kubernetes and Lemonnetes there, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB. Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](lemonade-on-kubernetes.md#behind-a-corporate-proxy) says. To check your download, [verify the release](lemonade-on-kubernetes.md#verify-a-release).
 
 ### On Linux
 
@@ -46,7 +46,7 @@ $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. In your profile, the file `$PROFILE` names, it loads in each new PowerShell once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`: a Windows client's default, Restricted, runs no profile.
+For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. Put it in your profile, the file `$PROFILE` names, to load it in each new PowerShell. A profile runs only once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a Windows client's default, Restricted, runs none.
 
 ### With a package manager
 
@@ -61,7 +61,7 @@ Homebrew, Scoop, and krew update it with each release.
 
 ### Check every part
 
-Along the way, `l8s install` prints Helm's notes, a summary the chart writes for administrators, with commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. The download is done when the install prints its last line:
+Along the way, `l8s install` prints Helm's notes, a summary for administrators whose commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its last line:
 
 ```text
 l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env.
@@ -73,7 +73,7 @@ Check every part:
 l8s status
 ```
 
-Each part should be ready. On the CPU, it prints:
+Each part should be ready. On the CPU:
 
 ```text
 HOST                  READY  DEVICES  GPU MEMORY USED
@@ -90,7 +90,7 @@ lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-c3c39a68  l8s-gs-control-plane  Qwen
 Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer, here Qwen3-4B-Instruct-2507-GGUF for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
 
 ## 2. Say hello
 
