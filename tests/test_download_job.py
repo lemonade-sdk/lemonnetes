@@ -41,6 +41,8 @@ def restore() -> str:
             "--set",
             "gateway.image=example.com/l8s-gateway:test",
             "--set",
+            "slimImage=example.com/l8s-lemonade:test",
+            "--set",
             "clusterDNS.serviceIP=10.96.0.10",
             "--set",
             "gateway.apiServer.cidrs={192.0.2.1/32}",

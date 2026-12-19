@@ -1,0 +1,117 @@
+suite: Lemonnetes's slim Lemonade image
+templates:
+  - deployment.yaml
+  - download.yaml
+  - configmap.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  node: node-a
+  models:
+    - name: Qwen3-0.6B
+      recipe: llamacpp
+      weightsMiB: 365
+      kvCacheKiBPerToken: 112
+      computeKiBPerToken: 57
+      kvCacheMiBPerSlot: 0
+      checkpoints:
+        main:
+          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+          files:
+            Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+tests:
+  - it: runs Lemonade's own image without slim
+    set:
+      slim: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+        template: download.yaml
+        documentIndex: 2
+
+  - it: runs slimImage in Lemonade's container, its register container, and the download Job by default
+    set:
+      slimImage: l8s-lemonade:test
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: l8s-lemonade:test
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: l8s-lemonade:test
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: l8s-lemonade:test
+        template: download.yaml
+        documentIndex: 2
+
+  - it: runs Lemonade's own image for a vLLM engine, whose Triton compiles at runtime, and for the download Job that installs it
+    set:
+      slimImage: l8s-lemonade:test
+      models:
+        - name: Qwen3-0.6B
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          computeMiB: 1024
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+        template: download.yaml
+        documentIndex: 2
+
+  - it: runs Lemonade's own image without the gateway when a declared model is vLLM's, since clients reach every model
+    template: deployment.yaml
+    set:
+      slimImage: l8s-lemonade:test
+      gateway.enabled: false
+      models:
+        - name: Qwen3-0.6B
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          computeMiB: 1024
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+
+  - it: refuses the default, slim, without slimImage, which a chart from the repository doesn't pin
+    template: download.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image"

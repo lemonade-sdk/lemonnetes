@@ -23,6 +23,9 @@ inputs:
   proxy:
     description: An HTTP proxy at an IP address, which the download Job reaches the internet through.
     default: ""
+  slim:
+    description: Run the slim Lemonade image the build job built in this commit's chart, its default; false runs Lemonade's own image.
+    default: "true"
   slow:
     description: Also run the tests marked slow, which download more than 1 GB.
     default: "false"
@@ -114,6 +117,24 @@ runs:
         print(json.dumps(values))
         EOF
 
+    - name: Load the slim Lemonade image, which the job downloaded, into the cluster, and write this commit's chart's values for it
+      shell: bash
+      env:
+        FLAVOR: ${{ inputs.flavor }}
+        SLIM: ${{ inputs.slim }}
+      run: |
+        source .github/scripts/annotate-failures.sh 'slim image'
+        if [ "$SLIM" = true ]; then
+          # On Windows, the job has already loaded it.
+          if [ "$RUNNER_OS" != Windows ]; then
+            docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+            bash .github/scripts/load-image.sh "$FLAVOR" l8s-lemonade:ci
+          fi
+          echo "slimImage: l8s-lemonade:ci" > "$RUNNER_TEMP/slim.yaml"
+        else
+          echo "slim: false" > "$RUNNER_TEMP/slim.yaml"
+        fi
+
     - name: Install agent-sandbox, which the gateway's tools need, with the playbook's steps as written
       if: inputs.gateway == 'true'
       shell: bash
@@ -140,6 +161,9 @@ runs:
         values=(-f tests/e2e/models.yaml)
         if [ -n "$UPGRADE_FROM" ]; then
           values=(-f "${UPGRADE_FROM%/deploy/chart/lemonnetes}/tests/e2e/models.yaml")
+        else
+          # The base chart's schema refuses values it doesn't know, so slim's go to this commit's chart only.
+          values+=(-f "$RUNNER_TEMP/slim.yaml")
         fi
         if [ -z "$UPGRADE_FROM" ] && [ "$GATEWAY" = true ]; then
           values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml")
@@ -188,7 +212,9 @@ runs:
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain
           kubectl -n plain create rolebinding ci-namespace-admin --clusterrole=admin --user=ci-namespace-admin
-          helm install plain "$CHART" --namespace plain --set devices=null --set backend=cpu --set gateway.enabled=false --skip-crds --kube-as-user ci-namespace-admin
+          plain=(--set devices=null --set backend=cpu --set gateway.enabled=false)
+          [ -n "$UPGRADE_FROM" ] || plain+=(-f "$RUNNER_TEMP/slim.yaml")
+          helm install plain "$CHART" --namespace plain "${plain[@]}" --skip-crds --kube-as-user ci-namespace-admin
           helm uninstall plain --namespace plain --kube-as-user ci-namespace-admin --wait
         fi
         for lemonade in $(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name); do
@@ -224,8 +250,8 @@ runs:
         BASE_CHART: ${{ inputs.upgrade-from }}
       run: |
         source .github/scripts/annotate-failures.sh "upgrade"
-        # A release's value names are a promise: this chart must still take them.
-        helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
+        # A release's value names are a promise: this chart must still take them, with the slim image's values the upgrade adds.
+        helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml" -f "$RUNNER_TEMP/slim.yaml"
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the several-hosts playbook says, from this commit's chart.
@@ -234,7 +260,7 @@ runs:
           --replace "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version" deploy/chart/lemonnetes
         bash -euo pipefail "$RUNNER_TEMP/crds/1.sh"
         helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu -f tests/e2e/models.yaml \
-          -f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml"
+          -f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml" -f "$RUNNER_TEMP/slim.yaml"
         kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
         [ -z "$(kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')" ]
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
@@ -502,6 +528,31 @@ runs:
         fi
         # A failing command rather than exit, so the failure's annotation shows the lines above.
         (exit "$status")
+
+    - name: helm test, with a short-lived key in its Secret, asks a model through the gateway, and fails while the gateway is down
+      if: inputs.gateway == 'true' && contains(fromJSON('["all", "smoke", "read"]'), inputs.suites)
+      shell: bash
+      run: |
+        source .github/scripts/annotate-failures.sh 'helm test'
+        export PATH="$RUNNER_TEMP/bin:$PATH"
+        export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+        l8s key create --user alice --label finance --expires 1h --secret lemonade/lemonade-test-key
+        helm test lemonade --namespace lemonade --logs | tee "$RUNNER_TEMP/helm-test.log"
+        grep -q ' answered through the gateway$' "$RUNNER_TEMP/helm-test.log"
+        kubectl get secret lemonade-test-key --namespace lemonade -o jsonpath='{.data.key}' | base64 -d | l8s key close
+        kubectl delete secret lemonade-test-key --namespace lemonade
+        helm test lemonade --namespace lemonade --logs | tee "$RUNNER_TEMP/helm-test.log"
+        grep -q 'no model was asked$' "$RUNNER_TEMP/helm-test.log"
+        kubectl scale deployment lemonade-gateway --namespace lemonade --replicas 0
+        kubectl wait pod --namespace lemonade -l app.kubernetes.io/component=gateway --for delete --timeout 2m
+        if helm test lemonade --namespace lemonade --timeout 3m; then
+          echo "::error::helm test passed while the gateway was down"
+          exit 1
+        fi
+        # A failed test's pod stays, for its logs, and so does the NetworkPolicy that holds it to the gateway.
+        kubectl delete pod,networkpolicy lemonade-test --namespace lemonade
+        kubectl scale deployment lemonade-gateway --namespace lemonade --replicas 1
+        kubectl rollout status deployment lemonade-gateway --namespace lemonade --timeout 5m
 
     - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
       if: inputs.hosts != 'true' && (inputs.suites == 'all' || startsWith(inputs.suites, 'download-'))

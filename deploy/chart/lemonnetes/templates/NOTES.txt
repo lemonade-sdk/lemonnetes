@@ -29,6 +29,13 @@ only as they're created. Delete each now; the policy keeps its kubelet from crea
 
 The gateway's own certificate lasts 825 days: upgrade between its days 795 and 825, then give apps the new one.
 {{- end }}
+{{- $keySecret := .Values.tests.keySecret | default (printf "%s-test-key" .Release.Name) }}
+
+helm test checks that the gateway answers over TLS and refuses a request without a key. With a
+short-lived key in the Secret {{ $keySecret }}, it also asks a chat model the key reaches:
+
+  {{ $l8s }} key create --user alice --expires 1h --secret {{ .Release.Namespace }}/{{ $keySecret }}
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }} --logs
 
 Tags, certificates, models, and every other step: {{ $playbook }}
 {{- else }}

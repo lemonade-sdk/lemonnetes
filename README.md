@@ -77,7 +77,7 @@ One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kube
 <details>
 <summary>Lemonade users</summary>
 
-Lemonnetes runs the same Lemonade server, in Lemonade's own image, behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog, the list of models Lemonnetes knows how to download and check, and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
+Lemonnetes runs the same Lemonade server behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. By default it runs Lemonnetes's slim build of Lemonade's image: the same `lemond` without the compiler, for amd64 and arm64, 67 MB compressed against 268, with 15 HIGH or CRITICAL vulnerability IDs against 586 (Trivy 0.76.2, 2026-12-16; [why](docs/design.md#lemonades-image)). `slim: false` runs Lemonade's own image. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog, the list of models Lemonnetes knows how to download and check, and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
 </details>
 
 <details>
@@ -104,24 +104,29 @@ Lemonnetes runs on Linux and Windows, tested in CI on the CPU on every pull requ
 
 **Try it on a CPU, no GPU needed:** on Linux, add `--cpu` to `l8s install`; on Windows, engines always run on the CPU. The CLI itself runs on Linux, macOS, and Windows, on x86-64 or Arm; on a Mac, it manages a cluster elsewhere with `l8s install --no-k3s` and its other commands. `l8s install` sets up K3s for you; on a cluster of your own, Lemonnetes needs Kubernetes 1.36 or later, whose MutatingAdmissionPolicy, stable from 1.36, sets up apps' namespaces and agents' workspaces.
 
-**On Linux on x86-64,** the one architecture Lemonade's image has, you need `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release, check its SHA-256, and install it, which asks for your password:
+**On Linux on x86-64, or on Arm with `--cpu`,** you need `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later. Without Helm, download its release for your computer's architecture, check its SHA-256, and install it, which asks for your password:
 
 ```bash
-curl -fsSL -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
-echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tar.gz" | sha256sum -c
-tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-$arch.tar.gz
+case $arch in amd64) sum=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; arm64) sum=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; esac
+echo "$sum  helm.tar.gz" | sha256sum -c
+tar -xzf helm.tar.gz --strip-components=1 linux-$arch/helm
 sudo install helm /usr/local/bin/
 ```
 
-Put the CLI where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+Put the CLI for your computer's architecture where the terminal finds it, on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
-curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
 sudo install l8s /usr/local/bin/
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](docs/security.md#the-clusters-own-hardening)).
+
+A package manager can install the `l8s` CLI in place of the lines before `l8s install`: on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; or on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. The packages also come for arm64, as the `arm64` files, for an Arm computer, which runs Lemonade only with `--cpu`, as the [requirements](docs/playbooks/lemonade-on-kubernetes.md#requirements) say, or manages a cluster elsewhere. The packages also install `l8s`'s completions for bash, zsh, and fish, and its manual page, `man l8s`.
 
 Give alice a key, load the gateway's URL and certificate, and say hello. curl reads the key on its input, so it stays out of the process list other people on the computer see:
 
@@ -137,11 +142,13 @@ printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" 
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
-curl.exe -fsSL --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
 $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
+
+For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. In your profile, the file `$PROFILE` names, it loads in each new PowerShell once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`: a Windows client's default, Restricted, runs no profile.
 
 Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file, and curl.exe reads the key from the environment:
 
@@ -154,6 +161,12 @@ curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_K
 ```
 
 A request sent before the model finishes loading waits for it. Any OpenAI-compatible app works with the same URL, key, and certificate. The default engine holds 16,384 tokens, pieces of words, a request on a GPU, or 32,768 or 65,536 for a model whose memory allows, and 4,096 on the CPU. [Host agents with Coder](docs/playbooks/agents-with-coder.md) sets up engines for agents. [Verify the release](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) to check your download.
+
+**Package managers** install `l8s` from this repository, and update it with each release:
+
+- With Homebrew, on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, which also installs its completions and `man l8s`.
+- With Scoop, on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
+- With krew, on Linux, as `kubectl l8s`: `kubectl krew index add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `kubectl krew install lemonnetes/l8s`.
 
 ## How it compares
 
@@ -175,6 +188,7 @@ Related projects:
 - [E2B](https://github.com/e2b-dev/E2B): sandboxes for AI-generated code, in its cloud or yours; a layer below Lemonnetes's tools.
 - [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox): Kubernetes SIG Apps' isolated pods for agents, which Lemonnetes's code runner uses.
 - [LLMKube](https://github.com/defilantech/LLMKube): a Kubernetes operator deploying local models, Macs included; Lemonnetes adds a key per person and engines per label.
+- [Darkbloom](https://docs.darkbloom.dev): Eigen Labs' paid network, where owners' Macs (and, in a demo, Ryzen AI Halos) serve paying users through Darkbloom's coordinator, which sees each request in plaintext; Lemonnetes serves a team's own machines, with no third party in the request path.
 
 ## Learn more
 

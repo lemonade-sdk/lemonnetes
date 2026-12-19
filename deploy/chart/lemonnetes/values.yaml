@@ -1,4 +1,12 @@
+# Lemonade's own image, which vLLM engines and slim: false run; slimImage holds this release's lemond, so another
+# image here doesn't change what the other engines run.
 image: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
+
+# Lemonade's pods and Jobs run slimImage, Lemonnetes's image of image's lemond on Debian, without its compiler, except
+# a pod with a vLLM engine, which compiles at runtime and runs image. false: all run image, to rule the slim image out.
+slim: true
+# A released chart pins it; a chart from the repository needs one built from deploy/lemonade.
+slimImage: ""
 
 # Lemonade's llama.cpp backend: auto, vulkan, rocm, cuda, or cpu, which puts whisper.cpp and stable-diffusion.cpp on the CPU too.
 backend: auto
@@ -318,6 +326,12 @@ service:
 apiKey:
   # A Secret with two different, non-empty keys, api-key and admin-api-key, in place of generated ones.
   existingSecret: ""
+
+# helm test checks that the gateway answers over TLS and refuses a request without a key. With this
+# Secret in the release's namespace holding a short-lived key, as l8s key create --secret writes, it
+# also asks a chat model the key reaches, through the gateway. Empty: <release>-test-key.
+tests:
+  keySecret: ""
 
 huggingFace:
   # A Secret whose key, token, is a Hugging Face token, which the download Job alone sends, for gated repositories.

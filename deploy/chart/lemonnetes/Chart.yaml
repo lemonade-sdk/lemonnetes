@@ -11,3 +11,23 @@ dependencies:
     version: 0.1.136
     repository: https://zotregistry.dev/helm-charts
     condition: zot.enabled
+annotations:
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/prerelease: "true"
+  artifacthub.io/changes: |
+    - kind: added
+      description: l8s node token and l8s join, which join a host to the cluster with one command
+    - kind: added
+      description: l8s connect, which connects a namespace's apps to the gateway with a key in a Secret, and l8s key rotate
+    - kind: added
+      description: Where models fit and why requests wait, in l8s status and the gateway
+    - kind: added
+      description: The CLI as .deb and .rpm packages, and from Homebrew, Scoop, and krew, with its completions and manual page; the charts and images signed with cosign; and the custom resource definitions as a chart of their own
+    - kind: changed
+      description: The catalog follows Lemonade's own model list and names
+    - kind: changed
+      description: Engines sized to the GPU, and started as their model cards say
+    - kind: changed
+      description: Lemonnetes's own networks in 198.18.0.0/15
+    - kind: security
+      description: Coder workspaces in their own user namespace

@@ -58,10 +58,10 @@ const SERVICE_LB: &str = "svccontroller.k3s.cattle.io/enablelb";
 const CONTROL_PLANE: &str = "node-role.kubernetes.io/control-plane";
 /// The group of Lemonnetes's custom resources: its Users, Sessions, Models, Tools, and engines.
 const GROUP: &str = "l8s.lemonade-server.ai";
-/// The hook Jobs the release leaves, and the objects they use, by the components the chart labels
-/// them with: the download, the GPU builds, the stop and start Jobs, and with hosts, the registry's
-/// status.
-const HOOK_COMPONENTS: &str = "download,scale,registry-status";
+/// The hooks the release leaves, and the objects they use, by the components the chart labels them
+/// with: the download, the GPU builds, the stop and start Jobs, with hosts, the registry's status,
+/// and helm test's last pod and its `NetworkPolicy`.
+const HOOK_COMPONENTS: &str = "download,scale,registry-status,test";
 /// The Secrets l8s install, or you, make beside the release, which every release in the namespace
 /// shares.
 const SHARED_SECRETS: [&str; 2] = ["l8s-registry-tls", "l8s-proxy"];
@@ -774,6 +774,7 @@ pub async fn delete_leftovers(
     ));
     let background = DeleteParams::background();
     delete_labeled::<Job>(&client, namespace, &hooks).await?;
+    delete_labeled::<Pod>(&client, namespace, &hooks).await?;
     delete_labeled::<ConfigMap>(&client, namespace, &hooks).await?;
     delete_labeled::<NetworkPolicy>(&client, namespace, &hooks).await?;
     delete_labeled::<ServiceAccount>(&client, namespace, &hooks).await?;
@@ -975,15 +976,20 @@ pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> 
             {
                 continue;
             }
-            let listed = Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
+            let listed = match Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
                 .list(&ListParams::default())
                 .await
-                .map_err(|e| {
-                    format!(
+            {
+                Ok(listed) => listed,
+                // Its definition went since discovery, and every object of the kind with it.
+                Err(kube::Error::Api(status)) if status.code == 404 => continue,
+                Err(e) => {
+                    return Err(format!(
                         "listing the {}s in {name}, to tell whether it's empty: {e}",
                         kind.kind
-                    )
-                })?;
+                    ));
+                }
+            };
             left.extend(
                 listed
                     .items
@@ -1260,6 +1266,79 @@ mod tests {
         assert!(here.registries.is_err());
         assert!(!here.edits_registries(KeepK3s::No));
         assert!(here.edits_registries(KeepK3s::Yes));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn helm_test_s_kept_pod_and_network_policy_go_with_the_leftovers() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let name = format!("l8s-uninstall-test-kept-{}", std::process::id());
+        let namespaces: Api<Namespace> = Api::all(client.clone());
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(json!({"metadata": {"name": name}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        // As helm test leaves them, labeled as the chart labels them.
+        let labels = json!({
+            "app.kubernetes.io/name": "l8s",
+            "app.kubernetes.io/instance": "lemonade",
+            "app.kubernetes.io/component": "test"
+        });
+        let pins = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/pins/Dockerfile"),
+        )
+        .unwrap();
+        let busybox = pins
+            .split_whitespace()
+            .find(|word| word.starts_with("docker.io/library/busybox:"))
+            .unwrap();
+        Api::<Pod>::namespaced(client.clone(), &name)
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(json!({
+                    "metadata": {"name": "lemonade-test", "labels": labels},
+                    "spec": {
+                        "restartPolicy": "Never",
+                        "containers": [{"name": "test", "image": busybox, "command": ["sleep", "3600"]}]
+                    }
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        Api::<NetworkPolicy>::namespaced(client.clone(), &name)
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(json!({
+                    "metadata": {"name": "lemonade-test", "labels": labels},
+                    "spec": {"podSelector": {"matchLabels": labels}}
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let deleted = delete_leftovers(client.clone(), &name, "lemonade", false).await;
+        let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &name)
+            .get_opt("lemonade-test")
+            .await
+            .unwrap();
+        namespaces
+            .delete(&name, &DeleteParams::default())
+            .await
+            .unwrap();
+        deleted.unwrap();
+        assert!(policy.is_none(), "{policy:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]

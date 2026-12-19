@@ -24,6 +24,7 @@
 
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Verify a release"]
 "gh attestation verify" = "Verifies a published release's attestations, which a pull request has none of"
+"cosign verify" = "Verifies a published release's signatures, which a pull request has none of. The release's package job signs and verifies in a registry of its own"
 
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Change a setting"]
 "rocm.yaml" = "Needs an AMD GPU"
