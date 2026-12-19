@@ -238,13 +238,14 @@ tests:
           path: spec.engineService.name
           value: lemonade-lemonade-host-c
           matchMany: true
-      # Both engines on host-c, which the cluster admin trusts for finance, and the finance one still not on host-b.
+      # Both engines on host-c, which the cluster admin trusts for finance, so of two labels, and the finance one
+      # still not on host-b.
       - exists:
           path: data["engine-1.json"]
         template: configmap.yaml
         documentSelector:
           path: metadata.name
-          value: lemonade-host-c-defaults
+          value: lemonade-host-c-defaults-isolated
       - equal:
           path: spec.model
           value: lemonade-qwen3-0.6b-884e502f
@@ -299,7 +300,7 @@ tests:
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "2560"
-        documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
+        documentSelector: {path: metadata.name, value: lemonade-host-a-defaults-isolated}
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3094"
@@ -350,6 +351,77 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-b
+
+  - it: refuses to start a host's engines of more than one label where its amdgpu doesn't isolate GPU processes, and checks no host of one label
+    template: deployment.yaml
+    set:
+      hostKinds:
+        gpu: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n'
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
+
+  - it: names each host's ConfigMap for the GPU isolation its engines need, isolated only for a host of several labels
+    set:
+      hostKinds:
+        gpu: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-host-a-defaults-isolated
+        template: deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-host-b-defaults
+        template: deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-b
+      - equal:
+          path: metadata.name
+          value: lemonade-host-a-defaults-isolated
+        template: configmap.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: lemonade-host-b-defaults
+        template: configmap.yaml
+        documentIndex: 1
+
+  - it: checks a Vulkan host's GPU isolation too where its engines serve more than one label, since a backend can change as an engine loads
+    template: deployment.yaml
+    set:
+      engines:
+        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-a
 
   - it: selects each host's pod alone, in its Deployment and its Service
     asserts:

@@ -26,10 +26,11 @@ use serde_json::{Value, json};
 use crate::config::{File, Settings};
 use crate::fits::{Fits, may_run_on};
 use crate::install::{
-    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, KERNEL_BEFORE,
-    KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
-    Removals, check_helm, check_k3s_here, check_kubernetes_version, check_rancher_desktop,
-    check_release, device_plugin_runs, helm_output, k3s_network, rancher_desktop_settings,
+    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
+    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE,
+    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here, check_kubernetes_version,
+    check_rancher_desktop, check_release, device_plugin_runs, helm_output, k3s_network,
+    rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
@@ -710,6 +711,9 @@ pub enum Step {
     Kernel,
     /// Root deletes the ufw rules l8s join added.
     JoinFirewall,
+    /// Once the release is gone and K3s stays, root turns this host's GPU isolation off, as
+    /// `install::isolation_left` does.
+    GpuIsolationLeft,
 }
 
 impl Step {
@@ -724,7 +728,7 @@ impl Step {
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
-            Step::Kernel | Step::JoinFirewall => "sudo",
+            Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
             Step::Check { .. }
@@ -811,6 +815,10 @@ impl fmt::Display for Step {
                 f,
                 "sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here"
             ),
+            Step::GpuIsolationLeft => write!(
+                f,
+                "if l8s wrote {GPU_ISOLATION_RULE}, and no Lemonade pod, of any release, runs on this host's Node, as the cluster says: sudo tee each GPU's enforce_isolation < [0 for each partition], then sudo rm -f {GPU_ISOLATION_RULE}"
+            ),
         }
     }
 }
@@ -826,7 +834,10 @@ impl fmt::Display for Plan {
             .iter()
             .filter(|s| {
                 matches!(s, Step::Run(run) if run.root)
-                    || matches!(s, Step::Kernel | Step::JoinFirewall)
+                    || matches!(
+                        s,
+                        Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft
+                    )
             })
             .peekable();
         if root.peek().is_none() {
@@ -964,6 +975,12 @@ impl Plan {
                         client = Some(settings.client(false).await?);
                     }
                     kube.run(client.clone().ok_or("no client")?).await?;
+                }
+                Step::GpuIsolationLeft => {
+                    if client.is_none() {
+                        client = Some(settings.client(false).await?);
+                    }
+                    install::isolation_left(client.as_ref().ok_or("no client")?).await?;
                 }
             }
         }

@@ -45,7 +45,7 @@ use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
 use crate::config::{Flags, Settings};
-use crate::install::{Options, Os, Panic, SeveralHosts};
+use crate::install::{GpuIsolation, Options, Os, Panic, SeveralHosts};
 use crate::people::KeySecret;
 use crate::status::{Part, Shell};
 
@@ -166,10 +166,8 @@ enum Command {
         /// Switch to several hosts without asking.
         #[arg(long, requires = "several_hosts")]
         yes: bool,
-        /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
-        /// sets the kernel to reboot as it starts, and a unit sets it back.
-        #[arg(long)]
-        no_panic_reboot: bool,
+        #[command(flatten)]
+        host: HostFlags,
         /// Let an upgrade with --values remove models and engines the release has, which it
         /// otherwise refuses, naming them.
         #[arg(long)]
@@ -257,6 +255,39 @@ enum Command {
     },
 }
 
+/// What a kernel panic does to the host `l8s install` or `l8s join` sets up, and whether its GPUs
+/// run one process at a time.
+#[derive(Args)]
+struct HostFlags {
+    /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
+    /// sets the kernel to reboot as it starts, and a unit sets it back.
+    #[arg(long)]
+    no_panic_reboot: bool,
+    #[arg(
+        long,
+        help = "Leave amdgpu's process isolation off on this host's GPUs: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and Lemonade won't start engines of more than one label here. Removes the udev rule an earlier l8s install or join wrote"
+    )]
+    no_gpu_isolation: bool,
+}
+
+impl HostFlags {
+    fn panic(&self) -> Panic {
+        if self.no_panic_reboot {
+            Panic::Hang
+        } else {
+            Panic::Reboot
+        }
+    }
+
+    fn gpu_isolation(&self) -> GpuIsolation {
+        if self.no_gpu_isolation {
+            GpuIsolation::Off
+        } else {
+            GpuIsolation::On
+        }
+    }
+}
+
 // Printed from l8s's own commands before reading settings, so a broken config.json can't stop it.
 #[derive(Subcommand)]
 enum Text {
@@ -301,10 +332,8 @@ struct Join {
     /// A time server for this host's timesyncd, such as one on the K3s server.
     #[arg(long, value_name = "HOST")]
     time_server: Option<String>,
-    /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
-    /// sets the kernel to reboot as it starts, and a unit sets it back.
-    #[arg(long)]
-    no_panic_reboot: bool,
+    #[command(flatten)]
+    host: HostFlags,
 }
 
 #[derive(Subcommand)]
@@ -570,7 +599,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             server_kind,
             several_hosts,
             yes,
-            no_panic_reboot,
+            host,
             allow_removal,
             audit_days,
             ..
@@ -587,7 +616,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 registry_host,
                 server_kind,
                 several_hosts: SeveralHosts::of(several_hosts, yes),
-                panic: Panic::of(no_panic_reboot),
+                panic: host.panic(),
+                gpu_isolation: host.gpu_isolation(),
                 allow_removal,
                 audit_days,
             }
@@ -707,14 +737,12 @@ impl NodeCommand {
 
 impl Join {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let time_server = self.time_server.as_deref();
-        let panic = Panic::of(self.no_panic_reboot);
         join::join(
             settings,
             &self.name,
             self.token_file,
-            time_server,
-            panic,
+            self.time_server.as_deref(),
+            (self.host.panic(), self.host.gpu_isolation()),
             dry_run,
         )
         .await

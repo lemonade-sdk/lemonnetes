@@ -101,7 +101,7 @@ fn host_of(registry: &str) -> &str {
 }
 
 /// Every value the release has, its chart's defaults among them.
-fn all_values(settings: &Settings) -> Result<Value, String> {
+pub fn all_values(settings: &Settings) -> Result<Value, String> {
     serde_json::from_str(&helm_output(
         settings,
         &[
