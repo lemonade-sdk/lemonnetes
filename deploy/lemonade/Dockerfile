@@ -16,8 +16,9 @@ ADD --checksum=sha256:e7304dfcfcd21ae0256ed6d3e6d3ad642817adca9b16200b11aea59d9c
     https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-arm64.tar.gz /src/arm64.tar.gz
 ARG TARGETARCH
 RUN mkdir /out && \
-    tar -xzf "/src/$TARGETARCH.tar.gz" -C /out --strip-components=1 --wildcards '*/lemond' '*/lemonade' && \
-    touch -d @0 /out/lemond /out/lemonade
+    tar -xzf "/src/$TARGETARCH.tar.gz" -C /out --strip-components=1 --no-same-owner \
+      --wildcards '*/lemond' '*/lemonade' '*/LICENSE' && \
+    touch -d @0 /out/lemond /out/lemonade /out/LICENSE
 
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature.
@@ -89,9 +90,8 @@ RUN apt-get update; \
 COPY --from=radv /out/ /
 COPY --from=lemond /out/lemond /out/lemonade /opt/lemonade/
 COPY --from=lemonade /opt/lemonade/resources /opt/lemonade/resources
-# Lemonade's license, which its image doesn't carry, from its repository at the release's tag.
-ADD --checksum=sha256:dd5babd1918bf0e410747a1a2c4e77ec95273c8a5e128274468e05af26bacd18 \
-    https://raw.githubusercontent.com/lemonade-sdk/lemonade/v2026.50.10/LICENSE /usr/share/doc/lemonade/LICENSE
+# Lemonade's license, which its image doesn't carry.
+COPY --from=lemond /out/LICENSE /usr/share/doc/lemonade/LICENSE
 ENV HOME=/opt/lemonade XDG_RUNTIME_DIR=/run/lemonade PATH=/opt/lemonade:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /opt/lemonade
 USER 10001:10001
