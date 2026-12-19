@@ -177,9 +177,9 @@ async fn sweeps(control: Control) {
     }
 }
 
-/// Sends on `trigger` each time the engines a Lemonade has registered change.
-async fn registered(control: Control, mut trigger: mpsc::Sender<()>) {
-    let mut changes = control.registrations_changed();
+/// Sends on `trigger` each time what control read of the Lemonade pods changes.
+async fn lemonades_read(control: Control, mut trigger: mpsc::Sender<()>) {
+    let mut changes = control.lemonades_changed();
     while changes.changed().await.is_ok() {
         // A full channel already holds a pending run of what it triggers.
         let _ = trigger.try_send(());
@@ -261,8 +261,8 @@ impl Control {
             control.clone(),
             vec![deployments_trigger.clone()],
         ));
-        // And the engines each Lemonade has registered, as the gateway reads them.
-        tasks.spawn(registered(control.clone(), deployments_trigger.clone()));
+        // And what it read of the Lemonade pods.
+        tasks.spawn(lemonades_read(control.clone(), deployments_trigger.clone()));
         tasks.spawn(lemonades::tend(client.clone(), control.clone()));
         tasks.spawn(mirror(
             Api::<EndpointSlice>::namespaced(client.clone(), namespace),

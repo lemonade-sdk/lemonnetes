@@ -75,18 +75,24 @@ struct Inner {
     listed: watch::Sender<BTreeSet<String>>,
     /// Since when each kind has failed, by what showed it.
     failing: Mutex<BTreeMap<(String, Shown), Instant>>,
-    /// By endpoint, the engines its Lemonade has registered, as the gateway last read them; a
-    /// change updates the deployments' statuses.
-    registered: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
-    /// By endpoint, the engines its Lemonade has loaded, as the gateway last read them.
-    loaded: watch::Sender<BTreeMap<String, BTreeSet<String>>>,
-    /// By Lemonade pod address, as `lemonades` last read it: whether the kubelet hasn't yet given
-    /// it the memory its engines need, and the engines its `ConfigMap` lists.
-    memory: watch::Sender<BTreeMap<String, (bool, BTreeSet<String>)>>,
-    /// By Lemonade pod address, the API server's refusal of the resize of its memory request.
-    refused: watch::Sender<BTreeMap<String, String>>,
-    /// The endpoint of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
-    lemonades: watch::Sender<BTreeSet<String>>,
+    /// A change updates the deployments' statuses.
+    lemonades: watch::Sender<Lemonades>,
+}
+
+/// What control last read of the Lemonade pods, from the gateway and from `lemonades`.
+#[derive(Default, Clone, PartialEq)]
+pub(crate) struct Lemonades {
+    /// By endpoint, the engines its Lemonade has registered.
+    registered: BTreeMap<String, BTreeSet<String>>,
+    /// By endpoint, the engines its Lemonade has loaded.
+    loaded: BTreeMap<String, BTreeSet<String>>,
+    /// By pod address: whether the kubelet hasn't yet given it the memory its engines need, and
+    /// the engines its `ConfigMap` lists.
+    memory: BTreeMap<String, (bool, BTreeSet<String>)>,
+    /// By pod address, the API server's refusal of the resize of its memory request.
+    refused: BTreeMap<String, String>,
+    /// The endpoint of every Lemonade pod, a stopping one's included.
+    pods: BTreeSet<String>,
 }
 
 /// What showed a kind failing: its watch, or a round-trip of control's own, each cleared only by
@@ -233,11 +239,7 @@ impl Control {
                 updates: watch::Sender::new(0),
                 listed: watch::Sender::new(BTreeSet::new()),
                 failing: Mutex::default(),
-                registered: watch::Sender::new(BTreeMap::new()),
-                loaded: watch::Sender::new(BTreeMap::new()),
-                memory: watch::Sender::new(BTreeMap::new()),
-                refused: watch::Sender::new(BTreeMap::new()),
-                lemonades: watch::Sender::new(BTreeSet::new()),
+                lemonades: watch::Sender::new(Lemonades::default()),
             }),
         }
     }
@@ -462,13 +464,12 @@ impl Control {
             .parse::<SocketAddr>()
             .map_or_else(|_| String::new(), |a| a.ip().to_string());
         let host = host.as_str();
+        let lemonades = self.inner.lemonades.borrow();
         // Lemonade's registrar registers a new engine only once its pod has the memory, which a
         // refused resize never gives it.
-        let refused = self.inner.refused.borrow().get(host).cloned();
-        let registered = self
-            .inner
+        let refused = lemonades.refused.get(host).cloned();
+        let registered = lemonades
             .registered
-            .borrow()
             .get(&endpoint)
             .is_some_and(|names| names.contains(&engine.name));
         if !registered {
@@ -482,23 +483,20 @@ impl Control {
         // loaded takes work, and the gateway loads no other.
         // Read with the loads as they are now, so a hold ends as soon as the gateway reads that the
         // engines its list dropped have unloaded.
-        let held = match self.inner.memory.borrow().get(host) {
+        let held = match lemonades.memory.get(host) {
             // An engine its Lemonade's list dropped, whose deployment an upgrade hasn't yet deleted,
             // takes no work, and so the gateway loads it no more while the registrar unloads it.
             Some((_, listed)) if !listed.contains(&engine.name) => {
                 return Err(Unready::Unlisted { endpoint });
             }
-            Some((short, listed)) => *short || self.draining(host, listed),
+            Some((short, listed)) => *short || self.draining(&lemonades, host, listed),
             None => false,
         };
-        if held
-            && !self
-                .inner
-                .loaded
-                .borrow()
-                .get(&endpoint)
-                .is_some_and(|names| names.contains(&engine.name))
-        {
+        let loaded = lemonades
+            .loaded
+            .get(&endpoint)
+            .is_some_and(|names| names.contains(&engine.name));
+        if held && !loaded {
             return Err(match refused {
                 Some(why) => Unready::ResizeRefused { endpoint, why },
                 None => Unready::WaitingForMemory { endpoint },
@@ -1128,60 +1126,56 @@ impl Control {
         )
     }
 
-    /// Records the engines each endpoint's Lemonade has registered: `None` for one that didn't
-    /// say, which keeps what it last said. Endpoints left out are forgotten. A change wakes
-    /// requests waiting for an engine, and updates the deployments' statuses.
-    pub fn registrations(
-        &self,
-        answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>,
-    ) {
-        let changed = self.inner.registered.send_if_modified(|registered| {
-            let next: BTreeMap<String, BTreeSet<String>> = answers
-                .into_iter()
-                .filter_map(|(endpoint, names)| {
-                    let names = names.or_else(|| registered.get(&endpoint).cloned())?;
-                    Some((endpoint, names))
-                })
-                .collect();
-            let changed = *registered != next;
-            *registered = next;
-            changed
+    /// Changes what control read of the Lemonade pods with `change`, and if that changed it, wakes
+    /// requests waiting for an engine and updates the deployments' statuses.
+    fn read_lemonades(&self, change: impl FnOnce(&mut Lemonades)) {
+        let changed = self.inner.lemonades.send_if_modified(|lemonades| {
+            let before = lemonades.clone();
+            change(lemonades);
+            *lemonades != before
         });
         if changed {
             self.inner.updates.send_modify(|count| *count += 1);
         }
     }
 
+    /// Records the engines each endpoint's Lemonade has registered: `None` for one that didn't
+    /// say, which keeps what it last said. Endpoints left out are forgotten.
+    pub fn registrations(
+        &self,
+        answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>,
+    ) {
+        self.read_lemonades(|lemonades| {
+            lemonades.registered = answers
+                .into_iter()
+                .filter_map(|(endpoint, names)| {
+                    let names = names.or_else(|| lemonades.registered.get(&endpoint).cloned())?;
+                    Some((endpoint, names))
+                })
+                .collect();
+        });
+    }
+
     /// Records the engines each endpoint's Lemonade has loaded, by name without Lemonade's
     /// `user.`, as the gateway reads them: `None` for one that didn't say, which keeps what it last
     /// said while its pod runs, so a stopping engine's answers still count. Endpoints left out are
-    /// forgotten. A change updates the deployments' statuses.
+    /// forgotten.
     pub fn loads(&self, answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>) {
-        let changed = {
-            self.inner.loaded.send_if_modified(|held| {
-                let loaded: BTreeMap<String, BTreeSet<String>> = answers
-                    .into_iter()
-                    .filter_map(|(endpoint, names)| {
-                        let names = names.or_else(|| {
-                            self.inner
-                                .lemonades
-                                .borrow()
-                                .contains(&endpoint)
-                                .then(|| held.get(&endpoint).cloned())
-                                .flatten()
-                        })?;
-                        Some((endpoint, names))
-                    })
-                    .collect();
-                let changed = *held != loaded;
-                *held = loaded;
-                changed
-            })
-        };
-        if changed {
-            self.inner.registered.send_modify(|_| {});
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
+        self.read_lemonades(|lemonades| {
+            lemonades.loaded = answers
+                .into_iter()
+                .filter_map(|(endpoint, names)| {
+                    let names = names.or_else(|| {
+                        lemonades
+                            .pods
+                            .contains(&endpoint)
+                            .then(|| lemonades.loaded.get(&endpoint).cloned())
+                            .flatten()
+                    })?;
+                    Some((endpoint, names))
+                })
+                .collect();
+        });
     }
 
     /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
@@ -1191,17 +1185,15 @@ impl Control {
             .filter_map(|endpoint| endpoint.parse::<SocketAddr>().ok())
             .map(|endpoint| endpoint.ip().to_string())
             .collect();
-        self.inner.memory.send_if_modified(|memory| {
-            let before = memory.len();
-            memory.retain(|address, _| hosts.contains(address));
-            memory.len() != before
+        self.read_lemonades(|lemonades| {
+            lemonades
+                .memory
+                .retain(|address, _| hosts.contains(address));
+            lemonades
+                .refused
+                .retain(|address, _| hosts.contains(address));
+            lemonades.pods = endpoints;
         });
-        self.inner.refused.send_if_modified(|refused| {
-            let before = refused.len();
-            refused.retain(|address, _| hosts.contains(address));
-            refused.len() != before
-        });
-        self.inner.lemonades.send_replace(endpoints);
     }
 
     /// The endpoints whose Lemonade the gateway asks which engines it has registered and loaded:
@@ -1213,7 +1205,7 @@ impl Control {
             .into_iter()
             .map(|(_, endpoint)| endpoint)
             .collect();
-        endpoints.extend(self.inner.lemonades.borrow().iter().cloned());
+        endpoints.extend(self.inner.lemonades.borrow().pods.iter().cloned());
         Some(endpoints)
     }
 
@@ -1223,43 +1215,31 @@ impl Control {
     /// kept registered. Returns whether it may hold one the list dropped, as it may until the
     /// gateway has read what it holds, as after the gateway starts.
     pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
-        let changed = self.inner.memory.send_if_modified(|memory| {
-            let now = (short, listed.clone());
-            if memory.get(address) == Some(&now) {
-                false
-            } else {
-                memory.insert(address.to_owned(), now);
-                true
-            }
+        self.read_lemonades(|lemonades| {
+            lemonades
+                .memory
+                .insert(address.to_owned(), (short, listed.clone()));
         });
-        if changed {
-            self.inner.registered.send_modify(|_| {});
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
-        self.draining(address, listed)
+        self.draining(&self.inner.lemonades.borrow(), address, listed)
     }
 
     /// Records the API server's refusal to resize the memory request of the Lemonade pod at
     /// `address`, in its own words, or `None` once a resize is done. A refusal keeps each engine
     /// the pod hasn't loaded from work, saying why.
     pub fn resize_refused(&self, address: &str, refusal: Option<String>) {
-        let changed = self.inner.refused.send_if_modified(|refused| {
-            let now = refusal.clone();
-            let before = match refusal {
-                Some(why) => refused.insert(address.to_owned(), why),
-                None => refused.remove(address),
-            };
-            before != now
+        self.read_lemonades(|lemonades| match refusal {
+            Some(why) => {
+                lemonades.refused.insert(address.to_owned(), why);
+            }
+            None => {
+                lemonades.refused.remove(address);
+            }
         });
-        if changed {
-            self.inner.registered.send_modify(|_| {});
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
     }
 
     /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds
     /// one, as the gateway last read, or the gateway hasn't read it yet.
-    fn draining(&self, address: &str, listed: &BTreeSet<String>) -> bool {
+    fn draining(&self, lemonades: &Lemonades, address: &str, listed: &BTreeSet<String>) -> bool {
         // A model's own registration, loaded by a request made to Lemonade directly, is no engine
         // the registrar drains, and Lemonade evicts it for one that needs its place.
         let models: BTreeSet<String> = self
@@ -1270,8 +1250,8 @@ impl Control {
             .iter()
             .map(|model| model.spec.name.clone())
             .collect();
-        let loaded = self.inner.loaded.borrow();
-        let mut at = loaded
+        let mut at = lemonades
+            .loaded
             .iter()
             .filter(|(endpoint, _)| {
                 endpoint
@@ -1287,11 +1267,9 @@ impl Control {
             })
     }
 
-    /// Changes each time the engines Lemonade has registered change.
-    pub(crate) fn registrations_changed(
-        &self,
-    ) -> watch::Receiver<BTreeMap<String, BTreeSet<String>>> {
-        self.inner.registered.subscribe()
+    /// Changes each time what control read of the Lemonade pods changes.
+    pub(crate) fn lemonades_changed(&self) -> watch::Receiver<Lemonades> {
+        self.inner.lemonades.subscribe()
     }
 
     /// The engine Services of the engines the caches accept, ready or not, each with the address
