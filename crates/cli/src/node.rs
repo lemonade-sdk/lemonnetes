@@ -147,7 +147,9 @@ async fn offered(settings: &Settings, nodes: &Api<Node>, name: &str) -> Result<(
             eprintln!(
                 "l8s: {name} reports a GPU, and the cluster runs no device plugin to offer it, so l8s installs AMD's, as l8s install does on a GPU server."
             );
-            Plan(device_plugin_steps(settings)).run(settings).await?;
+            Plan(device_plugin_steps(settings, false))
+                .run(settings)
+                .await?;
         }
     }
     let started = Instant::now();

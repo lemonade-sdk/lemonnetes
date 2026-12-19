@@ -1,5 +1,6 @@
 Steps that need root (each runs through sudo):
   sudo rm -f /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml /etc/rancher/node/password
+  sudo rm -rf /etc/rancher/k3s/l8s-curl
   sudo systemctl disable --now l8s-no-panic-reboot.service
   sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   sudo systemctl daemon-reload
@@ -9,6 +10,7 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [sudo]  sudo rm -f /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml /etc/rancher/node/password
+  [sudo]  sudo rm -rf /etc/rancher/k3s/l8s-curl
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   [sudo]  sudo systemctl daemon-reload

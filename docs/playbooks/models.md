@@ -114,7 +114,7 @@ A download Job runs at every install, upgrade, and rollback. Only it, the ROCm b
 
 ### Good to know
 
-- **Time:** `l8s install` waits up to 30 minutes for the download, and Helm's `--timeout` defaults to 5, so give a large model longer. `l8s logs download -f` shows progress.
+- **Time:** `l8s install` waits up to 30 minutes for the download, and shows its progress as it waits. Helm's `--timeout` defaults to 5, so give a large model longer. `l8s logs download -f` shows the Job's log.
 - **A failed download** fails the upgrade, and a file that differs from its pin shows a `FAILED` line in `l8s logs download`. Lemonade keeps serving its previous models, unless it stopped for engine builds. `l8s install` prints why and rolls back ([Troubleshooting](troubleshooting.md)).
 - **A file changed after its download,** before its engines register, keeps that model's engines unregistered, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, while the pod's other engines serve on. Changed while its engines serve, it takes every engine on that Lemonade out of rotation until the files match again, since Lemonade can't unregister an engine. Either way, check the pin, or rerun `l8s install` with your install's flags, such as `--cpu`, to download it again.
 - **Models never update on their own.** When an upgrade changes a model's checkpoint or recipe, the download Job fetches and checks the new files, and its engines get new names. A changed `source` fails the import, so give that model a new name.
@@ -230,7 +230,7 @@ The gateway then fills in the card's sampling for that mode, `thinkingSampling` 
 
 ## Size engines
 
-Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens. A lower `engineParallel` fits more engines, with more requests waiting at the gateway. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU.
+Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens: 4 by default, and 2 where `l8s install` runs engines on the CPU, unless a `--values` file sets it, then or in an install before. A lower `engineParallel` fits more engines, with more requests waiting at the gateway. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU.
 
 `ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context. Without one, an engine gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is 9,600 to 9,800 tokens ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
 
@@ -275,14 +275,22 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory, plus its engin
   - its KV cache, counted as on a GPU;
   - a compute buffer: for llama.cpp, its batch times `computeKiBPerToken` and 2 bytes per token of `ctxSize`, plus 27 MiB, and a vision model's `computeMiB`; for other recipes, `computeMiB`.
 
-For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, an engine takes 2,382 MiB of weights, 2,304 MiB of KV cache, and an 87 MiB compute buffer. The catalog's larger models run on the CPU too, at about twice their files' size. With one engine at the defaults, Lemonade's pod requests 24,649 MiB for gpt-oss-20b-mxfp4-GGUF, and 122,753 MiB for gpt-oss-120b-mxfp-GGUF.
+For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize` and `l8s install`'s 2 slots, an engine takes 2,382 MiB of weights, 1,152 MiB of KV cache, and an 87 MiB compute buffer. The catalog's larger models run on the CPU too, at about twice their files' size. With one engine at `l8s install`'s defaults, Lemonade's pod requests 24,347 MiB for gpt-oss-20b-mxfp4-GGUF, and 122,301 MiB for gpt-oss-120b-mxfp-GGUF.
+
+On the CPU, 2 slots serve one person as fast as 4, in 1,154 MiB less for the default model. For Qwen3-4B-Instruct-2507 at a `ctxSize` of 4,096, with 16 threads on 8 cores of a Ryzen AI Max+ 395, each request a prompt of about 450 tokens and 256 tokens out, the medians [range] of 4 runs, taken while other work on the host left the cores used under 17% busy:
+
+- **1 slot:** one chat 12.3 s [12.1-12.6], two at once 24.6 s [24.3-25.8], and four 50.2 s [48.6-53.7]; a chat beside a title and tags request 15.8 s, and the title 7.9 s [0.9-16.9]; llama-server's KV and buffers (RssAnon) 2,378 MiB.
+- **2 slots:** 12.2 s [12.1-13.9], 15.8 s [15.3-16.5], and 29.8 s [28.3-44.3]; 15.0 s, and 1.4 s [1.3-1.4]; 2,954 MiB.
+- **4 slots:** 12.2 s [12.2-12.6], 15.5 s [15.3-16.2], and 19.3 s [17.6-24.0]; 13.8 s, and 1.6 s [1.5-1.6]; 4,107 MiB.
+
+Each time is the last request's end. With 1 slot, Open WebUI's title and tags requests wait behind the chat. Each slot's KV cache is held from the engine's start, so memory doesn't vary with the load.
 
 ### A model the catalog hasn't measured, on the CPU
 
 `l8s models catalog` says "not measured" for a model without these fields. It still works on a GPU. On the CPU, the chart doesn't guess, so the install stops before it changes anything:
 
 ```text
-model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-cee0ec's fixed KV cache per slot. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says
+model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-cee0ec's fixed KV cache per slot. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says
 ```
 
 You can serve the model on a GPU, set Lemonade's memory yourself in `resources.requests.memory`, or measure the model.

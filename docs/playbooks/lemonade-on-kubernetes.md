@@ -17,7 +17,8 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 - **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
 - **Helm 3.14.0 or later, or Helm 4.** `l8s` stops at an older one. Prefer 3.22.2 or 4.3.3 and later, past Helm's [advisories](https://github.com/helm/helm/security/advisories).
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
-- **Windows:** an x64 computer with 16 GB of memory, Windows 11 or Windows Server 2025, WSL (`wsl --install` in a PowerShell opened as administrator, then restart), and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm; then open a new PowerShell to find its `kubectl` and `helm`. Give WSL 10 GB of memory, as the [Quickstart](quickstart.md#on-windows) does: its install asks for 7,826 MiB. Engines run on the CPU, since WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods.
+- **Windows:** an x64 computer with 16 GB of memory, Windows 11 or Windows Server 2025, WSL (`wsl --install` in a PowerShell opened as administrator, then restart), and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm; then open a new PowerShell to find its `kubectl` and `helm`. Give WSL 10 GB of memory, as the [Quickstart](quickstart.md#on-windows) does. Its install asks for 6,672 MiB: 6,544 for Lemonade, as [Size engines](models.md#size-engines) counts it, and 128 for the gateway. Engines run on the CPU, since WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods.
+- **Disk for the audit log:** K3s's API server logs each request's metadata, about 0.076 GB a day on an idle install, and keeps 14 days of it, in at most 2.2 GB. To keep more, run `l8s install --audit-days 30`, or any number of days, each of which may take up to 0.15 GB; reruns keep the number.
 - **The CLI alone** runs on Linux, macOS, and Windows, on x86-64 or Arm, and manages a cluster elsewhere with `l8s install --no-k3s` and its other commands, as on Windows on Arm, where Rancher Desktop doesn't run. `l8s join` joins only Linux hosts.
 
 ### What `l8s install` sets on the host
@@ -160,7 +161,7 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
        tags: []
    ```
 
-   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 12,502 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
 
 2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines:
 

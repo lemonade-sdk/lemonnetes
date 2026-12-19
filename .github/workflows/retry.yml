@@ -1,0 +1,48 @@
+name: Retry
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] it reruns the Check run's own jobs by id and never checks out or runs the pull request's code
+    workflows: [Check]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Rerun a Check's failed jobs once
+    # A network hang or a lost runner fails one job in a run of dozens; a second failure of the same job is real.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to rerun the run's jobs
+    steps:
+      - name: List the failed jobs, then rerun them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
+          CREATED: ${{ github.event.workflow_run.created_at }}
+        run: |
+          # A rerun joins its branch's concurrency group, which would cancel a newer commit's run. Forks' runs share
+          # the branch's name, so every run since this one is read, and only this repository's count.
+          newest=$(gh api --paginate -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" \
+            -f created=">=$CREATED" -F per_page=100 \
+            --jq '.workflow_runs[] | select(.head_repository.id == (env.HEAD_REPO | tonumber)) | .id' | sort -n | tail -n 1)
+          if [ -n "$newest" ] && [ "$newest" != "$RUN" ]; then
+            echo "Run $RUN isn't its branch's newest Check run, $newest, so it isn't rerun." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.conclusion)\t\(.name)"')
+          # GitHub doesn't document whether rerun-failed-jobs covers a cancelled or timed-out job, so those rerun the whole run.
+          if grep -qP '^(cancelled|timed_out)\t' <<< "$failed"; then what=rerun; else what=rerun-failed-jobs; fi
+          {
+            echo "Run $RUN, once more ($what), for:"
+            awk -F '\t' '{ print "- " $2 ": " $1 }' <<< "$failed"
+          } >> "$GITHUB_STEP_SUMMARY"
+          gh api --method POST "repos/$REPO/actions/runs/$RUN/$what"

@@ -26,7 +26,7 @@ The hosts form one K3s cluster over K3s's WireGuard. Each runs its own Lemonade,
   | UDP 51820 | WireGuard, which encrypts what crosses the LAN, prompts included |
 
 - **Clocks that agree,** through NTP or a time server on one host, such as chrony with `local stratum 10`; `l8s join --time-server` points the others' timesyncd at it. The join token lasts 30 minutes, and logs compare times across hosts.
-- **GPU isolation:** `l8s install` and `l8s join` set it on each host ([why](lemonade-on-kubernetes.md#requirements)). On a host set up otherwise, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules`, and run `for f in /sys/class/drm/card*/device/enforce_isolation; do v=$(sed s/[0-3]/1/g "$f"); echo "$v" | sudo tee "$f"; done`. Until then, its Lemonade serves only one label, and its log names these commands.
+- **GPU isolation:** `l8s install` and `l8s join` set it on each host ([why](lemonade-on-kubernetes.md#requirements)). On a host set up otherwise, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", TEST=="run_cleaner_shader", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules`, and run `for d in /sys/class/drm/card*/device; do [ -e "$d/run_cleaner_shader" ] && [ -e "$d/enforce_isolation" ] || continue; v=$(sed s/[0-3]/1/g "$d/enforce_isolation"); echo "$v" | sudo tee "$d/enforce_isolation"; done`. Until then, its Lemonade serves only one label, and its log names these commands. A GPU without the cleaner shader, `run_cleaner_shader` beside `enforce_isolation`, needs a newer kernel or GPU firmware, or engines of one label on its host.
 - **Windows:** `l8s join` joins only Linux hosts. Windows nodes are [issue 82](https://github.com/lemonade-sdk/lemonnetes/issues/82).
 
 ### What hosts serve
@@ -229,8 +229,8 @@ Set up K3s and the chart yourself, as with Helm alone:
      - admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml
      - audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml
      - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
-     - audit-log-maxage=30
-     - audit-log-maxbackup=10
+     - audit-log-maxage=14
+     - audit-log-maxbackup=22
      - audit-log-maxsize=100
      - service-account-extend-token-expiration=false
    kube-controller-manager-arg: [terminated-pod-gc-threshold=100]

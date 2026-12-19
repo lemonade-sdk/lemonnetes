@@ -4,7 +4,7 @@ This walk-through takes one computer from nothing to a private AI service that t
 
 A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
-Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 10,284 MiB of memory. On Windows, with WSL at the 10 GB step 1 gives it, skip step 3 and the `engines.yaml` part of step 5.
+Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 8,232 MiB of memory. On Windows, WSL at the 10 GB step 1 gives it holds that, the gateway's 128 MiB, and Open WebUI's 768.
 
 ## 1. Install
 
@@ -36,7 +36,7 @@ Like any Kubernetes node, the computer then reboots about 10 s after a kernel pa
 
 ### On Windows
 
-You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 7,826 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,672 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
@@ -162,9 +162,9 @@ l8s models catalog
 Among its lines:
 
 ```text
-NAME                                        RECIPE      FILES     ON THE CPU    ON A GPU       LEMONADE LABELS
-Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   2.6 GiB       7.4 GiB        chat, reasoning
-Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   7.1 GiB       11.4 GiB       chat, tool-calling
+NAME                                        RECIPE      FILES     ON THE CPU    ON A GPU    LEMONADE LABELS
+Qwen3-0.6B-GGUF                             llamacpp    0.4 GiB   1.7 GiB       8.9 GiB     chat, reasoning
+Qwen3-4B-Instruct-2507-GGUF                 llamacpp    2.4 GiB   5.9 GiB       12.9 GiB    chat, tool-calling
 ```
 
 Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downloads. Once the command returns, a request for the new model waits at the gateway until Lemonade has registered it:

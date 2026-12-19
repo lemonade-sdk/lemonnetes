@@ -26,7 +26,7 @@ One private AI endpoint for a group: Lemonade's local models, with Kubernetes' c
 
 - **A research lab** shares one Strix Halo: each person gets a key, and a project's sensitive data runs only on engines of its own label.
 - **A class** gives every student a key to the same models, and closes the keys when the term ends.
-- **A small team** starts on one computer and adds Linux hosts as it grows, all behind one URL.
+- **A small team** starts on one Linux computer and adds more as it grows, all behind one URL.
 
 > [!WARNING]
 > 🍋 **Fresh-squeezed prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may change things; each release's notes say how to upgrade.
@@ -103,7 +103,7 @@ Other apps work too, with a key, through the routes the gateway serves: OpenAI's
 ## Getting started
 
 1. **Install** on [Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
-2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`. On Windows, a second model needs more than the 10 GB of WSL memory the [Quickstart](docs/playbooks/quickstart.md#on-windows) gives it, so skip this step there
+2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
 3. **Give alice a key:** `l8s user add alice`, then `export L8S_KEY=$(l8s key create --user alice)`, or in PowerShell, `$env:L8S_KEY = l8s key create --user alice`
 4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for apps on your computer ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect` for apps in the cluster
 5. **Grow:** `l8s node add` on the first computer, then `l8s join` on the next ([how](docs/playbooks/several-hosts.md))

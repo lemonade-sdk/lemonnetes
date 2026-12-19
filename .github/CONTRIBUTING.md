@@ -307,6 +307,8 @@ You may use AI tools under the same rules, and under [Lemonade's AI content poli
 
 A pull request merges once **Checks** and [the release's dry run](#the-releases-dry-run), **Package the chart, and check the release's files**, pass.
 
+A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. A job that fails both times has a real failure.
+
 ### What every pull request runs
 
 [The checks](workflows/check.yml) run everything in [Run the checks yourself](#run-the-checks-yourself), and:

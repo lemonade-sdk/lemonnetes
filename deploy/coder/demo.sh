@@ -48,10 +48,29 @@ if [ -z "$sign_ins" ] && { [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspac
   echo "$workspace needs a Dockerfile and a check.sh" >&2
   exit 2
 fi
-if [ -z "$named" ] && [ -z "$sign_ins" ] && helm -n "$namespace" status "$release" >/dev/null 2>&1 &&
-  [ -z "$(helm -n "$namespace" list --selector l8s.lemonade-server.ai/demo=true --filter "^$release\$" -q)" ]; then
+# Whether release $2 in namespace $1 is there without the demo's label. Only Helm's "not found" says it isn't; any other
+# failure, such as an unreachable cluster, leaves that open, so the script stops.
+foreign() {
+  local said
+  if said=$(helm -n "$1" status "$2" 2>&1 >/dev/null); then
+    [ -z "$(helm -n "$1" list --deployed --failed --pending --selector l8s.lemonade-server.ai/demo=true --filter "^$2\$" -q)" ]
+    return
+  fi
+  grep -q 'release: not found' <<< "$said" && return 1
+  echo "Helm couldn't tell whether release $2 in namespace $1 is there, so the script stops: $said" >&2
+  exit 2
+}
+if [ -z "$named" ] && [ -z "$sign_ins" ] && foreign "$namespace" "$release"; then
   echo "Release $release in namespace $namespace isn't the demo's, so the script leaves it alone: pass --release $release" \
     "to add the demo's gateway and engine to it, or another --release and --namespace to install the demo beside it" >&2
+  exit 2
+fi
+# The demo's own Coder carries its label; a Secret's name, which another Coder may share, proves nothing.
+if [ -z "$sign_ins" ] && foreign coder coder; then
+  echo "Release coder in namespace coder isn't the demo's, so the script leaves it alone: the demo installs its own Coder" \
+    "there, with its own values and database. Run the demo on another cluster, or remove that Coder first. If an earlier" \
+    "run of the demo installed it, helm -n coder uninstall coder removes it and keeps its database, and the demo installs" \
+    "it again" >&2
   exit 2
 fi
 
@@ -277,10 +296,11 @@ kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
 # Coder's DERP client looks up its access URL's IPv6 address alone, which cluster DNS's empty answer sends on to the
 # host's search domains, so its pod finds the name in /etc/hosts, from a Service made before the pod.
 if ! kubectl -n coder get service coder >/dev/null 2>&1; then
-  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0
+  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0 \
+    --labels l8s.lemonade-server.ai/demo=true
 fi
 coder_ip=$(kubectl -n coder get service coder -o jsonpath='{.spec.clusterIP}')
-helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml \
+helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --labels l8s.lemonade-server.ai/demo=true \
   --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m

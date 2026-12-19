@@ -1,0 +1,46 @@
+2026-12-16 17:40:10.838 [Info] (Server) Broadcasting disabled by configuration or CLI option
+Installing backend: llamacpp:cpu
+2026-12-16 17:40:11.837 [Info] (Server) Installing backend: llamacpp:cpu
+2026-12-16 17:40:11.839 [Info] (llamacpp Server) Installing llama-server (version: b12973)
+[1/1] llama-b12973-bin-ubuntu-x64.tar.gz
+
+Backend installed successfully: llamacpp:cpu
+2026-12-16 17:40:23.213 [Info] (ModelStore) Building models cache...
+2026-12-16 17:40:23.222 [Info] (ModelStore) Cache built: 142 total, 0 downloaded
+2026-12-16 17:40:23.222 [Error] (Server) Error 404: GET /v1/models/user.nomic-embed-text-v1-GGUF/files
+2026-12-16 17:40:23.228 [Error] (Server) Error 404: GET /v1/models/user.nomic-embed-text-v1-GGUF
+Pulling model: user.nomic-embed-text-v1-GGUF
+2026-12-16 17:40:23.231 [Info] (Server) Pulling model: user.nomic-embed-text-v1-GGUF
+2026-12-16 17:40:23.232 [Info] (Server)    recipe: llamacpp
+2026-12-16 17:40:23.232 [Info] (ModelManager) Registering new user model: user.nomic-embed-text-v1-GGUF
+2026-12-16 17:40:23.232 [Info] (ModelManager) Saving "user_models.json"
+2026-12-16 17:40:23.233 [Info] (ModelStore) Building models cache...
+2026-12-16 17:40:23.241 [Info] (ModelStore) Cache built: 143 total, 0 downloaded
+2026-12-16 17:40:23.241 [Info] (ModelManager) Saving options for model: user.nomic-embed-text-v1-GGUF
+2026-12-16 17:40:23.241 [Info] (ModelManager) Saving "recipe_options.json"
+2026-12-16 17:40:23.242 [Info] (ModelManager) Downloading model: nomic-ai/nomic-embed-text-v1-GGUF (variant: Q4_K_S)
+2026-12-16 17:40:28.442 [Info] (ModelManager) Identified files to download:
+2026-12-16 17:40:28.442 [Info] (ModelManager)   - huggingface:nomic-ai/nomic-embed-text-v1-GGUF:nomic-embed-text-v1.Q4_K_S.gguf
+2026-12-16 17:40:28.442 [Info] (ModelManager) Downloading: nomic-embed-text-v1.Q4_K_S.gguf...
+Total: 0.1 GB, 1 files
+[1/1] nomic-embed-text-v1.Q4_K_S.gguf (74.5 MB)
+
+  Progress: 0% (0.0/74.5 MB)    
+  Progress: 1% (0.8/74.5 MB) 74.5 KB/s    
+  Progress: 2% (1.5/74.5 MB) 146.3 KB/s    
+  Progress: 43% (32.0/74.5 MB) 3.0 MB/s    
+  Progress: 44% (32.8/74.5 MB) 3.1 MB/s    
+  Progress: 98% (73.0/74.5 MB) 6.6 MB/s    
+  Progress: 99% (73.7/74.5 MB) 6.6 MB/s    
+2026-12-16 17:40:39.750 [Info] (Download) Hash verified for /var/lib/lemonade/.cache/huggingface/hub/models--nomic-ai--nomic-embed-text-v1-GGUF/snapshots/90c80ac5c2a0d13de9a36cf1dec39f34acee54a8/nomic-embed-text-v1.Q4_K_S.gguf
+2026-12-16 17:40:39.750 [Info] (ModelManager) Downloaded: nomic-embed-text-v1.Q4_K_S.gguf
+2026-12-16 17:40:39.750 [Info] (ModelManager) Validating downloaded files...
+2026-12-16 17:40:39.751 [Info] (ModelManager) All files downloaded and validated from Hugging Face
+2026-12-16 17:40:39.751 [Info] (ModelManager) Download location: /var/lib/lemonade/.cache/huggingface/hub/models--nomic-ai--nomic-embed-text-v1-GGUF/snapshots/90c80ac5c2a0d13de9a36cf1dec39f34acee54a8
+2026-12-16 17:40:39.751 [Info] (ModelStore) Updated 'user.nomic-embed-text-v1-GGUF' downloaded=1, resolved_path=/var/lib/lemonade/.cache/huggingface/hub/models--nomic-ai--nomic-embed-text-v1-GGUF/snapshots/90c80ac5c2a0d13de9a36cf1dec39f34acee54a8/nomic-embed-text-v1.Q4_K_S.gguf
+2026-12-16 17:40:39.752 [Info] (ModelManager) Loading "user_models.json"
+2026-12-16 17:40:39.752 [Info] (ModelManager) Saving "user_models.json"
+2026-12-16 17:40:39.752 [Info] (ModelStore) Building models cache...
+  Progress: 100% (74.5/74.5 MB) 6.7 MB/s    
+2026-12-16 17:40:39.759 [Info] (ModelStore) Cache built: 143 total, 2 downloaded
+Model pulled successfully: user.nomic-embed-text-v1-GGUF

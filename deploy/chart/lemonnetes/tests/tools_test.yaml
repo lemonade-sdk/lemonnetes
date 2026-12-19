@@ -512,3 +512,19 @@ tests:
     asserts:
       - notExists:
           path: spec.podTemplate.spec.affinity
+
+  - it: refuses tools on a cluster that doesn't serve agent-sandbox's SandboxTemplate, naming the playbook
+    template: tools.yaml
+    # A cluster's discovery, which a namespace admin may read too, lists each kind; helm template's lists none.
+    capabilities:
+      apiVersions: [v1/ServiceAccount]
+    asserts:
+      - failedTemplate:
+          errorPattern: "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate .* this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says"
+
+  - it: makes tools on a cluster that serves agent-sandbox's SandboxTemplate
+    template: tools.yaml
+    capabilities:
+      apiVersions: [v1/ServiceAccount, extensions.agents.x-k8s.io/v1beta1/SandboxTemplate]
+    asserts:
+      - notFailedTemplate: {}

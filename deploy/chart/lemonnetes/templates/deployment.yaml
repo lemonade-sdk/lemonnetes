@@ -268,10 +268,10 @@ spec:
                 fi
                 values=$(cat "$card/device/enforce_isolation") || values=
                 if [ -z "$values" ] || printf '%s\n' $values | grep -qvx 1; then
-                  echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here could read each other's GPU local memory. Run l8s install or l8s join there without --no-gpu-isolation, or on the host, set it now:"
-                  echo "  for f in /sys/class/drm/card*/device/enforce_isolation; do v=\$(sed s/[0-3]/1/g \"\$f\"); echo \"\$v\" | sudo tee \"\$f\"; done"
-                  echo "and from each boot:"
-                  echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules"
+                  echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here could read each other's GPU local memory. On the host, set it now:"
+                  echo "  for d in /sys/class/drm/card*/device; do [ -e \"\$d/run_cleaner_shader\" ] && [ -e \"\$d/enforce_isolation\" ] || continue; v=\$(sed s/[0-3]/1/g \"\$d/enforce_isolation\"); echo \"\$v\" | sudo tee \"\$d/enforce_isolation\"; done"
+                  echo "and from each boot, as l8s join, and l8s install on a host it sets up, do:"
+                  echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", TEST==\"run_cleaner_shader\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules"
                   exit 1
                 fi
               done
