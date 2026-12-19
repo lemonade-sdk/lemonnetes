@@ -119,6 +119,11 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 
 ### Busy agents slow the engine even when they move no memory, and more when they do
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/findings-busy-agents.dark.svg">
+  <img alt="Beside 48 busy agents, decode fell to these fractions of the engine alone, with 95% confidence intervals: agents busy in their caches, 0.740 [0.706, 0.776]; agents allocating and filling 64 MiB, 0.667 [0.654, 0.679]; agents streaming memory, 0.506 [0.498, 0.515]." src="assets/findings-busy-agents.light.svg" width="720">
+</picture>
+
 - **Device:** the Strix Halo's GPU for the engine, its CPU for the agents.
 - **Mechanism:** the engine decodes on the GPU but shares CPU threads, the memory bus, and the power budget with every process; on a Strix Halo, the GPU also shares the CPU's memory.
 - **Evidence:** beside 48 busy agents, decode fell to these fractions of the engine alone:
