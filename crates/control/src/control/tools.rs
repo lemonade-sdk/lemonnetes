@@ -16,19 +16,6 @@ pub const TAGS_HEADER: &str = "l8s-tags";
 /// The port agentgateway serves MCP on.
 const AGENTGATEWAY_PORT: u16 = 3000;
 
-/// Why control doesn't serve a `Tool` yet.
-enum Unserved {
-    Deleting,
-}
-
-fn served(tool: &Tool) -> Result<(), Unserved> {
-    if tool.metadata.deletion_timestamp.is_some() {
-        Err(Unserved::Deleting)
-    } else {
-        Ok(())
-    }
-}
-
 impl Control {
     /// The tool's `Accepted` and `Ready` conditions, as (type, status, reason, message).
     pub(crate) fn tool_conditions(
@@ -36,15 +23,6 @@ impl Control {
         tool: &Tool,
     ) -> [(&'static str, bool, &'static str, String); 2] {
         let [accepted, ready] = CONDITION_TYPES;
-        if let Err(unserved) = served(tool) {
-            let (reason, message) = match unserved {
-                Unserved::Deleting => ("Deleting", "the Tool is being deleted"),
-            };
-            return [
-                (accepted, false, reason, message.to_owned()),
-                (ready, false, "NotAccepted", String::new()),
-            ];
-        }
         let approved = Label::new(&tool.spec.approved_for);
         let serves = if tool.spec.capabilities.internet {
             "serves public sessions only, since it reaches the internet".to_owned()
@@ -103,7 +81,10 @@ impl Control {
                 .and_then(|()| {
                     let found = self
                         .get(&self.inner.stores.tools, tool.as_str())
-                        .filter(|t| served(t).is_ok() && t.spec.tools.iter().any(|n| n == name))
+                        .filter(|t| {
+                            t.metadata.deletion_timestamp.is_none()
+                                && t.spec.tools.iter().any(|n| n == name)
+                        })
                         .ok_or(Denial::UnknownTool)?;
                     policy::tool_receives(
                         &holder.label,
@@ -136,7 +117,7 @@ impl Control {
             .tools
             .state()
             .into_iter()
-            .filter(|t| served(t).is_ok())
+            .filter(|t| t.metadata.deletion_timestamp.is_none())
             .collect();
         tools.sort_by_key(|t| t.name_any());
         let namespace = &self.inner.namespace;
@@ -475,7 +456,7 @@ mod tests {
         deleting.metadata.finalizers = Some(vec!["example.com/hold".to_owned()]);
         world
             .tools
-            .apply_watcher_event(&watcher::Event::Apply(deleting.clone()));
+            .apply_watcher_event(&watcher::Event::Apply(deleting));
 
         assert_eq!(
             denial(&world.control, 0, "runner"),
@@ -485,8 +466,6 @@ mod tests {
             world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
             json!([])
         );
-        let [(_, accepted, reason, _), _] = world.control.tool_conditions(&deleting);
-        assert_eq!((accepted, reason), (false, "Deleting"));
     }
 
     #[tokio::test]
