@@ -486,6 +486,20 @@ runs:
         # Control deletes an expired session once it sees it, after every session made before it: then the tests' keys are all known.
         kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
         kubectl -n lemonade get modeldeployments
+        # Without a terminal, l8s watch prints a line as each request ends: alice's answer, and bob's refusal at legal, which no engine serves.
+        l8s watch >"$RUNNER_TEMP/watch.log" 2>"$RUNNER_TEMP/watch.err" &
+        watch_pid=$!
+        timeout 60 bash -c 'until grep -q "following the gateway" "$1"; do sleep 1; done' _ "$RUNNER_TEMP/watch.err" ||
+          { echo "l8s watch didn't start:"; cat "$RUNNER_TEMP/watch.err"; exit 1; }
+        for key in "$KEY_FINANCE" "$KEY_LEGAL"; do
+          curl -s --cacert "$GATEWAY_CA" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -o /dev/null \
+            -d '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 8}' "$url/v1/chat/completions"
+        done
+        timeout 60 bash -c 'until grep -q "  alice  finance  Qwen3-0.6B -> .*  completed in " "$1" &&
+          grep -q "  bob  legal  Qwen3-0.6B  refused: no engine at the key.s tags$" "$1"; do sleep 1; done' _ "$RUNNER_TEMP/watch.log" ||
+          { echo "l8s watch printed:"; cat "$RUNNER_TEMP/watch.log" "$RUNNER_TEMP/watch.err"; exit 1; }
+        cat "$RUNNER_TEMP/watch.log"
+        kill "$watch_pid"
         if [ "$SLOW" = true ]; then markers=""; else markers="not slow"; fi
         files=(tests/e2e/test_gateway.py tests/e2e/test_formats.py)
         tools=(tests/e2e/test_tools.py)
