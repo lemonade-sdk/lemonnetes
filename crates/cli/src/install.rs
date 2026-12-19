@@ -1497,14 +1497,14 @@ pub fn device_plugin_runs(
                 .ok_or(e.clone());
         }
     };
-    let own = revisions.iter().any(|secret| {
-        secret
-            .metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(INSTALLED_BY))
-            .is_some_and(|by| by == "l8s")
-    });
+    // Helm keeps an uninstalled release's history for helm install --replace, so only the newest
+    // revision says whose the release is now.
+    let own = revisions
+        .iter()
+        .filter_map(|secret| secret.metadata.labels.as_ref())
+        .max_by_key(|labels| labels.get("version").and_then(|v| v.parse::<u64>().ok()))
+        .and_then(|labels| labels.get(INSTALLED_BY))
+        .is_some_and(|by| by == "l8s");
     if let Some(found) = amd_device_plugin(nodes, daemon_sets, own) {
         return Ok(Some(found));
     }
@@ -5804,6 +5804,32 @@ mod tests {
             Err(forbidden)
         );
         assert_eq!(device_plugin_runs(&[], &[], Ok(&[])), Ok(None));
+    }
+
+    #[test]
+    fn only_the_newest_revision_of_amd_gpu_says_whether_l8s_installed_it() {
+        // As Helm keeps them: l8s's revision, kept by helm uninstall --keep-history, then an
+        // operator's helm install --replace, as revision 2, without l8s's label.
+        let revision = |version: u32, status: &str, ours: bool| -> Secret {
+            let mut labels = json!({"name": DEVICE_PLUGIN_RELEASE, "owner": "helm",
+                "status": status, "version": version.to_string()});
+            if ours {
+                labels[INSTALLED_BY] = json!("l8s");
+            }
+            serde_json::from_value(json!({"metadata": {"namespace": "kube-system",
+                "name": format!("sh.helm.release.v1.amd-gpu.v{version}"), "labels": labels}}))
+            .unwrap()
+        };
+        let replaced = [
+            revision(2, "deployed", false),
+            revision(1, "uninstalled", true),
+        ];
+        assert!(
+            device_plugin_runs(&[], &[], Ok(&replaced)).is_err(),
+            "l8s would upgrade over an operator's amd-gpu"
+        );
+        let upgraded = [revision(9, "deployed", true), revision(10, "failed", true)];
+        assert_eq!(device_plugin_runs(&[], &[], Ok(&upgraded)), Ok(None));
     }
 
     #[test]
