@@ -756,9 +756,9 @@ impl Control {
     /// it started under, the `trustedFor` it started with within the approvals of the `Model` of
     /// its name now, if one stands, and its deployment, if it stands, and every live later version
     /// of its engine, each serving exactly the session's label. So a deployment deleted lets its
-    /// open answers finish, and a retagged engine, a Model made again with other approvals, or a
-    /// host's lost label cuts them. Readiness isn't checked again, so a started stream finishes on
-    /// a node that has since gone not ready or been cordoned.
+    /// open answers finish, and a retagged engine, a Model made again whose approvals change its
+    /// label, or a host's lost label cuts them. Readiness isn't checked again, so a started stream
+    /// finishes on a node that has since gone not ready or been cordoned.
     fn still_allowed(&self, request: &Request) -> Result<(), Denial> {
         let session = self
             .get(&self.inner.stores.sessions, &request.session)
