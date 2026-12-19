@@ -44,13 +44,11 @@ AMD's other blueprints have no playbook yet. From reading their charts and code 
 - **One key for everyone:** everyone who uses an app acts as its key's person, at its tags. Install one copy per person, or per group that may share a key, each in its own namespace.
 - **Mostly no sign-in:** anyone who reaches most apps' ports uses them as the key's person.
 
-Each blueprint's folder in [deploy/blueprints](../../../deploy/blueprints) renders AMD's Helm chart with kustomize, with Lemonnetes's values and patches, so `kubectl` installs it, and installs it again after a change. The deskside secure agent gateway, which AMD ships without a chart, has manifests of its own. None of this is part of a Lemonnetes install.
+Each blueprint's folder in [deploy/blueprints](../../../deploy/blueprints) renders AMD's Helm chart with kustomize, with Lemonnetes's values and patches, or, for the deskside secure agent gateway, holds its own manifests. None of this is part of a Lemonnetes install.
 
 ## Set up a namespace
 
-Every playbook starts here. You'll make the blueprint's namespace, give it bob's key, and lock its network down.
-
-You need the `l8s` CLI, `kubectl`, Helm, `jq`, and a clone of the repository at the release's tag. Run every step from the clone's root. The chart's admission policy, which gives pods the gateway's certificate, needs Kubernetes 1.36 or later.
+Every playbook starts here: you make the blueprint's namespace, give it bob's key, and lock its network down. You need the `l8s` CLI, `kubectl`, Helm, `jq`, and a clone of the repository at the release's tag, with every step run from its root. The chart's admission policy, which gives pods the gateway's certificate, needs Kubernetes 1.36 or later.
 
 The playbook's first step names the namespace in `ns`, or `$ns` in PowerShell. Then, in the same shell, run these lines, which work in either shell:
 
@@ -80,7 +78,7 @@ The playbook's next steps download AMD's chart, check its SHA-256, and install i
 
 ## Point a blueprint at the gateway
 
-Here's how a blueprint reaches your models without ever holding the key. A blueprint's chart starts its own model server with AMD's `aimchart-llm` chart, under an alias, usually `llm`. Its folder sets these values under that alias instead:
+Here's how a blueprint reaches your models without ever holding the key. A blueprint's chart starts its own model server with AMD's `aimchart-llm` chart, under an alias, usually `llm`. Its folder sets, under that alias:
 
 - **`existingService`:** `http://127.0.0.1:13309`, the key sidecar in the app's own pod, in place of a model server.
 - **`apiKey`:** a placeholder, `l8s-key-sidecar`. The sidecar replaces whatever key a request carries with bob's.
@@ -88,7 +86,7 @@ Here's how a blueprint reaches your models without ever holding the key. A bluep
 
 **The key sidecar,** [deploy/blueprints/key-sidecar](../../../deploy/blueprints/key-sidecar), is an Envoy in each pod that calls models, listening only on the pod's `127.0.0.1`. It's the only container that mounts the `l8s-key` Secret. It puts the key in each request's `Authorization`, and sends it to the gateway over TLS, checking the gateway's certificate. So:
 
-- **The app never holds the key,** in its environment or in the files and databases it writes. It can still use the key, through the sidecar, for anything bob's key allows.
+- **The app never holds the key,** in its environment, files, or databases, but it can use it, through the sidecar, for anything bob's key allows.
 - **Requests sent without a key get one,** such as init containers' waits for `/v1/models`. A wait for `/health` goes to the gateway's `/readyz`.
 - **A blueprint that takes the first model `/v1/models` lists** can point at `http://127.0.0.1:13309/m/<model>` instead, where the sidecar lists that model alone.
 - **A replaced key needs no restart:** Envoy reads the Secret's file again when Kubernetes updates it. On kind, the sidecar sent the new key 64 seconds after `l8s key rotate`. Until then, requests got 401, since `rotate` closes the old key at once.
@@ -109,7 +107,6 @@ Some blueprints run an image you build: AMD's, or the Python image its chart nam
 - **You need** Docker with Buildx and its containerd image store, for the build's `type=oci` output. Docker 29.1.3 built the checked images. In PowerShell, `$env:SOURCE_DATE_EPOCH = "0"` comes before the same build line.
 - **The build** writes `l8s-bp-<name>.tar` in the clone. Delete it once it's loaded. Docker keeps the base images and its build cache, which `docker builder prune` frees.
 - **A digest that differs** means a different Dockerfile, lock, or BuildKit. Don't load it.
-- **The images are for amd64,** as AMD's are.
 
 Then load the archive into the cluster. The blueprint names its image by tag, with `imagePullPolicy: Never`, so a node without it shows `ErrImageNeverPull`. On kind:
 

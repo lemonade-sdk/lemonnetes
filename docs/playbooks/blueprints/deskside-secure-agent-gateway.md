@@ -22,7 +22,7 @@ Claude Code's requests, on `/v1/messages`: its system prompt, the connector's tw
 
 It needs a model that calls tools. [model.yaml](../../../deploy/blueprints/deskside-secure-agent-gateway/model.yaml) names AMD's own choice, Qwen3-Coder-30B-A3B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `model`, which Claude Code uses for every request. It hasn't run this blueprint on a GPU yet. CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `model` there before you install.
 
-- **Context:** `contextTokens` must be the engine's `ctxSize`, since Claude Code assumes 1,000,000 tokens for a model it doesn't know, and `outputTokens` an eighth of it, at most 8,192, for the [reasons](../../design.md#claude-codes-settings) the agents' workspaces have. The file has 32,768 and 4,096, so declare the model's engine with a `ctxSize` of 32,768, as CI does. Claude Code's first request, with only the connector's tools, was 2,025 tokens on kind; each command and its output add to it.
+- **Context:** `contextTokens` must be the engine's `ctxSize`, and `outputTokens` an eighth of it, at most 8,192, for the [reasons](../../design.md#claude-codes-settings) the agents' workspaces have. The file has 32,768 and 4,096, so give the model's engine a `ctxSize` of 32,768, as CI does.
 - **One request in each run gets 400 `system_role`,** and Claude Code sends it again, as [Troubleshooting](../troubleshooting.md) says.
 
 ## Install it
@@ -92,7 +92,7 @@ kubectl -n $ns exec deploy/deskside -c agent -- cat /data/work/ok.txt
 
 ### Read the audit
 
-Both planes write to `/data/audit.db`, one JSON event a row. Print each command, and each model call. The commands show `decision` `allow` for an exit code of 0, otherwise `error`; the model calls, `tier` `local` and the key sidecar as `upstream`:
+Both planes write to `/data/audit.db`, one JSON event a row. Print each command and model call. Commands show `decision` `allow` for an exit code of 0, otherwise `error`; model calls show `tier` `local`, with the key sidecar as `upstream`:
 
 ```bash
 kubectl -n "$ns" exec deploy/deskside -c agent -- node -e 'const db = new (require("/opt/deskside/node_modules/better-sqlite3"))("/data/audit.db", {readonly: true}); for (const r of db.prepare("SELECT data FROM events ORDER BY id").all()) console.log(r.data)' > audit.ndjson
@@ -109,7 +109,7 @@ $events | Where-Object event -eq "llm.request" | ForEach-Object { [pscustomobjec
 
 ### Check the gateway's audit
 
-The audit's `user` is whatever the pod's `AXIS_USER` says. The gateway's audit names the person whose key each request carried, by their User's ID. Print bob's lines: each request `request_opened`, `granted`, and `request_completed`, under his ID:
+The blueprint's audit takes its `user` from the pod's `AXIS_USER`. The gateway's audit names the person whose key each request carried. Print bob's lines: each request `request_opened`, `granted`, and `request_completed`:
 
 ```bash
 uid=$(kubectl -n lemonade get l8suser bob -o jsonpath='{.metadata.uid}')
@@ -137,7 +137,7 @@ kubectl -n $ns exec deploy/deskside -c agent -- bash -c 'cd /data/work && node /
 
 The proxy sends a request to a cloud model only when its router (off) or `LEMON_FORCE_FRONTIER=1` (unset) says so, and it has a frontier key, which it hasn't. It would send the client's headers on, with the frontier key added. Here the client's key is a placeholder, `l8s-key-sidecar`: bob's key is only in the key sidecar, which the proxy calls for the local tier alone.
 
-To see it fail anyway, start a second proxy in the pod with escalation forced and a made-up frontier key, and send it a request. bash prints `502 frontier`, then `TypeError: fetch failed`: the namespace's NetworkPolicy lets the pod reach no address outside the cluster, so the connection to `api.anthropic.com` times out. The gateway's audit gets no line for it:
+To see it fail anyway, start a second proxy with escalation forced and a made-up frontier key, and send it a request. bash prints `502 frontier`, then `TypeError: fetch failed`: the NetworkPolicy lets the pod reach nothing outside the cluster, so the connection to `api.anthropic.com` times out, and the gateway's audit gets no line:
 
 ```bash
 kubectl -n "$ns" exec -i deploy/deskside -c agent -- bash -s > escalate.txt <<'EOF'
@@ -159,7 +159,7 @@ $escalate -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent --
 
 ### Check that the audit fails closed
 
-With `AUDIT_REQUIRED=1`, which the folder sets, the connector refuses a command, and the proxy a model call, while the audit database isn't open. AMD's setup notes say so, but no code at the blueprint's commit reads it, so the image patches both with [audit-required.patch](../../../deploy/blueprints/deskside-secure-agent-gateway/image/audit-required.patch). To see it, run a second connector and a second proxy with the database in a folder that doesn't exist. bash prints the refusal, then that `unrecorded.txt` doesn't exist, then `503`:
+With `AUDIT_REQUIRED=1`, which the folder sets, the connector refuses a command, and the proxy a model call, while the audit database isn't open. AMD's setup notes say so, but no code at the blueprint's commit reads it, so the image adds it with [audit-required.patch](../../../deploy/blueprints/deskside-secure-agent-gateway/image/audit-required.patch). To see it, run a second connector and proxy with the database in a missing folder. bash prints the refusal, then that `unrecorded.txt` doesn't exist, then `503`:
 
 ```bash
 kubectl -n "$ns" exec -i deploy/deskside -c agent -- bash -s > failclosed.txt <<'EOF'
@@ -200,8 +200,8 @@ $failclosed -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent 
 On kind, on the CPU, with one engine of Qwen3-4B-Instruct-2507-GGUF at a `ctxSize` of 32,768 and `engineParallel` 1, AMD's check above:
 
 - **Requests:** 3 a run, all through the gateway under bob: one refused with 400 `system_role`, which Claude Code sent again, and two answered. The proxy's audit had the same 3, with `tier` `local`.
-- **Time:** by Claude Code's count, 5.1 seconds in the playbook's run, then 1.9, 2.0, 2.0, and 17.2 seconds in four more, with the engine serving earlier runs.
-- **Size:** Claude Code's prompt was 2,025 tokens in the engine's slot, and 7,570 to 7,680 characters by the proxy's count.
+- **Time:** 5.1 seconds by Claude Code's count, and 1.9 to 17.2 seconds in four more runs.
+- **Size:** Claude Code's first request was 2,025 tokens; each command and its output add to it.
 - **Tokens in the audit:** 0. Claude Code streams its requests, and Lemonade's streamed `/v1/messages` answers report 0 input and 0 output tokens, straight from Lemonade too. Answers that aren't streamed report them.
 - **Memory:** at most 186 MiB for `agent`, 29 MiB for `proxy`, and 22 MiB for the key sidecar, sampled every 2 seconds over 3 runs.
 
