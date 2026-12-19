@@ -26,35 +26,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      # To check out retry.sh.
+      contents: read
       # To list the run's failed jobs and read their annotations.
       actions: read
       checks: read
       # To open the nightly issue, or comment on the open one.
       issues: write
     steps:
+      # retry.sh alone, for the gh calls that only read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/retry.sh
+          sparse-checkout-cone-mode: false
+
       - name: Open the nightly issue, or comment on the open one, with each failed job and its annotations
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           body=$RUNNER_TEMP/nightly.md
+          # Read whole before it's used, so a retry after a partial read doesn't list a job twice.
+          failed=$(bash .github/scripts/retry.sh gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --paginate --jq '.jobs[] | select(.conclusion == "failure") | [.check_run_url, .name, .html_url] | @tsv')
           {
             echo "The nightly run of the full suite on every distribution failed: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             echo
-            gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate \
-              --jq '.jobs[] | select(.conclusion == "failure") | [.check_run_url, .name, .html_url] | @tsv' |
-              while IFS=$'\t' read -r check name url; do
-                echo "- [$name]($url)"
-                # The issue still opens, naming the job, if its annotations can't be read. Errors only: the cluster's
-                # state, in warnings, stays on the run's page.
-                gh api "${check#"$GITHUB_API_URL"/}/annotations" \
-                  --jq '.[] | select(.annotation_level == "failure") | "  - \(.message | split("\n")[0] | .[0:300])"' ||
-                  echo "  - (its annotations couldn't be read)"
-              done
+            while IFS=$'\t' read -r check name url; do
+              [ -n "$check" ] || continue
+              echo "- [$name]($url)"
+              # The issue still opens, naming the job, if its annotations can't be read. Errors only: the cluster's
+              # state, in warnings, stays on the run's page.
+              bash .github/scripts/retry.sh gh api "${check#"$GITHUB_API_URL"/}/annotations" \
+                --jq '.[] | select(.annotation_level == "failure") | "  - \(.message | split("\n")[0] | .[0:300])"' ||
+                echo "  - (its annotations couldn't be read)"
+            done <<< "$failed"
           } > "$body"
           cat "$body"
           gh label create nightly --color B60205 --description "The nightly full suite failed" 2>/dev/null || true
-          issue=$(gh issue list --label nightly --state open --json number --jq '.[0].number')
+          issue=$(bash .github/scripts/retry.sh gh issue list --label nightly --state open --json number --jq '.[0].number')
           if [ -n "$issue" ]; then
             gh issue comment "$issue" --body-file "$body"
           else

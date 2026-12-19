@@ -898,7 +898,7 @@ def until_ready(want: dict[str, tuple[str, str]], seconds: float = 300) -> None:
         time.sleep(2)
 
 
-@pytest.mark.download_change
+@pytest.mark.download_files
 def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
@@ -1031,7 +1031,7 @@ def pinned_path(model: dict) -> str:
     return path
 
 
-@pytest.mark.download_change
+@pytest.mark.download_files
 def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_matches_again(
     declared,
 ):
@@ -1094,7 +1094,7 @@ def serving_loaded(name: str) -> None:
     )
 
 
-@pytest.mark.download_change
+@pytest.mark.download_files
 def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     declared, gateway, finance_key
 ):
@@ -1116,7 +1116,7 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
-@pytest.mark.download_change
+@pytest.mark.download_files
 def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
     declared, gateway, finance_key
 ):
@@ -1141,7 +1141,7 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
-@pytest.mark.download_change
+@pytest.mark.download_files
 def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared):
     serving()
     until_ready(
@@ -1674,7 +1674,7 @@ def test_removing_an_engine_waits_for_its_answers(
         roll_back(revision)
 
 
-@pytest.mark.download_rollout
+@pytest.mark.download_change
 def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
@@ -1712,7 +1712,7 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
         roll_back(revision)
 
 
-@pytest.mark.download_rollout
+@pytest.mark.download_rollback
 def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
     tmp_path, gateway, finance_key, settled
 ):
@@ -1779,7 +1779,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
             roll_back(revision)
 
 
-@pytest.mark.download_rollout
+@pytest.mark.download_change
 def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
     installed = values()
     revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]

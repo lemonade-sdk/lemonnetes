@@ -9,7 +9,13 @@ import pytest
 from test_check_matrix import WORKFLOW, jobs
 
 DOWNLOAD = pathlib.Path(__file__).parent / "e2e" / "test_download.py"
-SHARDS = ["download_upgrade", "download_change", "download_removal", "download_rollout"]
+SHARDS = [
+    "download_upgrade",
+    "download_change",
+    "download_files",
+    "download_removal",
+    "download_rollback",
+]
 
 
 def collected(markers: str | None) -> set[str]:

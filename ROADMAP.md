@@ -99,6 +99,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **Workspaces' name resolution set by the template,** in place of an admission policy, if Coder's Terraform provider takes the DNS settings.
 - **More tests:** fuzz corpora kept between runs, with input sizes up to each limit; the join token's and policy files' modes, and ufw dropping a pod address from the LAN, on real hosts; placement of connected namespaces on the K3s server; Open WebUI's tool and code switches; the docs fetcher's schemas against its server; refusal tests that don't set internal fields; timing tests that hold on a fast CPU; and Argo CD's `devices: {}` and its sync's timings.
 - **Negative tests of several hosts' policies,** in k3d.
+- **Any CI end-to-end job run locally,** from one script that CI and a contributor both run; when a CI failure needs a local rerun to find its cause.
 - **On a GPU:** engines at the 32,768- and 65,536-token default contexts; encoders, whisper.cpp, and Kokoro; and `gpuMemoryMiB` on a discrete GPU and on a host with two.
 
 ## Docs
