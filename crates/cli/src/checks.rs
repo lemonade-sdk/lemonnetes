@@ -1068,7 +1068,7 @@ mod tests {
                     "ModelNotFound",
                     "spec.model names no Model in this namespace"
                 ),
-                condition("Ready", "False", "NotAdmitted", ""),
+                condition("Ready", "False", "NotAccepted", ""),
             ])))
             .unwrap()
             .text,

@@ -179,12 +179,12 @@ pub struct ModelSpec {
     /// `enable_thinking`, which the gateway sets from a request's reasoning effort; or `always`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<Thinking>,
-    /// Its card's sampling for an answer without thinking, which the gateway adds to a request
-    /// that turns thinking off, beside the fields it sets itself.
+    /// Its card's sampling for an answer without thinking: a llamacpp engine starts with it, and
+    /// the gateway adds it to a request that turns thinking off, beside the fields it sets itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sampling: Option<Sampling>,
-    /// Its card's sampling for an answer with thinking, which the gateway adds to a request that
-    /// turns thinking on, beside the fields it sets itself.
+    /// Its card's sampling for an answer with thinking: a llamacpp engine that always thinks starts
+    /// with it, and the gateway adds it to a request that turns thinking on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_sampling: Option<Sampling>,
 }
@@ -494,7 +494,6 @@ pub enum Isolation {
 /// holds every image of it, or `NotInRegistry`, naming those it lacks.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, schemars::JsonSchema)]
 pub struct ResourceStatus {
-    /// Keyed by `type`, so control's server-side apply leaves other writers' conditions alone.
     #[serde(default)]
     #[schemars(extend("x-kubernetes-list-type" = "map", "x-kubernetes-list-map-keys" = ["type"]))]
     pub conditions: Vec<Condition>,

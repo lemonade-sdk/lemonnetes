@@ -1390,7 +1390,7 @@ async fn control_runs_on_its_rbac_alone() {
             "engine-orphan",
             [
                 ("Accepted", "False", "ModelNotFound"),
-                ("Ready", "False", "NotAdmitted"),
+                ("Ready", "False", "NotAccepted"),
             ],
         )
         .await;
@@ -1399,7 +1399,7 @@ async fn control_runs_on_its_rbac_alone() {
             "engine-copy",
             [
                 ("Accepted", "False", "DuplicateModelName"),
-                ("Ready", "False", "NotAdmitted"),
+                ("Ready", "False", "NotAccepted"),
             ],
         )
         .await;

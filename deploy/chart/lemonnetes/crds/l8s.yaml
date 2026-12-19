@@ -294,7 +294,6 @@
                 "properties": {
                   "conditions": {
                     "default": [],
-                    "description": "Keyed by `type`, so control's server-side apply leaves other writers' conditions alone.",
                     "items": {
                       "description": "Condition contains details for one aspect of the current state of this API Resource.",
                       "properties": {
@@ -511,7 +510,7 @@
                     "x-kubernetes-preserve-unknown-fields": true
                   },
                   "sampling": {
-                    "description": "Its card's sampling for an answer without thinking, which the gateway adds to a request\nthat turns thinking off, beside the fields it sets itself.",
+                    "description": "Its card's sampling for an answer without thinking: a llamacpp engine starts with it, and\nthe gateway adds it to a request that turns thinking off, beside the fields it sets itself.",
                     "nullable": true,
                     "properties": {
                       "min_p": {
@@ -562,7 +561,7 @@
                     "type": "string"
                   },
                   "thinkingSampling": {
-                    "description": "Its card's sampling for an answer with thinking, which the gateway adds to a request that\nturns thinking on, beside the fields it sets itself.",
+                    "description": "Its card's sampling for an answer with thinking: a llamacpp engine that always thinks starts\nwith it, and the gateway adds it to a request that turns thinking on.",
                     "nullable": true,
                     "properties": {
                       "min_p": {
@@ -616,7 +615,6 @@
                 "properties": {
                   "conditions": {
                     "default": [],
-                    "description": "Keyed by `type`, so control's server-side apply leaves other writers' conditions alone.",
                     "items": {
                       "description": "Condition contains details for one aspect of the current state of this API Resource.",
                       "properties": {
@@ -894,7 +892,6 @@
                 "properties": {
                   "conditions": {
                     "default": [],
-                    "description": "Keyed by `type`, so control's server-side apply leaves other writers' conditions alone.",
                     "items": {
                       "description": "Condition contains details for one aspect of the current state of this API Resource.",
                       "properties": {

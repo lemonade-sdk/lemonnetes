@@ -668,7 +668,7 @@ impl Control {
                 };
                 return [
                     (accepted, false, reason, message),
-                    (ready, false, "NotAdmitted", String::new()),
+                    (ready, false, "NotAccepted", String::new()),
                 ];
             }
         };
@@ -718,7 +718,7 @@ impl Control {
                 false,
                 "WaitingForMemory",
                 format!(
-                    "the Lemonade at {endpoint} has registered it, and its pod hasn't yet the memory its engines need, which control has resized it to, or still holds an engine its list dropped, whose answers end first"
+                    "the Lemonade at {endpoint} is waiting for its new memory, or for a removed engine's answers to finish"
                 ),
             ),
             Err(Unready::MemoryPastNode(endpoint, needed_mib, allocatable_mib)) => (
@@ -732,7 +732,7 @@ impl Control {
                 false,
                 "Unlisted",
                 format!(
-                    "the Lemonade at {endpoint} no longer lists it, as an upgrade that changes or removes it goes on, so it takes no new work"
+                    "an upgrade is changing or removing it at {endpoint}, so it takes no new work"
                 ),
             ),
             Err(Unready::NotRegistered { endpoint }) => (

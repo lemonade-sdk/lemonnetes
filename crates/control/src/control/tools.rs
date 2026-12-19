@@ -42,7 +42,7 @@ impl Control {
             };
             return [
                 (accepted, false, reason, message.to_owned()),
-                (ready, false, "NotAdmitted", String::new()),
+                (ready, false, "NotAccepted", String::new()),
             ];
         }
         let approved = Label::new(&tool.spec.approved_for);
