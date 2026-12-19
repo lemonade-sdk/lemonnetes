@@ -23,12 +23,7 @@ Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
 
 Each playbook says what other models work. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
 
-AMD's other blueprints have no playbook yet. From reading their charts and code at the same commit:
-
-- **In progress:** continuedev-assistant, whose autocomplete needs `/v1/completions`, which the gateway doesn't serve; fintech-fraud-detection, with graph and XGBoost models on GPUs of its own, and no LLM; and retail-assistant, with CLIP image embeddings, which the gateway doesn't serve.
-- **Should work with settings:** med-assist, which needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key; and telecom-assistant, which needs Whisper and Kokoro models, gpt-oss-20b in place of its large default, gpt-oss-120b, and waits without the key.
-- **Needs a blueprint change:** llm-router, whose classifier embeds without a key, whose one classifier key sends every tag's prompts to one engine, and which drops tools, `response_format`, and images.
-- **Out of scope:** fintech-kyc-onboarding as packaged, whose back end always requests a GPU and runs `rocminfo`; protein-prediction, OpenFold3 on an MI300X, with no LLM; and video-intelligence, with GPU pods of its own, CLIP, and embeddings without a key.
+AMD's other blueprints have no playbook yet: continuedev-assistant, fintech-fraud-detection, fintech-kyc-onboarding, llm-router, med-assist, protein-prediction, retail-assistant, telecom-assistant, and video-intelligence. Some need routes the gateway doesn't serve, and some run no LLM.
 
 ## What Lemonnetes hosts, and what it doesn't
 
