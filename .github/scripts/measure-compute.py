@@ -68,7 +68,7 @@ def download(url: str, path: pathlib.Path, pin: str) -> pathlib.Path:
 
 def lemonade_tag() -> str:
     values = (CHART / "values.yaml").read_text(encoding="utf-8")
-    return re.search(r"^image: \S+:(v[\d.]+)@", values, re.M).group(1)
+    return re.search(r"^image: \S+:(v[\d.]+)@", values, re.MULTILINE).group(1)
 
 
 def llama_server(cache: pathlib.Path) -> tuple[pathlib.Path, str]:
