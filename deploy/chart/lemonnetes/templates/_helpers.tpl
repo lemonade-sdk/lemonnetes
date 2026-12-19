@@ -91,7 +91,7 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- if not (and $model.checkpoints.main.revision $model.checkpoints.main.files) }}
 {{- fail (printf "model %s is a replica: give checkpoints.main its revision, the Hugging Face commit its files come from, and its files, each with its SHA-256, which its pod checks before it starts (docs/playbooks/plasm.md)" $model.name) }}
 {{- end }}
-{{- $flags := include "l8s.llamaArgs" (join " " ($replica.args | default list)) | fromJson }}
+{{- $flags := include "l8s.llamaArgs" ($replica.args | default list) | fromJson }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "model %s's replica.args" $model.name)) }}
 {{- include "l8s.refuseBodyLogs" (list $flags (printf "model %s's replica.args" $model.name)) }}
 {{- range $flag := list "--cache-ram" "-cram" }}
@@ -1235,17 +1235,22 @@ answers: verbosity past trace, at which llama-server logs each request and strea
 {{- end }}
 
 {{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
-build_custom_args_map read them, as JSON: each flag, without an =value and with a long option's underscores
-as dashes, to its last occurrence's values.
-Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
+build_custom_args_map read them, or a replica's argv, a list, as JSON: each flag, without an =value and with a long
+option's underscores as dashes, to its last occurrence's values.
+A string's tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048; an
+argv's are its elements, as the server gets them. */}}
 {{- define "l8s.llamaArgs" -}}
 {{- $args := . }}
-{{- if not (kindIs "string" .) }}
+{{- if kindIs "map" . }}
 {{- $args = get (.recipeOptions | default dict) (get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") .recipe | default "") | default "" }}
 {{- end }}
 {{- $tokens := list }}
 {{- $current := "" }}
 {{- $quote := "" }}
+{{- if kindIs "slice" $args }}
+{{- $tokens = $args }}
+{{- $args = "" }}
+{{- end }}
 {{- range $char := splitList "" $args }}
 {{- if and (not $quote) (has $char (list "\"" "'")) }}
 {{- $quote = $char }}
@@ -1275,7 +1280,7 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- $flag = replace "_" "-" $flag }}
 {{- end }}
 {{- /* Lemonade sorts the arguments it passes on, so of two spellings of one flag, either may come last. */}}
-{{- if and (hasKey $spellings $flag) (ne (get $spellings $flag) $parts._0) }}
+{{- if and (not (kindIs "slice" $)) (hasKey $spellings $flag) (ne (get $spellings $flag) $parts._0) }}
 {{- $whose := "Lemonade's settings'" }}
 {{- if not (kindIs "string" $) }}
 {{- $whose = printf "model %s's" $.name }}

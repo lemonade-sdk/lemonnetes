@@ -64,6 +64,14 @@ tests:
       - failedTemplate:
           errorPattern: "sets llama-server's --kv-unified"
 
+  - it: reads a replica's arguments one by one, so a quote in one hides no flag after it
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, args: ["--cache-ram", "0", "--alias", "team's model", "--kv-unified"]}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "sets llama-server's --kv-unified"
+
   - it: refuses a replica's flags that log requests and answers
     set:
       models:
