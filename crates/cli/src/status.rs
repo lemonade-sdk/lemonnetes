@@ -24,7 +24,7 @@ use webpki::EndEntityCert;
 use crate::checks::{self, Problem, Problems};
 use crate::config::Settings;
 use crate::install::{Os, RANCHER_DESKTOP_CONTEXT};
-use crate::live::{self, Lemonade, Memory, Queue};
+use crate::live::{self, Card, Lemonade, Memory, Queue};
 use crate::people::table;
 use crate::plan::{is_ready, is_rolled_out, write_private};
 
@@ -167,21 +167,15 @@ async fn hosts(
         let name = node.metadata.name.clone().unwrap_or_default();
         let client = client.clone();
         async move {
-            match lemonades.get(&name) {
-                Some(Ok(lemonade)) if lemonade.cards.is_empty() => {
-                    Ok("none in Lemonade's pod".to_owned())
-                }
-                Some(Ok(lemonade)) => Ok(Memory(&lemonade.cards).to_string()),
-                found => match live::node_exporter(client, &name).await {
-                    Ok(cards) if cards.is_empty() => Ok("none node-exporter sees".to_owned()),
-                    Ok(cards) => Ok(Memory(&cards).to_string()),
-                    // A Lemonade that didn't answer has a line of its own.
-                    Err(e) => Err(match found {
-                        Some(Err(_)) => None,
-                        _ => Some(format!("no Lemonade there; {e}")),
-                    }),
-                },
-            }
+            gpu_cards(client, &name, lemonades)
+                .await
+                .map(|(cards, seen)| {
+                    if cards.is_empty() {
+                        format!("none {seen}")
+                    } else {
+                        Memory(&cards).to_string()
+                    }
+                })
         }
     }))
     .await;
@@ -217,6 +211,26 @@ async fn hosts(
         ]);
     }
     (table(&rows) + &unknown.concat(), ready)
+}
+
+/// The GPUs on the Node `node`, as its Lemonade's pod reads them, or else node-exporter there, with
+/// where they were seen; or why neither read them, `None` when its Lemonade didn't answer, which
+/// has a line of its own.
+pub async fn gpu_cards(
+    client: Client,
+    node: &str,
+    lemonades: &BTreeMap<String, Result<Lemonade, String>>,
+) -> Result<(Vec<Card>, &'static str), Option<String>> {
+    match lemonades.get(node) {
+        Some(Ok(lemonade)) => Ok((lemonade.cards.clone(), "in Lemonade's pod")),
+        found => match live::node_exporter(client, node).await {
+            Ok(cards) => Ok((cards, "node-exporter sees")),
+            Err(e) => Err(match found {
+                Some(Err(_)) => None,
+                _ => Some(format!("no Lemonade there; {e}")),
+            }),
+        },
+    }
 }
 
 async fn parts(client: Client, settings: &Settings) -> Result<(String, bool), String> {
@@ -336,19 +350,7 @@ async fn engines(
     lemonades: &BTreeMap<String, Result<Lemonade, String>>,
     queues: &Result<BTreeMap<String, Queue>, String>,
 ) -> Result<(String, bool), String> {
-    let served: BTreeMap<String, String> = list_kind(
-        &Api::<Model>::namespaced(client.clone(), &settings.namespace),
-        "Models",
-    )
-    .await?
-    .into_iter()
-    .filter_map(|m| Some((m.metadata.name?, m.spec.name)))
-    .collect();
-    let engines = list_kind(
-        &Api::<ModelDeployment>::namespaced(client.clone(), &settings.namespace),
-        "ModelDeployments",
-    )
-    .await?;
+    let (engines, served) = declared_engines(client.clone(), settings).await?;
     if engines.is_empty() {
         return Ok((String::new(), true));
     }
@@ -383,6 +385,27 @@ async fn engines(
         }
     }
     Ok(engine_table(&engines, &served, lemonades, queues, &short))
+}
+
+/// The engines the install declares, and the name each Model serves, by its object's name.
+pub async fn declared_engines(
+    client: Client,
+    settings: &Settings,
+) -> Result<(Vec<ModelDeployment>, BTreeMap<String, String>), String> {
+    let served = list_kind(
+        &Api::<Model>::namespaced(client.clone(), &settings.namespace),
+        "Models",
+    )
+    .await?
+    .into_iter()
+    .filter_map(|m| Some((m.metadata.name?, m.spec.name)))
+    .collect();
+    let engines = list_kind(
+        &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
+        "ModelDeployments",
+    )
+    .await?;
+    Ok((engines, served))
 }
 
 /// Why `pod`'s registrar holds back a new engine, if it does: the memory its engines need,
