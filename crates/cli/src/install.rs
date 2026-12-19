@@ -764,7 +764,7 @@ impl Options {
                 return Ok(());
             }
             // Removals::of's dry run meets Helm's own refusal of a pending release first.
-            check_release(settings)?;
+            check_release(settings, None)?;
             let plan = Removals::of(&plan, settings)?.allowed(plan, self.allow_removal)?;
             if self.run_plan(&plan, settings, dry_run).await? {
                 eprintln!("l8s: upgraded {} with the values given.", settings.release);
@@ -2227,38 +2227,71 @@ fn found(status: Result<String, String>, bootstrap: bool) -> Result<bool, String
 /// Refuses a release Helm holds as `pending-install`, `pending-upgrade`, or `pending-rollback`,
 /// from a run that stopped partway, saying how to free it; Helm itself only says "another
 /// operation (install/upgrade/rollback) is in progress".
-pub fn check_release(settings: &Settings) -> Result<(), String> {
-    let status = match helm_output(settings, &["status", &settings.release, "-o", "json"]) {
-        Ok(status) => status,
-        Err(e) if e.contains("release: not found") => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    let status: Value = serde_json::from_str(&status).map_err(|e| format!("helm status: {e}"))?;
-    let state = status
-        .pointer("/info/status")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if !matches!(
-        state,
-        "pending-install" | "pending-upgrade" | "pending-rollback" | "uninstalling"
-    ) {
-        return Ok(());
+///
+/// With `k3s_here`, a copy of the K3s server's own kubeconfig, it reads the release through that
+/// copy, which goes with a refusal, and the commands that free it reach K3s through its own
+/// kubeconfig, as root.
+pub fn check_release(settings: &Settings, k3s_here: Option<&Path>) -> Result<(), String> {
+    let read = k3s_here.map_or_else(
+        || settings.clone(),
+        |copy| Settings {
+            kubeconfig: Some(copy.to_owned()),
+            context: None,
+            ..settings.clone()
+        },
+    );
+    let checked = (|| {
+        let status = match helm_output(&read, &["status", &read.release, "-o", "json"]) {
+            Ok(status) => status,
+            Err(e) if e.contains("release: not found") => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let status: Value =
+            serde_json::from_str(&status).map_err(|e| format!("helm status: {e}"))?;
+        let state = status
+            .pointer("/info/status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !matches!(
+            state,
+            "pending-install" | "pending-upgrade" | "pending-rollback" | "uninstalling"
+        ) {
+            return Ok(());
+        }
+        let history: Vec<Value> = helm_output(&read, &["history", &read.release, "-o", "json"])
+            .ok()
+            .and_then(|history| serde_json::from_str(&history).ok())
+            .unwrap_or_default();
+        Err(match k3s_here {
+            Some(_) => {
+                let k3s = Settings {
+                    kubeconfig: Some(PathBuf::from(K3S_KUBECONFIG)),
+                    context: None,
+                    ..settings.clone()
+                };
+                release_advice(state, &history, &k3s, true)
+            }
+            None => release_advice(state, &history, settings, false),
+        })
+    })();
+    if let (Err(_), Some(copy)) = (&checked, k3s_here) {
+        let _ = fs::remove_file(copy);
     }
-    let history: Vec<Value> = helm_output(settings, &["history", &settings.release, "-o", "json"])
-        .ok()
-        .and_then(|history| serde_json::from_str(&history).ok())
-        .unwrap_or_default();
-    Err(release_advice(state, &history, settings))
+    checked
 }
 
 /// What to say of a release Helm holds as `state`, such as `pending-upgrade`, with `history`, its
 /// revisions as `helm history -o json` lists them: how to free it, by the last revision Helm
 /// deployed, since a bare `helm rollback` returns to the one before the current, which after a
 /// stopped rollback can be the upgrade that failed. Each command reaches the cluster `settings`
-/// does, through its kubeconfig and context, as l8s's own Helm does.
-pub fn release_advice(state: &str, history: &[Value], settings: &Settings) -> String {
+/// does, through its kubeconfig and context, as l8s's own Helm does; with `root`, through sudo.
+pub fn release_advice(state: &str, history: &[Value], settings: &Settings, root: bool) -> String {
     let (release, namespace) = (settings.release.as_str(), settings.namespace.as_str());
-    let helm = |args: &[&str]| helm(settings, args.iter().copied(), namespace).to_string();
+    let helm = |args: &[&str]| {
+        let mut run = helm(settings, args.iter().copied(), namespace);
+        run.root = root;
+        run.to_string()
+    };
     let deployed = history
         .iter()
         .rev()
@@ -5116,6 +5149,7 @@ mod tests {
             "pending-rollback",
             &history(&["superseded", "deployed", "failed", "pending-rollback"]),
             &pinned("lemonade"),
+            false,
         );
         assert!(
             advice.contains(&format!(
@@ -5128,6 +5162,7 @@ mod tests {
             "pending-upgrade",
             &history(&["failed", "pending-upgrade"]),
             &pinned("lemonade"),
+            false,
         );
         assert!(
             advice.contains(&format!(
@@ -5136,7 +5171,12 @@ mod tests {
             )),
             "{advice}"
         );
-        let advice = release_advice("uninstalling", &history(&["uninstalling"]), &pinned("ai"));
+        let advice = release_advice(
+            "uninstalling",
+            &history(&["uninstalling"]),
+            &pinned("ai"),
+            false,
+        );
         assert!(
             advice.contains("as uninstalling")
                 && advice.contains(&format!(
@@ -5149,12 +5189,29 @@ mod tests {
             "pending-install",
             &history(&["pending-install"]),
             &pinned("ai"),
+            false,
         );
         assert!(
             advice.contains(&format!(
                 "remove it with helm uninstall lemonade {}",
                 flags("ai")
             )),
+            "{advice}"
+        );
+        // On a rerun over K3s, through K3s's own kubeconfig, which only root reads, not the copy l8s
+        // checked through, which it deletes.
+        let k3s = linux_settings(Flags {
+            kubeconfig: Some(PathBuf::from(K3S_KUBECONFIG)),
+            ..Flags::default()
+        });
+        let advice = release_advice(
+            "pending-upgrade",
+            &history(&["deployed", "pending-upgrade"]),
+            &k3s,
+            true,
+        );
+        assert!(
+            advice.contains("with sudo helm rollback lemonade 1 --namespace lemonade --kubeconfig /etc/rancher/k3s/k3s.yaml,"),
             "{advice}"
         );
     }
@@ -5520,6 +5577,8 @@ mod tests {
         assert!(
             refused_here.contains(&format!(
                 "Helm holds release stuck in {namespace} as pending-install"
+            )) && refused_here.contains(&format!(
+                "sudo helm uninstall stuck --namespace {namespace} --kubeconfig {K3S_KUBECONFIG}"
             )),
             "{refused_here}"
         );

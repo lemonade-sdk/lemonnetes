@@ -956,19 +956,7 @@ impl Plan {
                     fits.check(client.clone().ok_or("no client")?, settings)
                         .await?;
                 }
-                Step::Release(None) => check_release(settings)?,
-                Step::Release(Some(kubeconfig)) => {
-                    let checked = check_release(&Settings {
-                        kubeconfig: Some(kubeconfig.clone()),
-                        context: None,
-                        ..settings.clone()
-                    });
-                    // The copy of K3s's own kubeconfig goes with a refusal, as the K3s check deletes it.
-                    if checked.is_err() {
-                        let _ = fs::remove_file(kubeconfig);
-                    }
-                    checked?;
-                }
+                Step::Release(here) => check_release(settings, here.as_deref())?,
                 Step::Kernel => restore_kernel()?,
                 Step::JoinFirewall => delete_join_firewall_rules()?,
                 Step::Kube(kube) => {
