@@ -1477,6 +1477,21 @@ jobs:
           source .github/scripts/annotate-failures.sh "demo"
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --workspace-image l8s-workspace:ci --gateway-image l8s-gateway:ci --release lemonade
 
+      - name: The demo's public engine for agents, which Open WebUI's and the dashboards' checks ask, as demo.sh installs it, without Coder
+        if: matrix.shard == 'apps-open-webui' || matrix.shard == 'apps-dashboards'
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh "the demo's engine"
+          # demo.sh's own upgrade, from apps-demo: these checks were written against what it leaves, its one engine, which
+          # an untagged key such as Open WebUI's reaches and which answers a chat completion, as the e2e engines don't all.
+          helm upgrade --install lemonade deploy/chart/lemonnetes --namespace lemonade --timeout 30m --reset-then-reuse-values \
+            -f deploy/coder/demo.yaml --set gateway.enabled=true
+          for lemonade in $(kubectl -n lemonade get deploy -l app.kubernetes.io/instance=lemonade,app.kubernetes.io/component=lemonade -o name); do
+            kubectl -n lemonade rollout status "$lemonade" --timeout=15m
+          done
+          kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+          kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=5m
+
       - name: The Connect apps playbook's Open WebUI, and the shared tools playbook's Claude Code, by their Windows steps as written, in Windows PowerShell, with answers through Open WebUI, a rotated key refused, and the MCP server connected
         if: matrix.shard == 'apps-open-webui'
         timeout-minutes: 30
