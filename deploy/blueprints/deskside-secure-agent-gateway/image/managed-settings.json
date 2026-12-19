@@ -3,6 +3,9 @@
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
   "allowManagedPermissionRulesOnly": true,
+  "apiKeyHelper": "printenv ANTHROPIC_AUTH_TOKEN",
+  "otelHeadersHelper": "echo {}",
+  "proxyAuthHelper": "echo none",
   "env": {
     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "LD_PRELOAD": "",
