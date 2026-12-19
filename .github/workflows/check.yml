@@ -226,6 +226,7 @@ jobs:
 
       - name: The agents workspace's Helm, and the Quickstart's, are the version CI runs, with the same SHA-256, and the Quickstart's arm64 Helm has Helm's own
         run: |
+          grep -qx "  HELM_VERSION: $HELM_VERSION" .github/workflows/scan.yml || { echo "::error file=.github/workflows/scan.yml::Set HELM_VERSION to $HELM_VERSION"; exit 1; }
           for file in deploy/coder/claude-code/Dockerfile docs/playbooks/quickstart.md; do
             helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
             echo "Helm: $helm in $file, $HELM_VERSION in CI"
