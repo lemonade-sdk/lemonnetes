@@ -3318,8 +3318,7 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
-            --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 6. Take a key back" "$dir/close" --language bash --count 2
 
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
           docker load -i "$RUNNER_TEMP/build/lemonade.tar"
@@ -3387,7 +3386,7 @@ jobs:
           eval "$models" > bob-after.json
           jq -e '[.data[].id] == ["Qwen3-0.6B-GGUF"]' bob-after.json
 
-          # 6. The list holds alice's two keys and bob's one, and bob's closed key is refused.
+          # 6. The list holds alice's two keys and bob's one, and once bob is removed, bob's key is refused.
           source "$dir/close/1.sh" | tee keys.txt
           [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
           bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)

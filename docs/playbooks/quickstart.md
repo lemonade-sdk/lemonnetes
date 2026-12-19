@@ -92,7 +92,7 @@ Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. T
 
 ## 2. Say hello
 
-Give alice a key, load the gateway's URL and certificate, and say hello. On Linux, curl reads the key on its input, so it stays out of the process list other people on the computer see:
+Give alice a key, load the gateway's URL and certificate, and say hello:
 
 ```bash
 l8s user add alice
@@ -102,7 +102,7 @@ echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "co
 printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
 ```
 
-Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file, and curl.exe reads the key from the environment:
+In PowerShell:
 
 ```powershell
 l8s user add alice
@@ -221,7 +221,7 @@ kubectl -n open-webui port-forward svc/open-webui 8080:80
 kubectl -n open-webui port-forward svc/open-webui 8080:80
 ```
 
-It prints `Forwarding from 127.0.0.1:8080 -> 8080`. If it prints only a `[::1]` line, or an error, another program has port 8080: press Ctrl+C, run it again with `18080:80`, and use port 18080 below. Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat.
+It prints `Forwarding from 127.0.0.1:8080 -> 8080`; if not, see [The port-forward fails](troubleshooting.md#the-port-forward-fails). Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat.
 
 ## 5. Give bob a key with a label
 
@@ -293,13 +293,13 @@ bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  public 
 edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  public  2027-01-09T21:17:26Z
 ```
 
-Close bob's by its whole ID, copied from your own list. Select it with the mouse; Ubuntu's terminal copies with Ctrl+Shift+C, and pastes with Ctrl+Shift+V:
+Remove bob, which closes every key bob holds. To close one key, `l8s key close <ID>` takes its ID from the list:
 
 ```bash
-l8s key close ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f
+l8s user remove bob
 ```
 
-It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f.` Run the `curl` line again, and the gateway refuses bob's key:
+It prints `Removed User bob, and closed all of bob's keys.` Run the `curl` line again, and the gateway refuses bob's key:
 
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
@@ -310,7 +310,6 @@ It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e
 - **Reboots and updates:** K3s and Lemonnetes start again with the computer, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
-- **A VM with its GPU passed through,** as on Proxmox, isn't tested.
 - **Coming from Lemonade:** [How it compares with Lemonade on its own](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
 
 ## Where next
