@@ -77,6 +77,16 @@ RUN --network=none LLVM=/llvm/bin bash arch/gfx1151/translate/build_kernels.sh -
 
 # Plasm's front is Python's standard library alone.
 FROM docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+# Debian's security updates since the base image, from the snapshot of this date or the base's, whichever is later, over
+# HTTP, as the build stage, and no pip, whose vendored packages the front never imports.
+RUN snapshot=$(printf '%s\n' 20261216T000000Z "$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)" | sort | tail -n 1); \
+    sed -i -E "/^# http:\/\/snapshot/{s/^# /URIs: /;s|/[0-9]{8}T[0-9]{6}Z\$|/$snapshot|;n;d}" /etc/apt/sources.list.d/debian.sources; \
+    echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot; \
+    apt-get update; \
+    apt-get upgrade -y; \
+    rm -rf /var/lib/apt/lists/*; \
+    python3 -m pip uninstall -y --root-user-action=ignore pip
 COPY --from=build /plasm/LICENSE /opt/plasm/LICENSE
 COPY --from=build --chmod=0755 /plasm/arch/gfx1151/build/engine/qwen4/build/qwen4_kfd /opt/plasm/qwen4_kfd
 # The front finds the tokenizer at its own path's ../../../gfx1201/tests/tok.
