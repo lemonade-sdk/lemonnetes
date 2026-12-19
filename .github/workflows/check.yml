@@ -1119,11 +1119,7 @@ jobs:
           docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --load crates
           docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/lemonade" -t l8s-lemonade:ci --platform linux/amd64 --load deploy/lemonade
           docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
-          values=deploy/chart/lemonnetes/values.yaml
-          [ "$(grep -c '^  image: ""$' "$values")" = 1 ]
-          [ "$(grep -c '^slimImage: ""$' "$values")" = 1 ]
-          sed -i -e 's|^  image: ""$|  image: l8s-gateway:ci|' -e 's|^slimImage: ""$|slimImage: l8s-lemonade:ci|' "$values"
-          helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP"
+          bash .github/scripts/package-ci-chart.sh -d "$RUNNER_TEMP"
           {
             echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
             grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
@@ -1783,11 +1779,7 @@ jobs:
           folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
           mkdir -p "$folder"
           cp "$RUNNER_TEMP/build/l8s.exe" "$folder/"
-          values=deploy/chart/lemonnetes/values.yaml
-          [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
-          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
-          helm package deploy/chart/lemonnetes
+          bash .github/scripts/package-ci-chart.sh
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
           . "$env:RUNNER_TEMP\try-it\1.ps1"
@@ -2031,11 +2023,7 @@ jobs:
           block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
-          values=deploy/chart/lemonnetes/values.yaml
-          [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
-          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
-          helm package -d "$work" deploy/chart/lemonnetes
+          bash .github/scripts/package-ci-chart.sh -d "$work"
           build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
           {
             cat <<'EOF'
