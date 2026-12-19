@@ -3855,13 +3855,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # The scan builds main's image for a pull request that changes it, and the docker driver can't write an archive.
+      - *buildkit
+
       - name: The workspace image, and Lemonade on the CPU with the test model
         timeout-minutes: 15
         run: |
           source .github/scripts/annotate-failures.sh "The workspace image and Lemonade"
-          docker build -t l8s-claude-code deploy/coder/claude-code
           mkdir "$RUNNER_TEMP/build"
-          docker save -o "$RUNNER_TEMP/build/claude-code.tar" l8s-claude-code
+          docker buildx build -t l8s-claude-code --output "type=docker,dest=$RUNNER_TEMP/build/claude-code.tar" deploy/coder/claude-code
+          docker load -i "$RUNNER_TEMP/build/claude-code.tar"
           bash .github/scripts/docker-network.sh l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
