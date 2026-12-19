@@ -327,7 +327,8 @@ A run that fails on its first attempt runs once more on its own, by [retry.yml](
 - **The model catalog:** [catalog.py](scripts/catalog.py) writes it unchanged from its recorded inputs, offline.
 - **Monitoring and agents:** promtool tests of the alerts', dashboard's, and recording rules' queries; Terraform's checks of the agents template; and Claude Code's permissions in the workspace image.
 - **Versions and platforms:** the Rust that rust-toolchain.toml pins, the oldest Helm `l8s` takes, and the CLI natively on Windows, on x64 and Arm, and on macOS on Arm. Also the crates' licenses, advisories, and notices.
-- **Fuzzing:** a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), uploading any input that fails.
+- **Fuzzing:** a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), from the seeds its tests gave, uploading any input that fails.
+- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in four shards, by [mutants.sh](scripts/mutants.sh); nightly, on all of it, in eight. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
 
 ### The end-to-end tests, on the CPU
 
@@ -337,7 +338,7 @@ Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hos
 - **The suites:** [Lemonade's tests](../tests/e2e/test_lemonade.py) on its pod, [the gateway's](../tests/e2e/test_gateway.py), and, with agent-sandbox, [the tools'](../tests/e2e/test_tools.py), over TLS.
 - **The agents demo:** [demo.sh](../deploy/coder/demo.sh), with [a small workspace](../tests/e2e/workspace): a streamed request with a tool gets its answer, and the internet and Lemonade's pod stay out of reach.
 
-- **Pull requests, on K3s and Windows:** `read`, `upgrade`, four `download-*` jobs, and `apps`: the demo, Open WebUI, and the dashboards.
+- **Pull requests, on K3s and Windows:** `read`, `upgrade`, five `download-*` jobs (`upgrade`, `change`, `files`, `removal`, and `rollback`), and the demo, Open WebUI, and the dashboards: in one `apps` job on K3s, and on Windows in three, `apps-demo`, `apps-open-webui`, and `apps-dashboards`.
 - **Pull requests, on several hosts in k3d:** `tests`, `upgrade`, and `apps`: the demo and the playbook's check of zot.
 - **Pull requests, on kind, k0s, minikube, RKE2, and kubeadm:** one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`.
 - **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, and half an hour of fuzzing per target. A failure opens an issue labeled `nightly`, or comments on the open one.

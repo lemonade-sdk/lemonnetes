@@ -18,6 +18,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+  CARGO_NET_RETRY: "5"
   HELM_VERSION: v4.3.3
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
   NFPM_VERSION: 2.49.2
@@ -241,7 +245,7 @@ jobs:
             for url in "${urls[@]}"; do
               retries=2
               [ "$url" != "${urls[-1]}" ] || retries=5
-              curl -fsSL --retry "$retries" --retry-all-errors --connect-timeout 20 --max-time 600 -o "$file" "$url" &&
+              curl -fsSL --retry "$retries" --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 --max-time 600 -o "$file" "$url" &&
                 echo "$sum  $file" | sha256sum -c --quiet - && continue 2
               echo "::warning::$url didn't give ${file##*/} with its SHA-256"
             done
@@ -409,7 +413,7 @@ jobs:
           grep -v '^#' "$list" > "$RUNNER_TEMP/sources.txt"
           while read -r sum url; do
             file=$RUNNER_TEMP/sources/${url##*/}
-            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 600 -o "$file" "$url"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 --max-time 600 -o "$file" "$url"
             echo "$sum  $file" | sha256sum -c --quiet -
           done < "$RUNNER_TEMP/sources.txt"
           options=(--format=gnu --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner "--mode=a=rX,u+w")
@@ -629,7 +633,7 @@ jobs:
         name: Helm
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -639,7 +643,7 @@ jobs:
         working-directory: crates
         run: |
           rustup toolchain install
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
             https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz
           echo "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
@@ -742,7 +746,7 @@ jobs:
           # The commit's time, so that the tag's run packages the draft's files byte for byte.
           epoch=$(git log -1 --format=%ct)
           ubuntu=$(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/nfpm.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/nfpm.tar.gz" \
             "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
           echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/bin" nfpm
@@ -936,7 +940,7 @@ jobs:
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ah.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/ah.tar.gz" \
             "https://github.com/artifacthub/hub/releases/download/v$AH_VERSION/ah_${AH_VERSION}_linux_amd64.tar.gz"
           echo "$AH_SHA256  $RUNNER_TEMP/ah.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/ah.tar.gz" -C "$RUNNER_TEMP/bin" ah
@@ -997,15 +1001,18 @@ jobs:
           BEFORE: ${{ github.event.before }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BEFORE"
+          "$GITHUB_WORKSPACE/.github/scripts/retry.sh" git fetch --no-tags --depth=1 origin "$BEFORE"
           chart=deploy/chart/lemonnetes/Chart.yaml
           if ! git cat-file -e "FETCH_HEAD:$chart" 2>/dev/null; then
             echo "::notice::This drafts nothing: the previous commit has no $chart."
             exit 0
           fi
           previous=$(git show "FETCH_HEAD:$chart" | sed -n 's/^version: //p')
+          # Without --exit-code, git ls-remote fails only when it can't reach origin, so a retry never reads a missing
+          # tag as an error, and a lookup that never succeeds stops the step rather than reading as no tag.
+          tagged=$("$GITHUB_WORKSPACE/.github/scripts/retry.sh" git ls-remote --tags origin "refs/tags/v$VERSION")
           if [[ $VERSION != "$previous" ]] && python3 -I .github/scripts/release-version.py check "$VERSION" >/dev/null &&
-            ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            [ -z "$tagged" ]; then
             echo "draft=true" >> "$GITHUB_OUTPUT"
             echo "This drafts v$VERSION: the version was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
           else
@@ -1064,19 +1071,20 @@ jobs:
             echo "::error::The tag $TAG doesn't match the chart's version, $VERSION"
             exit 1
           fi
-          case $(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...main" --jq .status) in
+          case $("$GITHUB_WORKSPACE/.github/scripts/retry.sh" gh api "repos/$GH_REPO/compare/$GITHUB_SHA...main" --jq .status) in
             identical | ahead) ;;
             *)
               echo "::error::$TAG isn't on main"
               exit 1
               ;;
           esac
-          if ! grep -qx true < <(gh release view "$TAG" --json isPrerelease,body \
+          if ! grep -qx true < <("$GITHUB_WORKSPACE/.github/scripts/retry.sh" gh release view "$TAG" --json isPrerelease,body \
             --jq '.isPrerelease and (.body | gsub("\r"; "") | startswith("> [!WARNING]\n> **Prototype.**"))'); then
             echo "::error::$TAG must stay a pre-release with its prototype warning first; fix the release, then re-run this job"
             exit 1
           fi
-          gh release download "$TAG" --dir "$RUNNER_TEMP/released"
+          # --clobber, so a retry overwrites what a broken try left.
+          "$GITHUB_WORKSPACE/.github/scripts/retry.sh" gh release download "$TAG" --dir "$RUNNER_TEMP/released" --clobber
           # The chart pins the image's digest, so a matching chart also means a matching image.
           if ! diff -r "$RUNNER_TEMP/released" "$RUNNER_TEMP/release"; then
             echo "::error::The release's files aren't the ones built from $TAG: the lines above list each that differs, is missing, or is extra"
@@ -1149,7 +1157,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content deploy/chart/lemonnetes/Chart.yaml | Select-String '^version: (.*)$').Matches[0].Groups[1].Value
           $installer = Join-Path $env:RUNNER_TEMP 'scoop-install.ps1'
-          Invoke-WebRequest "https://raw.githubusercontent.com/ScoopInstaller/Install/$env:SCOOP_INSTALL_COMMIT/install.ps1" -OutFile $installer
+          Invoke-WebRequest "https://raw.githubusercontent.com/ScoopInstaller/Install/$env:SCOOP_INSTALL_COMMIT/install.ps1" -OutFile $installer -MaximumRetryCount 5 -RetryIntervalSec 5 -OperationTimeoutSeconds 20
           if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:SCOOP_INSTALL_SHA256) { throw "Scoop's installer isn't the one pinned" }
           # The runner runs as an administrator, which the installer refuses without this.
           & $installer -RunAsAdmin
@@ -1177,7 +1185,7 @@ jobs:
         if: matrix.manager == 'krew'
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/krew.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/krew.tar.gz" \
             "https://github.com/kubernetes-sigs/krew/releases/download/v$KREW_VERSION/krew-linux_amd64.tar.gz"
           echo "$KREW_SHA256  $RUNNER_TEMP/krew.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/krew"
@@ -1315,6 +1323,13 @@ jobs:
     permissions:
       contents: write # to create the draft release and attach its files
     steps:
+      # retry.sh alone, for the gh calls that only read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/retry.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
@@ -1330,7 +1345,7 @@ jobs:
             echo "::error::v$VERSION already has a release or a draft; delete the draft and re-run this job"
             exit 1
           fi
-          previous=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          previous=$("$GITHUB_WORKSPACE/.github/scripts/retry.sh" gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           # The first release would list every pull request ever merged, so its publisher writes a summary instead.
           gh release create "v$VERSION" "$RUNNER_TEMP"/release/* --draft --prerelease \
             --target "$GITHUB_SHA" --title "Lemonnetes $VERSION" --notes-file "$RUNNER_TEMP/notes/notes.md" \

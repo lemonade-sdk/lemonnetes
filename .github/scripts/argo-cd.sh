@@ -16,7 +16,7 @@ busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' "$(dirname "$0")/../pins/D
 redis=public.ecr.aws/docker/library/redis:8.10.1-alpine@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
 work=$(mktemp -d)
 
-curl -fsSL --retry 5 --retry-all-errors -o "$work/argo-cd.yaml" "$manifest"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/argo-cd.yaml" "$manifest"
 echo "$manifest_sha256  $work/argo-cd.yaml" | sha256sum -c -
 sed -i -e "s#image: ${argocd%@*}\$#image: $argocd#" -e "s#image: ${redis%@*}\$#image: $redis#" "$work/argo-cd.yaml"
 [ "$(grep -c '^ *image: .*@sha256:' "$work/argo-cd.yaml")" = "$(grep -c '^ *image: ' "$work/argo-cd.yaml")" ]

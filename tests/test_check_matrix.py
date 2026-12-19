@@ -1,4 +1,5 @@
-"""The Check workflow's e2e-flavors jobs, expanded from its matrix as GitHub expands one, for a pull request and nightly.
+"""The Check workflow's e2e-flavors jobs, expanded from its matrix as GitHub expands one, for a pull request and nightly,
+and the jobs that wait for its build's targets.
 
 GitHub's rule for `include`: an entry joins every original combination whose original values it doesn't change, and
 becomes a combination of its own if it joins none. The matrix's values are flow lists, scalars, and `${{ }}`
@@ -153,3 +154,43 @@ def test_an_include_entry_joins_every_combination_it_doesn_t_change_or_stands_al
         {"fruit": "pear", "animal": "dog", "color": "green"},
         {"fruit": "banana"},
     ]
+
+
+def blocks(workflow: str) -> dict[str, str]:
+    """Each job's text in the workflow.
+
+    Args:
+        workflow: The workflow's text.
+
+    Returns:
+        Each job's name, and its lines.
+    """
+    body = workflow.split("\njobs:\n", 1)[1]
+    return {
+        name: text
+        for name, text in re.findall(
+            r"^  ([a-z0-9-]+):\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)",
+            body,
+            re.MULTILINE | re.DOTALL,
+        )
+    }
+
+
+def test_each_job_with_the_build_s_files_waits_for_all_three_targets():
+    workflow = WORKFLOW.read_text()
+    downloading = {
+        name for name, text in blocks(workflow).items() if "*download-build" in text
+    }
+    assert len(downloading) > 10, downloading
+    for name in downloading:
+        needs = re.search(r"^    needs: (.+)$", blocks(workflow)[name], re.MULTILINE)
+        listed = needs and [n.strip() for n in needs.group(1).strip("[]").split(",")]
+        assert listed and "build" in listed, (name, listed)
+    assert [job["target"] for job in jobs(workflow, "build", full=False)] == [
+        "images",
+        "cli",
+        "cli-windows",
+    ]
+    anchor = workflow.split("&download-build\n", 1)[1].split("\n\n", 1)[0]
+    assert "pattern: build-*" in anchor and "merge-multiple: true" in anchor, anchor
+    assert "name: build-${{ matrix.target }}" in blocks(workflow)["build"]

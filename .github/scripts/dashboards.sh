@@ -160,7 +160,7 @@ names=$(curl -fsS -G --data-urlencode 'match[]={namespace=~"agents|lemonade-sand
 for name in $names; do
   [[ " $allowed " == *" $name "* ]] || { echo "a series in a person's namespace has the label $name"; exit 1; }
 done
-# The agents playbook's demo, which runs first, leaves its workspace running.
+# A pod in agents, the agents playbook's demo's workspace or, in a job without the demo, a stand-in, counts as agents' work.
 [ -n "$(kubectl -n agents get pods -o name)" ]
 for _ in $(seq 60); do
   answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query") || answer='{}'

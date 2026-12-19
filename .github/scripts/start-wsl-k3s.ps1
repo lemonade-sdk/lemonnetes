@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=12GB')
 
 $rootfs = Join-Path $dir 'rootfs.tar.gz'
-Invoke-WebRequest -Uri $env:UBUNTU_WSL_URL -OutFile $rootfs -MaximumRetryCount 3 -RetryIntervalSec 5
+Invoke-WebRequest -Uri $env:UBUNTU_WSL_URL -OutFile $rootfs -MaximumRetryCount 5 -RetryIntervalSec 5 -OperationTimeoutSeconds 20
 $hash = (Get-FileHash -Algorithm SHA256 $rootfs).Hash
 if ($hash -ne $env:UBUNTU_WSL_SHA256) { throw "$env:UBUNTU_WSL_URL is $hash, not $env:UBUNTU_WSL_SHA256" }
 wsl.exe --import $Distro (Join-Path $dir $Distro) $rootfs --version 2
@@ -33,7 +33,7 @@ $scriptSha256 = [regex]::Match($install, 'const K3S_INSTALL_SH_SHA256: &str = "(
 $networks = [regex]::Match($install, 'const K3S_NETWORKS: &str = "([^"]+)"').Groups[1].Value
 if (-not $k3sVersion -or -not $scriptSha256 -or -not $networks) { throw "crates/cli/src/install.rs no longer names K3S_VERSION, K3S_INSTALL_SH_SHA256, and K3S_NETWORKS" }
 $script = Join-Path $dir 'k3s-install.sh'
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh" -OutFile $script -MaximumRetryCount 3 -RetryIntervalSec 5
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh" -OutFile $script -MaximumRetryCount 5 -RetryIntervalSec 5 -OperationTimeoutSeconds 20
 $hash = (Get-FileHash -Algorithm SHA256 $script).Hash
 if ($hash -ne $scriptSha256) { throw "K3s's install.sh at $k3sVersion is $hash, not $scriptSha256" }
 $server = Join-Path $dir 'k3s-server.sh'

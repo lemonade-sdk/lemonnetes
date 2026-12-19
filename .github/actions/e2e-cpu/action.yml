@@ -34,9 +34,10 @@ inputs:
       What to run once Lemonnetes is installed: all; smoke, the tests marked smoke and the NetworkPolicy check; read, the suites
       that leave the install as it is; upgrade, the NetworkPolicy check and the tests that upgrade, the gateway's, or with hosts
       the hosts'; download-upgrade, the download tests of failed upgrades, their recovery, and rollbacks; download-change, the
-      download tests of file, model, and build changes, and of Lemonade's pin checks; download-removal, the download test of an
-      engine removed while it answers; download-rollout, the download tests of engine and settings changes and rollbacks while
-      engines answer; or none, for a job whose own steps come next.
+      download tests of model, engine, settings, and build changes, and of Lemonade's pin checks; download-files, the download
+      tests of served files that change or go, and the registrar's checks; download-removal, the download test of an engine
+      removed while it answers; download-rollback, the download test of a rollback while the changed engines answer; or none,
+      for a job whose own steps come next.
     default: all
   engines:
     description: The engines in tests/e2e/engines.json to install, by name, separated by spaces, or empty for all; with hosts, hosts.yaml's engines replace them. A test marked with engines the install doesn't declare is deselected.
@@ -297,9 +298,9 @@ runs:
         PROMETHEUSRULE_CRD_SHA256: 76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb
       run: |
         source .github/scripts/annotate-failures.sh "monitoring"
-        curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/podmonitors.yaml" "$PODMONITOR_CRD"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/podmonitors.yaml" "$PODMONITOR_CRD"
         echo "$PODMONITOR_CRD_SHA256  $RUNNER_TEMP/podmonitors.yaml" | sha256sum -c
-        curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/prometheusrules.yaml" "$PROMETHEUSRULE_CRD"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/prometheusrules.yaml" "$PROMETHEUSRULE_CRD"
         echo "$PROMETHEUSRULE_CRD_SHA256  $RUNNER_TEMP/prometheusrules.yaml" | sha256sum -c
         kubectl apply --server-side -f "$RUNNER_TEMP/podmonitors.yaml" -f "$RUNNER_TEMP/prometheusrules.yaml"
         kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com crd/prometheusrules.monitoring.coreos.com --timeout=1m
