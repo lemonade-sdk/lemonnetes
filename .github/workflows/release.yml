@@ -18,6 +18,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+  CARGO_NET_RETRY: "5"
   HELM_VERSION: v4.3.3
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
   NFPM_VERSION: 2.49.2
@@ -997,7 +1001,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BEFORE"
+          "$GITHUB_WORKSPACE/.github/scripts/retry.sh" git fetch --no-tags --depth=1 origin "$BEFORE"
           chart=deploy/chart/lemonnetes/Chart.yaml
           if ! git cat-file -e "FETCH_HEAD:$chart" 2>/dev/null; then
             echo "::notice::This drafts nothing: the previous commit has no $chart."
@@ -1027,7 +1031,7 @@ jobs:
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
           \`\`\`bash
-          helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION
+          "$GITHUB_WORKSPACE/.github/scripts/retry.sh" helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION
           gh attestation verify lemonnetes-$VERSION.tgz --repo lemonade-sdk/lemonnetes \\
             --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v$VERSION
           \`\`\`

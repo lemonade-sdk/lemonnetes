@@ -113,8 +113,8 @@ case "$flavor" in
     sudo install -m 644 "$RUNNER_TEMP/kubernetes.asc" /etc/apt/keyrings/
     echo "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /" |
       sudo tee /etc/apt/sources.list.d/kubernetes.list >/dev/null
-    sudo apt-get update
-    sudo apt-get install -y kubelet=1.37.2-1.1 kubeadm=1.37.2-1.1
+    sudo apt-get -o Acquire::Retries=5 update
+    sudo apt-get -o Acquire::Retries=5 install -y kubelet=1.37.2-1.1 kubeadm=1.37.2-1.1
     # The runner's containerd comes from Docker's package, whose config disables the CRI plugin.
     containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' | sudo tee /etc/containerd/config.toml >/dev/null
     sudo systemctl restart containerd

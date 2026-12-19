@@ -30,6 +30,9 @@ defaults:
 env:
   HELM_VERSION: v4.3.3
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+  # git gives up on a stalled transfer.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
 
 jobs:
   images:
@@ -110,7 +113,7 @@ jobs:
           pinned=
           [ "$EVENT" = pull_request ] || latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           if [ -n "$latest" ]; then
-            values=$(helm show values oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "${latest#v}")
+            values=$(bash .github/scripts/retry.sh helm show values oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "${latest#v}")
             released=$(grep -oE 'ghcr\.io/lemonade-sdk/l8s-(gateway|docs-fetch):[^ ]+' <<< "$values")
             [ "$(wc -l <<< "$released")" = 2 ]
             # Every image the release pins too, which main may have moved past: an image by digest, or a repository and tag.

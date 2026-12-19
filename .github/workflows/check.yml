@@ -23,6 +23,10 @@ env:
   HELM_VERSION: v4.3.3
   MODEL: Qwen3-0.6B-GGUF
   RUFF_VERSION: 0.17.6
+  # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+  CARGO_NET_RETRY: "5"
 
 defaults:
   run:
@@ -266,7 +270,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            git fetch --no-tags origin "$BASE_REF"
+            bash .github/scripts/retry.sh git fetch --no-tags origin "$BASE_REF"
             if git diff --quiet "origin/$BASE_REF...HEAD" -- .github/scripts/catalog.py .github/scripts/catalog-inputs.json &&
               ! grep -q '^[-+]image: ' < <(git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml); then
               echo "This pull request changes neither Lemonade's image nor the catalog's script or record."
@@ -582,7 +586,7 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/check_comment_slop.py" \
             https://raw.githubusercontent.com/lemonade-sdk/lemonade/371f38cc1489fe3d5dbd1df86f2773139f07619d/tools/check_comment_slop.py
           echo "fd8a1e7fd76df08cd01a51239680cb998af9523322058a70a51380bff686d089  $RUNNER_TEMP/check_comment_slop.py" | sha256sum -c -
-          git fetch --no-tags origin "$BASE_REF"
+          bash .github/scripts/retry.sh git fetch --no-tags origin "$BASE_REF"
           python3 -I "$RUNNER_TEMP/check_comment_slop.py" --from-ref "$(git merge-base "origin/$BASE_REF" HEAD)" --to-ref HEAD
 
   release-version:
@@ -620,7 +624,7 @@ jobs:
             exit 1
           fi
           python3 -I .github/scripts/release-version.py check "$version"
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [[ -n $latest ]]; then
             python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
           fi
@@ -666,14 +670,14 @@ jobs:
           CHART: deploy/chart/lemonnetes
         run: |
           source .github/scripts/annotate-failures.sh "base chart"
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [ -z "$latest" ]; then
             echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
             exit 0
           fi
           # The chart as released, with the images its tag's source leaves for CI to set.
-          helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$RUNNER_TEMP/base/${CHART%/*}"
-          git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
+          bash .github/scripts/retry.sh helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$RUNNER_TEMP/base/${CHART%/*}"
+          bash .github/scripts/retry.sh git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
           # The release's test models, which its chart's schema takes, and its every value, which the package leaves out.
           git archive "v$latest" "$CHART/tests/all-values.yaml" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
           echo "chart=$RUNNER_TEMP/base/$CHART" >> "$GITHUB_OUTPUT"
@@ -1943,7 +1947,7 @@ jobs:
       - name: The latest release, and whether the upgrade playbook's title names it
         id: base
         run: |
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
             echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
             exit 0
@@ -2671,7 +2675,7 @@ jobs:
           COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
           RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
             && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
-          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates openssl iproute2 iptables conntrack ufw kmod && rm -rf /var/lib/apt/lists/*
+          RUN apt-get -o Acquire::Retries=5 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates openssl iproute2 iptables conntrack ufw kmod && rm -rf /var/lib/apt/lists/*
           RUN useradd -m -s /bin/bash alice && echo 'alice ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/alice
           STOPSIGNAL SIGRTMIN+3
           CMD ["/sbin/init"]
