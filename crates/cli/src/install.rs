@@ -864,6 +864,7 @@ pub struct Options {
     pub cpu: bool,
     pub no_k3s: bool,
     pub gateway_image: Option<String>,
+    pub lemonade_image: Option<String>,
     pub image_archive: Option<PathBuf>,
     /// The groups that may open the GPU's device files on the cluster's node.
     pub device_groups: Vec<u32>,
@@ -891,6 +892,17 @@ pub enum SeveralHosts {
     Yes,
 }
 
+impl SeveralHosts {
+    /// From `--several-hosts`, and `--yes`, which switches without asking.
+    pub fn of(several_hosts: bool, yes: bool) -> Self {
+        match (several_hosts, yes) {
+            (false, _) => Self::No,
+            (true, false) => Self::Ask,
+            (true, true) => Self::Yes,
+        }
+    }
+}
+
 impl Options {
     /// Whether this `l8s install` asks for nothing but what hosts need: no models, devices, CPU,
     /// or images, which only a full install sets.
@@ -898,6 +910,7 @@ impl Options {
         self.models.is_empty()
             && !self.cpu
             && self.gateway_image.is_none()
+            && self.lemonade_image.is_none()
             && self.image_archive.is_none()
             && self.device_groups.is_empty()
     }
@@ -1637,16 +1650,17 @@ pub fn device_plugin_steps(installed: &Settings) -> Vec<Step> {
     ]
 }
 
-/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, or off
-/// x86-64, which Lemonade's image needs; and settings for a K3s l8s doesn't install here.
+/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, Rancher
+/// Desktop off x86-64, K3s off x86-64 but on the CPU, since Lemonade's GPU builds are x86-64 only;
+/// and settings for a K3s l8s doesn't install here.
 fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String> {
     let k3s = !options.no_k3s && host.os == Os::Linux;
     if host.os == Os::Other && !options.no_k3s {
         return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
     }
-    if !options.no_k3s && host.arch != "x86_64" {
+    if !options.no_k3s && host.arch != "x86_64" && !(host.os == Os::Linux && options.cpu) {
         return Err(format!(
-            "Lemonade's image is x86-64 only, so l8s installs K3s or Rancher Desktop only on an x86-64 host, not {}; here, pass --no-k3s to install on an x86-64 cluster your kubeconfig reaches",
+            "l8s installs Rancher Desktop only on an x86-64 host, and K3s on another, such as this {} one, only with --cpu, since Lemonade's GPU builds are x86-64 only; or pass --no-k3s to install on the cluster your kubeconfig reaches",
             host.arch
         ));
     }
@@ -1692,9 +1706,11 @@ fn chart_steps(
     ));
     steps.push(Step::Kube(Kube::Namespace(installed.namespace.clone())));
     steps.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
+    // crd_steps applied the definitions; Helm's own apply on a first install would drop a CRD chart's ownership of them.
     let mut chart_args = vec![
         "upgrade".to_owned(),
         "--install".to_owned(),
+        "--skip-crds".to_owned(),
         installed.release.clone(),
         chart,
     ];
@@ -1714,6 +1730,9 @@ fn chart_steps(
     }
     if let Some(image) = &options.gateway_image {
         set("gateway.image", json!(image));
+    }
+    if let Some(image) = &options.lemonade_image {
+        set("slimImage", json!(image));
     }
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
@@ -1763,15 +1782,27 @@ fn rollout_steps(installed: &Settings) -> [Step; 3] {
 
 /// The chart's custom resource definitions, applied before an install or upgrade, since Helm
 /// installs them only on a first install.
-fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 2] {
+fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 3] {
     let crds = installed.dirs.cache.join("crds.yaml");
-    let mut show = vec!["show".to_owned(), "crds".to_owned(), chart.to_owned()];
-    if let Some(version) = version {
-        show.extend(["--version".to_owned(), version.clone()]);
-    }
-    let mut show = helm(installed, show, &installed.namespace);
-    show.stdout = Some(crds.clone());
-    [Step::Helm(show), Step::Kube(Kube::Crds(crds))]
+    let metadata = installed.dirs.cache.join("chart.yaml");
+    let show = |what: &str, to: &Path| {
+        let mut args = vec!["show".to_owned(), what.to_owned(), chart.to_owned()];
+        if let Some(version) = version {
+            args.extend(["--version".to_owned(), version.clone()]);
+        }
+        let mut show = helm(installed, args, &installed.namespace);
+        show.stdout = Some(to.to_path_buf());
+        Step::Helm(show)
+    };
+    [
+        show("crds", &crds),
+        // The chart's own version, which --version leaves out for a chart named by its path.
+        show("chart", &metadata),
+        Step::Kube(Kube::Crds {
+            path: crds,
+            chart: metadata,
+        }),
+    ]
 }
 
 /// Whether `l8s install --values`, or `--several-hosts`, upgrades the release in place: it
@@ -1830,6 +1861,7 @@ pub fn upgrade(
     if !options.models.is_empty()
         || options.cpu
         || options.gateway_image.is_some()
+        || options.lemonade_image.is_some()
         || options.image_archive.is_some()
         || !options.device_groups.is_empty()
     {
@@ -2711,7 +2743,8 @@ mod tests {
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
-            image_archive: Some(PathBuf::from("gateway.tar")),
+            lemonade_image: Some("l8s-lemonade:dev".to_owned()),
+            image_archive: Some(PathBuf::from("images.tar")),
             ..Options::default()
         };
         golden(
@@ -4357,6 +4390,7 @@ mod tests {
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             gateway_image: Some("l8s-gateway:dev".to_owned()),
+            lemonade_image: Some("l8s-lemonade:dev".to_owned()),
             ..Options::default()
         };
         let settings = settings(
@@ -4468,7 +4502,15 @@ mod tests {
     }
 
     #[test]
-    fn only_an_x86_64_host_installs_k3s_or_rancher_desktop_since_lemonade_s_image_is_x86_64_only() {
+    fn an_arm_host_installs_k3s_on_the_cpu_alone_and_rancher_desktop_not_at_all() {
+        let on_cpu = Options {
+            cpu: true,
+            ..Options::default()
+        };
+        let elsewhere = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
         for os in [Os::Linux, Os::Windows] {
             let arm = Host {
                 os,
@@ -4483,14 +4525,14 @@ mod tests {
             )
             .unwrap_err();
             assert!(
-                refused.contains("x86-64 only") && refused.contains("--no-k3s"),
+                refused.contains("x86-64 only")
+                    && refused.contains("--cpu")
+                    && refused.contains("--no-k3s"),
                 "{refused}"
             );
-            let elsewhere = Options {
-                no_k3s: true,
-                ..Options::default()
-            };
             assert!(plan(&arm, &elsewhere, &linux_settings(local_chart()), None).is_ok());
+            let cpu = plan(&arm, &on_cpu, &linux_settings(local_chart()), None);
+            assert_eq!(cpu.is_ok(), os == Os::Linux, "{os:?}: {:?}", cpu.err());
         }
     }
 
@@ -4690,7 +4732,9 @@ mod tests {
                 .unwrap()
                 .0
                 .to_string();
-            let (_, chart) = steps.split_once("upgrade --install lemonade ").unwrap();
+            let (_, chart) = steps
+                .split_once("upgrade --install --skip-crds lemonade ")
+                .unwrap();
             chart
                 .split(" --reset-then-reuse-values")
                 .next()
@@ -4735,7 +4779,8 @@ mod tests {
                 .arg("lemonade")
                 .arg(&chart)
                 .args(["--kube-version", "1.37.0", "--set", "node=host-1"])
-                .args(["--set", "gateway.image=l8s-gateway:test", "--set-json"])
+                .args(["--set", "gateway.image=l8s-gateway:test"])
+                .args(["--set", "slimImage=l8s-lemonade:test", "--set-json"])
                 .arg(r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#)
                 .args(["--set-json", &format!("models={}", values["models"])])
                 .args(["--set-json", &format!("engines={}", values["engines"])])

@@ -1,4 +1,5 @@
 image: example.com/lemonade-server:test
+slimImage: example.com/l8s-lemonade:test
 node: server-a
 backend: vulkan
 gateway:

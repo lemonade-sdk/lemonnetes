@@ -7,6 +7,7 @@ release:
   name: lemonade
   namespace: lemonade
 set:
+  slimImage: l8s-lemonade:test
   deviceGroups: [992]
 tests:
   - it: requests the GPU and adds the groups that may open it
@@ -709,8 +710,37 @@ tests:
                 name: team-keys
                 key: admin-api-key
 
-  - it: runs Lemonade only on amd64 nodes, the one architecture its image has, unless nodeSelector names another
+  - it: runs Lemonade on any node by default, since the slim image is built for amd64 and arm64
     template: deployment.yaml
+    set:
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  - it: runs Lemonade only on amd64 nodes with its own image, the one architecture it has
+    template: deployment.yaml
+    set:
+      slim: false
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
+  - it: runs Lemonade only on amd64 nodes with a model whose recipe has no arm64 build
+    template: deployment.yaml
+    set:
+      models: [Qwen3-0.6B-GGUF, Whisper-Tiny]
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: {kubernetes.io/arch: amd64}
+
+  - it: runs Lemonade only on amd64 nodes with llama.cpp's ROCm build, which Lemonade has for x86-64 alone
+    template: deployment.yaml
+    set:
+      backend: rocm
+      models: [Qwen3-0.6B-GGUF]
     asserts:
       - equal:
           path: spec.template.spec.nodeSelector
@@ -745,7 +775,6 @@ tests:
       - equal:
           path: spec.template.spec.nodeSelector
           value:
-            kubernetes.io/arch: amd64
             kubernetes.io/hostname: node-a
       - equal:
           path: spec.template.spec.tolerations

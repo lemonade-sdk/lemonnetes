@@ -149,7 +149,7 @@ spec:
       {{- if and $lemonade.host (eq $lemonade.backend "rocm") }}
       initContainers:
         - name: family
-          image: {{ .Values.image }}
+          image: {{ include "l8s.lemonadeImage" (list . $lemonade.engines) }}
           command:
             - sh
             - -c
@@ -194,7 +194,7 @@ spec:
       {{- /* Without the gateway, clients reach every registered model, so each is checked before Lemonade starts. */}}
       initContainers:
         - name: import
-          image: {{ .Values.image }}
+          image: {{ include "l8s.lemonadeImage" (list . $lemonade.engines) }}
           command:
             - sh
             - -c
@@ -241,7 +241,7 @@ spec:
       {{- end }}
       containers:
         - name: lemonade
-          image: {{ .Values.image }}
+          image: {{ include "l8s.lemonadeImage" (list . $lemonade.engines) }}
           command:
             - sh
             - -c
@@ -364,7 +364,7 @@ spec:
             {{- end }}
         {{- if .Values.gateway.enabled }}
         - name: register
-          image: {{ .Values.image }}
+          image: {{ include "l8s.lemonadeImage" (list . $lemonade.engines) }}
           command:
             - sh
             - -c

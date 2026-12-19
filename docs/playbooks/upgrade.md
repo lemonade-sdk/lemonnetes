@@ -49,12 +49,12 @@ On the CPU, the chart now requests each engine's measured memory, and refuses a 
 In the folder that holds v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, which keeps the install's other settings:
 
 ```bash
-curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
 ./l8s install --values upgrade.yaml --allow-removal
 ```
 
 ```powershell
-curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 .\l8s.exe install --values upgrade.yaml --allow-removal
 ```
 
@@ -108,7 +108,7 @@ kubectl get crd certificates.cert-manager.io --ignore-not-found
    Each Session goes back pointed at its User's new UID. Restoring Sessions takes `l8s:operators`, as issuing a key does:
 
    ```bash
-   curl -fsSL -o ~/l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x ~/l8s
+   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o ~/l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x ~/l8s
    ~/l8s install --values values.yaml
    jq 'del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields)' gateway-tls.json | kubectl -n lemonade replace -f -
    kubectl -n lemonade rollout restart deploy/lemonade-gateway

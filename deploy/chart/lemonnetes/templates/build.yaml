@@ -62,7 +62,7 @@ spec:
       {{- end }}
       initContainers:
         - name: build
-          image: {{ .Values.image }}
+          image: {{ include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
           command:
             - sh
             - -c

@@ -49,6 +49,23 @@ The namespace admin then installs with `--skip-crds --set clusterResources=false
 
 To remove the cluster-scoped objects after an uninstall, the cluster admin pipes the same `helm template` command into `kubectl delete -f -`.
 
+## The custom resource definitions as a chart
+
+Helm never upgrades a chart's `crds/`, so `l8s install` applies the custom resource definitions itself. With Helm alone, or a GitOps tool, install them from their own chart, at the main chart's version, before the main chart. Then `helm upgrade` updates them, and `helm uninstall` keeps them, since removing one removes every object of its kind, each User and Session among them:
+
+```bash
+helm upgrade --install lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version 0.1.0-alpha -n lemonade --create-namespace
+```
+
+Install the main chart with `--skip-crds`, since its own install of `crds/` would take the definitions back from the CRD chart. Before each upgrade of the main chart, upgrade the CRD chart to the same version with the command above. `l8s install` leaves the definitions to the CRD chart, and stops before Helm runs, printing that command, while the CRD chart's version differs from its chart's. On a cluster that already has them, from `l8s install` or the main chart, a cluster admin first marks them as the release's, so Helm takes them over, then runs the command above:
+
+```bash
+for crd in $(kubectl get crd -o name | grep '\.l8s\.lemonade-server\.ai$'); do
+  kubectl label "$crd" app.kubernetes.io/managed-by=Helm --overwrite
+  kubectl annotate "$crd" meta.helm.sh/release-name=lemonnetes-crds meta.helm.sh/release-namespace=lemonade --overwrite
+done
+```
+
 ## GitOps tools
 
 GitOps tools such as Argo CD render the chart without reading the cluster, so set:
