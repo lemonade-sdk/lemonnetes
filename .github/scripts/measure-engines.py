@@ -175,7 +175,7 @@ class Sampler:
                 sample |= {
                     n: self.pod.read(n) for n in ("cpu_usec", "memory_current", "rss")
                 }
-            self.samples.append((time.monotonic(), sample))
+            self.samples.append((time.perf_counter(), sample))
 
     def __enter__(self) -> Self:
         self.thread.start()
@@ -251,7 +251,7 @@ def ask(
         data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    sent, first, text, usage = time.monotonic(), None, "", {}
+    sent, first, text, usage = time.perf_counter(), None, "", {}
     done, failure = False, None
     try:
         with urllib.request.urlopen(request, timeout=1800, context=context) as answer:
@@ -273,7 +273,7 @@ def ask(
                     for c in event.get("choices", [])
                 )
                 if delta and first is None:
-                    first = time.monotonic()
+                    first = time.perf_counter()
                 text += delta
     except urllib.error.HTTPError as error:
         failure = f"HTTP {error.code}: {error.read().decode(errors='replace').strip()}"
@@ -281,16 +281,19 @@ def ask(
         failure = f"the request failed: {error!r}"
     if failure is None and not done:
         failure = "the stream ended without [DONE]"
-    ended = time.monotonic()
+    ended = time.perf_counter()
     first = first or ended
     completion = usage.get("completion_tokens", 0)
+    # None where the clock saw no time pass, or there was no second token to time.
     return {
         "text": text,
         "ttft": first - sent,
-        "prompt_tps": usage.get("prompt_tokens", 0) / (first - sent),
+        "prompt_tps": usage.get("prompt_tokens", 0) / (first - sent)
+        if first > sent
+        else None,
         "decode_tps": (completion - 1) / (ended - first)
         if completion > 1 and ended > first
-        else 0.0,
+        else None,
         "prompt_tokens": usage.get("prompt_tokens", 0),
         "failure": failure,
     }
@@ -318,7 +321,11 @@ def speed(results: dict[str, list[dict]]) -> list[list[str]]:
     for name, answers in results.items():
         measured = [a for a in answers if a["failure"] is None]
         figures = [
-            spread([a[k] for a in measured], unit) if measured else "none"
+            "none"
+            if not measured
+            else spread(timed, unit)
+            if (timed := [a[k] for a in measured if a[k] is not None])
+            else "too fast to measure"
             for k, unit in [
                 ("ttft", "s"),
                 ("prompt_tps", "tok/s"),
@@ -423,14 +430,14 @@ def main() -> None:
     failures = []
     with Sampler(card, pod) as load:
         for name, prompt, expected in prompts:
-            started = time.monotonic()
+            started = time.perf_counter()
             warm = ask(args.gateway, context, key, args.model, prompt, args.max_tokens)
             if warm["failure"]:
-                load.exclude(started, time.monotonic())
+                load.exclude(started, time.perf_counter())
                 failures.append(f"{name}, warm-up: {warm['failure']}")
             for run in range(1, args.runs + 1):
                 faults = pod.read("pgmajfault") if pod else None
-                started = time.monotonic()
+                started = time.perf_counter()
                 answer = ask(
                     args.gateway, context, key, args.model, prompt, args.max_tokens
                 )
@@ -441,7 +448,7 @@ def main() -> None:
                 )
                 results[name].append(answer)
                 if answer["failure"]:
-                    load.exclude(started, time.monotonic())
+                    load.exclude(started, time.perf_counter())
                     failures.append(f"{name}, run {run}: {answer['failure']}")
 
     loaded = pod.load_seconds() if pod else None

@@ -132,3 +132,25 @@ def test_a_failed_runs_samples_count_in_no_resource_figure() -> None:
     ]
     sampler.exclude(1.5, 2.5)
     assert sampler.summary()["GPU busy"] == "20.0 % peak, 15.0 mean"
+
+
+def test_a_run_too_fast_for_the_clock_has_no_rate_and_counts_in_no_mean() -> None:
+    run = {
+        "prompt_tokens": 40,
+        "right": True,
+        "ttft": 0.0,
+        "prompt_tps": None,
+        "decode_tps": None,
+        "faults": None,
+        "failure": None,
+    }
+    timed = {**run, "ttft": 1.0, "prompt_tps": 40.0, "decode_tps": 10.0}
+    assert measure_engines.speed({"short": [run]})[1][5:7] == [
+        "too fast to measure",
+        "too fast to measure",
+    ]
+    rates = measure_engines.speed({"short": [run, timed]})[1][5:7]
+    assert rates == [
+        "40.00 tok/s (sd 0.00, 40.00 to 40.00, n=1)",
+        "10.00 tok/s (sd 0.00, 10.00 to 10.00, n=1)",
+    ]
