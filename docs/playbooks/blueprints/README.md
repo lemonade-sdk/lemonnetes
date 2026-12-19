@@ -78,6 +78,11 @@ The playbook's next steps download AMD's chart, check its SHA-256, and install i
 
 ## Point a blueprint at the gateway
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/blueprint-wiring.dark.svg">
+  <img alt="In the blueprint's namespace, which l8s connect sets up, the app's pod holds two containers. The app calls http://127.0.0.1:13309 with no key, or a placeholder. The key sidecar, Envoy, is the only container that mounts the l8s-key Secret; it puts bob's key in each request's Authorization header and sends it over HTTPS, checking the gateway's certificate, to the gateway at lemonade.lemonade.svc:13308, which sends it to the engines of the key's tags. NetworkPolicies let the namespace's pods reach only DNS, the gateway, and each other, and let in only its own pods. The sidecar answers /m/&lt;model&gt;/v1/models itself, listing that model alone." src="../../assets/blueprint-wiring.light.svg" width="720">
+</picture>
+
 Here's how a blueprint reaches your models without ever holding the key. A blueprint's chart starts its own model server with AMD's `aimchart-llm` chart, under an alias, usually `llm`. Its folder sets, under that alias:
 
 - **`existingService`:** `http://127.0.0.1:13309`, the key sidecar in the app's own pod, in place of a model server.

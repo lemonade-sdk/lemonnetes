@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 354" width="840" height="354" role="img" aria-labelledby="t d">
+  <title id="t">A blueprint's pod and its key sidecar</title>
+  <desc id="d">In the blueprint's namespace, which l8s connect sets up, the app's pod holds two containers. The app calls http://127.0.0.1:13309 with no key, or a placeholder. The key sidecar, Envoy, is the only container that mounts the l8s-key Secret; it puts bob's key in each request's Authorization header and sends it over HTTPS, checking the gateway's certificate, to the gateway at lemonade.lemonade.svc:13308, which sends it to the engines of the key's tags. NetworkPolicies let the namespace's pods reach only DNS, the gateway, and each other, and let in only its own pods. The sidecar answers /m/&lt;model&gt;/v1/models itself, listing that model alone.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="354" rx="18" fill="#10151C"/>
+    <rect x="16" y="16" width="500" height="314" rx="18" fill="#131D2C" stroke="#7AA2F2" stroke-width="2.5"/>
+    <text x="30" y="38" font-size="13.5" font-weight="700" fill="#7AA2F2">The blueprint's namespace</text>
+    <text x="502" y="38" font-size="12.5" text-anchor="end" fill="#A1ABB6">set up by l8s connect</text>
+    <rect x="32" y="48" width="468" height="148" rx="14" fill="#161C25" stroke="#5577BD" stroke-width="2"/>
+    <text x="44" y="68" font-weight="700">The app's pod</text>
+    <rect x="48" y="76" width="180" height="104" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="60" y="97" font-size="14" font-weight="700">The app</text>
+    <text x="60" y="114" fill="#A1ABB6">calls the sidecar,</text>
+    <text x="60" y="131" fill="#A1ABB6">with no key</text>
+    <text x="60" y="152" font-size="12.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" fill="#E6EDF3">127.0.0.1:13309</text>
+    <rect x="292" y="76" width="192" height="104" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="304" y="97" font-size="14" font-weight="700">Key sidecar: Envoy</text>
+    <text x="304" y="114" fill="#A1ABB6">puts bob's key in</text>
+    <text x="304" y="131" fill="#A1ABB6">Authorization, and</text>
+    <text x="304" y="148" fill="#A1ABB6">checks the gateway</text>
+    <path d="M228 128 H288" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <rect x="292" y="214" width="192" height="52" rx="12" fill="#262D38" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="304" y="235" font-size="14" font-weight="700">Secret l8s-key</text>
+    <text x="304" y="252" fill="#A1ABB6">mounted here alone</text>
+    <path d="M388 214 V184" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
+    <rect x="32" y="280" width="468" height="38" rx="10" fill="#241B12" stroke="#F7A957" stroke-width="1.5"/>
+    <text x="46" y="296" font-size="12.5">NetworkPolicies: out only to DNS, the gateway, and its</text>
+    <text x="46" y="311" font-size="12.5">own pods; in only from its own pods</text>
+    <rect x="632" y="52" width="192" height="96" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="644" y="73" font-size="14" font-weight="700" fill="#1F2328">Gateway</text>
+    <text x="644" y="90" fill="#1F2328">checks the key</text>
+    <text x="644" y="108" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" fill="#1F2328">lemonade.lemonade.svc</text>
+    <text x="644" y="125" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" fill="#1F2328">port 13308</text>
+    <path d="M484 112 H628" fill="none" stroke="#E6EDF3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <text x="558" y="92" font-size="12" text-anchor="middle" fill="#A1ABB6">HTTPS, checking</text>
+    <text x="558" y="106" font-size="12" text-anchor="middle" fill="#A1ABB6">its certificate</text>
+    <rect x="632" y="192" width="192" height="56" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="644" y="213" font-size="14" font-weight="700">Engines</text>
+    <text x="644" y="230" fill="#A1ABB6">of the key's tags</text>
+    <path d="M728 148 V188" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="632" y="262" width="192" height="80" rx="12" fill="#241B12" stroke="#F7A957" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="644" y="283" font-weight="700">The sidecar answers</text>
+    <text x="644" y="300" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" fill="#E6EDF3">/m/&lt;model&gt;/v1/models</text>
+    <text x="644" y="317" font-size="12.5" fill="#A1ABB6">itself, listing only</text>
+    <text x="644" y="333" font-size="12.5" fill="#A1ABB6">that model</text>
+  </g>
+</svg>
