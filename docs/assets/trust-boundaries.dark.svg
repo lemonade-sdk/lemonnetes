@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 520" width="840" height="520" role="img" aria-labelledby="t d">
+  <title id="t">Trust boundaries</title>
+  <desc id="d">Numbered badges mark the 14 boundaries, as the sections below number them. Outside the cluster: clients, operators and admins, and the internet. 1: clients and the gateway, with control. 2: control and the API server. 3: the gateway and the Lemonade pod. 4: engines of different labels in the pod. 5: processes sharing the GPU. 6: a workspace, in its namespace, and the gateway. 7: the workspace and Coder's control plane. 8: operators and the API server. 9: the download Job, which fetches from the internet, and Lemonade. 10: answers back to the client. 11: the gateway and agentgateway, which serves the code runner and the docs fetcher. 12: the code runner and its sandboxes, one per call, in their own namespace. 13: the docs fetcher and its egress proxy to the internet. 14: with several hosts, a joined host and the tags it isn't trusted for.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="520" rx="18" fill="#10151C"/>
+    <rect x="136" y="16" width="576" height="488" rx="20" fill="#131D2C" stroke="#7AA2F2" stroke-width="1.5"/>
+    <text x="152" y="494" font-weight="700" fill="#7AA2F2">The cluster</text>
+    <rect x="16" y="52" width="106" height="70" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="73" font-size="14" font-weight="700">Clients</text>
+    <text x="28" y="90" fill="#A1ABB6">apps and</text>
+    <text x="28" y="107" fill="#A1ABB6">browsers</text>
+    <rect x="16" y="204" width="106" height="60" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="225" font-size="14" font-weight="700">Operators</text>
+    <text x="28" y="242" fill="#A1ABB6">and admins</text>
+    <rect x="726" y="204" width="98" height="272" rx="12" fill="#262D38" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="738" y="225" font-weight="700">The internet</text>
+    <rect x="152" y="52" width="128" height="76" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="164" y="73" font-size="14" font-weight="700" fill="#1F2328">Gateway</text>
+    <text x="164" y="90" fill="#1F2328">with control</text>
+    <rect x="308" y="40" width="122" height="136" rx="14" fill="#161C25" stroke="#5577BD" stroke-width="2"/>
+    <text x="320" y="60" font-weight="700">Lemonade pod</text>
+    <rect x="316" y="62" width="106" height="42" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="328" y="83" font-weight="700">Engine A</text>
+    <rect x="316" y="126" width="106" height="42" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="328" y="147" font-weight="700">Engine B</text>
+    <path d="M312 115 H426" stroke="#FF7B72" stroke-width="2" stroke-dasharray="5 4"/>
+    <rect x="448" y="70" width="124" height="52" rx="12" fill="#262D38" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="460" y="91" font-size="14" font-weight="700">GPU</text>
+    <rect x="590" y="52" width="108" height="76" rx="12" fill="#241B12" stroke="#F7A957" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="602" y="73" font-weight="700">A joined host</text>
+    <text x="602" y="90" fill="#A1ABB6">only its</text>
+    <text x="602" y="107" fill="#A1ABB6">trusted tags</text>
+    <rect x="152" y="204" width="100" height="60" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="164" y="225" font-weight="700">API server</text>
+    <text x="164" y="242" fill="#A1ABB6">and etcd</text>
+    <rect x="308" y="196" width="122" height="92" rx="18" fill="#131D2C" stroke="#7AA2F2" stroke-width="2.5"/>
+    <text x="322" y="218" font-size="13.5" font-weight="700" fill="#7AA2F2">Workspaces</text>
+    <rect x="316" y="226" width="106" height="52" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="328" y="247" font-weight="700">Workspace</text>
+    <text x="328" y="264" fill="#A1ABB6">agent and key</text>
+    <rect x="448" y="214" width="124" height="56" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="460" y="235" font-weight="700">Coder</text>
+    <text x="460" y="252" fill="#A1ABB6">control plane</text>
+    <rect x="590" y="214" width="108" height="56" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="602" y="235" font-weight="700">Download</text>
+    <text x="602" y="252" fill="#A1ABB6">Job</text>
+    <rect x="152" y="320" width="128" height="56" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="164" y="341" font-weight="700">agentgateway</text>
+    <rect x="308" y="320" width="122" height="56" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="320" y="341" font-weight="700">Code runner</text>
+    <rect x="448" y="306" width="250" height="84" rx="18" fill="#131D2C" stroke="#7AA2F2" stroke-width="2.5"/>
+    <text x="462" y="328" font-size="13.5" font-weight="700" fill="#7AA2F2">Sandboxes</text>
+    <rect x="458" y="334" width="230" height="44" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="470" y="355" font-weight="700">A sandbox per call</text>
+    <rect x="152" y="420" width="128" height="56" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="164" y="441" font-weight="700">Docs fetcher</text>
+    <rect x="308" y="420" width="122" height="56" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="320" y="441" font-weight="700">Egress proxy</text>
+    <path d="M122 74 H148" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M152 106 H126" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M200 128 V200" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M122 234 H148" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M280 88 H304" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M430 96 H444" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M216 52 V34 Q216 28 222 28 H638 Q644 28 644 34 V48" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M316 252 H294 Q290 252 290 248 V120 Q290 116 286 116 H284" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M422 252 H444" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M644 214 V196 Q644 190 638 190 H406 Q400 190 400 184 V180" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M726 242 H702" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M262 128 V316" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M280 348 H304" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M430 348 H444" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M216 376 V416" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M280 448 H304" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M430 448 H722" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <circle cx="369" cy="115" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="369" y="119.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">4</text>
+    <circle cx="136" cy="74" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="136" y="78.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">1</text>
+    <circle cx="136" cy="106" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="136" y="110.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">10</text>
+    <circle cx="200" cy="164" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="200" y="168.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">2</text>
+    <circle cx="136" cy="234" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="136" y="238.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">8</text>
+    <circle cx="294" cy="88" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="294" y="92.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">3</text>
+    <circle cx="439" cy="96" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="439" y="100.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">5</text>
+    <circle cx="560" cy="28" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="560" y="32.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">14</text>
+    <circle cx="298" cy="252" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="298" y="256.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">6</text>
+    <circle cx="435" cy="252" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="435" y="256.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">7</text>
+    <circle cx="520" cy="190" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="520" y="194.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">9</text>
+    <circle cx="262" cy="296" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="262" y="300.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">11</text>
+    <circle cx="448" cy="348" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="448" y="352.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">12</text>
+    <circle cx="293" cy="448" r="10.5" fill="#7AA2F2" stroke="#10151C" stroke-width="2"/>
+    <text x="293" y="452.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#10151C">13</text>
+  </g>
+</svg>

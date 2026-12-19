@@ -99,32 +99,10 @@ These are assumptions, not defenses; each states what follows if it fails.
 
 ## Trust boundaries
 
-```mermaid
-flowchart LR
-  client["Clients"] -->|"1: TLS and a key"| gateway["Gateway, with control"]
-  gateway -->|"2: watches"| api["Kubernetes API server and etcd"]
-  operator["Operators and admins"] -->|"8: RBAC and admission"| api
-  gateway -->|"3: exact label"| lemonade
-  subgraph lemonade["Lemonade pod"]
-    e1["Engine, label A"]
-    e2["Engine, label B"]
-  end
-  lemonade -->|"5: GPU memory"| gpu["GPU"]
-  subgraph ns["Workspace namespace"]
-    ws["Workspace: agent and key"]
-  end
-  ws -->|"6: the person's key"| gateway
-  ws -->|"7"| coder["Coder's control plane"]
-  job["Download Job"] -->|"9: pinned files"| lemonade
-  internet["The internet"] --> job
-  gateway -->|"10: answers and the label header"| client
-  gateway -->|"11: l8s-tags"| agw["agentgateway"]
-  agw --> runner["Code runner"]
-  runner -->|"12: claims and exec"| sandbox["Sandbox namespace: a sandbox per call"]
-  agw --> fetch["Docs fetcher"]
-  fetch -->|"13: listed hosts, port 443"| proxy["Egress proxy"]
-  proxy --> internet
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/trust-boundaries.dark.svg">
+  <img alt="Numbered badges mark the 14 boundaries, as the sections below number them. Outside the cluster: clients, operators and admins, and the internet. 1: clients and the gateway, with control. 2: control and the API server. 3: the gateway and the Lemonade pod. 4: engines of different labels in the pod. 5: processes sharing the GPU. 6: a workspace, in its namespace, and the gateway. 7: the workspace and Coder's control plane. 8: operators and the API server. 9: the download Job, which fetches from the internet, and Lemonade. 10: answers back to the client. 11: the gateway and agentgateway, which serves the code runner and the docs fetcher. 12: the code runner and its sandboxes, one per call, in their own namespace. 13: the docs fetcher and its egress proxy to the internet. 14: with several hosts, a joined host and the tags it isn't trusted for." src="assets/trust-boundaries.light.svg" width="720">
+</picture>
 
 ### 1. Clients and the gateway
 
