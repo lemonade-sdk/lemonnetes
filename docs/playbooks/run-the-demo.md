@@ -19,7 +19,7 @@ Every request goes through the gateway, with the person's own key, to Lemonade o
 
 Run these on the K3s server, in the clone at the release's tag that the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) makes.
 
-1. Get the `l8s` CLI as [Your first hour](first-hour.md#1-install) does. Install Lemonnetes on the hosts with [Run it on several hosts](several-hosts.md) steps 1 to 6. Put these `models`, `engines`, and `engineParallel` in step 5's values:
+1. Get the `l8s` CLI as the [Quickstart](quickstart.md#1-install) does. Install Lemonnetes on the hosts with [Run it on several hosts](several-hosts.md) steps 1 to 6. Put these `models`, `engines`, and `engineParallel` in step 5's values:
 
    ```yaml
    models: [Qwen3.6-35B-A3B-GGUF]
@@ -168,7 +168,7 @@ Do these steps in order:
 
 ## On one host
 
-In place of step 1, get the CLI as [Your first hour](first-hour.md#1-install) does, and install with the demo's model. In place of step 2, put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml's `models`, `engines`, and `engineParallel`. Then run the script. Steps 3 to 7 are the same.
+In place of step 1, get the CLI as the [Quickstart](quickstart.md#1-install) does, and install with the demo's model. In place of step 2, put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml's `models`, `engines`, and `engineParallel`. Then run the script. Steps 3 to 7 are the same.
 
 ```bash
 l8s install --model Qwen3.6-35B-A3B-GGUF
@@ -185,7 +185,7 @@ Follow [On one host](#on-one-host), with `--cpu --model Qwen3-0.6B-GGUF` in plac
 
 ## On Windows
 
-Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in [Your first hour](first-hour.md#on-windows). The install and step 5 have PowerShell commands. Run `demo.sh` in Git Bash, with `--distribution rancher-desktop`, and steps 3, 4, 6, and 7 there too. CI runs the README's Windows steps in Rancher Desktop, and `demo.sh` on K3s in WSL2, but not these steps. The GPU graphs stay empty. A Windows host can't join GPU hosts, since WSL2 gives pods no GPU.
+Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the [Quickstart](quickstart.md#on-windows). The install and step 5 have PowerShell commands. Run `demo.sh` in Git Bash, with `--distribution rancher-desktop`, and steps 3, 4, 6, and 7 there too. CI runs the README's Windows steps in Rancher Desktop, and `demo.sh` on K3s in WSL2, but not these steps. The GPU graphs stay empty. A Windows host can't join GPU hosts, since WSL2 gives pods no GPU.
 
 ## The demo's settings
 

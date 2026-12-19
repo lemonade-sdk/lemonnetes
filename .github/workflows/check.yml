@@ -215,9 +215,9 @@ jobs:
             echo "::error::preventative healthcare and MRI analysis run without --internet"; exit 1
           fi
 
-      - name: The agents workspace's Helm, and Your first hour's, are the version CI runs, with the same SHA-256, and Your first hour's arm64 Helm has Helm's own
+      - name: The agents workspace's Helm, and the Quickstart's, are the version CI runs, with the same SHA-256, and the Quickstart's arm64 Helm has Helm's own
         run: |
-          for file in deploy/coder/claude-code/Dockerfile docs/playbooks/first-hour.md; do
+          for file in deploy/coder/claude-code/Dockerfile docs/playbooks/quickstart.md; do
             helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
             echo "Helm: $helm in $file, $HELM_VERSION in CI"
             [ -n "$helm" ]
@@ -227,8 +227,8 @@ jobs:
           # No job downloads the arm64 archive, so its SHA-256 is checked against the one Helm publishes.
           arm64=$(curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-arm64.tar.gz.sha256sum" | cut -d' ' -f1)
           echo "Helm's arm64 SHA-256: $arm64"
-          grep -qF "arm64) sum=$arm64 " docs/playbooks/first-hour.md ||
-            { echo "::error file=docs/playbooks/first-hour.md::Your first hour's arm64 Helm doesn't have Helm's SHA-256 for $HELM_VERSION, $arm64"; exit 1; }
+          grep -qF "arm64) sum=$arm64 " docs/playbooks/quickstart.md ||
+            { echo "::error file=docs/playbooks/quickstart.md::The Quickstart's arm64 Helm doesn't have Helm's SHA-256 for $HELM_VERSION, $arm64"; exit 1; }
 
       - name: Checks needs every other job, so a job that fails fails the required check
         run: |
@@ -577,9 +577,9 @@ jobs:
       - name: The README and the playbooks use the chart's version, a release's no older than the latest release
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          # A released CLI installs its own release's chart, so the CLI Your first hour downloads picks the chart.
-          if ! grep -qF -- "lemonade-sdk/lemonnetes/releases/download/v$version/l8s-" docs/playbooks/first-hour.md; then
-            echo "::error::Your first hour must download the CLI of version $version, which installs that version's chart"
+          # A released CLI installs its own release's chart, so the CLI the Quickstart downloads picks the chart.
+          if ! grep -qF -- "lemonade-sdk/lemonnetes/releases/download/v$version/l8s-" docs/playbooks/quickstart.md; then
+            echo "::error::The Quickstart must download the CLI of version $version, which installs that version's chart"
             exit 1
           fi
           # Each link on its own, since a line can hold several.
@@ -664,7 +664,7 @@ jobs:
         with:
           upgrade-from: ${{ steps.base.outputs.chart }}
           flavor: k3s
-          # K3s's built-in ServiceLB serves the gateway at the host's address, as Your first hour installs it.
+          # K3s's built-in ServiceLB serves the gateway at the host's address, as the Quickstart installs it.
           load-balancer: "true"
           slow: "true"
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
@@ -1011,7 +1011,7 @@ jobs:
         run: bash .github/scripts/cluster-state.sh k3s
 
   readme:
-    name: Your first hour's install and hello, on K3s on the CPU
+    name: The Quickstart's install and hello, on K3s on the CPU
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1039,22 +1039,22 @@ jobs:
       - name: The host before the install, which l8s uninstall leaves it as again
         run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
 
-      - name: Your first hour's install and hello as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
+      - name: The Quickstart's install and hello as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
         timeout-minutes: 40
         run: |
-          source .github/scripts/annotate-failures.sh "Your first hour's install and hello"
+          source .github/scripts/annotate-failures.sh "The Quickstart's install and hello"
           script=$RUNNER_TEMP/try-it.sh
           # Helm's pinned download, the CLI and its install, and the hello.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 2
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing '/chat/completions' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing '/chat/completions' --count 1
           cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it-hello/1.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install "
           grep -qxF "$download" "$script" ||
-            { echo "::error::Your first hour no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
+            { echo "::error::The Quickstart no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
-            { echo "::error::Your first hour no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
+            { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with
           # the gateway's and the slim Lemonade images pinned.
           docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/cli" --target cli --build-arg "L8S_VERSION=$version" --output . crates
@@ -1068,7 +1068,7 @@ jobs:
           sed -i -e 's|^  image: ""$|  image: l8s-gateway:ci|' -e 's|^slimImage: ""$|slimImage: l8s-lemonade:ci|' "$values"
           helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP"
           {
-            echo 'source .github/scripts/annotate-failures.sh "Your first hour's install, as written"'
+            echo 'source .github/scripts/annotate-failures.sh "The Quickstart's install, as written"'
             grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
           } > "$script.ci"
           if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
@@ -1553,7 +1553,7 @@ jobs:
       fail-fast: false
       matrix:
         # Run it from a clone builds the gateway and the CLI in Rancher Desktop, uncached, in 30 to 50 minutes, so only the nightly run takes it.
-        doc: ${{ fromJSON(inputs.full && '["first-hour.md", "CONTRIBUTING.md"]' || '["first-hour.md"]') }}
+        doc: ${{ fromJSON(inputs.full && '["quickstart.md", "CONTRIBUTING.md"]' || '["quickstart.md"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1588,7 +1588,7 @@ jobs:
           pwsh -NoProfile -NonInteractive -File "$RUNNER_TEMP/install-rancher-desktop.ps1"
 
       - &wsl-memory
-        name: Give WSL 10 GB, as Your first hour's Windows steps say for a computer with 16 GB
+        name: Give WSL 10 GB, as the Quickstart's Windows steps say for a computer with 16 GB
         run: |
           source .github/scripts/annotate-failures.sh "Give WSL 10 GB"
           printf '[wsl2]\r\nmemory=10GB\r\n' > "$(cygpath "$USERPROFILE")/.wslconfig"
@@ -1641,21 +1641,21 @@ jobs:
 
       - *download-build
 
-      - name: Your first hour's Windows install and hello as written, in Windows PowerShell with Windows' own curl, with the build job's image and CLI, and this pull request's packaged chart through L8S_CHART, in place of the release's
-        if: matrix.doc == 'first-hour.md'
+      - name: The Quickstart's Windows install and hello as written, in Windows PowerShell with Windows' own curl, with the build job's image and CLI, and this pull request's packaged chart through L8S_CHART, in place of the release's
+        if: matrix.doc == 'quickstart.md'
         timeout-minutes: 40
         run: |
-          source .github/scripts/annotate-failures.sh "Your first hour's Windows install and hello"
-          trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=First hour step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
+          source .github/scripts/annotate-failures.sh "The Quickstart's Windows install and hello"
+          trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=Quickstart step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           install="l8s install "
           # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
           # names itself on the run's page.
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$RUNNER_TEMP/try-it" --count 1 --drop "$download"
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --containing '/chat/completions' --count 1
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --count 1 --drop "$download"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --containing '/chat/completions' --count 1
           grep -qF "$install" "$RUNNER_TEMP/try-it/1.ps1" ||
-            { echo "::error::Your first hour no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
+            { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           # The install starts a stopped Rancher Desktop, as after a person installs it; the images stay loaded.
@@ -1690,13 +1690,13 @@ jobs:
             status=1
           fi
           if [ -n "$failure" ]; then
-            tail -n 40 "$RUNNER_TEMP/windows.log" | bash .github/scripts/annotate.sh error "Your first hour's Windows install and hello failed" "$failure. Its last lines:"
+            tail -n 40 "$RUNNER_TEMP/windows.log" | bash .github/scripts/annotate.sh error "The Quickstart's Windows install and hello failed" "$failure. Its last lines:"
             trap - EXIT
             exit "$status"
           fi
 
       - name: Give each person a key's Windows check as written, with a key for alice from the install, which lists its model
-        if: matrix.doc == 'first-hour.md'
+        if: matrix.doc == 'quickstart.md'
         timeout-minutes: 5
         run: |
           source .github/scripts/annotate-failures.sh "Give each person a key's Windows check"
@@ -1711,25 +1711,25 @@ jobs:
           EOF
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/key.ps1"
 
-      - name: Your first hour's Windows steps as written, after its install and hello, skipping step 3 as it says to with 16 GB, with alice's key saved and loaded again, Open WebUI with this pull request's settings file behind the second window's port-forward, and bob's legal key reaching no model
-        if: matrix.doc == 'first-hour.md'
+      - name: The Quickstart's Windows steps as written, after its install and hello, skipping step 3 as it says to with 16 GB, with alice's key saved and loaded again, Open WebUI with this pull request's settings file behind the second window's port-forward, and bob's legal key reaching no model
+        if: matrix.doc == 'quickstart.md'
         timeout-minutes: 30
         run: |
-          source .github/scripts/annotate-failures.sh "Your first hour's Windows steps"
-          blocks=$RUNNER_TEMP/first-hour
+          source .github/scripts/annotate-failures.sh "The Quickstart's Windows steps"
+          blocks=$RUNNER_TEMP/quickstart
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$blocks/hello" --containing 'alice.key' --count 2
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$blocks/hello" --containing 'alice.key' --count 2
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file:///$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
           # Open WebUI's steps 1 and 2, the lines it runs in either shell.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
-          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/first-hour.ps1" <<'EOF'
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/quickstart.ps1" <<'EOF'
           $ProgressPreference = 'SilentlyContinue'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
-          $blocks = "$env:RUNNER_TEMP\first-hour"
+          $blocks = "$env:RUNNER_TEMP\quickstart"
           # The terminal the hello leaves, with alice's key loaded.
           $env:L8S_KEY = l8s key create --user alice --expires 1h
           l8s env | Invoke-Expression
@@ -1742,8 +1742,8 @@ jobs:
           if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
 
           # A person's own folder, where the settings file goes.
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\first-hour-folder" | Out-Null
-          Set-Location "$env:RUNNER_TEMP\first-hour-folder"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\quickstart-folder" | Out-Null
+          Set-Location "$env:RUNNER_TEMP\quickstart-folder"
           . "$blocks\browser\1.ps1"
           . "$blocks\connect.ps1"
           # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
@@ -1754,7 +1754,7 @@ jobs:
             throw "$($_.Exception.Message). Open WebUI's pods: $pods Its last events: $events The node: $nodes"
           }
           $forward = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\browser\2.ps1" -NoNewWindow -PassThru `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\port-forward-first-hour.log" -RedirectStandardError "$env:RUNNER_TEMP\port-forward-first-hour.err.log"
+            -RedirectStandardOutput "$env:RUNNER_TEMP\port-forward-quickstart.log" -RedirectStandardError "$env:RUNNER_TEMP\port-forward-quickstart.err.log"
           for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
           $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri http://localhost:8080/api/v1/auths/signup -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
           $chat = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -TimeoutSec 900 -Headers @{Authorization = "Bearer $($auth.token)"} -Uri http://localhost:8080/api/chat/completions -Body '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
@@ -1774,10 +1774,10 @@ jobs:
           helm -n open-webui uninstall open-webui --wait
           kubectl delete namespace open-webui
           EOF
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/first-hour.ps1"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/quickstart.ps1"
 
       - name: Run it without the gateway's Windows steps as written, after an upgrade with the gateway off, with Lemonade's own key listing the install's model
-        if: matrix.doc == 'first-hour.md'
+        if: matrix.doc == 'quickstart.md'
         timeout-minutes: 15
         run: |
           source .github/scripts/annotate-failures.sh "Run it without the gateway's Windows steps"
@@ -1796,7 +1796,7 @@ jobs:
           CHART_VERSION=$version powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/no-gateway.ps1"
 
       - name: l8s uninstall on Rancher Desktop keeps Rancher Desktop, and in lemonade only the volume, the certificate, and the keys
-        if: matrix.doc == 'first-hour.md'
+        if: matrix.doc == 'quickstart.md'
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "l8s uninstall on Rancher Desktop"
@@ -1839,7 +1839,7 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/clone.ps1"
 
       - name: When a step failed, the hello sent again with its status, headers, size, and time, then the gateway's and Lemonade's whole logs, their previous containers' too
-        if: ${{ failure() && matrix.doc == 'first-hour.md' }}
+        if: ${{ failure() && matrix.doc == 'quickstart.md' }}
         timeout-minutes: 20
         run: |
           kubectl -n lemonade get pods -o wide || true
@@ -3095,7 +3095,7 @@ jobs:
           bash .github/scripts/cluster-state.sh kind
 
   first-hour:
-    name: Your first hour's steps, on kind on the CPU
+    name: The Quickstart's steps, on kind on the CPU
     needs: [build, lint, helm3, comment-slop]
     # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
     if: ${{ !failure() && !cancelled() }}
@@ -3119,33 +3119,33 @@ jobs:
 
       - *download-build
 
-      - name: Your first hour's steps as written, each checked by what it says you should see, with its smallest model, Qwen3-0.6B-GGUF, in place of Qwen3-4B-Instruct-2507-GGUF, and kind and this pull request's chart, CLI, and gateway in place of K3s and the release's
+      - name: The Quickstart's steps as written, each checked by what it says you should see, with its smallest model, Qwen3-0.6B-GGUF, in place of Qwen3-4B-Instruct-2507-GGUF, and kind and this pull request's chart, CLI, and gateway in place of K3s and the release's
         timeout-minutes: 45
         env:
           KIND_CLUSTER_NAME: l8s
         run: |
-          source .github/scripts/annotate-failures.sh "Your first hour's steps"
-          dir=$RUNNER_TEMP/first-hour
+          source .github/scripts/annotate-failures.sh "The Quickstart's steps"
+          dir=$RUNNER_TEMP/quickstart
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 2 --drop "$download" \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 2 --drop "$download" \
             --replace 'l8s install ' "$install" --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing '/chat/completions' --count 1 \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing '/chat/completions' --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 2. Say hello" "$dir/hello" --language bash --containing 'alice.key' --count 2
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 3. Add a model" "$dir/model" --language bash --count 3
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/hello" --language bash --containing 'alice.key' --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 3. Add a model" "$dir/model" --language bash --count 3
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file://$GITHUB_WORKSPACE/deploy/open-webui/values.yaml"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/first-hour.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
             --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
 
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
@@ -3156,7 +3156,7 @@ jobs:
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
           # A person's own folder, where the download leaves the CLI.
-          work=$RUNNER_TEMP/first-hour-folder
+          work=$RUNNER_TEMP/quickstart-folder
           mkdir -p "$work"
           cp "$RUNNER_TEMP/build/l8s" "$work/l8s"
           cd "$work"

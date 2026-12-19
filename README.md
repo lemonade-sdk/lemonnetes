@@ -16,7 +16,7 @@
 </p>
 
 <h3 align="center">
-  <a href="docs/playbooks/first-hour.md">Get started</a> |
+  <a href="docs/playbooks/quickstart.md">Get started</a> |
   <a href="docs/playbooks/lemonade-on-kubernetes.md">Documentation</a> |
   <a href="docs/playbooks/blueprints/README.md">Blueprints</a> |
   <a href="https://discord.gg/Gw8EJc8fXw">Discord</a>
@@ -102,13 +102,13 @@ The OpenAI SDKs and any other app that speaks OpenAI's or Anthropic's API work t
 
 ## Getting started
 
-1. **Install** on [Linux](docs/playbooks/first-hour.md#on-linux) · [Windows](docs/playbooks/first-hour.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
+1. **Install** on [Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
 2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
 3. **Give alice a key:** `l8s user add alice`, then `l8s key create --user alice`
 4. **Connect apps:** `l8s env` for apps on your computer, or `l8s connect` for apps in the cluster
 5. **Grow:** `l8s node add` on the first computer, then `l8s join` on the next ([how](docs/playbooks/several-hosts.md))
 
-[Your first hour](docs/playbooks/first-hour.md) walks through each step, with what you should see.
+The [Quickstart](docs/playbooks/quickstart.md) walks through each step, with what you should see.
 
 ## Supported platforms
 

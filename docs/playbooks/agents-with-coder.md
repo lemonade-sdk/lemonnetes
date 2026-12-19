@@ -23,7 +23,7 @@ You need:
 
 - `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`.
 - Docker on Linux, 23.0 or later, whose default builder, BuildKit, the workspace's Dockerfile needs for `COPY --chmod`, or Rancher Desktop's `nerdctl` on Windows, which builds with BuildKit, where the script runs in Git Bash.
-- The `l8s` CLI on your PATH, as [Your first hour](first-hour.md#1-install) installs it.
+- The `l8s` CLI on your PATH, as the [Quickstart](quickstart.md#1-install) installs it.
 - Nodes on Linux 6.3 or later, with containerd 2.0 or later, and volumes whose filesystem supports idmap mounts, for each workspace's own [user namespace](../design.md#the-hardened-workspace-pod).
 
 On kind, minikube, and k3d, their own CLI loads the images. On K3s, RKE2, kubeadm, and k0s, `sudo` does. Run the script from a clone at the release's tag, so it installs the release's chart:
@@ -35,14 +35,14 @@ deploy/coder/demo.sh --distribution k3s
 ```
 
 - **`--distribution`:** `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`, `minikube`, `k3d`, or `rancher-desktop`.
-- **`--release`:** the release the demo installs, or adds its gateway and engine to, `lemonade` by default. The script changes a release it didn't install, such as Your first hour's, only when you name it here, which is your consent.
+- **`--release`:** the release the demo installs, or adds its gateway and engine to, `lemonade` by default. The script changes a release it didn't install, such as the Quickstart's, only when you name it here, which is your consent.
 - **`--namespace`:** that release's namespace, `lemonade` by default.
 - **`--build`:** builds the gateway's image and the `l8s` CLI from the clone, and installs its chart with them, in place of the release's.
 
 The script keeps its files in `.demo`, including the CLIs and Coder's password. Only you should read it. After a failure, or at a new release's tag, running it again continues from what's there. It:
 
 1. Builds the workspace's image and loads it into the cluster. Claude Code's license bars redistribution, so its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads it from npm and checks its SHA-256 when you build.
-2. Installs Lemonnetes on the CPU, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. With `--release lemonade`, it adds its engine to Your first hour's install instead. It replaces the install's models and engines. So run it on a test cluster, or before declaring your own. For a GPU, install Lemonnetes as [Your first hour](first-hour.md#1-install) does first.
+2. Installs Lemonnetes on the CPU, with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B and an engine for keys with no tags. With `--release lemonade`, it adds its engine to the Quickstart's install instead. It replaces the install's models and engines. So run it on a test cluster, or before declaring your own. For a GPU, install Lemonnetes as the [Quickstart](quickstart.md#1-install) does first.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2 from its chart, checked by its SHA-256, with path-based apps off, since they'd serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as whoever views them. [postgres.yaml](../../deploy/coder/postgres.yaml) is one pod with a 1 GiB volume, for trying it out. For a team, put the URL of a managed or operator-run database with backups, such as [CloudNativePG](https://cloudnative-pg.io)'s, in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents` for workspaces to trust, and gives alice a Lemonnetes User.
 5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` holds, so no other program can answer in Coder's place. It downloads Coder's CLI through the Kubernetes API, makes alice Coder's first user and admin, and issues alice's key into the Secret named for alice's Coder user ID. It pushes the [template](../../deploy/coder/template/main.tf) with the gateway's address, the model, and the engine's `ctxSize` as `context_tokens`. Without it, Claude Code assumes 1,000,000 tokens.
@@ -56,7 +56,7 @@ Then sign in to Coder as the script's last lines say, and open Claude Code in `d
 
 Each run, and `--sign-ins`, leaves a port-forward running in the background, with its process ID in `.demo/port-forward.pid`. From another computer, forward the port over SSH, as in [Run it without the gateway](lemonade-on-kubernetes.md#run-it-without-the-gateway). To serve Coder to a team, give it its own HTTPS address, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
-Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B-GGUF ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as [Your first hour](first-hour.md#1-install) does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
+Qwen3-0.6B is too small for real work. On a GPU, use Qwen3.6-35B-A3B-GGUF ([why](../design.md#claude-codes-settings)). Install Lemonnetes on the GPU as the [Quickstart](quickstart.md#1-install) does. Put these entries in place of `demo.yaml`'s `models`, `engines`, and `engineParallel`:
 
 ```yaml
 models: [Qwen3.6-35B-A3B-GGUF]

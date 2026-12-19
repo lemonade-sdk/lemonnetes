@@ -4055,7 +4055,7 @@ mod tests {
     }
 
     /// `--no-k3s` pins the context of the kubeconfig it used, which may sit where l8s keeps the
-    /// one it copies from K3s, as on kind in Your first hour's check.
+    /// one it copies from K3s, as on kind in the Quickstart's check.
     #[cfg(unix)]
     #[test]
     fn values_files_upgrade_a_no_k3s_install_whose_kubeconfig_sits_where_l8s_keeps_k3s_s() {
