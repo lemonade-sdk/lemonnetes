@@ -20,14 +20,22 @@ annotations:
     - kind: added
       description: l8s connect, which connects a namespace's apps to the gateway with a key in a Secret, and l8s key rotate
     - kind: added
-      description: Where models fit and why requests wait, in l8s status and the gateway
+      description: Where models fit and why requests wait, in l8s status and the gateway, and the problems l8s status recognizes, each with its fix
     - kind: added
-      description: The CLI as .deb and .rpm packages, and from Homebrew, Scoop, and krew, with its completions and manual page; the charts and images signed with cosign; and the custom resource definitions as a chart of their own
+      description: l8s uninstall, which removes Lemonnetes and the K3s l8s install installed, and sets back the kernel settings l8s changed
+    - kind: added
+      description: The CLI as .deb and .rpm packages, and from Homebrew, Scoop, and krew, with its completions and manual page; the charts and images signed with cosign; the custom resource definitions as a chart of their own; and l8s install --cpu on Arm Linux hosts
     - kind: changed
-      description: The catalog follows Lemonade's own model list and names
+      description: "Breaking: Lemonade's pods run Lemonnetes's slim image by default, for amd64 and arm64, except a pod with a vLLM engine; slim: false keeps Lemonade's own image"
+    - kind: changed
+      description: "Breaking: a vLLM model names its Hugging Face revision and the SHA-256 of every file in its snapshot, or the chart refuses it"
+    - kind: changed
+      description: "Breaking: the catalog follows Lemonade's own model list and names"
     - kind: changed
       description: Engines sized to the GPU, and started as their model cards say
     - kind: changed
-      description: Lemonnetes's own networks in 198.18.0.0/15
+      description: "Breaking: Lemonnetes's own networks in 198.18.0.0/15, for new clusters"
+    - kind: security
+      description: "Breaking: l8s install and l8s join have each amdgpu GPU that can run one process at a time and clear its local memory between processes, and Lemonade starts engines of more than one label on a host only where every GPU does"
     - kind: security
       description: Coder workspaces in their own user namespace

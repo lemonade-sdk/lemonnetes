@@ -1,10 +1,13 @@
 # Upgrade from v0.1.0
 
-This release changes three things a v0.1.0 install must act on:
+This release changes four things a v0.1.0 install must act on:
 
 - **Model names:** the catalog takes Lemonade's own names, and the chart refuses the old ones, so every upgrade renames them first.
+- **vLLM models:** the chart refuses a `vllm` model without its checkpoint's `revision` and the SHA-256 of every file in its snapshot. Add them to each one in the values you upgrade with, as [Declare models](models.md#declare-models) says.
 - **Networks:** a new K3s cluster gets pods in 198.18.0.0/16 and Services in 198.19.0.0/17 ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps 10.42.0.0/16 and 10.43.0.0/16, which K3s can't move, so `l8s install` without `--values` refuses it.
 - **GPU isolation:** where engines of more than one set of tags share a host with an amdgpu GPU, Lemonade's pod now starts only once amdgpu's `enforce_isolation` is 1 ([why](../security.md#threats)). Before upgrading, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules` on the host, and set it now, on each partition of each GPU, with `for f in /sys/class/drm/card*/device/enforce_isolation; do v=$(sed s/[0-3]/1/g "$f"); echo "$v" | sudo tee "$f"; done`.
+
+Lemonade's pods also run Lemonnetes's slim image now, except a pod with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own image, add `slim: false` to the values you upgrade with.
 
 Then choose one:
 
