@@ -2,14 +2,8 @@
 
 Give people a chat page that calls your models through the gateway. AMD's [llm-chat](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/llm-chat) blueprint is Open WebUI with its own model server. On Lemonnetes, two chat apps call the gateway instead, and differ in whose key a chat runs with:
 
-| | Open WebUI | LibreChat |
-| --- | --- | --- |
-| For | One person, or a group that may share a key and its tags | Several people, each at their own tags |
-| Keys | One for the install, in the namespace's Secret. Everyone signed in acts as its person, at its tags | Each person enters their own, which LibreChat keeps in MongoDB, encrypted |
-| The gateway's audit | Every chat under the key's person | Each chat under the person who sent it |
-| Reached through | A port-forward, or an HTTPS address of your own | An HTTPS address, through an Envoy in its namespace |
-| Images in answers | Only from Open WebUI, by its own header | Only from LibreChat, by Envoy's header, so only through Envoy |
-| Memory on kind, idle after chats | 722 MiB | 632 MiB for the three |
+- **Open WebUI** is for one person, or a group that may share a key and its tags. It has one key for the install, in the namespace's Secret, and everyone signed in acts as its person, at its tags, so the gateway's audit logs every chat under that person. You reach it through a port-forward, or an HTTPS address of your own. It shows images in answers only from Open WebUI, by its own header. Idle after chats on kind, it used 722 MiB.
+- **LibreChat** is for several people, each at their own tags. Each person enters their own key, which LibreChat keeps in MongoDB, encrypted, so the audit logs each chat under the person who sent it. You reach it at an HTTPS address, through an Envoy in its namespace. It shows images in answers only from LibreChat, by Envoy's header, so only through Envoy. Idle after chats on kind, its three pods used 632 MiB.
 
 Checked with Open WebUI 0.13.5, from its chart 18.5.0, and LibreChat 0.8.9, from its chart 3.2.4, on kind, on the CPU.
 

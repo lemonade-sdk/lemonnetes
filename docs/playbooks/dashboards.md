@@ -106,13 +106,13 @@ Use the PowerShell block above, then the same `l8s install`. CI runs both in Win
 
 Each panel's description, beside its title, says what it shows and what empty means. The View at the top switches the CPU, memory, and share graphs between five scopes:
 
-| View | What it counts |
-| --- | --- |
-| Host total | Everything on each host, from node-exporter. |
-| Serving (shared) | Lemonade and its engines, unsplit, since one engine serves chat and agents at once. |
-| People's work | Open WebUI, and tool sandboxes a person called. |
-| Agents' work | Coder's workspaces, as supervised, and tool sandboxes an agent called, supervised or unattended. |
-| Lemonnetes system | The gateway with control, the download Job, Coder's server, and the monitoring stack. |
+- **Host total:** everything on each host, from node-exporter.
+- **Serving (shared):** Lemonade and its engines, unsplit, since one engine serves chat and agents at once.
+- **People's work:** Open WebUI, and tool sandboxes a person called.
+- **Agents' work:** Coder's workspaces, as supervised, and tool sandboxes an agent called, supervised or unattended.
+- **Lemonnetes system:** the gateway with control, the download Job, Coder's server, and the monitoring stack.
+
+How to read them:
 
 - **Each pod counts once.** The recording rules sort every pod in the cluster. A pod of Lemonnetes's chart that no rule names counts as Lemonnetes system.
 - **GPU memory is per host,** as in `l8s status`, not per pod.
@@ -125,21 +125,19 @@ Only the tiles with a limit turn yellow or red:
 | --- | --- | --- |
 | Nodes not ready, Engines not ready | | 1 or more |
 | Control, Lemonade reachable | | stale, unreachable |
-| Longest wait | 150 s | 300 s, the default `gateway.slotWaitSeconds`, when the gateway refuses it as `engine_busy` |
+| Longest wait | 150 s | 300 s, `gateway.slotWaitSeconds`'s default, then `engine_busy` |
 | GPU memory | 85% | 95%, where the next model may not fit |
 | Certificate expires in | under 30 days, when `L8sCertificateExpiring` fires | expired |
 
 The graphs whose titles need more:
 
-| Graph | What it shows |
-| --- | --- |
-| GPU memory | The fullest AMD GPU's share in use of its larger pool: GTT, the system memory the GPU maps, on an APU such as a Strix Halo; VRAM on a discrete GPU, or an APU with a large carve-out. |
-| Power | The watts an AMD GPU's sensors report, the whole chip's on an APU. Empty where the kernel reports none, as in a virtual machine. The CPU's RAPL counters aren't shown, since only root can read them, and node-exporter isn't root. |
-| Model download | The download Job's state, host, start, and duration. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model. |
-| Nodes not ready, Engines not ready | Nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them. |
-| Time to first token | From a request's arrival at the gateway to its streamed answer's first text or tool call. |
-| Requests by tags and outcome | `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway). |
-| Request bodies held | Bytes the gateway holds, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`. |
+- **GPU memory:** the fullest AMD GPU's share in use of its larger pool: GTT, the system memory the GPU maps, on an APU such as a Strix Halo; VRAM on a discrete GPU, or an APU with a large carve-out.
+- **Power:** the watts an AMD GPU's sensors report, the whole chip's on an APU. It's empty where the kernel reports none, as in a virtual machine. The CPU's RAPL counters aren't shown, since only root can read them, and node-exporter isn't root.
+- **Model download:** the download Job's state, host, start, and duration. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model.
+- **Nodes not ready, Engines not ready:** nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them.
+- **Time to first token:** from a request's arrival at the gateway to its streamed answer's first text or tool call.
+- **Requests by tags and outcome:** `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway).
+- **Request bodies held:** bytes the gateway holds, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`.
 
 To see the alerts, forward Prometheus's port and open <http://localhost:9090/alerts>. The stack has no Alertmanager, so point them at your own.
 
@@ -147,14 +145,14 @@ To see the alerts, forward Prometheus's port and open <http://localhost:9090/ale
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
 ```
 
-| Alert | Fires when, and what it means |
-| --- | --- |
-| `L8sUsersDropped` | More than half of the Users are deleted within an hour, which revokes them, as a delete in the wrong namespace does. |
-| `L8sCertificateExpiring` | The gateway's certificate has been within 30 days of its end for an hour. With cert-manager, renewal failed. Without it, a `helm upgrade` makes a new certificate, which apps must trust again. |
-| `L8sControlStale` | Control hasn't been current for 2 minutes, so the gateway refuses every request. Its log names the failing watch. |
-| `L8sInvalidKeys` | More than 1 request a second with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key, since the OpenAI and Anthropic SDKs don't retry a refused key. |
-| `L8sLemonadeUnreachable` | The gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart. |
-| `L8sGatewayBusy` | The gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes: its 128 MiB body budget stays full, from slow bodies or queues behind full engines. See **Request bodies held**. |
+Each alert fires when:
+
+- **`L8sUsersDropped`:** more than half of the Users are deleted within an hour, which revokes them, as a delete in the wrong namespace does.
+- **`L8sCertificateExpiring`:** the gateway's certificate has been within 30 days of its end for an hour. With cert-manager, renewal failed. Without it, a `helm upgrade` makes a new certificate, which apps must trust again.
+- **`L8sControlStale`:** control hasn't been current for 2 minutes, so the gateway refuses every request. Its log names the failing watch.
+- **`L8sInvalidKeys`:** more than 1 request a second with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key, since the OpenAI and Anthropic SDKs don't retry a refused key.
+- **`L8sLemonadeUnreachable`:** the gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart.
+- **`L8sGatewayBusy`:** the gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes: its 128 MiB body budget stays full, from slow bodies or queues behind full engines. See **Request bodies held**.
 
 ### What the metrics name
 

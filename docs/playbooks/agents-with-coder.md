@@ -229,14 +229,12 @@ The keys work until you close them or delete their Users. End the port-forwards 
 
 **A workspace never connects.** `demo.sh` waits 5 minutes, then shows the pod. `kubectl -n agents describe pod` shows why:
 
-| What you see | Fix |
-| --- | --- |
-| `CreateContainerConfigError`, with `secret "l8s-key-<id>" not found` | That Coder user has no key. [Issue one](#give-a-person-an-agent) |
-| `ErrImagePull` or `ImagePullBackOff` | Run `demo.sh` again, to load the image |
-| `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory` | Free room on the node. `kubectl describe node` shows its pods' requests |
-| No pod; `kubectl -n agents get events` shows `FailedCreate` with `no params found for policy binding` | A Service a binding in [agents.yaml](../../deploy/coder/agents.yaml) names is missing. Point `agents-hosts-gateway` at your release and namespace, as `demo.sh` does |
-| `FailedScheduling`, with `didn't match PersistentVolume's node affinity`, on [several hosts](several-hosts.md) | The home folder is on another host, from before workspaces ran on the server. Stop the workspace, delete its `-home` PersistentVolumeClaim, and start it, with an empty home |
-| `FailedCreatePodSandBox`, with `mounting "sysfs"`, on kind or minikube | The node restarted. Run `demo.sh` again |
+- **`CreateContainerConfigError`, with `secret "l8s-key-<id>" not found`:** that Coder user has no key. [Issue one](#give-a-person-an-agent).
+- **`ErrImagePull` or `ImagePullBackOff`:** run `demo.sh` again, to load the image.
+- **`FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`:** free room on the node. `kubectl describe node` shows its pods' requests.
+- **No pod, and `kubectl -n agents get events` shows `FailedCreate` with `no params found for policy binding`:** a Service a binding in [agents.yaml](../../deploy/coder/agents.yaml) names is missing. Point `agents-hosts-gateway` at your release and namespace, as `demo.sh` does.
+- **`FailedScheduling`, with `didn't match PersistentVolume's node affinity`, on [several hosts](several-hosts.md):** the home folder is on another host, from before workspaces ran on the server. Stop the workspace, delete its `-home` PersistentVolumeClaim, and start it, with an empty home.
+- **`FailedCreatePodSandBox`, with `mounting "sysfs"`, on kind or minikube:** the node restarted. Run `demo.sh` again.
 
 **Claude Code says "SSL certificate verification failed".** The `l8s-ca` ConfigMap is missing or old. Copy the certificate into it again, as `demo.sh` does, and restart the workspace.
 

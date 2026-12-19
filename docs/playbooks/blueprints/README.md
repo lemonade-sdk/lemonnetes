@@ -6,36 +6,29 @@ The playbooks were checked at AMD's commit `e2126f78c665c4fe9715a153b92ff795023e
 
 ## The blueprints
 
-| Blueprint | What it does | Model | Also needs |
-| --- | --- | --- | --- |
-| [Agentic RAG](agentic-rag.md) | Answers questions from your documents, citing the passages it used | Qwen3-VL-8B-Instruct, and Qwen3-Embedding-0.6B | |
-| [Agentic testing](agentic-testing.md) | Tests a website from plain-language scenarios, and writes a pytest module | Qwen3-VL-8B-Instruct | The internet, an image you build |
-| [Agentic translation](agentic-translation.md) | Translates text with three agents that check each other | Qwen3-VL-8B-Instruct | An image you build |
-| [AI report generator](ai-report-generator.md) | Writes a technical report, with citations | Qwen3-VL-8B-Instruct | |
-| [AutoGen Studio](autogen-studio.md) | Builds teams of agents in the browser, and runs them | Qwen3-VL-8B-Instruct | An image you build |
-| [Chat in the browser](chat.md) | Open WebUI for one key, or LibreChat for several people, each with their own key | Any of the install's models | |
-| [Clinical diagnostic assistant](clinical-diagnostic-assistant.md) | Proposes ranked diagnoses from a clinical note, with the evidence for each | Gemma-3-4b-it, in place of MedGemma | The internet once, images you build |
-| [Deskside secure agent gateway](deskside-secure-agent-gateway.md) | Runs Claude Code with each command in a sandbox, and audits every call | Qwen3-Coder-30B-A3B-Instruct | An image you build |
-| [Financial stock intelligence](financial-stock-intelligence.md) | Writes a report on a stock from Yahoo Finance, and answers questions about it | Qwen3-VL-8B-Instruct | The internet, an image you build |
-| [MRI analysis](mri-analysis.md) | Drafts a report on an MRI scan | Qwen3-VL-8B-Instruct | |
-| [PDF to podcast](pdf-to-podcast.md) | Turns a PDF into a podcast with two hosts | Qwen3-VL-8B-Instruct, and kokoro-v1 for speech | The internet once, an image you build |
-| [Preventative healthcare](preventative-healthcare.md) | Drafts emails that invite patients to a screening | Qwen3-VL-8B-Instruct | |
+Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
+
+- **[Agentic RAG](agentic-rag.md)** answers questions from your documents, citing the passages it used, with Qwen3-Embedding-0.6B too.
+- **[Agentic testing](agentic-testing.md)** tests a website from plain-language scenarios, and writes a pytest module. It needs the internet, and an image you build.
+- **[Agentic translation](agentic-translation.md)** translates text with three agents that check each other. It needs an image you build.
+- **[AI report generator](ai-report-generator.md)** writes a technical report, with citations.
+- **[AutoGen Studio](autogen-studio.md)** builds teams of agents in the browser, and runs them. It needs an image you build.
+- **[Chat in the browser](chat.md)** is Open WebUI for one key, or LibreChat for several people, each with their own key, on any of the install's models.
+- **[Clinical diagnostic assistant](clinical-diagnostic-assistant.md)** proposes ranked diagnoses from a clinical note, with the evidence for each, on Gemma-3-4b-it in place of MedGemma. It needs the internet once, and images you build.
+- **[Deskside secure agent gateway](deskside-secure-agent-gateway.md)** runs Claude Code with each command in a sandbox, and audits every call, on Qwen3-Coder-30B-A3B-Instruct. It needs an image you build.
+- **[Financial stock intelligence](financial-stock-intelligence.md)** writes a report on a stock from Yahoo Finance, and answers questions about it. It needs the internet, and an image you build.
+- **[MRI analysis](mri-analysis.md)** drafts a report on an MRI scan.
+- **[PDF to podcast](pdf-to-podcast.md)** turns a PDF into a podcast with two hosts, with kokoro-v1 for speech. It needs the internet once, and an image you build.
+- **[Preventative healthcare](preventative-healthcare.md)** drafts emails that invite patients to a screening.
 
 Each playbook says what other models work. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
 
 AMD's other blueprints have no playbook yet. From reading their charts and code at the same commit:
 
-| Blueprint | Status | Why |
-| --- | --- | --- |
-| continuedev-assistant | In progress | Autocomplete needs `/v1/completions`, which the gateway doesn't serve |
-| fintech-fraud-detection | In progress | Graph and XGBoost models on GPUs of its own, with no LLM |
-| fintech-kyc-onboarding | Out of scope as packaged | Its back end always requests a GPU and runs `rocminfo` |
-| llm-router | Needs a blueprint change | Its classifier embeds without a key, its one classifier key sends every tag's prompts to one engine, and it drops tools, `response_format`, and images |
-| med-assist | Should work with settings | Needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key |
-| protein-prediction | Out of scope | OpenFold3 on an MI300X, with no LLM |
-| retail-assistant | In progress | CLIP image embeddings, which the gateway doesn't serve |
-| telecom-assistant | Should work with settings | Needs Whisper and Kokoro models, gpt-oss-20b in place of its large default, gpt-oss-120b, and waits without the key |
-| video-intelligence | Out of scope | GPU pods of its own, CLIP, and embeddings without a key |
+- **In progress:** continuedev-assistant, whose autocomplete needs `/v1/completions`, which the gateway doesn't serve; fintech-fraud-detection, with graph and XGBoost models on GPUs of its own, and no LLM; and retail-assistant, with CLIP image embeddings, which the gateway doesn't serve.
+- **Should work with settings:** med-assist, which needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key; and telecom-assistant, which needs Whisper and Kokoro models, gpt-oss-20b in place of its large default, gpt-oss-120b, and waits without the key.
+- **Needs a blueprint change:** llm-router, whose classifier embeds without a key, whose one classifier key sends every tag's prompts to one engine, and which drops tools, `response_format`, and images.
+- **Out of scope:** fintech-kyc-onboarding as packaged, whose back end always requests a GPU and runs `rocminfo`; protein-prediction, OpenFold3 on an MI300X, with no LLM; and video-intelligence, with GPU pods of its own, CLIP, and embeddings without a key.
 
 ## What Lemonnetes hosts, and what it doesn't
 
@@ -129,15 +122,13 @@ Loading on Rancher Desktop hasn't been checked.
 
 ## Patient data
 
-Lemonnetes is a prototype, not meant for real patient data yet. The table maps what it does to HIPAA's technical safeguards, [45 CFR 164.312](https://www.law.cornell.edu/cfr/text/45/164.312), and what you'd add. It claims no compliance: HIPAA also needs administrative and physical safeguards, and business associate agreements, which no software provides.
+Lemonnetes is a prototype, not meant for real patient data yet. This maps what it does to HIPAA's technical safeguards, [45 CFR 164.312](https://www.law.cornell.edu/cfr/text/45/164.312), and what you'd add. It claims no compliance: HIPAA also needs administrative and physical safeguards, and business associate agreements, which no software provides.
 
-| Safeguard | What Lemonnetes does | What you add |
-| --- | --- | --- |
-| Access control, (a) | A key per person, and a label that keeps a tag's data on its own engines; Secrets encrypted in K3s's datastore (`--secrets-encryption`), with the key on the same disk | The blueprints' apps have no sign-in, so install one per person, reached through a port-forward on that person's Kubernetes credentials. Encrypt the disk that holds `/var/lib/rancher/k3s/storage` with LUKS, since local-path volumes aren't encrypted. In Open WebUI, shorten `JWT_EXPIRES_IN` from its 4 weeks |
-| Audit controls, (b) | A content-free audit line per gateway decision; the API server's audit log, kept 30 days in at most 10 files of 100 MB | Ship both off the host, and keep them as long as your policy says. Treat pod logs as patient data: the clinical orchestrator logs what it finds in each note |
-| Integrity, (c) | Charts checked by SHA-256, and images pinned by digest, or built from the repository and checked by digest; restricted Pod Security through admission policies | Back up volumes off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local` |
-| Person or entity authentication, (d) | Keys stored only as SHA-256 hashes, and issued only by `l8s:operators` | The apps authenticate no one, as under (a) |
-| Transmission security, (e) | TLS to the gateway, from the key sidecar too; WireGuard between hosts; NetworkPolicies that let a blueprint's pods reach only DNS, the gateway, and each other; no `--internet` once a namespace is set up | TLS in front of an app's page for anyone not on the host |
+- **Access control, (a).** Lemonnetes: a key per person, and a label that keeps a tag's data on its own engines; Secrets encrypted in K3s's datastore (`--secrets-encryption`), with the key on the same disk. You add: one install per person, since the blueprints' apps have no sign-in, reached through a port-forward on that person's Kubernetes credentials; LUKS on the disk that holds `/var/lib/rancher/k3s/storage`, since local-path volumes aren't encrypted; and a shorter `JWT_EXPIRES_IN` in Open WebUI than its 4 weeks.
+- **Audit controls, (b).** Lemonnetes: a content-free audit line per gateway decision, and the API server's audit log, kept 30 days in at most 10 files of 100 MB. You add: shipping both off the host, kept as long as your policy says. Treat pod logs as patient data: the clinical orchestrator logs what it finds in each note.
+- **Integrity, (c).** Lemonnetes: charts checked by SHA-256, images pinned by digest, or built from the repository and checked by digest, and restricted Pod Security through admission policies. You add: backups off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local`.
+- **Person or entity authentication, (d).** Lemonnetes: keys stored only as SHA-256 hashes, and issued only by `l8s:operators`. You add: what (a) says, since the apps authenticate no one.
+- **Transmission security, (e).** Lemonnetes: TLS to the gateway, from the key sidecar too; WireGuard between hosts; NetworkPolicies that let a blueprint's pods reach only DNS, the gateway, and each other; and no `--internet` once a namespace is set up. You add: TLS in front of an app's page for anyone not on the host.
 
 **Mind the order.** A blueprint that downloads its models as it starts, such as the clinical diagnostic assistant, gets them with `--internet` first, before any patient data enters its namespace. `l8s connect` refuses `--internet` with `--label`, so that step holds only a public key. Then seal the namespace, as the playbook's next step does, and only then bring in patient data, at a tag.
 
