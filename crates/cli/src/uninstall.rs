@@ -1101,11 +1101,20 @@ pub fn namespaced_kinds(groups: &[APIGroupDiscovery]) -> Result<Vec<ApiResource>
                 continue;
             }
             for resource in &version.resources {
+                // A parent of subresources alone has no kind to list, nor objects.
+                if !resource.verbs.iter().any(|verb| verb == "list") {
+                    continue;
+                }
                 let kind = resource
                     .response_kind
                     .as_ref()
-                    .and_then(|kind| kind.kind.as_deref());
-                let (Some(plural), Some(kind)) = (resource.resource.as_deref(), kind) else {
+                    .and_then(|kind| kind.kind.as_deref())
+                    .filter(|kind| !kind.is_empty());
+                let plural = resource
+                    .resource
+                    .as_deref()
+                    .filter(|plural| !plural.is_empty());
+                let (Some(plural), Some(kind)) = (plural, kind) else {
                     unsure.push(format!("a kind of {api_version} with no name"));
                     continue;
                 };
@@ -1117,10 +1126,7 @@ pub fn namespaced_kinds(groups: &[APIGroupDiscovery]) -> Result<Vec<ApiResource>
                         continue;
                     }
                 }
-                if !resource.verbs.iter().any(|verb| verb == "list")
-                    || kind == "Event"
-                    || kinds.iter().any(|k| k.group == name && k.plural == plural)
-                {
+                if kind == "Event" || kinds.iter().any(|k| k.group == name && k.plural == plural) {
                     continue;
                 }
                 kinds.push(ApiResource {
@@ -2146,6 +2152,21 @@ mod tests {
         let mut unnamed = core.clone();
         unnamed["versions"][0]["resources"][0]["scope"] = Value::Null;
         assert!(namespaced_kinds(&groups(&[&unnamed])).is_err());
+        // An APIService that serves only a subresource lists its parent with no kind, as
+        // apidiscovery/v2 allows, and no list verb, so it holds no object to keep a namespace.
+        let subresources = json!({"metadata": {"name": "custom.metrics.k8s.io"}, "versions": [{"version": "v1beta2", "freshness": "Current", "resources": [
+            {"resource": "pods", "responseKind": null, "scope": "Namespaced", "verbs": [], "subresources": [
+                {"subresource": "metrics", "responseKind": {"group": "custom.metrics.k8s.io", "version": "v1beta2", "kind": "MetricValueList"}, "verbs": ["get"]}
+            ]},
+            {"resource": "nodes", "responseKind": {}, "verbs": ["get"]}
+        ]}]});
+        assert_eq!(
+            namespaced_kinds(&groups(&[&core, &subresources])).map(|kinds| kinds.len()),
+            Ok(1)
+        );
+        let mut listable = subresources.clone();
+        listable["versions"][0]["resources"][1]["verbs"] = json!(["list"]);
+        assert!(namespaced_kinds(&groups(&[&listable])).is_err());
     }
 
     #[test]
