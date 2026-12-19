@@ -1551,7 +1551,7 @@ fn chart_steps(
     let mut steps = vec![
         Step::Kube(Kube::WaitNode),
         Step::Kube(Kube::KubernetesVersion),
-        Step::Release,
+        Step::Release(None),
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
     ];
     steps.extend(crd_steps(
@@ -1758,7 +1758,7 @@ pub fn upgrade_with(
             .to_string();
     }
     // A release Helm holds pending first, before the definitions change.
-    let mut steps = vec![Step::Release];
+    let mut steps = vec![Step::Release(None)];
     steps.extend(crd_steps(
         settings,
         &chart.reference,
@@ -2347,14 +2347,16 @@ pub fn k3s_steps(
     steps
 }
 
-/// Reads the K3s server already here, through a copy of its own kubeconfig, and stops if K3s's
-/// installer, with the flags for `panic`, would change it past what it can take.
-fn k3s_here_steps(settings: &Settings, flags: Vec<String>) -> [Step; 2] {
+/// Reads the K3s server already here, through a copy of its own kubeconfig, and stops if Helm
+/// holds the release there pending, or K3s's installer, with the flags for `panic`, would change
+/// it past what it can take: before the installer restarts it.
+fn k3s_here_steps(settings: &Settings, flags: Vec<String>) -> [Step; 3] {
     let here = settings.dirs.cache.join("k3s-here.yaml");
     let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
     copy.stdout = Some(here.clone());
     [
         Step::Run(copy),
+        Step::Release(Some(here.clone())),
         Step::K3sHere {
             kubeconfig: here,
             flags,
@@ -2637,7 +2639,7 @@ mod tests {
         )
         .unwrap();
         for planned in [&installing, &upgrading] {
-            let release = planned.0.iter().position(|s| matches!(s, Step::Release));
+            let release = planned.0.iter().position(|s| matches!(s, Step::Release(_)));
             let change = planned.0.iter().position(changes);
             assert!(release.is_some() && release < change, "{planned}");
         }
@@ -3782,6 +3784,33 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn a_rerun_on_k3s_stops_at_a_pending_release_before_k3s_s_installer_restarts_it() {
+        let (Plan(steps), _) = plan(
+            &Host {
+                k3s: K3sHere::Server,
+                ..linux()
+            },
+            &Options::default(),
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap();
+        let release = steps
+            .iter()
+            .position(|step| matches!(step, Step::Release(_)));
+        // The first step that changes the host: anything run as root but the read of K3s's kubeconfig.
+        let change = steps.iter().position(|step| {
+            matches!(step, Step::Run(run) if run.root && run.argv != ["cat", K3S_KUBECONFIG])
+        });
+        assert!(
+            release.is_some() && release < change,
+            "{}",
+            Plan(steps.clone())
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn a_k3s_server_already_here_is_read_before_anything_changes() {
         let plan_on = |k3s| {
             plan(
@@ -3798,8 +3827,10 @@ mod tests {
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(here.clone());
         assert_eq!(steps[0], Step::Run(copy));
+        // Helm's hold on the release, through the K3s here's own kubeconfig, before anything changes.
+        assert_eq!(steps[1], Step::Release(Some(here.clone())));
         assert_eq!(
-            steps[1],
+            steps[2],
             Step::K3sHere {
                 kubeconfig: here,
                 flags: k3s_server_flags(Panic::Reboot, AUDIT_DAYS),
@@ -5351,6 +5382,16 @@ mod tests {
             .unwrap()
             .run(&settings)
             .await;
+        // As a rerun on K3s checks, through a copy of K3s's own kubeconfig, which goes with a refusal.
+        let here = dir.join("k3s-here.yaml");
+        fs::copy(settings.kubeconfig.as_ref().unwrap(), &here).unwrap();
+        let refused_here = Plan(vec![Step::Release(Some(here.clone()))])
+            .run(&Settings {
+                kubeconfig: None,
+                ..settings.clone()
+            })
+            .await;
+        let copy_left = here.exists();
         let _ = helm_output(&settings, &["uninstall", "stuck", "--no-hooks"]);
         let _ = Api::<k8s_openapi::api::core::v1::Namespace>::all(client)
             .delete(namespace, &kube::api::DeleteParams::default())
@@ -5368,6 +5409,17 @@ mod tests {
                 "helm uninstall stuck --namespace {namespace} --kubeconfig "
             )),
             "{refused}"
+        );
+        let refused_here = refused_here.unwrap_err();
+        assert!(
+            refused_here.contains(&format!(
+                "Helm holds release stuck in {namespace} as pending-install"
+            )),
+            "{refused_here}"
+        );
+        assert!(
+            !copy_left,
+            "the copy of the kubeconfig stayed after the refusal"
         );
     }
 

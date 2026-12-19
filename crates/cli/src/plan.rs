@@ -694,8 +694,9 @@ pub enum Step {
     /// Says what the next Helm upgrade downloads, and stops unless it fits.
     Fits(Box<Fits>),
     /// Stops if Helm holds the release pending, from an install, upgrade, or rollback that
-    /// stopped partway, which Helm then refuses to change.
-    Release,
+    /// stopped partway, which Helm then refuses to change; through the kubeconfig given, as the
+    /// K3s already here's copy before K3s's installer restarts it, else the install's.
+    Release(Option<PathBuf>),
     /// Root sets the kernel's settings back to what they were before l8s install or join changed
     /// them, unless a kubelet still runs.
     Kernel,
@@ -723,7 +724,7 @@ impl Step {
             | Step::K3sHere { .. }
             | Step::Removes(_)
             | Step::Fits(_)
-            | Step::Release => "check",
+            | Step::Release(_) => "check",
             Step::Write { .. }
             | Step::RegistryCa(_)
             | Step::Save { .. }
@@ -769,9 +770,14 @@ impl fmt::Display for Step {
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
             ),
-            Step::Release => write!(
+            Step::Release(None) => write!(
                 f,
                 "stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway"
+            ),
+            Step::Release(Some(kubeconfig)) => write!(
+                f,
+                "stop if Helm, through {}, holds the release pending, from an install, upgrade, or rollback that stopped partway",
+                kubeconfig.display()
             ),
             Step::K3sHere { kubeconfig, .. } => write!(
                 f,
@@ -942,7 +948,19 @@ impl Plan {
                     fits.check(client.clone().ok_or("no client")?, settings)
                         .await?;
                 }
-                Step::Release => check_release(settings)?,
+                Step::Release(None) => check_release(settings)?,
+                Step::Release(Some(kubeconfig)) => {
+                    let checked = check_release(&Settings {
+                        kubeconfig: Some(kubeconfig.clone()),
+                        context: None,
+                        ..settings.clone()
+                    });
+                    // The copy of K3s's own kubeconfig goes with a refusal, as the K3s check deletes it.
+                    if checked.is_err() {
+                        let _ = fs::remove_file(kubeconfig);
+                    }
+                    checked?;
+                }
                 Step::Kernel => restore_kernel()?,
                 Step::JoinFirewall => delete_join_firewall_rules()?,
                 Step::Kube(kube) => {

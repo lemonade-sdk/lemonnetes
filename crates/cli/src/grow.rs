@@ -654,7 +654,7 @@ mod tests {
         let at = |wanted: fn(&Step) -> bool| planned.0.iter().rposition(wanted).unwrap();
         let stop = at(|s| matches!(s, Step::Kube(Kube::ScaleToZero { .. })));
         assert!(at(|s| matches!(s, Step::Fits(_))) < stop, "{planned}");
-        assert!(at(|s| matches!(s, Step::Release)) < stop, "{planned}");
+        assert!(at(|s| matches!(s, Step::Release(_))) < stop, "{planned}");
         assert_eq!(
             stop + 1,
             at(|s| matches!(s, Step::HelmUpgrade(_))),
