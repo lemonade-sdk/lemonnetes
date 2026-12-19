@@ -42,41 +42,29 @@ What Lemonnetes defends in each area, and the stated risks that remain. [Threat 
 
 **Accepted,** in every release: what clients fetch from the URLs in answers; a workstation owner reading and altering what the workstation serves, and with several hosts, every label served anywhere ([assumption 1](#what-it-trusts)); and a malicious cluster admin.
 
-## What it protects
+## Your data: where it lives, who reads it, and how to erase it
 
-- **Conversations:** prompts, answers, and tool results. They live in memory in flight, and only apps keep them, such as Open WebUI and an agent's workspace ([where they go](#where-your-data-goes-and-how-long-it-stays)); on disk otherwise only as an engine's core dump, where `core_pattern` pipes cores to a handler that ignores the pod's core limit of 0 (systemd-coredump honors it). The sender, the label's engine, the gateway, the host's root, and Open WebUI's admins can read them.
-- **State derived from them:** prompt caches, KV caches, GPU memory, and engine logs, in the label's engine and the GPU. Others at the label can test a guessed prompt against its cache.
-- **Credentials:** people's keys, Lemonade's two keys, the gateway's CA and TLS key, and service account tokens. People's keys are kept only as SHA-256 hashes, as Sessions' names, and in plaintext only on their client, in their workspace, and once on the issuing operator's terminal. Lemonade's keys sit in a Secret and its pod's environment, which every engine inherits; the `api-key` also in the gateway, and with Lemonade's PodMonitor, Prometheus. A workspace's key sits in its Secret and container, and anyone who can create a pod or Deployment in the workspace namespace reads every workspace's key.
-- **Policy:** Users, Sessions, Models, ModelDeployments, and Tools, objects in etcd that admins and operators reach through RBAC; and the audit trail, the gateway's lines, which anyone reading its pod logs reads, and the API server's [audit log](#the-clusters-own-hardening), which root on the K3s server reads.
-- **Availability:** the front door, one gateway replica; people's response times, the engines' slots and the GPU's memory; and a workstation owner's own use of the host's CPU.
-- **Integrity of models and software:** model files pinned by SHA-256, and a `vllm` model's snapshot by its commit too, except `flm` models, approved by name; images by digest. Only the download Job, the release workflow, and admins change them.
-- **Agents' workspaces:** a persistent volume each, on the host's disk, for the workspace's agent and Coder. On K3s's local-path storage, a deleted volume's files stay on disk, not overwritten.
-- **A workstation owner's own data:** home directory, SSH keys, and VPN credentials, on the host outside every pod. The owner, cluster admins, and any pod that escapes can read it.
-
-## Where your data goes, and how long it stays
+The operator is the controller of the people's data Lemonnetes holds, and owns its lawful basis, its records, and any impact assessment. No data leaves the operator's hardware for inference: Lemonade runs offline, and its pod reaches no network. [Back up and restore](playbooks/lemonade-on-kubernetes.md#back-up-and-restore) says which of it a backup keeps.
 
 The gateway and the label's engine hold a prompt and its answer only in memory, until the request ends. No log, audit line, event, or metric holds either, but for two cases below, as [CI checks](../tests/e2e) across every pod's log in the release and the code runner's sandboxes, with tool calls and keys too. The chart refuses the log levels at which Lemonade and llama-server log requests and answers: Lemonade's `debug` and `trace`, and llama-server's verbosity past trace, a log file, or a directory of prompts. The gateway refuses requests llama-server or Lemonade would log as they refused them ([field rules](design.md#field-rules-per-route)), a `grammar`, which llama-server prints whole if it can't parse it, and media from anywhere but inline, whose address llama-server logs.
 
 Two cases remain, at llama-server's default verbosity, which Lemonade passes into the pod's log: an answer its chat-format parser can't read, which it logs from where the parser stopped, as a [warning](https://github.com/ggml-org/llama.cpp/blob/b12973/common/chat.cpp#L1977); and a JSON schema, of a tool's parameters or a response format, with a `pattern` it can't convert, which it [prints](https://github.com/ggml-org/llama.cpp/blob/b12973/common/json-schema-to-grammar.cpp#L1052) at any verbosity, or a `$ref` it can't resolve, which it names in its error.
 
-Two things keep a conversation longer:
-
-- **The engine's prompt cache** keeps a prompt as cached tokens after its request ends: a repeat at the same label reuses all but one of them, as CI checks.
-- **Claude Code** keeps each session's transcript, prompts and answers included, under `~/.claude/projects` on the workspace's home volume. `coder stop` keeps the volume, and deleting the workspace deletes it.
-
-A code runner call's program and output end with the call and its sandbox, and Coder's database keeps nothing sent through `coder ssh`. Open WebUI's and image generation's data aren't traced yet.
-
-## Personal data
-
-The operator is the controller of the people's data Lemonnetes holds, and owns its lawful basis, its records, and any impact assessment. No data leaves the operator's hardware for inference: Lemonade runs offline, and its pod reaches no network. [Back up and restore](playbooks/lemonade-on-kubernetes.md#back-up-and-restore) says which of it a backup keeps.
-
-- **Their User,** by name, with their clearance, until removed. Export it with `kubectl -n lemonade get user alice -o yaml`; `l8s user remove alice` erases it and closes every key of alice's at once.
-- **Their keys,** as Sessions: each key's SHA-256, label, and expiry, until closed or expired, at most `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` shows them. A key written into a Secret stays there after it closes: delete the Secret, such as a workspace's `l8s-key-<Coder ID>` in `agents`.
-- **The gateway's [audit lines](design.md#audit):** the User's and Session's UIDs, the label, model, engine, and node, a tool call's tool, and whether the answer was delivered; no content and no client address. They stay in the gateway's pod log, 5 files of 10 MiB by default, or for your log collector's retention. Note the User's UID, `kubectl -n lemonade get user alice -o jsonpath='{.metadata.uid}'`, then search the gateway's log for it, as [When something goes wrong](#when-something-goes-wrong) shows. The lines go with rotation, or by the collector's tools.
+- **Conversations in flight:** prompts, answers, and tool results. The sender, the label's engine, the gateway, and the host's root can read them. On disk only as an engine's core dump, where `core_pattern` pipes cores to a handler that ignores the pod's core limit of 0 (systemd-coredump honors it). A code runner call's program and output end with the call and its sandbox, and Coder's database keeps nothing sent through `coder ssh`.
+- **Recent prompts,** as cached tokens in their label's engine: a repeat at the same label reuses all but one of them, as CI checks, so others at the label can test a guessed prompt. The KV cache, GPU memory, and engine logs hold state derived from them too. They stay in memory while a slot keeps them; `kubectl -n lemonade rollout restart deploy/lemonade` clears every engine's.
+- **Users,** by name, with their clearance, until removed, in etcd with Sessions, Models, ModelDeployments, and Tools, which admins and operators reach through RBAC. Export one with `kubectl -n lemonade get user alice -o yaml`; `l8s user remove alice` erases it and closes every key of alice's at once.
+- **People's keys,** as Sessions: each key's SHA-256, as its name, with its label and expiry, until closed or expired, at most `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` shows them. In plaintext, a key is only on its client, in its workspace, and once on the issuing operator's terminal. A workspace's key sits in its Secret and container, and anyone who can create a pod or Deployment in the workspace namespace reads every workspace's key. A key written into a Secret stays there after it closes: delete the Secret, such as a workspace's `l8s-key-<Coder ID>` in `agents`.
+- **Other credentials:** Lemonade's two keys sit in a Secret and its pod's environment, which every engine inherits; the `api-key` also in the gateway, and with Lemonade's PodMonitor, Prometheus. The gateway's CA and TLS key, and service account tokens, sit in Secrets.
+- **The gateway's [audit lines](design.md#audit):** the User's and Session's UIDs, the label, model, engine, and node, a tool call's tool, and whether the answer was delivered; no content and no client address. Anyone reading its pod logs reads them. They stay in the gateway's pod log, 5 files of 10 MiB by default, or for your log collector's retention. Note the User's UID, `kubectl -n lemonade get user alice -o jsonpath='{.metadata.uid}'`, then search the gateway's log for it, as [When something goes wrong](#when-something-goes-wrong) shows. The lines go with rotation, or by the collector's tools.
 - **The API server's [audit log](#the-clusters-own-hardening):** who changed which object, naming Users and Sessions, never a body, for 14 days by default (`l8s install --audit-days` changes it), set by K3s's `audit-log-maxage`, and by `audit-log-maxbackup` files of `audit-log-maxsize`, 100 MB, enough for twice an idle install's 0.076 GB a day. Root on the K3s server reads it; the files go with rotation.
-- **Recent prompts,** as cached tokens in their label's engine, in memory while a slot keeps them. `kubectl -n lemonade rollout restart deploy/lemonade` clears every engine's.
-- **Open WebUI's account and every chat,** in plaintext, on its volume with no expiry. The person exports or deletes their own chats; deleting the install's namespace deletes its volume, as [Open WebUI](playbooks/connect-apps.md#open-webui) says.
-- **Coder's account, and a workspace's home volume,** Claude Code's transcripts included, until deleted. The image sets Claude Code's [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) to 30, but its sweep deleted no older transcripts in our tests, so don't rely on it. `coder delete <workspace>` deletes its volume, and `coder users delete <name>` the account; to erase only the transcripts, delete the workspace's `~/.claude/projects`. On local-path storage, a deleted volume's files stay on disk.
+- **Open WebUI's account and every chat,** in plaintext, on its volume with no expiry, which its admins read. The person exports or deletes their own chats; deleting the install's namespace deletes its volume, as [Open WebUI](playbooks/connect-apps.md#open-webui) says.
+- **Coder's account, and a workspace's home volume,** a persistent volume on the host's disk, for the workspace's agent and Coder. Claude Code keeps each session's transcript, prompts and answers included, under `~/.claude/projects` there. `coder stop` keeps the volume. The image sets Claude Code's [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) to 30, but its sweep deleted no older transcripts in our tests, so don't rely on it. `coder delete <workspace>` deletes its volume, and `coder users delete <name>` the account; to erase only the transcripts, delete the workspace's `~/.claude/projects`. On K3s's local-path storage, a deleted volume's files stay on disk, not overwritten.
+- **A workstation owner's own data:** home directory, SSH keys, and VPN credentials, on the host outside every pod. The owner, cluster admins, and any pod that escapes can read it.
+
+Open WebUI's and image generation's data aren't traced yet. Beyond data, Lemonnetes protects:
+
+- **Availability:** the front door, one gateway replica; people's response times, the engines' slots and the GPU's memory; and a workstation owner's own use of the host's CPU.
+- **Integrity of models and software:** model files pinned by SHA-256, and a `vllm` model's snapshot by its commit too, except `flm` models, approved by name; images by digest. Only the download Job, the release workflow, and admins change them.
 
 ## What it trusts
 
@@ -101,82 +89,23 @@ These are assumptions, not defenses; each states what follows if it fails.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/trust-boundaries.dark.svg">
-  <img alt="Numbered badges mark the 14 boundaries, as the sections below number them. Outside the cluster: clients, operators and admins, and the internet. 1: clients and the gateway, with control. 2: control and the API server. 3: the gateway and the Lemonade pod. 4: engines of different labels in the pod. 5: processes sharing the GPU. 6: a workspace, in its namespace, and the gateway. 7: the workspace and Coder's control plane. 8: operators and the API server. 9: the download Job, which fetches from the internet, and Lemonade. 10: answers back to the client. 11: the gateway and agentgateway, which serves the code runner and the docs fetcher. 12: the code runner and its sandboxes, one per call, in their own namespace. 13: the docs fetcher and its egress proxy to the internet. 14: with several hosts, a joined host and the tags it isn't trusted for." src="assets/trust-boundaries.light.svg" width="720">
+  <img alt="Numbered badges mark the 14 boundaries, as the list below numbers them. Outside the cluster: clients, operators and admins, and the internet. 1: clients and the gateway, with control. 2: control and the API server. 3: the gateway and the Lemonade pod. 4: engines of different labels in the pod. 5: processes sharing the GPU. 6: a workspace, in its namespace, and the gateway. 7: the workspace and Coder's control plane. 8: operators and the API server. 9: the download Job, which fetches from the internet, and Lemonade. 10: answers back to the client. 11: the gateway and agentgateway, which serves the code runner and the docs fetcher. 12: the code runner and its sandboxes, one per call, in their own namespace. 13: the docs fetcher and its egress proxy to the internet. 14: with several hosts, a joined host and the tags it isn't trusted for." src="assets/trust-boundaries.light.svg" width="720">
 </picture>
 
-### 1. Clients and the gateway
-
-- TLS, with clients checking the name, and a key per person, stored as its hash.
-- [Field rules](design.md#field-rules-per-route) on every route, and caps before the key check.
-- Only `invalid_api_key` for a missing or invalid key; the route list, allowed methods, and readiness are public.
-
-### 2. Control and the API server
-
-- Control's RBAC, whose writes to pods an admission policy keeps to Lemonade's, to two annotations and a memory request no lower than the chart's.
-- Decisions from watched caches, refused when stale.
-
-### 3. The gateway and Lemonade
-
-- A NetworkPolicy that admits only the gateway, which no host's static pod can pass for.
-- Lemonade's `api-key`, one per install, shared by every host's Lemonade.
-- Exact-label routing.
-
-### 4. Engines of different labels in the Lemonade pod
-
-- A process per engine, nothing more, behind one `lemond` that parses every label's requests.
-
-### 5. Processes sharing the GPU
-
-- `radv_clear_lds=true` on Vulkan.
-- `enforce_isolation` on amdgpu, which a Lemonade pod given a GPU checks where its engines serve more than one label.
-- No weights shared between engines.
-
-### 6. A workspace and everything else
-
-- Restricted Pod Security and its own user namespace.
-- Egress only to the gateway and Coder, with no DNS server.
-
-### 7. Coder's control plane and the workspaces
-
-- A ServiceAccount limited to the workspace namespace, which admits only restricted pods.
-- Coder's own accounts or OIDC.
-
-### 8. Operators and the API server
-
-- RBAC, and an [admission policy](design.md#a-key-per-person) that lets only `l8s:operators`, and whoever may impersonate it, such as a cluster admin, create Sessions, each owned by one User.
-- Clearance checked at issue and at every decision.
-- The API server's audit log.
-
-### 9. The internet and Lemonade
-
-- Egress only for the download Job, which checks each file's pin, as Lemonade's pod does again.
-- Lemonade offline, with all egress denied and without the LAN beacon; its settings from values at each start, so nothing saved through it lasts.
-- Its models' volume read-only.
-
-### 10. Answers and the client
-
-- The label header, which an engine can't forge, since the gateway copies only `Content-Type` and `Cache-Control` from Lemonade's headers.
-- Lemonade's JSON error bodies pass through as written, naming the key's own engine and its backend's details.
-
-### 11. The gateway and agentgateway
-
-- The `l8s-tags` header, set only by the gateway.
-- Control's decision on each `tools/call`.
-
-### 12. The code runner and its sandboxes
-
-- Their own restricted namespace, denying all traffic.
-- The runner's Role there alone, to claim and delete SandboxClaims, read Sandboxes, and exec in pods.
-- A sandbox per call, cut off before use and deleted after.
-
-### 13. The docs fetcher and the internet
-
-- The fetcher's host list, enforced again by [an egress proxy and NetworkPolicies](design.md#the-docs-fetcher).
-
-### 14. With several hosts, a host and the tags it isn't trusted for
-
-- Node labels only a cluster admin sets.
-- Pods holding keys pinned to the K3s server, and static pods' mirrors refused.
+1. **Clients and the gateway:** TLS, with clients checking the name; a key per person, stored as its hash; [field rules](design.md#field-rules-per-route) on every route; and caps before the key check. A missing or invalid key gets only `invalid_api_key`; the route list, allowed methods, and readiness are public.
+2. **Control and the API server:** control's RBAC, whose writes to pods an admission policy keeps to Lemonade's, to two annotations and a memory request no lower than the chart's; and decisions from watched caches, refused when stale.
+3. **The gateway and Lemonade:** a NetworkPolicy that admits only the gateway, which no host's static pod can pass for; Lemonade's `api-key`, one per install, shared by every host's Lemonade; and exact-label routing.
+4. **Engines of different labels in the Lemonade pod:** a process per engine, nothing more, behind one `lemond` that parses every label's requests.
+5. **Processes sharing the GPU:** `radv_clear_lds=true` on Vulkan; `enforce_isolation` on amdgpu, which a Lemonade pod given a GPU checks where its engines serve more than one label; and no weights shared between engines.
+6. **A workspace and everything else:** restricted Pod Security and its own user namespace, with egress only to the gateway and Coder, and no DNS server.
+7. **Coder's control plane and the workspaces:** a ServiceAccount limited to the workspace namespace, which admits only restricted pods; and Coder's own accounts or OIDC.
+8. **Operators and the API server:** RBAC; an [admission policy](design.md#a-key-per-person) that lets only `l8s:operators`, and whoever may impersonate it, such as a cluster admin, create Sessions, each owned by one User; clearance checked at issue and at every decision; and the API server's audit log.
+9. **The internet and Lemonade:** egress only for the download Job, which checks each file's pin, as Lemonade's pod does again. Lemonade runs offline, with all egress denied and without the LAN beacon, its settings from values at each start, so nothing saved through it lasts, and its models' volume read-only.
+10. **Answers and the client:** the label header, which an engine can't forge, since the gateway copies only `Content-Type` and `Cache-Control` from Lemonade's headers. Lemonade's JSON error bodies pass through as written, naming the key's own engine and its backend's details.
+11. **The gateway and agentgateway:** the `l8s-tags` header, set only by the gateway, and control's decision on each `tools/call`.
+12. **The code runner and its sandboxes:** their own restricted namespace, denying all traffic; the runner's Role there alone, to claim and delete SandboxClaims, read Sandboxes, and exec in pods; and a sandbox per call, cut off before use and deleted after.
+13. **The docs fetcher and the internet:** the fetcher's host list, enforced again by [an egress proxy and NetworkPolicies](design.md#the-docs-fetcher).
+14. **With several hosts, a host and the tags it isn't trusted for:** node labels only a cluster admin sets; pods holding keys pinned to the K3s server; and static pods' mirrors refused.
 
 Two boundaries have nothing holding them: the host's root and the pods on it, and, beyond Claude Code's own settings, an agent's runs and the workspace files they leave for the next run.
 
