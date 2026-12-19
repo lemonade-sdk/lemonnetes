@@ -4,6 +4,11 @@ Add more computers to one Lemonnetes, behind the same gateway and URL. You need 
 
 The hosts form one K3s cluster over K3s's WireGuard. Each runs its own Lemonade, and pulls models and engine builds as images from the other hosts, or from [zot](https://zotregistry.dev), a registry on the K3s server ([how it works](../design.md#several-hosts)).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/several-hosts.dark.svg">
+  <img alt="Clients reach only the gateway, on the K3s server, which also runs zot, a registry on TCP port 30500, and the download Job, which fetches from the internet and pushes to zot. Each host, the server included, runs its own Lemonade, which the gateway sends requests to. Hosts pull images from each other through K3s's embedded registry, on TCP ports 5001 and 6443, then from zot. Everything between hosts rides WireGuard, on UDP port 51820." src="../assets/several-hosts.light.svg" width="720">
+</picture>
+
 > [!WARNING]
 > **Join only hosts whose owners you'd trust with every label.** Every host's Lemonade takes the same two keys, kept from the others only by NetworkPolicy, so root on any joined host can reach every label. A key per trust group is on the [roadmap](../../ROADMAP.md#several-hosts).
 
