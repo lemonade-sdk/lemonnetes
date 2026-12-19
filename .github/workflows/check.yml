@@ -2330,10 +2330,7 @@ jobs:
           CASE: ${{ matrix.case }}
         run: |
           source .github/scripts/annotate-failures.sh 'one host'
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh k3d l8s-gateway:ci
-          bash .github/scripts/load-image.sh k3d l8s-lemonade:ci
+          bash .github/scripts/load-image.sh k3d gateway lemonade
           install -D -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/l8s"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -3111,10 +3108,7 @@ jobs:
         timeout-minutes: 30
         run: |
           source .github/scripts/annotate-failures.sh 'Argo CD'
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh kind l8s-gateway:ci
-          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          bash .github/scripts/load-image.sh kind gateway lemonade
           bash .github/scripts/argo-cd.sh l8s-gateway:ci l8s-lemonade:ci
 
       - name: Cluster state
@@ -3430,10 +3424,7 @@ jobs:
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "Lemonnetes for ${PLAYBOOK##*/}"
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh kind l8s-gateway:ci
-          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          bash .github/scripts/load-image.sh kind gateway lemonade
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           # A blueprint that sends many requests at once waits for the CPU's slots longer than the gateway's 300 seconds.
