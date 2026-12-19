@@ -4,6 +4,11 @@ What's planned after the first release, and when each item comes in. [docs/desig
 
 The **chat target**: a p99 time to first token of 2.0 s or less for a request a person is waiting on, with an uncached prompt of up to 2K tokens.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/roadmap.dark.svg">
+  <img alt="79 items in 8 themes: the gateway 18, engines and hardware 15, operations 13, tools and agents 11, several hosts 10, Windows 6, tests and internals 5, and docs 1." src="docs/assets/roadmap.light.svg" width="720">
+</picture>
+
 ## Several hosts
 
 - **`l8s leave`, and a new label that needs no `helm upgrade`,** when hosts join and leave without an operator ([proposal](docs/proposals/several-hosts.md)).
