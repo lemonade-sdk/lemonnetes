@@ -1,5 +1,5 @@
 //! The plans `l8s install` and `l8s join` print: `--no-panic-reboot` reaches them, and its absence
-//! keeps K3s's CIS kernel settings; `--no-gpu-isolation` reaches install's; the shell's proxy
+//! keeps K3s's CIS kernel settings; `--no-gpu-isolation` reaches both; the shell's proxy
 //! reaches K3s and the chart's Jobs, with its password hidden.
 #![cfg(target_os = "linux")]
 
@@ -203,23 +203,17 @@ fn join_takes_no_panic_reboot() {
 }
 
 #[test]
-fn install_takes_no_gpu_isolation() {
+fn install_and_join_take_no_gpu_isolation() {
     if !runs_here("systemd", Path::new(SYSTEMD).exists()) {
         return;
     }
     let dir = scratch("install-gpu-isolation");
-    for (flags, step) in [
-        (
-            &["--no-gpu-isolation"][..],
-            "  [sudo]  stop if a pod on this host's Node, of any release, requires GPU isolation;",
-        ),
-        (
-            &[][..],
-            "  [sudo]  if the chart's server-side dry run of the upgrade below marks a Lemonade on this host's Node for GPU isolation:",
-        ),
-    ] {
-        let plan = install(&dir, flags, None);
-        assert!(plan.contains(step), "{plan}");
+    let plan = install(&dir, &["--no-gpu-isolation"], None);
+    assert!(!plan.contains("enforce_isolation < [1"), "{plan}");
+    if joins_here() {
+        let plan = join(&dir, &["--no-gpu-isolation"], None);
+        assert!(!plan.contains("enforce_isolation < [1"), "{plan}");
+        assert!(plan.contains("agent --node-name=host-2"), "{plan}");
     }
     fs::remove_dir_all(&dir).unwrap();
 }

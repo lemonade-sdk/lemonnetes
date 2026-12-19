@@ -361,37 +361,10 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
-{{- $catalog := include "l8s.models" . | fromJsonArray }}
 {{- range $lemonade := $lemonades }}
 {{- /* A ROCm engine leaves its GPU local memory to a ROCm or Vulkan process running beside it, as findings.md
-measured for each, so engines of different labels there need amdgpu to run one process at a time and clear that
-memory between them; whether that also stops a Vulkan reader is untested, so any other label counts. */}}
-{{- $backends := dict }}
-{{- range $catalog }}
-{{- /* Lemonade reads a backend of auto, or none, as unset (recipe_options.cpp, v2026.50.10). */}}
-{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | default "" | toString }}
-{{- if eq $backend "auto" }}
-{{- $backend = "" }}
-{{- end }}
-{{- /* Whatever the host's backend, Lemonade runs Kokoro on the CPU, FastFlowLM on the NPU, and vLLM and
-llama.cpp's HRX fork on ROCm alone (its backends reference, v2026.50.10). */}}
-{{- if eq .recipe "kokoro" }}
-{{- $backend = "cpu" }}
-{{- else if eq .recipe "flm" }}
-{{- $backend = "npu" }}
-{{- else if $backend }}
-{{- else if has .recipe (list "vllm" "llamacpp-hrx") }}
-{{- $backend = "rocm" }}
-{{- else if and (has .recipe (list "whispercpp" "sd-cpp")) (not $lemonade.host) }}
-{{- /* On one host, their own settings pick theirs, else the CPU's under a CPU backend, else Lemonade, as l8s.files has it. */}}
-{{- $backend = dig (get (dict "whispercpp" "whispercpp" "sd-cpp" "sdcpp") .recipe) "backend" "" ($.Values.settings | default dict) | default "" | toString }}
-{{- if or (not $backend) (eq $backend "auto") }}
-{{- $backend = ternary "cpu" "auto" (eq $lemonade.backend "cpu") }}
-{{- end }}
-{{- end }}
-{{- $_ := set $backends .name ($backend | default $lemonade.backend | toString) }}
-{{- end }}
-{{- $rocm := false }}
+measured for each, and an engine's backend can change as it loads, so engines of different labels on a host need
+amdgpu to run one process at a time and clear that memory between them, whatever their backends. */}}
 {{- $labels := dict }}
 {{- range $lemonade.engines }}
 {{- /* An engine serves the tags it's trusted for that its model is approved for, as control routes it. */}}
@@ -403,20 +376,8 @@ llama.cpp's HRX fork on ROCm alone (its backends reference, v2026.50.10). */}}
 {{- end }}
 {{- end }}
 {{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
-{{- if eq (get $backends .model) "rocm" }}
-{{- $rocm = true }}
 {{- end }}
-{{- end }}
-{{- /* Without engines, as without the gateway, Lemonade serves every declared model. */}}
-{{- if not $lemonade.engines }}
-{{- range $catalog }}
-{{- if eq (get $backends .name) "rocm" }}
-{{- $rocm = true }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- $_ := set $lemonade "rocm" $rocm }}
-{{- $_ := set $lemonade "isolated" (and $rocm (gt (len $labels) 1)) }}
+{{- $_ := set $lemonade "isolated" (gt (len $labels) 1) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
 {{- if $lemonade.isolated }}
 {{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}

@@ -189,13 +189,14 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
 /// The udev rule that keeps amdgpu's `enforce_isolation` at 1 on each GPU, from the moment it binds.
 pub const GPU_ISOLATION_RULE: &str = "/etc/udev/rules.d/90-l8s-gpu-isolation.rules";
 /// Why `--no-gpu-isolation` is refused where l8s installs no K3s on this host.
-const NOT_HERE: &str = "--no-gpu-isolation sets up amdgpu for ROCm on the Linux host l8s installs K3s on, and this install runs none; ROCm isn't on Windows";
-/// The rule itself, which l8s install writes there: amdgpu takes one value per partition of a GPU,
-/// so it writes back what the GPU reports with each value 1.
-pub const GPU_ISOLATION_UDEV: &str = "ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
+const NOT_HERE: &str = "--no-gpu-isolation sets up amdgpu on the Linux host l8s installs K3s on, and this install runs none";
+/// The rule's file, which l8s install and join write there, and which l8s removes only as it wrote it:
+/// amdgpu takes one value per partition of a GPU, so the rule writes back what the GPU reports with
+/// each value 1.
+pub const GPU_ISOLATION_UDEV: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
 
-/// Whether amdgpu runs one GPU process at a time on a host whose engines may run on `ROCm`, and
-/// clears the GPU's local memory between them, which `ROCm` leaves for any process running beside it.
+/// Whether amdgpu runs one GPU process at a time on each of this host's GPUs that can, and clears
+/// the GPU's local memory between them, which `ROCm` leaves for any process running beside it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GpuIsolation {
     #[default]
@@ -203,97 +204,91 @@ pub enum GpuIsolation {
     Off,
 }
 
-/// The pod label by which the chart marks a Lemonade that runs `ROCm` engines: `wanted`, of one
-/// label, or `required`, of several, which its pod checks as it starts.
-pub const GPU_ISOLATION_LABEL: &str = "l8s.lemonade-server.ai/gpu-isolation";
-
-/// What a host's Lemonades need of its GPUs, as the chart marks their pods.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Need {
-    #[default]
-    Nothing,
-    Wanted,
-    Required,
-}
-
-impl Need {
-    /// What the Lemonade Deployments in `manifest`, a release's as Helm renders it, need of the
-    /// GPUs of Node `node`: those pinned to it by name, or to no Node.
-    pub fn of(manifest: &str, node: &str) -> Result<Self, String> {
-        let objects: Vec<Option<Value>> = serde_saphyr::from_multiple(manifest)
-            .map_err(|e| format!("the chart's render: {e}"))?;
-        Ok(objects
-            .iter()
-            .flatten()
-            .filter(|object| object.get("kind") == Some(&json!("Deployment")))
-            .filter(|deployment| {
-                let pins: Vec<&Value> = deployment
-                    .pointer("/spec/template/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution/nodeSelectorTerms")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|term| term.get("matchFields")?.as_array())
-                    .flatten()
-                    .filter(|field| field.get("key") == Some(&json!("metadata.name")))
-                    .filter_map(|field| field.get("values"))
-                    .collect();
-                pins.is_empty() || pins.iter().any(|values| values.as_array().is_some_and(|v| v.contains(&json!(node))))
-            })
-            .map(|deployment| {
-                match deployment
-                    .pointer("/spec/template/metadata/labels")
-                    .and_then(|labels| labels.get(GPU_ISOLATION_LABEL))
-                    .and_then(Value::as_str)
-                {
-                    Some("required") => Need::Required,
-                    Some(_) => Need::Wanted,
-                    None => Need::Nothing,
-                }
-            })
-            .max()
-            .unwrap_or_default())
-    }
-}
-
 impl GpuIsolation {
-    /// The steps that turn it on for `gpus`, writing the udev rule that sets each to 1 as it binds,
-    /// and 1 now; or off, where `rule_here`, an earlier install's, 0 now, then the rule removed,
-    /// which marks the reset unfinished until each write succeeds.
-    pub fn steps(self, gpus: &[AmdGpu], rule_here: bool) -> Vec<Step> {
-        let write = |value: &'static str| {
-            gpus.iter().filter_map(move |gpu| {
-                let text = vec![value; gpu.partitions?].join(" ");
-                let mut run = Run::root(["tee".to_owned(), gpu.isolation().display().to_string()]);
-                run.stdin = Some(Input::Bytes {
-                    bytes: format!("{text}\n").into_bytes(),
-                    shown: text,
-                });
-                Some(Step::Run(run))
-            })
+    /// The steps that turn it on for each of `gpus` that can isolate, writing the udev rule that
+    /// sets each to 1 as it binds, and 1 now; or off, where `ours`, the rule l8s wrote, is here, 0
+    /// now, then the rule removed, which marks the reset unfinished until each write succeeds. A GPU
+    /// whose setting can't be read stops the reset, keeping the rule for a later run.
+    pub fn steps(self, gpus: &[AmdGpu], ours: bool) -> Result<Vec<Step>, String> {
+        let write = |value: &'static str, partitions: usize, gpu: &AmdGpu| {
+            let text = vec![value; partitions].join(" ");
+            let mut run = Run::root(["tee".to_owned(), gpu.isolation().display().to_string()]);
+            run.stdin = Some(Input::Bytes {
+                bytes: format!("{text}\n").into_bytes(),
+                shown: text,
+            });
+            Step::Run(run)
         };
         match self {
-            GpuIsolation::On => std::iter::once(root_file(
-                GPU_ISOLATION_RULE,
-                "0644",
-                GPU_ISOLATION_UDEV,
-                "a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds",
-            ))
-            .chain(write("1"))
-            .collect(),
-            GpuIsolation::Off if rule_here => write("0")
-                .chain([Step::Run(Run::root(["rm", "-f", GPU_ISOLATION_RULE]))])
-                .collect(),
-            GpuIsolation::Off => Vec::new(),
+            GpuIsolation::On => {
+                let able: Vec<Step> = gpus
+                    .iter()
+                    .filter_map(|gpu| match gpu.partitions {
+                        Some(Ok(partitions)) if gpu.cleaner => Some(write("1", partitions, gpu)),
+                        _ => None,
+                    })
+                    .collect();
+                if able.is_empty() {
+                    return Ok(Vec::new());
+                }
+                Ok(std::iter::once(root_file(
+                    GPU_ISOLATION_RULE,
+                    "0644",
+                    GPU_ISOLATION_UDEV,
+                    "a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds",
+                ))
+                .chain(able)
+                .collect())
+            }
+            GpuIsolation::Off if ours => {
+                let mut steps = Vec::new();
+                for gpu in gpus {
+                    match &gpu.partitions {
+                        Some(Ok(partitions)) => steps.push(write("0", *partitions, gpu)),
+                        Some(Err(e)) => {
+                            return Err(format!(
+                                "{}: {e}, so l8s keeps {GPU_ISOLATION_RULE} until it can set it to 0",
+                                gpu.isolation().display()
+                            ));
+                        }
+                        None => {}
+                    }
+                }
+                steps.push(Step::Run(Run::root(["rm", "-f", GPU_ISOLATION_RULE])));
+                Ok(steps)
+            }
+            GpuIsolation::Off => Ok(Vec::new()),
         }
     }
+}
+
+/// Whether the udev rule under `root` is the one l8s writes, so l8s may remove it: never one an
+/// admin wrote.
+pub fn gpu_isolation_ours(root: &Path) -> bool {
+    fs::read_to_string(root.join(GPU_ISOLATION_RULE.trim_start_matches('/')))
+        .is_ok_and(|text| text == GPU_ISOLATION_UDEV)
+}
+
+/// What l8s says of `gpus` that can't isolate, if any.
+pub fn gpu_isolation_note(gpus: &[AmdGpu]) -> Option<String> {
+    let unable: Vec<String> = gpus
+        .iter()
+        .filter(|gpu| !matches!(gpu.partitions, Some(Ok(_))) || !gpu.cleaner)
+        .map(|gpu| gpu.device.display().to_string())
+        .collect();
+    (!unable.is_empty()).then(|| format!(
+        "amdgpu offers no enforce_isolation, or no cleaner shader, on {}, so GPU processes there run at once, and Lemonade won't start engines of more than one label on this host: update the kernel and the GPU's firmware",
+        unable.join(", ")
+    ))
 }
 
 /// An amdgpu GPU under sysfs, by its DRM card's device directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmdGpu {
     pub device: PathBuf,
-    /// How many partitions its `enforce_isolation` sets, one value each, if it has one.
-    pub partitions: Option<usize>,
+    /// How many partitions its `enforce_isolation` sets, one value each, if it has one, or why it
+    /// can't be read.
+    pub partitions: Option<Result<usize, String>>,
     /// amdgpu runs its cleaner shader here, as it lists `run_cleaner_shader`: without it,
     /// `enforce_isolation` limits no GPU to one process and clears nothing.
     pub cleaner: bool,
@@ -315,12 +310,17 @@ impl AmdGpu {
                 fs::read_link(device.join("driver"))
                     .is_ok_and(|driver| driver.file_name().is_some_and(|name| name == "amdgpu"))
             })
-            .map(|device| Self {
-                partitions: fs::read_to_string(device.join("enforce_isolation"))
-                    .ok()
-                    .map(|values| values.split_whitespace().count().max(1)),
-                cleaner: device.join("run_cleaner_shader").exists(),
-                device,
+            .map(|device| {
+                let isolation = device.join("enforce_isolation");
+                Self {
+                    partitions: isolation.exists().then(|| {
+                        fs::read_to_string(&isolation)
+                            .map(|values| values.split_whitespace().count().max(1))
+                            .map_err(|e| e.to_string())
+                    }),
+                    cleaner: device.join("run_cleaner_shader").exists(),
+                    device,
+                }
             })
             .collect();
         gpus.sort_by(|a, b| a.device.cmp(&b.device));
@@ -328,18 +328,20 @@ impl AmdGpu {
     }
 }
 
-/// The Node of this host, by the hostname K3s annotates its Node with, among `nodes`.
+/// The Node of this host among `nodes`, by the hostname K3s annotates its Node with, if one alone
+/// has it.
 pub fn local_node(nodes: &[Node], hostname: &str) -> Option<String> {
-    nodes
-        .iter()
-        .find(|node| {
-            node.metadata
-                .annotations
-                .as_ref()
-                .and_then(|annotations| annotations.get("k3s.io/hostname"))
-                .is_some_and(|name| name == hostname)
-        })
-        .and_then(|node| node.metadata.name.clone())
+    let mut matching = nodes.iter().filter(|node| {
+        node.metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get("k3s.io/hostname"))
+            .is_some_and(|name| name == hostname)
+    });
+    match (matching.next(), matching.next()) {
+        (Some(node), None) => node.metadata.name.clone(),
+        _ => None,
+    }
 }
 
 /// The pods among `pods` that still run, by namespace and name.
@@ -361,14 +363,13 @@ pub fn running(pods: &[Pod]) -> Vec<String> {
         .collect()
 }
 
-/// What the GPU isolation steps read of a host: its name, as K3s annotates its Node with it, its
-/// sysfs, and whether an earlier install's udev rule is here.
+/// What `left_steps` reads of a host: its name, as K3s annotates its Node with it, its sysfs, and
+/// whether the udev rule l8s wrote is here.
 #[derive(Debug, Clone)]
 pub struct Here {
     pub hostname: String,
     pub sysfs: PathBuf,
-    /// An earlier install's udev rule is here.
-    pub rule: bool,
+    pub ours: bool,
 }
 
 impl Here {
@@ -379,143 +380,42 @@ impl Here {
                 .trim()
                 .to_owned(),
             sysfs: PathBuf::from("/sys"),
-            rule: Path::new(GPU_ISOLATION_RULE).exists(),
+            ours: gpu_isolation_ours(Path::new("/")),
         })
-    }
-
-    /// This host's Node on the cluster `client` reaches, if it's one of its Nodes.
-    async fn node(&self, client: &Client) -> Result<Option<String>, String> {
-        let nodes = Api::<Node>::all(client.clone())
-            .list(&ListParams::default())
-            .await
-            .map_err(|e| format!("listing Nodes: {e}"))?;
-        Ok(local_node(&nodes.items, &self.hostname))
     }
 }
 
-/// The pods on Node `node` the chart marks with `selector`, a selector of `GPU_ISOLATION_LABEL`,
-/// in every namespace, that still run.
-async fn marked_pods(client: &Client, node: &str, selector: &str) -> Result<Vec<String>, String> {
+/// After an uninstall that keeps K3s, the steps that turn `here`'s GPU isolation off, if l8s turned
+/// it on; or why it stays: a Lemonade pod, of any release, still runs on its Node, or the cluster
+/// can't say which Node is this host's, or what runs there.
+pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, String> {
+    if !here.ours {
+        return Ok(Vec::new());
+    }
+    let cant =
+        |e: String| format!("l8s can't tell whether a Lemonade pod here still needs it: {e}");
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| cant(format!("listing Nodes: {e}")))?;
+    let node = local_node(&nodes.items, &here.hostname)
+        .ok_or_else(|| cant("no one Node of the cluster's is this host's".to_owned()))?;
     let pods = Api::<Pod>::all(client.clone())
         .list(
             &ListParams::default()
-                .labels(selector)
+                .labels("app.kubernetes.io/name=l8s,app.kubernetes.io/component=lemonade")
                 .fields(&format!("spec.nodeName={node}")),
         )
         .await
-        .map_err(|e| format!("listing the pods on Node {node}: {e}"))?;
-    Ok(running(&pods.items))
-}
-
-/// The steps that turn `here`'s GPU isolation on, where `render`, the chart's upgrade as a
-/// server-side dry run, puts a Lemonade on its Node that needs it, refusing GPUs that can't
-/// isolate; or off, unless a pod on its Node requires it, of any release. A host that isn't one of
-/// the cluster's Nodes, as with `--context` elsewhere, keeps its GPUs as they are, and refuses to
-/// turn it off.
-pub async fn isolation_steps(
-    isolation: GpuIsolation,
-    render: &Run,
-    client: &Client,
-    here: &Here,
-) -> Result<Vec<Step>, String> {
-    let Some(node) = here.node(client).await? else {
-        return match isolation {
-            GpuIsolation::On => Ok(Vec::new()),
-            GpuIsolation::Off => Err(format!(
-                "{NOT_HERE}: this host isn't one of the cluster's Nodes"
-            )),
-        };
-    };
-    let gpus = AmdGpu::all(&here.sysfs);
-    match isolation {
-        GpuIsolation::On => {
-            let (program, args) = render.argv.split_first().ok_or("no helm")?;
-            let output = Command::new(program)
-                .args(args)
-                .args(["--dry-run=server", "--output", "json"])
-                .output()
-                .map_err(|e| format!("{program}: {e}"))?;
-            if !output.status.success() {
-                return Err(format!(
-                    "{render} --dry-run=server failed: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ));
-            }
-            let release: Value = serde_json::from_slice(&output.stdout)
-                .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
-            let manifest = release
-                .get("manifest")
-                .and_then(Value::as_str)
-                .ok_or("helm upgrade --dry-run=server printed no manifest")?;
-            if Need::of(manifest, &node)? == Need::Nothing {
-                return Ok(Vec::new());
-            }
-            let unable: Vec<String> = gpus
-                .iter()
-                .filter(|gpu| gpu.partitions.is_none() || !gpu.cleaner)
-                .map(|gpu| gpu.device.display().to_string())
-                .collect();
-            if gpus.is_empty() || !unable.is_empty() {
-                return Err(format!(
-                    "this install runs ROCm engines on this host, but {}, so amdgpu can't keep their GPU local memory from other GPU processes: update the kernel and the GPU's firmware, or pass --no-gpu-isolation to run without it, where Lemonade still refuses ROCm engines of several labels",
-                    if gpus.is_empty() {
-                        "it has no amdgpu GPU".to_owned()
-                    } else {
-                        format!(
-                            "amdgpu offers no enforce_isolation, or no cleaner shader, on {}",
-                            unable.join(", ")
-                        )
-                    }
-                ));
-            }
-            Ok(GpuIsolation::On.steps(&gpus, here.rule))
-        }
-        GpuIsolation::Off => {
-            let required =
-                marked_pods(client, &node, &format!("{GPU_ISOLATION_LABEL}=required")).await?;
-            if !required.is_empty() {
-                return Err(format!(
-                    "--no-gpu-isolation would let ROCm engines of different labels read each other's GPU local memory in {}, which run here until they stop: first give ROCm engines here one label, or run them on Vulkan, in an upgrade of its own",
-                    required.join(", ")
-                ));
-            }
-            Ok(GpuIsolation::Off.steps(&gpus, here.rule))
-        }
-    }
-}
-
-/// Runs this host's `isolation_steps`.
-pub async fn isolate(isolation: GpuIsolation, render: &Run, client: &Client) -> Result<(), String> {
-    for step in isolation_steps(isolation, render, client, &Here::this()?).await? {
-        if let Step::Run(run) = step {
-            run.run()?;
-        }
-    }
-    Ok(())
-}
-
-/// After an uninstall that keeps K3s, the steps that turn `here`'s GPU isolation off, if an earlier
-/// install turned it on; or why it stays: a pod on its Node, of any release, still wants it, or the
-/// cluster can't say.
-pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, String> {
-    if !here.rule {
-        return Ok(Vec::new());
-    }
-    let node = here
-        .node(client)
-        .await
-        .map_err(|e| format!("l8s can't tell whether a pod here still needs it: {e}"))?
-        .ok_or("this host isn't one of the cluster's Nodes, so l8s can't tell whether a pod here still needs it")?;
-    let marked = marked_pods(client, &node, GPU_ISOLATION_LABEL)
-        .await
-        .map_err(|e| format!("l8s can't tell whether a pod here still needs it: {e}"))?;
-    if !marked.is_empty() {
+        .map_err(|e| cant(format!("listing the pods on Node {node}: {e}")))?;
+    let lemonades = running(&pods.items);
+    if !lemonades.is_empty() {
         return Err(format!(
             "{} on this host still run with it",
-            marked.join(", ")
+            lemonades.join(", ")
         ));
     }
-    Ok(GpuIsolation::Off.steps(&AmdGpu::all(&here.sysfs), true))
+    GpuIsolation::Off.steps(&AmdGpu::all(&here.sysfs), true)
 }
 
 /// Runs this host's `left_steps`, or says why it keeps its GPU isolation.
@@ -726,6 +626,10 @@ pub struct Host {
     pub render_gid: Option<u32>,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// This host's amdgpu GPUs.
+    pub gpus: Vec<AmdGpu>,
+    /// The udev rule l8s writes for GPU isolation is here, as l8s wrote it.
+    pub gpu_isolation_ours: bool,
     /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
     pub kernel_before: Option<String>,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
@@ -1121,23 +1025,20 @@ impl Options {
         }
     }
 
-    /// Prints `plan`, with this host's GPU isolation before its upgrade, after its cluster, with
-    /// `dry_run`, or else names its cluster and runs it, and says whether it ran.
+    /// Prints `plan`, an upgrade that leaves this host as it is, after its cluster, with `dry_run`, or
+    /// else names its cluster and runs it, and says whether it ran.
     async fn run_plan(
         &self,
         plan: &Plan,
         installed: &Settings,
         dry_run: bool,
     ) -> Result<bool, String> {
-        let local = !self.no_k3s && Os::this() == Os::Linux && installed.file.k3s.is_some();
-        if !local && self.gpu_isolation == GpuIsolation::Off {
-            return Err(NOT_HERE.to_owned());
+        if self.gpu_isolation == GpuIsolation::Off {
+            return Err(format!(
+                "release {} exists, so this l8s install only upgrades it and leaves the host as it is: run l8s install --no-gpu-isolation on a release that serves one host without --values, or remove {GPU_ISOLATION_RULE} and write 0 to each GPU's enforce_isolation yourself",
+                installed.release
+            ));
         }
-        let plan = if local {
-            plan.with_isolation(self.gpu_isolation)
-        } else {
-            plan.clone()
-        };
         let cluster = self.cluster(installed);
         if dry_run {
             println!("{cluster}");
@@ -1240,12 +1141,24 @@ impl Host {
         } else {
             Existing::default()
         };
+        let gpus = if os == Os::Linux && !options.no_k3s {
+            AmdGpu::all(sysfs)
+        } else {
+            Vec::new()
+        };
+        if options.gpu_isolation == GpuIsolation::On
+            && let Some(note) = gpu_isolation_note(&gpus)
+        {
+            eprintln!("l8s: {note}");
+        }
         Ok(Self {
             os,
             arch: std::env::consts::ARCH,
             login,
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
+            gpus,
+            gpu_isolation_ours: os == Os::Linux && gpu_isolation_ours(Path::new("/")),
             kernel_before: (os == Os::Linux)
                 .then(|| kernel_before(Path::new("/")))
                 .flatten(),
@@ -1652,14 +1565,14 @@ pub fn plan(
             }
         }),
         host.gpu_memory_mib.filter(|_| k3s && !cpu),
-        k3s.then_some(options.gpu_isolation),
     ));
     Ok((Plan(steps), installed))
 }
 
 /// Before K3s starts on its server: the registry's CA, made unless it's there, and K3s's
 /// registries.yaml naming the registry at `registry`, `options.registry_host` or `host`'s address,
-/// so a later join needs no restart of the server; then the image archive for K3s to import, if any.
+/// so a later join needs no restart of the server; then the image archive for K3s to import, if any;
+/// then this host's GPU isolation, as `options` asks.
 fn before_k3s(
     host: &Host,
     options: &Options,
@@ -1679,6 +1592,11 @@ fn before_k3s(
         import.stdin = Some(Input::File(archive.clone()));
         steps.push(Step::Run(import));
     }
+    steps.extend(
+        options
+            .gpu_isolation
+            .steps(&host.gpus, host.gpu_isolation_ours)?,
+    );
     Ok(steps)
 }
 
@@ -1753,8 +1671,7 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options) -> Result<(), String
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
 /// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy`, the proxy and
-/// its values file, which Helm reads first; `isolation`, where the cluster is this host's K3s, this
-/// host's GPU isolation, just before the chart.
+/// its values file, which Helm reads first.
 fn chart_steps(
     installed: &Settings,
     chart: String,
@@ -1762,7 +1679,6 @@ fn chart_steps(
     proxy: Option<(&Path, &Proxy)>,
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
-    isolation: Option<GpuIsolation>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     steps.push(Step::Kube(Kube::WaitNode));
@@ -1823,10 +1739,7 @@ fn chart_steps(
         &installed.namespace,
     )));
     steps.extend(rollout_steps(installed));
-    match isolation {
-        Some(isolation) => Plan(steps).with_isolation(isolation).0,
-        None => steps,
-    }
+    steps
 }
 
 /// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
@@ -2769,6 +2682,8 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
+            gpus: Vec::new(),
+            gpu_isolation_ours: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: Some(64_042),
@@ -2807,32 +2722,57 @@ mod tests {
         );
     }
 
+    fn halo() -> Vec<AmdGpu> {
+        vec![AmdGpu {
+            device: PathBuf::from("/sys/class/drm/card1/device"),
+            partitions: Some(Ok(1)),
+            cleaner: true,
+        }]
+    }
+
     #[cfg(unix)]
     #[test]
-    fn no_gpu_isolation_turns_it_off_before_the_chart_unless_a_pod_here_requires_it() {
+    fn an_install_isolates_each_gpu_that_can_from_now_and_from_each_boot_whatever_its_engines() {
+        let host = Host {
+            gpus: halo(),
+            ..linux()
+        };
         let options = Options {
             cpu: true,
-            gpu_isolation: GpuIsolation::Off,
             ..Options::default()
         };
-        let planned = plan(&linux(), &options, &linux_settings(local_chart()), None)
+        let planned = plan(&host, &options, &linux_settings(local_chart()), None)
             .unwrap()
             .0;
-        golden("install-linux-no-gpu-isolation", &planned);
-        let at = planned
-            .0
-            .iter()
-            .position(|step| {
-                matches!(
-                    step,
-                    Step::GpuIsolation {
-                        isolation: GpuIsolation::Off,
-                        ..
-                    }
-                )
-            })
-            .unwrap();
-        assert!(matches!(&planned.0[at + 1], Step::Helm(run) if run.argv[1] == "upgrade"));
+        golden("install-linux-gpu-isolation", &planned);
+        assert!(
+            planned.to_string().contains(&format!(
+                "[sudo]  sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]\n  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [1]\n"
+            )),
+            "{planned}"
+        );
+        let off = Host {
+            gpu_isolation_ours: true,
+            ..host
+        };
+        let undone = plan(
+            &off,
+            &Options {
+                gpu_isolation: GpuIsolation::Off,
+                ..options
+            },
+            &linux_settings(local_chart()),
+            None,
+        )
+        .unwrap()
+        .0;
+        golden("install-linux-no-gpu-isolation", &undone);
+        assert!(
+            undone.to_string().contains(&format!(
+                "[sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]\n  [sudo]  sudo rm -f {GPU_ISOLATION_RULE}\n"
+            )),
+            "{undone}"
+        );
     }
 
     #[cfg(unix)]
@@ -2916,90 +2856,6 @@ mod tests {
         assert!(!kept.contains("disable --now"), "{kept}");
     }
 
-    /// The chart's Lemonade Deployments, rendered by real Helm with `values` on Node `host-1`.
-    fn lemonades(values: &[&str]) -> String {
-        let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-        let output = {
-            let _fork = FORK.lock().unwrap();
-            Command::new("helm")
-                .arg("template")
-                .arg("lemonade")
-                .arg(&chart)
-                .args([
-                    "--kube-version",
-                    "1.37.0",
-                    "--show-only",
-                    "templates/deployment.yaml",
-                ])
-                .args(["--set", "gateway.image=l8s-gateway:test"])
-                .args([
-                    "--set-json",
-                    r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#,
-                ])
-                .args([
-                    "--set-json",
-                    "deviceGroups=[992]",
-                    "--set-json",
-                    r#"models=["Qwen3-0.6B-GGUF"]"#,
-                ])
-                .args(values.iter().flat_map(|value| ["--set-json", value]))
-                .output()
-                .unwrap()
-        };
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_chart_s_mark_on_a_lemonade_pinned_here_or_nowhere_says_what_this_host_s_gpus_need() {
-        let engines = |tags: &[&str]| {
-            format!(
-                "engines={}",
-                json!(
-                    tags.iter()
-                        .enumerate()
-                        .map(|(i, tag)| json!({
-                            "name": format!("e{i}"),
-                            "model": "Qwen3-0.6B-GGUF",
-                            "tags": if tag.is_empty() { json!([]) } else { json!([tag]) },
-                            "ctxSize": 4096,
-                        }))
-                        .collect::<Vec<_>>()
-                )
-            )
-        };
-        let two = engines(&["", "finance"]);
-        let one = engines(&["", ""]);
-        for (backend, engines, node, need) in [
-            ("rocm", &two, "host-1", Need::Required),
-            ("rocm", &one, "host-1", Need::Wanted),
-            ("vulkan", &two, "host-1", Need::Nothing),
-            ("rocm", &two, "host-2", Need::Nothing),
-        ] {
-            let manifest = lemonades(&[
-                "gateway.enabled=true",
-                &format!("backend={}", json!(backend)),
-                r#"node="host-1""#,
-                engines,
-            ]);
-            assert_eq!(
-                Need::of(&manifest, node).unwrap(),
-                need,
-                "{backend} {engines} {node}"
-            );
-        }
-        // A Lemonade pinned to no Node may run on this one.
-        let unpinned = lemonades(&[r#"backend="rocm""#, "gateway.enabled=false"]);
-        assert!(!unpinned.contains("metadata.name"), "{unpinned}");
-        assert_eq!(Need::of(&unpinned, "host-9").unwrap(), Need::Wanted);
-        assert_eq!(Need::of("", "host-1").unwrap(), Need::Nothing);
-    }
-
     /// A sysfs tree under `root` with a DRM card per `(name, driver, isolation, cleaner)`.
     fn sysfs(root: &Path, cards: &[(&str, &str, Option<&str>, bool)]) -> PathBuf {
         let sysfs = root.join("sys");
@@ -3022,7 +2878,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn each_amdgpu_gpu_is_found_by_its_driver_with_its_partitions_and_cleaner_shader() {
+    fn each_amdgpu_gpu_is_found_by_its_driver_and_isolated_if_it_can_be() {
         let root = std::env::temp_dir().join(format!("l8s-amdgpu-{}", std::process::id()));
         let sysfs = sysfs(
             &root,
@@ -3030,58 +2886,108 @@ mod tests {
                 ("card0", "amdgpu", Some("0 0\n"), true),
                 ("card1", "i915", None, false),
                 ("card2", "amdgpu", None, false),
+                ("card3", "amdgpu", Some("0\n"), false),
             ],
         );
         fs::create_dir_all(sysfs.join("class/drm/card0-DP-1")).unwrap();
         let gpus = AmdGpu::all(&sysfs);
-        fs::remove_dir_all(&root).unwrap();
+        let card = |n: u8| sysfs.join(format!("class/drm/card{n}/device"));
         assert_eq!(
             gpus,
             [
                 AmdGpu {
-                    device: sysfs.join("class/drm/card0/device"),
-                    partitions: Some(2),
-                    cleaner: true,
+                    device: card(0),
+                    partitions: Some(Ok(2)),
+                    cleaner: true
                 },
                 AmdGpu {
-                    device: sysfs.join("class/drm/card2/device"),
+                    device: card(2),
                     partitions: None,
-                    cleaner: false,
+                    cleaner: false
+                },
+                AmdGpu {
+                    device: card(3),
+                    partitions: Some(Ok(1)),
+                    cleaner: false
                 },
             ]
         );
-        let shown = |steps: Vec<Step>| steps.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let card0 = sysfs.join("class/drm/card0/device/enforce_isolation");
+        let shown = |steps: Result<Vec<Step>, String>| {
+            steps.map(|steps| steps.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        let isolation = |n: u8| card(n).join("enforce_isolation").display().to_string();
         assert_eq!(
             shown(GpuIsolation::On.steps(&gpus, false)),
-            [
+            Ok(vec![
                 format!(
                     "sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]"
                 ),
-                format!("sudo tee {} < [1 1]", card0.display()),
-            ]
+                format!("sudo tee {} < [1 1]", isolation(0)),
+            ])
+        );
+        let note = gpu_isolation_note(&gpus).unwrap();
+        assert!(
+            note.contains(&format!("{}, {}", card(2).display(), card(3).display())),
+            "{note}"
+        );
+        assert_eq!(gpu_isolation_note(&gpus[..1]), None);
+        assert_eq!(
+            shown(GpuIsolation::On.steps(&gpus[1..], false)),
+            Ok(Vec::new())
         );
         assert_eq!(
             shown(GpuIsolation::Off.steps(&gpus, true)),
-            [
-                format!("sudo tee {} < [0 0]", card0.display()),
+            Ok(vec![
+                format!("sudo tee {} < [0 0]", isolation(0)),
+                format!("sudo tee {} < [0]", isolation(3)),
                 format!("sudo rm -f {GPU_ISOLATION_RULE}"),
-            ]
+            ])
         );
-        assert_eq!(GpuIsolation::Off.steps(&gpus, false), Vec::new());
+        assert_eq!(shown(GpuIsolation::Off.steps(&gpus, false)), Ok(Vec::new()));
+        // A setting that can't be read keeps the rule, for a run that can reset it.
+        let unreadable = [AmdGpu {
+            partitions: Some(Err("Permission denied".to_owned())),
+            ..gpus[0].clone()
+        }];
+        assert!(
+            GpuIsolation::Off
+                .steps(&unreadable, true)
+                .unwrap_err()
+                .contains("l8s keeps")
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
-    fn this_host_s_node_is_the_one_k3s_annotates_with_its_hostname_and_only_running_pods_count() {
+    fn only_the_rule_l8s_wrote_is_l8s_s_to_remove() {
+        let root = std::env::temp_dir().join(format!("l8s-rule-{}", std::process::id()));
+        let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
+        fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        assert!(!gpu_isolation_ours(&root));
+        fs::write(&rule, GPU_ISOLATION_UDEV.lines().nth(1).unwrap()).unwrap();
+        assert!(!gpu_isolation_ours(&root));
+        fs::write(&rule, GPU_ISOLATION_UDEV).unwrap();
+        assert!(gpu_isolation_ours(&root));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn this_host_s_node_is_the_one_alone_k3s_annotates_with_its_hostname_and_running_pods_count() {
         let node = |name: &str, hostname: &str| -> Node {
             serde_json::from_value(
                 json!({"metadata": {"name": name, "annotations": {"k3s.io/hostname": hostname}}}),
             )
             .unwrap()
         };
-        let nodes = [node("host-1", "server"), node("host-2", "workstation")];
+        let nodes = [
+            node("host-1", "server"),
+            node("host-2", "workstation"),
+            node("host-3", "twin"),
+            node("host-4", "twin"),
+        ];
         assert_eq!(local_node(&nodes, "workstation").as_deref(), Some("host-2"));
         assert_eq!(local_node(&nodes, "laptop"), None);
+        assert_eq!(local_node(&nodes, "twin"), None);
         let pod = |name: &str, phase: &str| -> Pod {
             serde_json::from_value(json!({"metadata": {"namespace": "lemonade", "name": name}, "status": {"phase": phase}}))
                 .unwrap()
@@ -3097,8 +3003,8 @@ mod tests {
         );
     }
 
-    /// A client of the test cluster `L8S_KUBECONFIG` names, and its path.
-    async fn test_cluster() -> (Client, String) {
+    /// A client of the test cluster `L8S_KUBECONFIG` names.
+    async fn test_cluster() -> Client {
         let path = std::env::var("L8S_KUBECONFIG")
             .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let config = kube::Config::from_custom_kubeconfig(
@@ -3107,13 +3013,13 @@ mod tests {
         )
         .await
         .unwrap();
-        (Client::try_from(config).unwrap(), path)
+        Client::try_from(config).unwrap()
     }
 
-    /// A pod in `namespace` on Node `node`, marked as the chart marks Lemonade's for `need`.
-    async fn marked_pod(client: &Client, namespace: &str, node: &str, need: &str) -> String {
+    /// A pod in `namespace` on Node `node`, labeled as the chart labels Lemonade's.
+    async fn lemonade_pod(client: &Client, namespace: &str, node: &str) -> String {
         let pod: Pod = serde_json::from_value(json!({
-            "metadata": {"name": format!("lemonade-{need}"), "labels": {GPU_ISOLATION_LABEL: need}},
+            "metadata": {"name": "lemonade", "labels": {"app.kubernetes.io/name": "l8s", "app.kubernetes.io/component": "lemonade"}},
             "spec": {"nodeName": node, "containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}]},
         }))
         .unwrap();
@@ -3141,247 +3047,115 @@ mod tests {
             .unwrap();
     }
 
-    /// A test cluster with one Node, which takes a host name of the test's, as K3s annotates its
-    /// Node with its host's, two namespaces, a release's and another's, and a sysfs with one GPU.
-    struct GpuCluster {
-        client: Client,
-        kubeconfig: String,
-        node: String,
-        hostname: String,
-        release: String,
-        other: String,
-        root: PathBuf,
-    }
-
-    impl GpuCluster {
-        async fn start() -> Self {
-            use k8s_openapi::api::core::v1::Namespace;
-            use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-            use kube::api::{DeleteParams, Patch, PatchParams};
-            use kube::runtime::wait::{await_condition, conditions};
-            let (client, kubeconfig) = test_cluster().await;
-            let apply = PatchParams::apply("l8s-cli-test").force();
-            let crds = Api::<CustomResourceDefinition>::all(client.clone());
-            for definition in control::crd::definitions() {
-                let name = definition.metadata.name.clone().unwrap();
-                crds.patch(&name, &apply, &Patch::Apply(definition))
-                    .await
-                    .unwrap();
-                let established =
-                    await_condition(crds.clone(), &name, conditions::is_crd_established());
-                tokio::time::timeout(Duration::from_secs(30), established)
-                    .await
-                    .unwrap()
-                    .unwrap();
-            }
-            let nodes = Api::<Node>::all(client.clone());
-            let listed = nodes.list(&ListParams::default()).await.unwrap().items;
-            let [node] = listed.as_slice() else {
-                panic!("the test cluster has {} Nodes, not one", listed.len())
-            };
-            let node = node.metadata.name.clone().unwrap();
-            let hostname = format!("l8s-gpu-test-{}", std::process::id());
-            let annotation = json!({"metadata": {"annotations": {"k3s.io/hostname": hostname}}});
-            nodes
-                .patch(&node, &PatchParams::default(), &Patch::Merge(annotation))
-                .await
-                .unwrap();
-            let namespaces = Api::<Namespace>::all(client.clone());
-            // An earlier run that stopped partway leaves its marked pods on the Node, where they count.
-            let leftovers = Api::<Pod>::all(client.clone())
-                .list(&ListParams::default().labels(GPU_ISOLATION_LABEL))
-                .await
-                .unwrap();
-            for pod in leftovers.items {
-                let namespace = pod.metadata.namespace.clone().unwrap();
-                if namespace.starts_with("l8s-gpu-test-") {
-                    gone(&client, &namespace, &pod.metadata.name.unwrap()).await;
-                    let _ = namespaces
-                        .delete(&namespace, &DeleteParams::default())
-                        .await;
-                }
-            }
-            let [release, other] = ["release", "other"].map(|name| format!("{hostname}-{name}"));
-            for namespace in [&release, &other] {
-                let object = json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}});
-                namespaces
-                    .patch(namespace, &apply, &Patch::Apply(object))
-                    .await
-                    .unwrap();
-            }
-            let root = std::env::temp_dir().join(&hostname);
-            sysfs(&root, &[("card1", "amdgpu", Some("0\n"), true)]);
-            Self {
-                client,
-                kubeconfig,
-                node,
-                hostname,
-                release,
-                other,
-                root,
-            }
-        }
-
-        fn here(&self, rule: bool) -> Here {
-            Here {
-                hostname: self.hostname.clone(),
-                sysfs: self.root.join("sys"),
-                rule,
-            }
-        }
-
-        /// A first install of the chart in the release's namespace, as the README's, which names no
-        /// node, so the chart takes the cluster's only one, with `values` too.
-        fn render(&self, values: &[&str]) -> Run {
-            let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-            Run::new(
-                [
-                    "helm",
-                    "upgrade",
-                    "--install",
-                    "lemonade",
-                    chart.to_str().unwrap(),
-                ]
-                .into_iter()
-                .chain([
-                    "--namespace",
-                    &self.release,
-                    "--kubeconfig",
-                    &self.kubeconfig,
-                ])
-                .chain(["--set", "gateway.image=l8s-gateway:test", "--set-json"])
-                .chain([r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#])
-                .chain([
-                    "--set-json",
-                    "deviceGroups=[992]",
-                    "--set-json",
-                    r#"models=["Qwen3-0.6B-GGUF"]"#,
-                ])
-                .chain(values.iter().flat_map(|value| ["--set-json", value])),
-            )
-        }
-
-        async fn end(self) {
-            use k8s_openapi::api::core::v1::Namespace;
-            use kube::api::{DeleteParams, Patch, PatchParams};
-            let namespaces = Api::<Namespace>::all(self.client.clone());
-            for namespace in [&self.release, &self.other] {
-                namespaces
-                    .delete(namespace, &DeleteParams::default())
-                    .await
-                    .unwrap();
-            }
-            let annotation = json!({"metadata": {"annotations": {"k3s.io/hostname": null}}});
-            Api::<Node>::all(self.client.clone())
-                .patch(
-                    &self.node,
-                    &PatchParams::default(),
-                    &Patch::Merge(annotation),
-                )
-                .await
-                .unwrap();
-            fs::remove_dir_all(&self.root).unwrap();
-        }
-    }
-
     #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn gpu_isolation_follows_the_chart_s_render_and_the_pods_on_this_host_s_node() {
-        let cluster = Box::pin(GpuCluster::start()).await;
-        let client = &cluster.client;
-        let engines = r#"engines=[{"name":"a","model":"Qwen3-0.6B-GGUF","tags":[],"ctxSize":4096},{"name":"b","model":"Qwen3-0.6B-GGUF","tags":["finance"],"ctxSize":4096}]"#;
-        let vulkan = cluster.render(&[r#"backend="vulkan""#, engines]);
-        let rocm = cluster.render(&[r#"backend="rocm""#, engines]);
-        let shown = |steps: Result<Vec<Step>, String>| -> Result<Vec<String>, String> {
-            steps.map(|steps| steps.iter().map(ToString::to_string).collect())
+    async fn an_uninstall_that_keeps_k3s_resets_this_host_s_gpus_only_once_no_lemonade_runs_on_its_node()
+     {
+        use k8s_openapi::api::core::v1::Namespace;
+        use kube::api::{DeleteParams, Patch, PatchParams};
+        let client = test_cluster().await;
+        let nodes = Api::<Node>::all(client.clone());
+        let listed = nodes.list(&ListParams::default()).await.unwrap().items;
+        let [node] = listed.as_slice() else {
+            panic!("the test cluster has {} Nodes, not one", listed.len())
         };
-        let isolation = cluster
-            .here(false)
-            .sysfs
-            .join("class/drm/card1/device/enforce_isolation");
-        assert_eq!(
-            shown(isolation_steps(GpuIsolation::On, &vulkan, client, &cluster.here(false)).await),
-            Ok(Vec::new())
-        );
-        assert_eq!(
-            shown(isolation_steps(GpuIsolation::On, &rocm, client, &cluster.here(false)).await),
-            Ok(vec![
-                format!(
-                    "sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]"
-                ),
-                format!("sudo tee {} < [1]", isolation.display()),
-            ])
-        );
-        // A cluster without this host, as --context to another reaches, leaves its GPUs as they are.
+        let node = node.metadata.name.clone().unwrap();
+        // K3s annotates its Node with its host's name; the test cluster's Node takes one made up here.
+        let hostname = format!("l8s-gpu-test-{}", std::process::id());
+        let annotate = |value: Value| {
+            Patch::Merge(json!({"metadata": {"annotations": {"k3s.io/hostname": value}}}))
+        };
+        nodes
+            .patch(&node, &PatchParams::default(), &annotate(json!(hostname)))
+            .await
+            .unwrap();
+        let namespaces = Api::<Namespace>::all(client.clone());
+        // An earlier run that stopped partway leaves its Lemonade pod on the Node, where it counts.
+        let leftovers = Api::<Pod>::all(client.clone())
+            .list(&ListParams::default().labels("app.kubernetes.io/name=l8s"))
+            .await
+            .unwrap();
+        for pod in leftovers.items {
+            let namespace = pod.metadata.namespace.clone().unwrap();
+            if namespace.starts_with("l8s-gpu-test-") {
+                gone(&client, &namespace, &pod.metadata.name.unwrap()).await;
+                let _ = namespaces
+                    .delete(&namespace, &DeleteParams::default())
+                    .await;
+            }
+        }
+        let other = format!("{hostname}-other");
+        let namespace =
+            json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": other}});
+        namespaces
+            .patch(
+                &other,
+                &PatchParams::apply("l8s-cli-test"),
+                &Patch::Apply(namespace),
+            )
+            .await
+            .unwrap();
+        let root = std::env::temp_dir().join(&hostname);
+        let here = Here {
+            hostname: hostname.clone(),
+            sysfs: sysfs(&root, &[("card1", "amdgpu", Some("1\n"), true)]),
+            ours: true,
+        };
+        let shown = |steps: Result<Vec<Step>, String>| {
+            steps.map(|steps| steps.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        // Another release's Lemonade still runs on this host's Node, so its GPUs stay isolated.
+        let lemonade = lemonade_pod(&client, &other, &node).await;
+        let kept = left_steps(&client, &here).await.unwrap_err();
+        assert!(kept.contains(&format!("{other}/{lemonade}")), "{kept}");
+        // On a cluster without this host, as --context to another reaches, l8s can't tell, and keeps them.
         let elsewhere = Here {
             hostname: "not-a-node".to_owned(),
-            ..cluster.here(true)
+            ..here.clone()
         };
+        assert!(
+            left_steps(&client, &elsewhere)
+                .await
+                .unwrap_err()
+                .starts_with("l8s can't tell")
+        );
+        gone(&client, &other, &lemonade).await;
         assert_eq!(
-            shown(isolation_steps(GpuIsolation::On, &rocm, client, &elsewhere).await),
+            shown(left_steps(&client, &here).await),
+            Ok(vec![
+                format!(
+                    "sudo tee {} < [0]",
+                    here.sysfs
+                        .join("class/drm/card1/device/enforce_isolation")
+                        .display()
+                ),
+                format!("sudo rm -f {GPU_ISOLATION_RULE}"),
+            ])
+        );
+        // A rule an admin wrote stays.
+        assert_eq!(
+            shown(
+                left_steps(
+                    &client,
+                    &Here {
+                        ours: false,
+                        ..here
+                    }
+                )
+                .await
+            ),
             Ok(Vec::new())
         );
-        let refused = isolation_steps(GpuIsolation::Off, &rocm, client, &elsewhere).await;
-        assert!(refused.unwrap_err().starts_with(NOT_HERE));
-        assert!(left_steps(client, &elsewhere).await.is_err());
-        // The opt-out waits for a pod here that requires isolation, of any release, to stop.
-        let required = marked_pod(client, &cluster.release, &cluster.node, "required").await;
-        let refused = isolation_steps(GpuIsolation::Off, &rocm, client, &cluster.here(true))
+        namespaces
+            .delete(&other, &DeleteParams::default())
             .await
-            .unwrap_err();
-        assert!(
-            refused.contains(&format!("{}/{required}", cluster.release)),
-            "{refused}"
-        );
-        // An uninstall that keeps K3s keeps the rule while another release's marked pod runs here.
-        let wanted = marked_pod(client, &cluster.other, &cluster.node, "wanted").await;
-        gone(client, &cluster.release, &required).await;
-        let kept = left_steps(client, &cluster.here(true)).await.unwrap_err();
-        assert!(
-            kept.contains(&format!("{}/{wanted}", cluster.other)),
-            "{kept}"
-        );
-        let off = vec![
-            format!("sudo tee {} < [0]", isolation.display()),
-            format!("sudo rm -f {GPU_ISOLATION_RULE}"),
-        ];
-        assert_eq!(
-            shown(isolation_steps(GpuIsolation::Off, &rocm, client, &cluster.here(true)).await),
-            Ok(off.clone())
-        );
-        gone(client, &cluster.other, &wanted).await;
-        assert_eq!(
-            shown(left_steps(client, &cluster.here(true)).await),
-            Ok(off)
-        );
-        assert_eq!(
-            shown(left_steps(client, &cluster.here(false)).await),
-            Ok(Vec::new())
-        );
-        cluster.end().await;
-    }
-
-    #[test]
-    fn a_plan_isolates_this_host_s_gpus_just_before_its_last_upgrade_of_the_chart() {
-        let upgrade = |verb: &str| Run::new(["helm", verb, "lemonade", "chart"]);
-        let plan = Plan(vec![
-            Step::Helm(upgrade("upgrade")),
-            Step::Helm(upgrade("show")),
-            Step::HelmUpgrade(upgrade("upgrade")),
-            Step::Kube(Kube::WaitNode),
-        ]);
-        let isolated = plan.with_isolation(GpuIsolation::Off);
-        assert_eq!(
-            isolated.0[2],
-            Step::GpuIsolation {
-                isolation: GpuIsolation::Off,
-                render: Box::new(upgrade("upgrade")),
-            }
-        );
-        assert_eq!(isolated.0.len(), 5);
-        let none = Plan(vec![Step::Kube(Kube::WaitNode)]);
-        assert_eq!(none.with_isolation(GpuIsolation::On), none);
+            .unwrap();
+        nodes
+            .patch(&node, &PatchParams::default(), &annotate(Value::Null))
+            .await
+            .unwrap();
+        fs::remove_dir_all(&root).unwrap();
     }
 
     // Only Linux reads sysfs, and runs udev.
@@ -3925,11 +3699,11 @@ mod tests {
     }
 
     #[test]
-    fn the_docs_and_lemonade_s_check_give_the_gpu_isolation_rule_install_writes() {
-        let rule = format!(
-            "`{}` to `{GPU_ISOLATION_RULE}`",
-            GPU_ISOLATION_UDEV.trim_end()
-        );
+    fn the_docs_and_lemonade_s_check_give_the_gpu_isolation_rule_install_writes_at_an_admin_s_path()
+    {
+        // l8s removes its own file only, so an admin writes the same rule to another.
+        let line = GPU_ISOLATION_UDEV.lines().nth(1).unwrap();
+        let rule = format!("`{line}` to `/etc/udev/rules.d/90-gpu-isolation.rules`");
         for doc in [
             include_str!("../../../docs/playbooks/several-hosts.md"),
             include_str!("../../../docs/playbooks/upgrade.md"),
@@ -3937,8 +3711,8 @@ mod tests {
             assert!(doc.contains(&rule), "{rule}");
         }
         let check = format!(
-            "echo '{}' | sudo tee {GPU_ISOLATION_RULE}",
-            GPU_ISOLATION_UDEV.trim_end().replace('"', "\\\"")
+            "echo '{}' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules",
+            line.replace('"', "\\\"")
         );
         assert!(
             include_str!("../../../deploy/chart/lemonnetes/templates/deployment.yaml")
@@ -4571,6 +4345,8 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            gpus: Vec::new(),
+            gpu_isolation_ours: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
@@ -4742,7 +4518,7 @@ mod tests {
         for (host, options) in [(linux(), open(true)), (windows, open(false))] {
             assert_eq!(
                 plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err(),
-                "--no-gpu-isolation sets up amdgpu for ROCm on the Linux host l8s installs K3s on, and this install runs none; ROCm isn't on Windows"
+                NOT_HERE
             );
         }
         assert!(plan(&linux(), &open(false), &linux_settings(local_chart()), None).is_ok());
@@ -4839,6 +4615,8 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: None,
             panic_unit: false,
+            gpus: Vec::new(),
+            gpu_isolation_ours: false,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,

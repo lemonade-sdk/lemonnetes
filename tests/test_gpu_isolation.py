@@ -22,14 +22,12 @@ pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the check runs in Lemonade's Linux container"
 )
 NOT_SET = "l8s: amdgpu's enforce_isolation isn't 1 on every partition"
-NO_CLEANER = "has no amdgpu cleaner shader"
-NO_FILE = "'s amdgpu has no enforce_isolation"
-NO_GPU = "l8s: the host has no amdgpu GPU"
+UNABLE = "'s amdgpu offers no enforce_isolation, or no cleaner shader"
 
 
 def check(drm: pathlib.Path) -> subprocess.CompletedProcess:
     found = re.search(
-        r"^( *)drm=/sys/class/drm\n(.*?\n)\1fi\n",
+        r"^( *)drm=/sys/class/drm\n(.*?\n)\1done\n",
         TEMPLATE.read_text(),
         re.MULTILINE | re.DOTALL,
     )
@@ -73,8 +71,8 @@ def card(
         ({"card1": "1 0\n"}, NOT_SET),
         ({"card1": "2\n"}, NOT_SET),
         ({"card1": ""}, NOT_SET),
-        ({"card1": None}, NO_FILE),
-        ({}, NO_GPU),
+        ({"card1": None}, UNABLE),
+        ({}, None),
     ],
 )
 def test_lemonade_starts_only_where_every_partition_of_every_amdgpu_gpu_isolates(
@@ -95,7 +93,7 @@ def test_a_gpu_without_the_cleaner_shader_refuses_though_it_reads_1(tmp_path):
     card(drm, "card1", "1\n", cleaner=False)
     ran = check(drm)
     assert ran.returncode == 1, ran
-    assert f"{drm}/card1 {NO_CLEANER}" in ran.stdout, ran
+    assert f"{drm}/card1{UNABLE}" in ran.stdout, ran
 
 
 def test_an_amdgpu_gpu_without_the_setting_refuses_beside_one_that_reads_1(tmp_path):
@@ -104,10 +102,10 @@ def test_an_amdgpu_gpu_without_the_setting_refuses_beside_one_that_reads_1(tmp_p
     card(drm, "card1", None)
     ran = check(drm)
     assert ran.returncode == 1, ran
-    assert f"{drm}/card1{NO_FILE}" in ran.stdout, ran
+    assert f"{drm}/card1{UNABLE}" in ran.stdout, ran
 
 
-def test_other_drivers_cards_and_connectors_are_not_checked(tmp_path):
+def test_other_drivers_cards_connectors_and_a_host_with_no_amdgpu_gpu_pass(tmp_path):
     drm = tmp_path / "drm"
     card(drm, "card1", "1\n")
     card(drm, "card2", None, cleaner=False, driver="i915")
@@ -115,8 +113,7 @@ def test_other_drivers_cards_and_connectors_are_not_checked(tmp_path):
     assert check(drm).returncode == 0
     no_amdgpu = tmp_path / "other" / "drm"
     card(no_amdgpu, "card0", None, cleaner=False, driver="i915")
-    ran = check(no_amdgpu)
-    assert (ran.returncode, NO_GPU in ran.stdout) == (1, True), ran
+    assert check(no_amdgpu).returncode == 0
 
 
 def test_a_gpu_whose_value_can_t_be_read_refuses_beside_one_that_reads_1(tmp_path):

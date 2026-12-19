@@ -114,10 +114,6 @@ spec:
         {{- with $lemonade.host }}
         l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}
-        {{- /* For l8s on its host: whether to turn GPU isolation on, and whether it may turn it off. */}}
-        {{- if $lemonade.rocm }}
-        l8s.lemonade-server.ai/gpu-isolation: {{ ternary "required" "wanted" $lemonade.isolated }}
-        {{- end }}
       annotations:
         {{- /* With the gateway, Lemonade's pod registers engines as they change, so only its settings restart it. */}}
         {{- $files := include "l8s.files" (dict "root" . "engines" $lemonade.engines "only" $only "backend" $lemonade.backend "host" $lemonade.host) | fromJson }}
@@ -263,32 +259,22 @@ spec:
               {{- if $lemonade.isolated }}
               {{- /* amdgpu limits a GPU to one process at a time, and clears its local memory between them, only with its cleaner shader, which it then lists. */}}
               drm=/sys/class/drm
-              found=
               for card in "$drm"/card*; do
                 driver=$(readlink "$card/device/driver" 2>/dev/null) || continue
                 [ "${driver##*/}" = amdgpu ] || continue
-                found=1
-                if [ ! -e "$card/device/enforce_isolation" ]; then
-                  echo "l8s: $card's amdgpu has no enforce_isolation, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory: update the kernel, or serve one label's engines on this host"
-                  exit 1
-                fi
-                if [ ! -e "$card/device/run_cleaner_shader" ]; then
-                  echo "l8s: $card has no amdgpu cleaner shader, so enforce_isolation can't clear a ROCm engine's GPU local memory before another label's engine runs: update the kernel and the GPU's firmware, or serve one label's engines on this host"
+                if [ ! -e "$card/device/enforce_isolation" ] || [ ! -e "$card/device/run_cleaner_shader" ]; then
+                  echo "l8s: $card's amdgpu offers no enforce_isolation, or no cleaner shader, so engines of different labels here could read each other's GPU local memory: update the kernel and the GPU's firmware, or serve one label's engines on this host"
                   exit 1
                 fi
                 values=$(cat "$card/device/enforce_isolation") || values=
                 if [ -z "$values" ] || printf '%s\n' $values | grep -qvx 1; then
-                  echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here can read a ROCm engine's GPU local memory. On the host, set it now:"
+                  echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here could read each other's GPU local memory. Run l8s install or l8s join there without --no-gpu-isolation, or on the host, set it now:"
                   echo "  for f in /sys/class/drm/card*/device/enforce_isolation; do v=\$(sed s/[0-3]/1/g \"\$f\"); echo \"\$v\" | sudo tee \"\$f\"; done"
-                  echo "and from each boot, as l8s install does on a ROCm server:"
-                  echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-l8s-gpu-isolation.rules"
+                  echo "and from each boot:"
+                  echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules"
                   exit 1
                 fi
               done
-              if [ -z "$found" ]; then
-                echo "l8s: the host has no amdgpu GPU, so nothing stops engines of different labels here from reading a ROCm engine's GPU local memory"
-                exit 1
-              fi
               {{- end }}
               {{- with $builds.key }}
               {{- if include "l8s.downloadsFirst" $ }}

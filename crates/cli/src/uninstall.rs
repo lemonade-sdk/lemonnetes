@@ -34,9 +34,9 @@ use serde_json::json;
 
 use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
-    AmdGpu, GATEWAY_ARCHIVE, GPU_ISOLATION_RULE, GpuIsolation, K3S_ADMISSION, K3S_AUDIT_POLICY,
-    K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
-    RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
+    AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV,
+    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
+    RANCHER_DESKTOP_CONTEXT, gpu_isolation_ours, helm, kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
@@ -132,7 +132,8 @@ pub struct ThisHost {
     pub adopted: bool,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
-    /// The udev rule l8s install wrote to keep amdgpu's `enforce_isolation` at 1 is here.
+    /// The udev rule l8s install or join wrote to keep amdgpu's `enforce_isolation` at 1 is here, as
+    /// l8s wrote it, not one an admin wrote.
     pub gpu_isolation_rule: bool,
     /// This host's amdgpu GPUs.
     pub gpus: Vec<AmdGpu>,
@@ -156,24 +157,16 @@ impl ThisHost {
     /// the kubelet's kernel settings.
     pub fn this(settings: &Settings, kubeconfig_env: Option<&OsStr>, root: &Path) -> Self {
         let os = Os::this();
-        let [
-            server,
-            agent,
-            token,
-            before,
-            panic_unit,
-            gpu_isolation_rule,
-            timesyncd,
-        ] = [
+        let [server, agent, token, before, panic_unit, timesyncd] = [
             K3S_UNINSTALL,
             K3S_AGENT_UNINSTALL,
             TOKEN_FILE,
             KERNEL_BEFORE,
             NO_PANIC_REBOOT_UNIT,
-            GPU_ISOLATION_RULE,
             TIMESYNCD,
         ]
         .map(|path| os == Os::Linux && root.join(path.trim_start_matches('/')).exists());
+        let gpu_isolation_rule = os == Os::Linux && gpu_isolation_ours(root);
         // l8s install records its kubeconfig in config.json; the several-hosts playbook, without
         // it, has KUBECONFIG name l8s's copy of K3s's. A context, as l8s install --no-k3s records,
         // names another cluster, as install's own check takes it.
@@ -374,7 +367,12 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
     }
-    steps.extend(GpuIsolation::Off.steps(&here.gpus, here.gpu_isolation_rule));
+    // A GPU whose setting can't be read keeps the rule for a later run.
+    steps.extend(
+        GpuIsolation::Off
+            .steps(&here.gpus, here.gpu_isolation_rule)
+            .unwrap_or_default(),
+    );
     if joined {
         steps.push(Step::JoinFirewall);
         if here.timesyncd {
@@ -1056,7 +1054,7 @@ mod tests {
 
     use super::*;
     use crate::config::{Dirs, File, Flags};
-    use crate::install::GPU_ISOLATION_UDEV;
+    use crate::install::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::plan::golden;
     use serde_json::Value;
 
@@ -1093,7 +1091,7 @@ mod tests {
             gpus: if optional {
                 vec![AmdGpu {
                     device: PathBuf::from("/sys/class/drm/card1/device"),
-                    partitions: Some(1),
+                    partitions: Some(Ok(1)),
                     cleaner: true,
                 }]
             } else {
@@ -1710,7 +1708,9 @@ mod tests {
         std::os::unix::fs::symlink(&amdgpu, device.join("driver")).unwrap();
         run_as_root(
             &root,
-            &GpuIsolation::On.steps(&AmdGpu::all(&root.join("sys")), false),
+            &GpuIsolation::On
+                .steps(&AmdGpu::all(&root.join("sys")), false)
+                .unwrap(),
         );
         let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
         assert_eq!(fs::read_to_string(&rule).unwrap(), GPU_ISOLATION_UDEV);
@@ -1720,7 +1720,7 @@ mod tests {
             here.gpus,
             [AmdGpu {
                 device,
-                partitions: Some(1),
+                partitions: Some(Ok(1)),
                 cleaner: true,
             }]
         );

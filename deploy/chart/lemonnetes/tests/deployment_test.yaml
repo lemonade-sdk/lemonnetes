@@ -490,7 +490,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nelif \[ "\$\(cat "\$scope"\)" = 0 \]; then\n *echo "l8s: set kernel\.yama\.ptrace_scope to 1 or more on the host[^\n]*\n *exit 1\n(.*\n)*exec lemond '
 
-  - it: refuses to start ROCm engines of more than one label on a host whose amdgpu doesn't isolate GPU processes
+  - it: refuses to start engines of more than one label on a host whose amdgpu doesn't isolate GPU processes
     template: deployment.yaml
     set:
       node: node-a
@@ -506,7 +506,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n(.*\n)*exec lemond '
 
-  - it: starts ROCm engines that all serve one label without checking amdgpu's isolation, since no other label's engine runs beside them
+  - it: starts engines that all serve one label without checking amdgpu's isolation, since no other label's engine runs beside them
     template: deployment.yaml
     set:
       node: node-a
@@ -521,53 +521,6 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: enforce_isolation
-
-  - it: checks amdgpu's isolation where a model picks ROCm and its host's engines serve more than one label
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      models:
-        - Qwen3-0.6B-GGUF
-        - name: Qwen3-0.6B-rocm
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_backend: rocm}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: public, model: Qwen3-0.6B-rocm, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n'
-
-  - it: checks amdgpu's isolation where whisper.cpp's own setting picks ROCm beside a Vulkan backend, and its host's engines serve more than one label
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      settings:
-        whispercpp: {backend: rocm}
-      models: [Qwen3-0.6B-GGUF, Whisper-Tiny]
-      engines:
-        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
-        - {name: speech, model: Whisper-Tiny, tags: [finance]}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n'
 
   - it: counts each engine's label as control routes it, its tags its model is approved for, so engines with the same tags on models approved for different ones are checked
     template: deployment.yaml
@@ -609,100 +562,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
 
-  - it: checks amdgpu's isolation where a vLLM model, which Lemonade runs on ROCm alone, shares its host with another label's engine
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      models:
-        - Qwen3-0.6B-GGUF
-        - name: Qwen3-0.6B-vLLM
-          recipe: vllm
-          weightsMiB: 1434
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: Qwen/Qwen3-0.6B
-              revision: 0123456789abcdef0123456789abcdef01234567
-              files:
-                config.json: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-      engines:
-        - {name: vllm, model: Qwen3-0.6B-vLLM, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
-
-  - it: checks amdgpu's isolation where an HRX model, whose one backend is ROCm's HRX, shares its host with another label's engine
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      models:
-        - Qwen3-0.6B-GGUF
-        - name: fork
-          recipe: llamacpp-hrx
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: example/fork-GGUF:Q4_0
-              files:
-                fork.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-      engines:
-        - {name: fork, model: fork, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
-
-  - it: starts FastFlowLM engines of several labels on a ROCm backend without checking amdgpu's isolation, since FastFlowLM runs on the NPU
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: rocm
-      models:
-        - name: gemma3-1b-flm
-          recipe: flm
-          checkpoints:
-            main:
-              checkpoint: gemma3:1b
-      engines:
-        - {name: npu, model: gemma3-1b-flm, tags: [], ctxSize: 4096}
-        - {name: npu-finance, model: gemma3-1b-flm, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: enforce_isolation
-
-  - it: starts Kokoro engines of several labels on a ROCm backend without checking amdgpu's isolation, since Kokoro runs on the CPU
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: rocm
-      models: [kokoro-v1]
-      engines:
-        - {name: speech, model: kokoro-v1, tags: []}
-        - {name: speech-finance, model: kokoro-v1, tags: [finance]}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: enforce_isolation
-
-  - it: names a ROCm host's ConfigMap for the GPU isolation its engines need, so the pod restarts and checks it when a second label's engine joins
+  - it: names a host's ConfigMap for the GPU isolation its engines need, so the pod restarts and checks it when a second label's engine joins
     set:
       node: node-a
       backend: rocm
@@ -721,7 +581,7 @@ tests:
           value: lemonade-defaults
         template: deployment.yaml
 
-  - it: moves a ROCm host's engines to an isolated ConfigMap, and its pod with them, once a second label's engine joins
+  - it: moves a host's engines to an isolated ConfigMap, and its pod with them, once a second label's engine joins
     set:
       node: node-a
       backend: rocm
@@ -741,7 +601,7 @@ tests:
           value: lemonade-defaults-isolated
         template: deployment.yaml
 
-  - it: keeps an isolated ROCm host's ConfigMap, and so its pod, when an engine of a label already there joins
+  - it: keeps an isolated host's ConfigMap, and so its pod, when an engine of a label already there joins
     set:
       node: node-a
       backend: rocm
@@ -762,7 +622,7 @@ tests:
           value: lemonade-defaults-isolated
         template: deployment.yaml
 
-  - it: keeps a ROCm host's ConfigMap, and so its pod, when an engine of its one label joins
+  - it: keeps a host's ConfigMap, and so its pod, when an engine of its one label joins
     set:
       node: node-a
       backend: rocm
@@ -782,7 +642,7 @@ tests:
           value: lemonade-defaults
         template: deployment.yaml
 
-  - it: never names a Vulkan host's ConfigMap isolated, whatever labels its engines serve
+  - it: names a Vulkan host's ConfigMap isolated too where its engines serve more than one label
     set:
       node: node-a
       backend: vulkan
@@ -795,117 +655,28 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: lemonade-defaults
+          value: lemonade-defaults-isolated
         template: configmap.yaml
       - equal:
           path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
-          value: lemonade-defaults
+          value: lemonade-defaults-isolated
         template: deployment.yaml
 
-  - it: reads a model's backend of auto, as Lemonade does, as none, so it takes the host's ROCm and is checked
+  - it: checks amdgpu's isolation for Vulkan engines of several labels too, since an engine's backend can change as it loads
     template: deployment.yaml
     set:
       node: node-a
-      backend: rocm
-      models:
-        - name: Qwen3-0.6B-auto
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_backend: auto}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      backend: vulkan
+      models: [Qwen3-0.6B-GGUF]
       engines:
-        - {name: public, model: Qwen3-0.6B-auto, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-auto, tags: [finance], ctxSize: 4096}
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
       gateway.image: l8s-gateway:test
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
-      - equal:
-          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
-          value: required
-
-  - it: marks a ROCm host's pod of one label as wanting GPU isolation, outside its selector
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: rocm
-      models: [Qwen3-0.6B-GGUF]
-      engines:
-        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - equal:
-          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
-          value: wanted
-      - notExists:
-          path: spec.selector.matchLabels["l8s.lemonade-server.ai/gpu-isolation"]
-
-  - it: marks a ROCm Lemonade without the gateway, which serves every model, as wanting GPU isolation
-    template: deployment.yaml
-    set:
-      backend: rocm
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - equal:
-          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
-          value: wanted
-
-  - it: never marks a Vulkan host's pod for GPU isolation
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      models: [Qwen3-0.6B-GGUF]
-      engines:
-        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - notExists:
-          path: spec.template.metadata.labels["l8s.lemonade-server.ai/gpu-isolation"]
-
-  - it: on one host, runs whisper.cpp on its own setting or Lemonade's pick, not the llama.cpp backend, so Whisper engines of two labels on a ROCm backend are unchecked
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: rocm
-      models: [Whisper-Tiny]
-      engines:
-        - {name: speech, model: Whisper-Tiny, tags: []}
-        - {name: speech-finance, model: Whisper-Tiny, tags: [finance]}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: enforce_isolation
-
-  - it: starts Vulkan engines of several labels without checking amdgpu's isolation, since each clears its own GPU local memory
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      models: [Qwen3-0.6B-GGUF]
-      engines:
-        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - notMatchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: enforce_isolation
 
   - it: has Vulkan clear the GPU's local memory between engines
     template: deployment.yaml

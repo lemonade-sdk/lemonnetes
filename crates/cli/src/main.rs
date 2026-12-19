@@ -233,8 +233,8 @@ enum Command {
     },
 }
 
-/// What a kernel panic does to the host `l8s install` sets up, and whether its GPU runs one process
-/// at a time.
+/// What a kernel panic does to the host `l8s install` or `l8s join` sets up, and whether its GPUs
+/// run one process at a time.
 #[derive(Args)]
 struct HostFlags {
     /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
@@ -243,7 +243,7 @@ struct HostFlags {
     no_panic_reboot: bool,
     #[arg(
         long,
-        help = "Leave amdgpu's process isolation off where engines run on ROCm: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and Lemonade won't start where it shares the host with another label's engines. Removes the udev rule an earlier l8s install wrote"
+        help = "Leave amdgpu's process isolation off on this host's GPUs: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and Lemonade won't start engines of more than one label here. Removes the udev rule an earlier l8s install or join wrote"
     )]
     no_gpu_isolation: bool,
 }
@@ -277,10 +277,8 @@ struct Join {
     /// A time server for this host's timesyncd, such as one on the K3s server.
     #[arg(long, value_name = "HOST")]
     time_server: Option<String>,
-    /// Hang rather than reboot on a kernel panic or oops, as on a shared machine: K3s's kubelet
-    /// sets the kernel to reboot as it starts, and a unit sets it back.
-    #[arg(long)]
-    no_panic_reboot: bool,
+    #[command(flatten)]
+    host: HostFlags,
 }
 
 #[derive(Subcommand)]
@@ -678,18 +676,12 @@ impl NodeCommand {
 
 impl Join {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let time_server = self.time_server.as_deref();
-        let panic = if self.no_panic_reboot {
-            Panic::Hang
-        } else {
-            Panic::Reboot
-        };
         join::join(
             settings,
             &self.name,
             self.token_file,
-            time_server,
-            panic,
+            self.time_server.as_deref(),
+            (self.host.panic(), self.host.gpu_isolation()),
             dry_run,
         )
         .await
