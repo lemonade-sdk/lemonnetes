@@ -1,7 +1,7 @@
 Steps that need root (each runs through sudo):
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < /home/alice/.config/l8s/registry-ca.crt
-  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30500 with that CA]
-  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","192.0.2.10:30500"],"configs":["192.0.2.10:30500"]}]
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30050 with that CA]
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","192.0.2.10:30050"],"configs":["192.0.2.10:30050"]}]
   sudo install -D -m 0600 /dev/stdin /var/lib/rancher/k3s/agent/images/l8s-gateway.tar < images.tar
   sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf < [the kernel settings the kubelet checks: vm.panic_on_oom=0, vm.overcommit_memory=1, kernel.panic=10, kernel.panic_on_oops=1, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
@@ -18,8 +18,8 @@ Plan:
   [you]   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 --create-dirs -o /home/alice/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
   [write] /home/alice/.config/l8s/registry-ca.crt: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < /home/alice/.config/l8s/registry-ca.crt
-  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30500 with that CA]
-  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","192.0.2.10:30500"],"configs":["192.0.2.10:30500"]}]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from 192.0.2.10:30050 with that CA]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","192.0.2.10:30050"],"configs":["192.0.2.10:30050"]}]
   [sudo]  sudo install -D -m 0600 /dev/stdin /var/lib/rancher/k3s/agent/images/l8s-gateway.tar < images.tar
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf.before < [the kernel's settings before K3s, which l8s uninstall restores: vm.panic_on_oom=0, vm.overcommit_memory=0, kernel.panic=0, kernel.panic_on_oops=0, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/sysctl.d/90-kubelet.conf < [the kernel settings the kubelet checks: vm.panic_on_oom=0, vm.overcommit_memory=1, kernel.panic=10, kernel.panic_on_oops=1, kernel.keys.root_maxkeys=1000000, kernel.keys.root_maxbytes=25000000]

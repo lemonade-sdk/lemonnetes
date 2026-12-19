@@ -258,9 +258,9 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
 }
 
 /// The values l8s sets ahead of yours for `server`: `node`, zot pinned to it by name, and the
-/// registry's address and clients where `registries`, this host's registries.yaml, names it, which it
-/// returns too; `clients`, as values already give them, else the network of the registry's address
-/// here.
+/// registry's address and clients, and zot's port, where `registries`, this host's registries.yaml,
+/// names it, which it returns too; `clients`, as values already give them, else the network of the
+/// registry's address here.
 fn server_values(
     server: &str,
     clients: Option<&Value>,
@@ -269,11 +269,21 @@ fn server_values(
     let pin = json!({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": [server]}]}]}}});
     let mut values = Map::new();
     values.insert("node".to_owned(), json!(server));
-    values.insert("zot".to_owned(), json!({"enabled": true, "affinity": pin}));
+    let mut zot = Map::new();
+    zot.insert("enabled".to_owned(), json!(true));
+    zot.insert("affinity".to_owned(), pin);
     let registries = registries.map(registry_of).transpose()?;
     if let Some(registry) = &registries {
         values.insert("registry".to_owned(), registry_values(registry, clients)?);
+        // Hosts that joined pull from the port registries.yaml names, an earlier release's default among them.
+        if let Some(port) = registry
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse::<u16>().ok())
+        {
+            zot.insert("service".to_owned(), json!({"nodePort": port}));
+        }
     }
+    values.insert("zot".to_owned(), Value::Object(zot));
     Ok((values, registries))
 }
 
@@ -816,23 +826,33 @@ mod tests {
         let (values, registry) = server_values("host-1", Some(&given), None).unwrap();
         assert_eq!(registry, None);
         assert!(!values.contains_key("registry"), "{values:?}");
-        let text = crate::registry::registries_yaml("server.example.lan:30500");
+        let text = crate::registry::registries_yaml("server.example.lan:30050");
         let (values, registry) = server_values("host-1", Some(&given), Some(&text)).unwrap();
-        assert_eq!(registry.as_deref(), Some("server.example.lan:30500"));
+        assert_eq!(registry.as_deref(), Some("server.example.lan:30050"));
         assert_eq!(
             values.get("registry"),
-            Some(&json!({"address": "server.example.lan:30500", "clients": ["192.0.2.0/24"]}))
+            Some(&json!({"address": "server.example.lan:30050", "clients": ["192.0.2.0/24"]}))
         );
+    }
+
+    #[test]
+    fn zot_listens_on_the_port_this_host_s_registries_yaml_names_so_older_hosts_keep_pulling() {
+        let given = json!(["192.0.2.0/24"]);
+        let text = crate::registry::registries_yaml("server.example.lan:30500");
+        let (values, _) = server_values("host-1", Some(&given), Some(&text)).unwrap();
+        assert_eq!(values["zot"]["service"], json!({"nodePort": 30500}));
+        let (values, _) = server_values("host-1", Some(&given), None).unwrap();
+        assert_eq!(values["zot"].get("service"), None, "{values:?}");
     }
 
     #[test]
     fn the_registry_s_clients_come_from_values_before_its_address_s_network() {
         let given = json!(["192.0.2.0/24"]);
         assert_eq!(
-            registry_values("server.example.lan:30500", Some(&given)).unwrap(),
-            json!({"address": "server.example.lan:30500", "clients": ["192.0.2.0/24"]})
+            registry_values("server.example.lan:30050", Some(&given)).unwrap(),
+            json!({"address": "server.example.lan:30050", "clients": ["192.0.2.0/24"]})
         );
-        let refused = registry_values("server.example.lan:30500", None).unwrap_err();
+        let refused = registry_values("server.example.lan:30050", None).unwrap_err();
         assert!(refused.contains("set registry.clients"), "{refused}");
     }
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 412" width="840" height="412" role="img" aria-labelledby="t d">
   <title id="t">Several hosts in one K3s cluster</title>
-  <desc id="d">Clients reach only the gateway, on the K3s server, which also runs zot, a registry on TCP port 30500, and the download Job, which fetches from the internet and pushes to zot. Each host, the server included, runs its own Lemonade, which the gateway sends requests to. Hosts pull images from each other through K3s's embedded registry, on TCP ports 5001 and 6443, then from zot. Everything between hosts rides WireGuard, on UDP port 51820.</desc>
+  <desc id="d">Clients reach only the gateway, on the K3s server, which also runs zot, a registry on TCP port 30050, and the download Job, which fetches from the internet and pushes to zot. Each host, the server included, runs its own Lemonade, which the gateway sends requests to. Hosts pull images from each other through K3s's embedded registry, on TCP ports 5001 and 6443, then from zot. Everything between hosts rides WireGuard, on UDP port 51820.</desc>
   <defs>
     <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
     <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -31,7 +31,7 @@
     <rect x="364" y="292" width="140" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
     <text x="376" y="313" font-size="14" font-weight="700">zot</text>
     <text x="376" y="330" fill="#57606A">a registry,</text>
-    <text x="376" y="347" fill="#57606A">TCP 30500</text>
+    <text x="376" y="347" fill="#57606A">TCP 30050</text>
     <path d="M166 92 H202" fill="none" stroke="#1F2328" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
     <path d="M346 90 H360" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
     <path d="M166 338 H202" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
@@ -50,7 +50,7 @@
     <text x="600" y="284" fill="#57606A">its own engines</text>
     <text x="588" y="334" font-size="12.5" fill="#57606A">pulls images from other hosts,</text>
     <text x="588" y="350" font-size="12.5" fill="#57606A">TCP 5001 and 6443, then</text>
-    <text x="588" y="366" font-size="12.5" fill="#57606A">from zot, TCP 30500</text>
+    <text x="588" y="366" font-size="12.5" fill="#57606A">from zot, TCP 30050</text>
     <path d="M346 116 H352 Q356 116 356 120 V176 Q356 182 362 182 H654 Q660 182 660 176 V116" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
     <path d="M660 182 H736 Q742 182 742 188 V242" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
     <path d="M800 246 V114" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>

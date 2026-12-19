@@ -895,6 +895,43 @@ async fn the_api_server_enforces_the_model_rules() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn the_api_server_refuses_a_top_k_control_cant_read() {
+    let cluster = Cluster::connect().await;
+    let raw: Api<DynamicObject> = Api::namespaced_with(
+        cluster.client.clone(),
+        &cluster.namespace,
+        &ApiResource::erase::<Model>(&()),
+    );
+    let main = json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "ab".repeat(32)}});
+    for field in ["sampling", "thinkingSampling"] {
+        let object = json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "Model",
+            "metadata": {"name": "refused"},
+            "spec": {"name": MODEL, "recipe": "llamacpp", "checkpoints": {"main": main},
+                     "approvedFor": [], field: {"top_k": 5_000_000_000u64}},
+        });
+        let (code, message) = refusal(
+            raw.create(
+                &PostParams::default(),
+                &serde_json::from_value(object).unwrap(),
+            )
+            .await,
+        );
+        assert_eq!(code, 422, "{message}");
+        assert!(
+            message.contains(&format!(
+                "spec.{field}.top_k in body should be less than or equal to 4294967295"
+            )),
+            "{message}"
+        );
+    }
+
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn tags_are_a_set_so_their_order_is_no_change_and_none_repeats() {
     let cluster = Cluster::connect().await;
     cluster

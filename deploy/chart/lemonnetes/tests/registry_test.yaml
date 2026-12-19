@@ -33,6 +33,48 @@ kubernetesProvider:
       kind: Node
       metadata: {name: host-b, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
 tests:
+  - it: refuses an upgrade that would move zot off the port its hosts pull from, and says how to keep it
+    template: registry.yaml
+    set:
+      registry.address: registry.example:30500
+    asserts:
+      - failedTemplate:
+          errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050: .* keep the hosts' port with zot.service.nodePort: 30500"
+
+  - it: keeps the port a release's hosts pull from when its values name it
+    template: registry.yaml
+    set:
+      registry.address: registry.example:30500
+      zot.service.nodePort: 30500
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses to move a LoadBalancer's node port off the one its hosts pull from
+    template: registry.yaml
+    set:
+      registry.address: registry.example:30500
+      zot.service.type: LoadBalancer
+    asserts:
+      - failedTemplate:
+          errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050"
+
+  - it: leaves a LoadBalancer registry on the port its Service names
+    template: registry.yaml
+    set:
+      registry.address: registry.example:5000
+      zot.service.type: LoadBalancer
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: leaves a ClusterIP registry on the port its Service names
+    template: registry.yaml
+    set:
+      registry.address: registry.example:5000
+      zot.service.type: ClusterIP
+      zot.service.nodePort: null
+    asserts:
+      - notFailedTemplate: {}
+
   - it: gives the download Job a push password, and zot only its hash
     template: registry.yaml
     asserts:

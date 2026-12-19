@@ -6,7 +6,7 @@ The hosts form one K3s cluster over K3s's WireGuard. Each runs its own Lemonade,
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/several-hosts.dark.svg">
-  <img alt="Clients reach only the gateway, on the K3s server, which also runs zot, a registry on TCP port 30500, and the download Job, which fetches from the internet and pushes to zot. Each host, the server included, runs its own Lemonade, which the gateway sends requests to. Hosts pull images from each other through K3s's embedded registry, on TCP ports 5001 and 6443, then from zot. Everything between hosts rides WireGuard, on UDP port 51820." src="../assets/several-hosts.light.svg" width="720">
+  <img alt="Clients reach only the gateway, on the K3s server, which also runs zot, a registry on TCP port 30050, and the download Job, which fetches from the internet and pushes to zot. Each host, the server included, runs its own Lemonade, which the gateway sends requests to. Hosts pull images from each other through K3s's embedded registry, on TCP ports 5001 and 6443, then from zot. Everything between hosts rides WireGuard, on UDP port 51820." src="../assets/several-hosts.light.svg" width="720">
 </picture>
 
 > [!WARNING]
@@ -15,14 +15,14 @@ The hosts form one K3s cluster over K3s's WireGuard. Each runs its own Lemonade,
 ## Before you start
 
 - **Hosts:** Linux with IPv4, on the server's architecture, each with `curl`, the CLI, as in the [Quickstart](quickstart.md#on-linux), and WireGuard in its kernel (Linux 5.6 and later). The K3s server also needs Helm. CI runs x86-64 hosts on K3s v1.37.2; Arm hosts are untested.
-- **Ports:** open these between the hosts. With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17 ([K3s's requirements](https://docs.k3s.io/installation/requirements)). On each host it joins, `l8s join` lets in those networks, and every port but 30500, from the LAN it shares with the server.
+- **Ports:** open these between the hosts. With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17 ([K3s's requirements](https://docs.k3s.io/installation/requirements)). On each host it joins, `l8s join` lets in those networks, and every port but 30050, from the LAN it shares with the server.
 
   | Port | For |
   | --- | --- |
   | TCP 6443 | The API server, and on every host the embedded registry |
   | TCP 10250 | The kubelet |
   | TCP 5001 | The embedded registry |
-  | TCP 30500 | zot |
+  | TCP 30050 | zot |
   | UDP 51820 | WireGuard, which encrypts what crosses the LAN, prompts included |
 
 - **Clocks that agree,** through NTP or a time server on one host, such as chrony with `local stratum 10`; `l8s join --time-server` points the others' timesyncd at it. The join token lasts 30 minutes, and logs compare times across hosts.
@@ -74,7 +74,7 @@ Install on the K3s server, then add each host from there.
 
    **The first host you add pauses requests twice.** On a server that serves alone, `l8s node add` first switches it to several hosts, in two upgrades: one runs zot on the server, the next makes the server a host too, serving from zot. Models, keys, Users, and trust stay. Requests pause while Lemonade restarts, and on ROCm through its build: in [one test](../findings.md#on-the-strix-halos-cpu-switching-a-host-that-served-alone-to-several-took-124-s-requests-failed-for-21-s-and-one-got-no-answer-for-120-s) on a CPU, they failed for 21 s, then one got no answer for 120 s. Later hosts pause nothing.
 
-   **To skip the pauses,** start with `l8s install --several-hosts`. It costs a second copy of the models in zot, zot's memory, port 30500 open to the LAN, and a registry certificate to renew every 825 days. On a server that already serves alone, it switches now, with the pauses, asking first unless you add `--yes`.
+   **To skip the pauses,** start with `l8s install --several-hosts`. It costs a second copy of the models in zot, zot's memory, port 30050 open to the LAN, and a registry certificate to renew every 825 days. On a server that already serves alone, it switches now, with the pauses, asking first unless you add `--yes`.
 
 3. **Issue keys** as a member of `l8s:operators` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4):
 
@@ -145,9 +145,9 @@ Set up K3s and the chart yourself, as with Helm alone:
    sudo tee /etc/rancher/k3s/registries.yaml >/dev/null <<EOF
    mirrors:
      "*":
-     "$server:30500":
+     "$server:30050":
    configs:
-     "$server:30500":
+     "$server:30050":
        tls:
          ca_file: /etc/rancher/k3s/l8s-registry-ca.crt
    EOF
@@ -278,7 +278,7 @@ Set up K3s and the chart yourself, as with Helm alone:
    ```yaml
    node: host-1  # the K3s server's node, where the gateway, zot, and the download Job run
    registry:
-     address: server.example.lan:30500
+     address: server.example.lan:30050
      clients: [192.168.1.0/24]  # the hosts' addresses
    zot:
      enabled: true
@@ -402,6 +402,8 @@ helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alph
 ```
 
 **Then upgrade.** The chart refuses two upgrades whose Jobs would run before their passwords exist: one that builds for ROCm from a release before the ROCm build Jobs' own registry password, and one with hosts from a release that gave `registry.existingSecret`. Uninstall such a release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and both volumes, then install as above.
+
+It also refuses a release whose registry is on port 30500, the chart's default before 30050, until its values keep the hosts' port: add `zot.service.nodePort: 30500`, through `l8s install --values` or Helm's `--set`.
 
 **Good to know:**
 

@@ -28,8 +28,8 @@ jobs:
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
           CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
-          # A rerun joins its branch's concurrency group, which would cancel a newer commit's run. Forks' runs share
-          # the branch's name, so every run since this one is read, and only this repository's count.
+          # A newer commit's run supersedes this one, whose failures it reruns anyway. Forks' runs share the branch's
+          # name, so every run since this one is read, and only this repository's count.
           newest=$(gh api --paginate -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" \
             -f created=">=$CREATED" -F per_page=100 \
             --jq '.workflow_runs[] | select(.head_repository.id == (env.HEAD_REPO | tonumber)) | .id' | sort -n | tail -n 1)
