@@ -5,9 +5,10 @@ use crate::policy::{self, Denial, Label};
 use kube::ResourceExt;
 use serde_json::{Value, json};
 
-use super::{Audit, CONDITION_TYPES, Control, endpoint_ready};
+use super::{Audit, CONDITION_TYPES, endpoint_ready};
 use crate::call::ErrorReply;
 use crate::crd::Tool;
+use crate::facts::Control;
 use crate::wire::{KeyHash, Name};
 
 /// The header agentgateway reads a session's tags from: sorted, comma-separated, and empty for
@@ -227,8 +228,8 @@ mod tests {
     use kube::{Api, Client, Config, Resource};
     use serde_json::json;
 
-    use super::super::{Control, Stores};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User, UserSpec};
+    use crate::facts::{Control, Stores};
     use crate::wire::{KeyHash, Name};
 
     struct World {

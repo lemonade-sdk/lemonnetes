@@ -17,8 +17,7 @@ use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, ResourceExt};
 use serde_json::json;
 
-use crate::Control;
-use crate::watch::api_failure;
+use crate::facts::{Control, api_failure};
 
 /// Lemonade's pods and `ConfigMaps`, by the labels the chart gives both.
 const LEMONADES: &str = "app.kubernetes.io/name=l8s,app.kubernetes.io/component=lemonade";

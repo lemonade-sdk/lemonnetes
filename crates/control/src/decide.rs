@@ -1,110 +1,37 @@
+//! Control's decisions, from the facts its caches hold: whose key it is, which engines a session
+//! may use and which are ready, each request from its opening to its end, and each
+//! `ModelDeployment`'s conditions.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
-use crate::policy::{self, Denial, Label};
 use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::discovery::v1::{Endpoint, EndpointSlice};
 use k8s_openapi::jiff::Timestamp;
-use kube::api::{Api, DeleteParams, Preconditions};
-use kube::runtime::reflector::{ObjectRef, Store};
-use kube::runtime::watcher;
 use kube::{Resource, ResourceExt};
-use tokio::sync::watch;
-use tokio::time::Instant;
 
 use crate::call::{
     Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
     ThinkingSwitch,
 };
-use crate::crd::{
-    HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
-};
-use crate::watch::{SERVICE_SLICES, api_failure};
+use crate::crd::{HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
+use crate::facts::{Control, SERVICE_SLICES};
+use crate::policy::{self, Denial, Label};
 use crate::wire::{KeyHash, Name};
-use parking_lot::Mutex;
 
 mod tools;
 
 pub use tools::TAGS_HEADER;
 
-/// How long a kind may fail before control stops deciding from its cache. An API server that
-/// stops answering fails each kind's round-trip within 15 s, so while it doesn't answer, a
-/// revocation takes effect within 80 s.
-pub const STALE_AFTER: Duration = Duration::from_secs(60);
-/// The longest a session lives unless the operator sets another maximum: 30 days.
-pub const DEFAULT_MAX_SESSION_LIFETIME: Duration = Duration::from_hours(30 * 24);
-/// The kinds `Control::start` watches, one per field of `Stores`.
-const WATCHED: usize = 7;
 /// On a `ModelDeployment`, the engine it is a version of: the chart names each version of an
 /// engine anew, and labels each with the engine's name in values.
 const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
 
-/// The caches control decides from: kube's reflector stores, one per kind.
-#[derive(Clone)]
-pub struct Stores {
-    pub users: Store<User>,
-    pub sessions: Store<Session>,
-    pub models: Store<Model>,
-    pub deployments: Store<ModelDeployment>,
-    pub nodes: Store<Node>,
-    pub endpoint_slices: Store<EndpointSlice>,
-    pub tools: Store<Tool>,
-}
-
-/// The policy decision point, run inside the gateway's process. It decides on metadata only:
-/// every argument is a `Name`, a `KeyHash`, or a request number, so no call can carry prompt or
-/// output content.
-#[derive(Clone)]
-pub struct Control {
-    inner: Arc<Inner>,
-}
-
-struct Inner {
-    namespace: String,
-    max_session_lifetime: Duration,
-    stores: Stores,
-    sessions: Api<Session>,
-    requests: Mutex<Requests>,
-    /// Ticks on every change to the caches.
-    updates: watch::Sender<u64>,
-    /// The kinds whose watch has listed everything once.
-    listed: watch::Sender<BTreeSet<String>>,
-    /// Since when each kind has failed, by what showed it.
-    failing: Mutex<BTreeMap<(String, Shown), Instant>>,
-    /// A change updates the deployments' statuses.
-    lemonades: watch::Sender<Lemonades>,
-}
-
-/// What control last read of the Lemonade pods, from the gateway and from `lemonades`.
-#[derive(Default, Clone, PartialEq)]
-pub(crate) struct Lemonades {
-    /// By endpoint, the engines its Lemonade has registered.
-    registered: BTreeMap<String, BTreeSet<String>>,
-    /// By endpoint, the engines its Lemonade has loaded.
-    loaded: BTreeMap<String, BTreeSet<String>>,
-    /// By pod address: whether the kubelet hasn't yet given it the memory its engines need, and
-    /// the engines its `ConfigMap` lists.
-    memory: BTreeMap<String, (bool, BTreeSet<String>)>,
-    /// By pod address, the API server's refusal of the resize of its memory request.
-    refused: BTreeMap<String, String>,
-    /// The endpoint of every Lemonade pod, a stopping one's included.
-    pods: BTreeSet<String>,
-}
-
-/// What showed a kind failing: its watch, or a round-trip of control's own, each cleared only by
-/// its own success.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Shown {
-    Watch,
-    RoundTrip,
-}
-
 #[derive(Default)]
-struct Requests {
+pub(crate) struct Requests {
     next: u64,
     open: BTreeMap<u64, Request>,
 }
@@ -220,126 +147,6 @@ enum Unready {
 }
 
 impl Control {
-    /// Control over `stores`, deleting expired sessions through `sessions`; no session lives past
-    /// `max_session_lifetime` from its creation. A caller that fills `stores` itself passes each
-    /// event to `observe`, as `start`'s watches do.
-    pub fn new(
-        stores: Stores,
-        sessions: Api<Session>,
-        namespace: &str,
-        max_session_lifetime: Duration,
-    ) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                namespace: namespace.to_owned(),
-                max_session_lifetime,
-                stores,
-                sessions,
-                requests: Mutex::default(),
-                updates: watch::Sender::new(0),
-                listed: watch::Sender::new(BTreeSet::new()),
-                failing: Mutex::default(),
-                lemonades: watch::Sender::new(Lemonades::default()),
-            }),
-        }
-    }
-
-    /// The namespace control decides for.
-    pub(crate) fn namespace(&self) -> &str {
-        &self.inner.namespace
-    }
-
-    /// Ticks on every change to the caches, so a caller waiting for an engine to turn ready
-    /// decides again.
-    pub fn updates(&self) -> watch::Receiver<u64> {
-        self.inner.updates.subscribe()
-    }
-
-    /// Records an event of `K`'s watch, once its store has applied it.
-    pub fn observe<K>(&self, event: &Result<watcher::Event<K>, watcher::Error>)
-    where
-        K: Resource<DynamicType = ()>,
-    {
-        let kind = K::kind(&());
-        match event {
-            Err(_) => {
-                self.failed(&kind, Shown::Watch);
-                return;
-            }
-            // kube's watcher starts each list with `Init` before it reaches the API server, so
-            // only a complete list, or a change, shows that the watch works again.
-            Ok(watcher::Event::Init | watcher::Event::InitApply(_)) => return,
-            Ok(watcher::Event::InitDone) => {
-                self.inner
-                    .listed
-                    .send_if_modified(|kinds| kinds.insert(kind.to_string()));
-            }
-            Ok(watcher::Event::Delete(_) | watcher::Event::Apply(_)) => {}
-        }
-        self.inner
-            .failing
-            .lock()
-            .remove(&(kind.to_string(), Shown::Watch));
-        self.inner.updates.send_modify(|count| *count += 1);
-    }
-
-    /// Records that `kind`'s watch, or a round-trip for it, as `by` says, failed. The first
-    /// failure's time stands until that same source shows it works again.
-    pub(crate) fn failed(&self, kind: &str, by: Shown) {
-        self.inner
-            .failing
-            .lock()
-            .entry((kind.to_owned(), by))
-            .or_insert_with(Instant::now);
-    }
-
-    /// Records that a round-trip for `kind` was answered, so the API server works for it again.
-    pub(crate) fn answered(&self, kind: &str) {
-        self.inner
-            .failing
-            .lock()
-            .remove(&(kind.to_owned(), Shown::RoundTrip));
-    }
-
-    /// Waits until every cache holds a complete list, which a decision needs: until then, a
-    /// missing object reads as deleted. A cache whose watch has ended counts as done.
-    pub async fn synced(&self) {
-        let stores = &self.inner.stores;
-        _ = tokio::join!(
-            stores.users.wait_until_ready(),
-            stores.sessions.wait_until_ready(),
-            stores.models.wait_until_ready(),
-            stores.deployments.wait_until_ready(),
-            stores.nodes.wait_until_ready(),
-            stores.endpoint_slices.wait_until_ready(),
-            stores.tools.wait_until_ready(),
-        );
-    }
-
-    /// Whether the caches can be decided from: all listed, and no watch failing past
-    /// `STALE_AFTER`. The gateway's readiness.
-    pub fn current(&self) -> Result<(), ErrorCode> {
-        let listed = self.inner.listed.borrow().len() == WATCHED;
-        let stale = self
-            .inner
-            .failing
-            .lock()
-            .values()
-            .any(|since| since.elapsed() >= STALE_AFTER);
-        if listed && !stale {
-            Ok(())
-        } else {
-            Err(ErrorCode::Unavailable)
-        }
-    }
-
-    fn get<K>(&self, store: &Store<K>, name: &str) -> Option<Arc<K>>
-    where
-        K: Resource<DynamicType = ()> + Clone,
-    {
-        store.get(&ObjectRef::new(name).within(&self.inner.namespace))
-    }
-
     /// The session holding `key`, if it's live and its `User` is the one it was created for.
     fn holder(&self, key: &KeyHash) -> Result<Holder, ErrorReply> {
         self.current()?;
@@ -374,7 +181,7 @@ impl Control {
     }
 
     /// The latest `session` may expire: its creation plus the maximum lifetime.
-    fn latest(&self, session: &Session) -> Timestamp {
+    pub(crate) fn latest(&self, session: &Session) -> Timestamp {
         session
             .creation_timestamp()
             .map_or_else(Timestamp::now, |t| t.0)
@@ -1126,152 +933,6 @@ impl Control {
         )
     }
 
-    /// Changes what control read of the Lemonade pods with `change`, and if that changed it, wakes
-    /// requests waiting for an engine and updates the deployments' statuses.
-    fn read_lemonades(&self, change: impl FnOnce(&mut Lemonades)) {
-        let changed = self.inner.lemonades.send_if_modified(|lemonades| {
-            let before = lemonades.clone();
-            change(lemonades);
-            *lemonades != before
-        });
-        if changed {
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
-    }
-
-    /// Records the engines each endpoint's Lemonade has registered: `None` for one that didn't
-    /// say, which keeps what it last said. Endpoints left out are forgotten.
-    pub fn registrations(
-        &self,
-        answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>,
-    ) {
-        self.read_lemonades(|lemonades| {
-            lemonades.registered = answers
-                .into_iter()
-                .filter_map(|(endpoint, names)| {
-                    let names = names.or_else(|| lemonades.registered.get(&endpoint).cloned())?;
-                    Some((endpoint, names))
-                })
-                .collect();
-        });
-    }
-
-    /// Records the engines each endpoint's Lemonade has loaded, by name without Lemonade's
-    /// `user.`, as the gateway reads them: `None` for one that didn't say, which keeps what it last
-    /// said while its pod runs, so a stopping engine's answers still count. Endpoints left out are
-    /// forgotten.
-    pub fn loads(&self, answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>) {
-        self.read_lemonades(|lemonades| {
-            lemonades.loaded = answers
-                .into_iter()
-                .filter_map(|(endpoint, names)| {
-                    let names = names.or_else(|| {
-                        lemonades
-                            .pods
-                            .contains(&endpoint)
-                            .then(|| lemonades.loaded.get(&endpoint).cloned())
-                            .flatten()
-                    })?;
-                    Some((endpoint, names))
-                })
-                .collect();
-        });
-    }
-
-    /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
-    pub fn lemonade_pods(&self, endpoints: BTreeSet<String>) {
-        let hosts: BTreeSet<String> = endpoints
-            .iter()
-            .filter_map(|endpoint| endpoint.parse::<SocketAddr>().ok())
-            .map(|endpoint| endpoint.ip().to_string())
-            .collect();
-        self.read_lemonades(|lemonades| {
-            lemonades
-                .memory
-                .retain(|address, _| hosts.contains(address));
-            lemonades
-                .refused
-                .retain(|address, _| hosts.contains(address));
-            lemonades.pods = endpoints;
-        });
-    }
-
-    /// The endpoints whose Lemonade the gateway asks which engines it has registered and loaded:
-    /// each engine's, and each Lemonade pod's, which may still be answering through an engine whose
-    /// deployment went; `None` while the caches can't be decided from.
-    pub fn lemonade_endpoints(&self) -> Option<BTreeSet<String>> {
-        let mut endpoints: BTreeSet<String> = self
-            .engine_endpoints()?
-            .into_iter()
-            .map(|(_, endpoint)| endpoint)
-            .collect();
-        endpoints.extend(self.inner.lemonades.borrow().pods.iter().cloned());
-        Some(endpoints)
-    }
-
-    /// Records whether the Lemonade pod at `address` has less memory than the engines `listed` in
-    /// its `ConfigMap` need, or may still hold one the list dropped, whose answers run on its memory:
-    /// either keeps each engine it hasn't loaded from work, as a rollback lists again one Lemonade
-    /// kept registered. Returns whether it may hold one the list dropped, as it may until the
-    /// gateway has read what it holds, as after the gateway starts.
-    pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
-        self.read_lemonades(|lemonades| {
-            lemonades
-                .memory
-                .insert(address.to_owned(), (short, listed.clone()));
-        });
-        self.draining(&self.inner.lemonades.borrow(), address, listed)
-    }
-
-    /// Records the API server's refusal to resize the memory request of the Lemonade pod at
-    /// `address`, in its own words, or `None` once a resize is done. A refusal keeps each engine
-    /// the pod hasn't loaded from work, saying why.
-    pub fn resize_refused(&self, address: &str, refusal: Option<String>) {
-        self.read_lemonades(|lemonades| match refusal {
-            Some(why) => {
-                lemonades.refused.insert(address.to_owned(), why);
-            }
-            None => {
-                lemonades.refused.remove(address);
-            }
-        });
-    }
-
-    /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds
-    /// one, as the gateway last read, or the gateway hasn't read it yet.
-    fn draining(&self, lemonades: &Lemonades, address: &str, listed: &BTreeSet<String>) -> bool {
-        // A model's own registration, loaded by a request made to Lemonade directly, is no engine
-        // the registrar drains, and Lemonade evicts it for one that needs its place.
-        let models: BTreeSet<String> = self
-            .inner
-            .stores
-            .models
-            .state()
-            .iter()
-            .map(|model| model.spec.name.clone())
-            .collect();
-        let mut at = lemonades
-            .loaded
-            .iter()
-            .filter(|(endpoint, _)| {
-                endpoint
-                    .parse::<SocketAddr>()
-                    .is_ok_and(|endpoint| endpoint.ip().to_string() == address)
-            })
-            .peekable();
-        at.peek().is_none()
-            || at.any(|(_, names)| {
-                names
-                    .iter()
-                    .any(|name| !listed.contains(name) && !models.contains(name))
-            })
-    }
-
-    /// Changes each time what control read of the Lemonade pods changes.
-    pub(crate) fn lemonades_changed(&self) -> watch::Receiver<Lemonades> {
-        self.inner.lemonades.subscribe()
-    }
-
     /// The engine Services of the engines the caches accept, ready or not, each with the address
     /// and port of its ready endpoint if an engine of it is ready, for the gateway to relay
     /// Lemonade's own metrics from, or `None` while the caches can't be decided from.
@@ -1297,51 +958,6 @@ impl Control {
         self.current()
             .ok()
             .map(|()| self.inner.stores.sessions.len())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn failing(&self) -> bool {
-        !self.inner.failing.lock().is_empty()
-    }
-
-    /// Deletes every session past its end, by UID, so one created again under the same name
-    /// stays. Decisions refuse them already; this reclaims them.
-    pub(crate) async fn sweep(&self) {
-        let now = Timestamp::now();
-        let ended: Vec<(String, Option<String>)> = self
-            .inner
-            .stores
-            .sessions
-            .state()
-            .iter()
-            // One already being deleted waits for a finalizer, which a DELETE won't hurry.
-            .filter(|s| s.meta().deletion_timestamp.is_none())
-            .filter(|s| s.spec.expires_at.0.min(self.latest(s)) <= now)
-            .map(|s| (s.name_any(), s.uid()))
-            .collect();
-        for (name, uid) in ended {
-            let only_this = DeleteParams {
-                preconditions: Some(Preconditions {
-                    uid,
-                    resource_version: None,
-                }),
-                ..DeleteParams::default()
-            };
-            match self.inner.sessions.delete(&name, &only_this).await {
-                Ok(_) => {}
-                // Gone, or replaced by a session of the same name.
-                Err(kube::Error::Api(status)) if status.code == 404 || status.code == 409 => {}
-                // The next sweep tries again; one call and one line per sweep while it fails.
-                Err(error) => {
-                    tracing::event!(
-                        tracing::Level::WARN,
-                        { error.r#type = api_failure(&error) },
-                        "deleting an expired session failed"
-                    );
-                    return;
-                }
-            }
-        }
     }
 }
 
@@ -1418,69 +1034,5 @@ impl<'a> Audit<'a> {
                 error.type = self.error,
             }
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use kube::runtime::reflector;
-    use kube::runtime::watcher;
-    use kube::{Api, Client, Config};
-
-    use super::{Control, Stores};
-
-    #[tokio::test(start_paused = true)]
-    async fn every_task_waiting_for_the_caches_wakes_once_the_last_lists() {
-        let (users, mut users_writer) = reflector::store();
-        let (sessions, mut sessions_writer) = reflector::store();
-        let (models, mut models_writer) = reflector::store();
-        let (deployments, mut deployments_writer) = reflector::store();
-        let (nodes, mut nodes_writer) = reflector::store();
-        let (endpoint_slices, mut slices_writer) = reflector::store();
-        let (tools, mut tools_writer) = reflector::store();
-        let client = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
-        let control = Control::new(
-            Stores {
-                users,
-                sessions,
-                models,
-                deployments,
-                nodes,
-                endpoint_slices,
-                tools,
-            },
-            Api::namespaced(client, "lemonade"),
-            "lemonade",
-            Duration::from_secs(3600),
-        );
-        let waiting: Vec<_> = (0..3)
-            .map(|_| {
-                tokio::spawn({
-                    let control = control.clone();
-                    async move { control.synced().await }
-                })
-            })
-            .collect();
-        users_writer.apply_watcher_event(&watcher::Event::InitDone);
-        sessions_writer.apply_watcher_event(&watcher::Event::InitDone);
-        models_writer.apply_watcher_event(&watcher::Event::InitDone);
-        deployments_writer.apply_watcher_event(&watcher::Event::InitDone);
-        nodes_writer.apply_watcher_event(&watcher::Event::InitDone);
-        slices_writer.apply_watcher_event(&watcher::Event::InitDone);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert!(
-            waiting.iter().all(|task| !task.is_finished()),
-            "one cache hasn't listed"
-        );
-
-        tools_writer.apply_watcher_event(&watcher::Event::InitDone);
-        for (i, task) in waiting.into_iter().enumerate() {
-            tokio::time::timeout(Duration::from_secs(1), task)
-                .await
-                .unwrap_or_else(|_| panic!("waiter {i} wasn't woken"))
-                .unwrap();
-        }
     }
 }

@@ -1,10 +1,8 @@
-//! Control's watches: one kube reflector per kind, which `Control` decides from; kube
-//! `Controller`s that write each `ModelDeployment`'s and `Tool`'s verdict into its status; a
-//! writer of agentgateway's configuration; and a sweep of ended sessions.
+//! Control's writes: each `ModelDeployment`'s and `Tool`'s conditions, through kube
+//! `Controller`s; agentgateway's configuration; the sweep of ended sessions; and the Lemonade
+//! pods' tender.
 
 use std::fmt::Debug;
-use std::hash::{BuildHasher, RandomState};
-use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,24 +12,24 @@ use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
-use kube::api::{ListParams, Patch, PatchParams};
+use kube::api::{DeleteParams, Patch, PatchParams, Preconditions};
 use kube::core::object::HasStatus;
 use kube::runtime::controller::{self, Action, Controller};
-use kube::runtime::reflector::{self, store::Writer};
-use kube::runtime::{WatchStreamExt, watcher};
+use kube::runtime::reflector;
+use kube::runtime::watcher;
 use kube::{Api, Client, Config, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::MissedTickBehavior;
 
-use crate::control::{CONDITION_TYPES, Control, Shown, Stores};
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
-use crate::lemonades;
+use crate::decide::CONDITION_TYPES;
+use crate::facts::{Control, SERVICE_SLICES, Stores, api_failure, mirror, watch_failure};
+
+pub(crate) mod lemonades;
 
 const FIELD_MANAGER: &str = "l8s-control";
-/// Every Service's `EndpointSlices`, whoever keeps them: kube-proxy routes over all of them.
-pub(crate) const SERVICE_SLICES: &str = "kubernetes.io/service-name";
 /// How long after a failed status or configuration write control writes it again.
 const RETRY: Duration = Duration::from_secs(30);
 /// The server-side timeout of each watch call: kube's watcher takes a connection that stays
@@ -42,129 +40,6 @@ const WATCH_TIMEOUT_SECS: u32 = 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often control deletes ended sessions.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
-/// How often control makes a round-trip for each kind it watches, and how long until an unanswered
-/// one counts as failing: together, the 15 s within which an API server that stopped answering
-/// counts as failing. An answer that comes later, within `READ_TIMEOUT`, clears it, so a slow API
-/// server never reaches `STALE_AFTER`.
-const PROBE_INTERVAL: Duration = Duration::from_secs(10);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// A failed call to the API server, without its message, which can name a person, the object
-/// the call was about, or a program the code runner ran.
-pub fn api_failure(error: &kube::Error) -> String {
-    match error {
-        kube::Error::Api(status) => format!("{} {}", status.code, status.reason),
-        kube::Error::SerdeError(e) => format!("a response didn't parse ({:?})", e.classify()),
-        other => other.to_string(),
-    }
-}
-
-/// A failed watch, told as `api_failure` tells a failed call.
-fn watch_failure(error: &watcher::Error) -> String {
-    match error {
-        watcher::Error::InitialListFailed(e)
-        | watcher::Error::WatchStartFailed(e)
-        | watcher::Error::WatchFailed(e) => api_failure(e),
-        watcher::Error::WatchError(e) => format!("{} {}", e.code, e.reason),
-        other @ watcher::Error::NoResourceVersion => other.to_string(),
-    }
-}
-
-/// Keeps `writer`'s cache equal to the API server's view of `api`, without managed fields, and
-/// tells control of each event once it's in the cache. Each change sends on every one of
-/// `triggers`. After a failure of the watch, which is logged, it backs off and starts a new watch,
-/// which lists everything again: kube's watcher recovers from some failures without an event,
-/// which would leave control unable to tell that its cache is current again. Its `probe` runs
-/// beside it, and never restarts it.
-async fn mirror<K>(
-    api: Api<K>,
-    config: watcher::Config,
-    mut writer: Writer<K>,
-    control: Control,
-    mut triggers: Vec<mpsc::Sender<()>>,
-) where
-    K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
-{
-    let mut probing = JoinSet::new();
-    probing.spawn(probe(api.clone(), control.clone()));
-    let mut backoff = watcher::DefaultBackoff::default();
-    loop {
-        let events = watcher(api.clone(), config.clone())
-            .modify(|object| object.managed_fields_mut().clear());
-        let mut events = pin!(events);
-        while let Some(event) = events.next().await {
-            if let Ok(event) = &event {
-                writer.apply_watcher_event(event);
-            }
-            control.observe(&event);
-            match &event {
-                Ok(_) => {
-                    for trigger in &mut triggers {
-                        // A full channel already holds a pending run of what it triggers.
-                        let _ = trigger.try_send(());
-                    }
-                }
-                Err(error) => {
-                    tracing::event!(
-                        tracing::Level::WARN,
-                        { l8s.kind = %K::kind(&()), error.r#type = watch_failure(error) },
-                        "a watch failed"
-                    );
-                    break;
-                }
-            }
-        }
-        if let Some(wait) = backoff.next() {
-            tokio::time::sleep(wait).await;
-        }
-    }
-}
-
-/// Lists one object of `api`'s kind every `PROBE_INTERVAL`, starting at a random point in the
-/// first, so the kinds' round-trips don't arrive together. One not answered within `PROBE_TIMEOUT`
-/// records `K` as failing until a round-trip is answered, the late one included. kube's watcher
-/// retries a watch that stops answering without an error, so only a round-trip of control's own
-/// shows a stalled API server, while a quiet watch that works passes it.
-async fn probe<K>(api: Api<K>, control: Control)
-where
-    K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
-{
-    let kind = K::kind(&());
-    let offset = RandomState::new().hash_one(kind.as_ref()) % (PROBE_INTERVAL.as_secs() * 1000);
-    let mut every = tokio::time::interval_at(
-        Instant::now() + Duration::from_millis(offset),
-        PROBE_INTERVAL,
-    );
-    every.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    loop {
-        every.tick().await;
-        let params = ListParams::default().limit(1);
-        let mut listed = pin!(api.list_metadata(&params));
-        let answered = if let Ok(answered) = tokio::time::timeout(PROBE_TIMEOUT, &mut listed).await
-        {
-            answered
-        } else {
-            tracing::event!(
-                tracing::Level::WARN,
-                { l8s.kind = %kind, error.r#type = format!("no answer within {} s", PROBE_TIMEOUT.as_secs()) },
-                "the API server didn't answer"
-            );
-            control.failed(&kind, Shown::RoundTrip);
-            listed.await
-        };
-        match answered {
-            Ok(_) => control.answered(&kind),
-            Err(error) => {
-                tracing::event!(
-                    tracing::Level::WARN,
-                    { l8s.kind = %kind, error.r#type = api_failure(&error) },
-                    "the API server didn't answer"
-                );
-                control.failed(&kind, Shown::RoundTrip);
-            }
-        }
-    }
-}
 
 /// Sweeps every `SWEEP_INTERVAL` once control's caches have synced, one sweep at a time.
 async fn sweeps(control: Control) {
@@ -187,6 +62,46 @@ async fn lemonades_read(control: Control, mut trigger: mpsc::Sender<()>) {
 }
 
 impl Control {
+    /// Deletes every session past its end, by UID, so one created again under the same name
+    /// stays. Decisions refuse them already; this reclaims them.
+    pub(crate) async fn sweep(&self) {
+        let now = Timestamp::now();
+        let ended: Vec<(String, Option<String>)> = self
+            .inner
+            .stores
+            .sessions
+            .state()
+            .iter()
+            // One already being deleted waits for a finalizer, which a DELETE won't hurry.
+            .filter(|s| s.meta().deletion_timestamp.is_none())
+            .filter(|s| s.spec.expires_at.0.min(self.latest(s)) <= now)
+            .map(|s| (s.name_any(), s.uid()))
+            .collect();
+        for (name, uid) in ended {
+            let only_this = DeleteParams {
+                preconditions: Some(Preconditions {
+                    uid,
+                    resource_version: None,
+                }),
+                ..DeleteParams::default()
+            };
+            match self.inner.sessions.delete(&name, &only_this).await {
+                Ok(_) => {}
+                // Gone, or replaced by a session of the same name.
+                Err(kube::Error::Api(status)) if status.code == 404 || status.code == 409 => {}
+                // The next sweep tries again; one call and one line per sweep while it fails.
+                Err(error) => {
+                    tracing::event!(
+                        tracing::Level::WARN,
+                        { error.r#type = api_failure(&error) },
+                        "deleting an expired session failed"
+                    );
+                    return;
+                }
+            }
+        }
+    }
+
     /// Watches `namespace`, and the cluster's Nodes, through a client made from `config` with
     /// its read timeout set; keeps each `ModelDeployment`'s and `Tool`'s status current, and with
     /// `tools_config`, agentgateway's configuration in that `ConfigMap`; and deletes sessions as
@@ -508,11 +423,12 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::time::Instant;
 
-    use super::{
-        PROBE_INTERVAL, PROBE_TIMEOUT, READ_TIMEOUT, api_failure, probe, sweeps, watch_failure,
-    };
-    use crate::control::{Control, STALE_AFTER, Stores};
+    use super::{READ_TIMEOUT, sweeps};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
+    use crate::facts::{
+        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, probe,
+        watch_failure,
+    };
 
     /// Control deleting sessions through `client`, with every kind but `EndpointSlice` listed.
     fn control_through(client: Client) -> (Control, Writer<Session>) {

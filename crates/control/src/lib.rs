@@ -15,18 +15,19 @@
 )]
 
 mod call;
-mod control;
 pub mod crd;
-mod lemonades;
+mod decide;
+mod facts;
 pub mod policy;
-mod watch;
 mod wire;
+mod writers;
 
 pub use call::{
     Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
     ThinkingSwitch,
 };
-pub use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, STALE_AFTER, Stores, TAGS_HEADER};
-pub use lemonades::defaults_of;
-pub use watch::{Agentgateway, api_failure};
+pub use decide::TAGS_HEADER;
+pub use facts::{Control, DEFAULT_MAX_SESSION_LIFETIME, STALE_AFTER, Stores, api_failure};
 pub use wire::{KeyHash, Name, WireError};
+pub use writers::Agentgateway;
+pub use writers::lemonades::defaults_of;
