@@ -652,6 +652,30 @@ async fn the_api_server_enforces_the_crd_rules() {
         assert!(message.contains("a session never changes"), "{message}");
     }
 
+    let mut unserved =
+        serde_json::to_value(cluster.here(&deployment("unserved", &cluster.node, &[]))).unwrap();
+    unserved["spec"]
+        .as_object_mut()
+        .unwrap()
+        .remove("engineService");
+    let (code, message) = refusal(
+        Api::<DynamicObject>::namespaced_with(
+            cluster.client.clone(),
+            &cluster.namespace,
+            &ApiResource::erase::<ModelDeployment>(&()),
+        )
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(unserved).unwrap(),
+        )
+        .await,
+    );
+    assert_eq!(code, 422, "{message}");
+    assert!(
+        message.contains("spec.engineService: Required value"),
+        "{message}"
+    );
+
     cluster
         .create(&deployment(DEPLOYMENT, &cluster.node, &["finance"]))
         .await;
@@ -661,7 +685,6 @@ async fn the_api_server_enforces_the_crd_rules() {
         json!({"spec": {"trustedFor": ["finance", "legal"]}}),
         json!({"spec": {"trustedFor": []}}),
         json!({"spec": {"engineService": {"name": "elsewhere"}}}),
-        json!({"spec": {"engineService": null}}),
     ] {
         let (code, message) = refusal(
             cluster

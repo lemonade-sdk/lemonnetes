@@ -1034,7 +1034,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "lemonade-qwen-1"},
-            "spec": {"node": "host-1", "model": "qwen", "trustedFor": []},
+            "spec": {"node": "host-1", "model": "qwen", "trustedFor": [], "engineService": {"name": "lemonade"}},
             "status": {"conditions": conditions}
         }))
         .unwrap()

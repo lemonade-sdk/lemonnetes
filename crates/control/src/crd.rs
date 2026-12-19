@@ -106,9 +106,8 @@ pub struct ModelDeploymentSpec {
     /// The Service in front of the engine pod, in this namespace: the engine is ready when its
     /// `EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,
     /// and the gateway connects to one of them, at its port named `http` or the slice's only
-    /// port. Without one, control has no readiness signal and never places work on the engine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine_service: Option<ServiceRef>,
+    /// port.
+    pub engine_service: ServiceRef,
     /// With several hosts, the kind of host the chart placed the engine on by `node`'s labels.
     /// Control then serves it only while `node` is labeled
     /// `node-restriction.kubernetes.io/l8s-host-kind` with this kind, and

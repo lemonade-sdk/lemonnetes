@@ -1429,7 +1429,7 @@ mod tests {
                 "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
                 "kind": "ModelDeployment",
                 "metadata": {"name": name},
-                "spec": {"node": node, "model": "qwen-model", "trustedFor": []},
+                "spec": {"node": node, "model": "qwen-model", "trustedFor": [], "engineService": {"name": "lemonade"}},
                 "status": {"conditions": [{
                     "type": "Ready", "status": ready, "reason": "r", "message": "loading",
                     "lastTransitionTime": "2026-12-07T00:00:00Z"
@@ -1502,7 +1502,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "lemonade-qwen"},
-            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": []},
+            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": [], "engineService": {"name": "lemonade"}},
             "status": {"conditions": [{
                 "type": "Ready", "status": "False", "reason": "NotRegistered",
                 "message": "the Lemonade at 10.0.0.9:13305 hasn't registered it: its pod's register container logs say why, such as its model's files not matching their pins",

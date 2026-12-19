@@ -219,7 +219,6 @@ enum Unready {
     },
     NodeNotReady,
     NodeCordoned,
-    NoEngineService,
     NoEndpointSlices {
         service: String,
     },
@@ -575,12 +574,7 @@ impl Control {
         if node.spec.as_ref().and_then(|s| s.unschedulable) == Some(true) {
             return Err(Unready::NodeCordoned);
         }
-        let service = spec
-            .engine_service
-            .as_ref()
-            .ok_or(Unready::NoEngineService)?
-            .name
-            .clone();
+        let service = spec.engine_service.name.clone();
         let slices = self.inner.stores.endpoint_slices.state_filter(|slice| {
             slice.labels().get("kubernetes.io/service-name") == Some(&service)
         });
@@ -689,11 +683,6 @@ impl Control {
             Err(Unready::NodeCordoned) => {
                 (false, "NodeCordoned", format!("Node {node} is cordoned"))
             }
-            Err(Unready::NoEngineService) => (
-                false,
-                "NoEngineService",
-                "spec.engineService is unset, so control has no readiness signal".to_owned(),
-            ),
             Err(Unready::NoEndpointSlices { service }) => (
                 false,
                 "NoEndpointSlices",
@@ -1385,10 +1374,9 @@ impl Control {
             let Ok(engine) = self.engine(&deployment) else {
                 continue;
             };
-            let Some(service) = deployment.spec.engine_service.as_ref() else {
-                continue;
-            };
-            let endpoint = services.entry(service.name.clone()).or_default();
+            let endpoint = services
+                .entry(deployment.spec.engine_service.name.clone())
+                .or_default();
             if endpoint.is_none() {
                 *endpoint = self.endpoint(&deployment, &engine).ok();
             }

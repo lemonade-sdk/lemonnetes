@@ -114,9 +114,9 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
             node: node.to_owned(),
             model: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),
-            engine_service: Some(ServiceRef {
+            engine_service: ServiceRef {
                 name: name.to_owned(),
-            }),
+            },
             host_kind: None,
         },
         status: None,

@@ -2154,9 +2154,9 @@ mod tests {
                 let service = format!("lemonade-lemonade-{i}");
                 deployment.metadata = meta(&format!("engine-finance-{i}"));
                 deployment.spec.node = format!("node-{i}");
-                deployment.spec.engine_service = Some(ServiceRef {
+                deployment.spec.engine_service = ServiceRef {
                     name: service.clone(),
-                });
+                };
                 node.metadata.name = Some(format!("node-{i}"));
                 node.metadata.uid = Some(format!("uid-node-{i}"));
                 slice.metadata = ObjectMeta {
@@ -2248,9 +2248,9 @@ mod tests {
             let service = format!("lemonade-{label}");
             deployment.metadata = meta(&format!("engine-{label}"));
             deployment.spec.trusted_for = vec![(*label).to_owned()];
-            deployment.spec.engine_service = Some(ServiceRef {
+            deployment.spec.engine_service = ServiceRef {
                 name: service.clone(),
-            });
+            };
             slice.metadata = ObjectMeta {
                 labels: Some(BTreeMap::from([(
                     "kubernetes.io/service-name".to_owned(),
@@ -2444,9 +2444,9 @@ mod tests {
                 node: "node-a".to_owned(),
                 model: "qwen3".to_owned(),
                 trusted_for: vec!["finance".to_owned()],
-                engine_service: Some(ServiceRef {
+                engine_service: ServiceRef {
                     name: "lemonade-lemonade".to_owned(),
-                }),
+                },
                 host_kind: None,
             },
             status: None,

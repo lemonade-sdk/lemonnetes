@@ -498,9 +498,10 @@ async fn a_request_is_refused_when_its_engine_comes_to_serve_another_label() {
 #[tokio::test]
 async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
     let mut world = World::new();
-    let mut no_service = deployment(OTHER_DEPLOYMENT, OTHER_NODE, &["finance"]);
-    no_service.spec.engine_service = None;
-    put(&mut world.deployments, no_service);
+    remove(
+        &mut world.endpoint_slices,
+        endpoint_slice(OTHER_DEPLOYMENT, OTHER_NODE, true),
+    );
 
     for slice in [
         endpoint_slice(DEPLOYMENT, NODE, false),
@@ -687,9 +688,9 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
 
     let mut moved = deployment(DEPLOYMENT, NODE, &["finance"]);
     moved.metadata.uid = Some("uid-engine-test-again".to_owned());
-    moved.spec.engine_service = Some(ServiceRef {
+    moved.spec.engine_service = ServiceRef {
         name: "engine-moved".to_owned(),
-    });
+    };
     put(&mut world.deployments, moved);
     let mut slice = endpoint_slice("engine-moved", NODE, true);
     for e in slice.endpoints.iter_mut().flatten() {
@@ -1676,9 +1677,9 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
     let mut model = replacement();
     model.spec.model = "other".to_owned();
     let mut service = replacement();
-    service.spec.engine_service = Some(ServiceRef {
+    service.spec.engine_service = ServiceRef {
         name: "engine-elsewhere".to_owned(),
-    });
+    };
     let mut deleting = replacement();
     deleting.spec.trusted_for = vec!["legal".to_owned()];
     deleting.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
