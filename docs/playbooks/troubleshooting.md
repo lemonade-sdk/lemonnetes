@@ -94,7 +94,7 @@ helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes -
 
   ```bash
   version=v1.37.2+k3s1  # the K3s server's version
-  curl -fsSL -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh
   exec=$(systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
   sudo sh -c 'set -a; . /etc/systemd/system/k3s-agent.service.env; INSTALL_K3S_VERSION=$1 INSTALL_K3S_EXEC=$2 sh k3s-install.sh' sh "$version" "$exec"
   ```

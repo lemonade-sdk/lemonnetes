@@ -1,0 +1,45 @@
+# nfpm's configuration for the CLI's .deb and .rpm, which release.yml builds in a folder that holds
+# l8s, LICENSE, NOTICES.html, the completions, and the manual page, with ARCH and VERSION set, and
+# SOURCE_DATE_EPOCH for files that match byte for byte at the tag's run.
+name: l8s
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: Lemonnetes maintainers <https://github.com/lemonade-sdk/lemonnetes/issues>
+description: The CLI that installs Lemonnetes, and manages its people, keys, and models.
+vendor: lemonade-sdk
+homepage: https://github.com/lemonade-sdk/lemonnetes
+license: Apache-2.0
+contents:
+  - src: l8s
+    dst: /usr/bin/l8s
+    file_info: {mode: 0755}
+  - src: LICENSE
+    dst: /usr/share/doc/l8s/copyright
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/l8s/LICENSE
+    type: license
+    packager: rpm
+  # A plain file, since nfpm leaves a doc out of the .deb.
+  - src: NOTICES.html
+    dst: /usr/share/doc/l8s/NOTICES.html
+  - src: l8s.bash
+    dst: /usr/share/bash-completion/completions/l8s
+  # Each distribution's zsh reads vendors' completions from its own folder.
+  - src: l8s.zsh
+    dst: /usr/share/zsh/vendor-completions/_l8s
+    packager: deb
+  - src: l8s.zsh
+    dst: /usr/share/zsh/site-functions/_l8s
+    packager: rpm
+  - src: l8s.fish
+    dst: /usr/share/fish/vendor_completions.d/l8s.fish
+  - src: l8s.1.gz
+    dst: /usr/share/man/man1/l8s.1.gz
+rpm:
+  # Otherwise the .rpm records the name of the runner that built it.
+  buildhost: lemonnetes

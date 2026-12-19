@@ -36,10 +36,11 @@ mod status;
 mod test_support;
 mod uninstall;
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
@@ -59,7 +60,15 @@ struct Cli {
     #[command(flatten)]
     global: Global,
     #[command(subcommand)]
-    command: Command,
+    invocation: Invocation,
+}
+
+#[derive(Subcommand)]
+enum Invocation {
+    #[command(flatten)]
+    Cluster(Box<Command>),
+    #[command(flatten)]
+    Text(Text),
 }
 
 #[derive(Args)]
@@ -124,6 +133,9 @@ enum Command {
         /// The gateway's image, until a released chart pins it.
         #[arg(long)]
         gateway_image: Option<String>,
+        /// The slim Lemonade image, built from deploy/lemonade, until a released chart pins it.
+        #[arg(long)]
+        lemonade_image: Option<String>,
         /// An image archive for K3s to import as it starts, such as the gateway's from docker
         /// save.
         #[arg(long)]
@@ -243,6 +255,39 @@ enum Command {
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
     },
+}
+
+// Printed from l8s's own commands before reading settings, so a broken config.json can't stop it.
+#[derive(Subcommand)]
+enum Text {
+    /// Print a shell's completions for l8s, which the .deb and .rpm install for bash, zsh, and
+    /// fish; in PowerShell, l8s completions powershell | Out-String | Invoke-Expression loads them.
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Print l8s's manual page, in roff, which the .deb and .rpm install as man l8s.
+    Man,
+}
+
+impl Text {
+    fn print(self) -> Result<(), String> {
+        // Written to memory first, since clap_complete's generate panics when a write fails.
+        let mut text = Vec::new();
+        match self {
+            Text::Completions { shell } => {
+                clap_complete::generate(shell, &mut Cli::command(), "l8s", &mut text);
+            }
+            Text::Man => clap_mangen::Man::new(Cli::command())
+                .render(&mut text)
+                .map_err(|e| format!("writing the manual page: {e}"))?,
+        }
+        match std::io::stdout().write_all(&text) {
+            // A reader that stops early, as head does, has what it wanted.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+            written => written.map_err(|e| format!("printing to standard output: {e}")),
+        }
+    }
 }
 
 #[derive(Args)]
@@ -490,6 +535,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<ExitCode, String> {
+    let command = match cli.invocation {
+        Invocation::Text(text) => return text.print().map(|()| ExitCode::SUCCESS),
+        Invocation::Cluster(command) => *command,
+    };
     let Global {
         namespace,
         release,
@@ -506,13 +555,14 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         release,
         ..Flags::default()
     };
-    let settings = Settings::of_process(cli.command.flags(base))?;
-    match cli.command {
+    let settings = Settings::of_process(command.flags(base))?;
+    match command {
         Command::Install {
             models,
             cpu,
             no_k3s,
             gateway_image,
+            lemonade_image,
             image_archive,
             device_groups,
             values,
@@ -530,21 +580,14 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 cpu,
                 no_k3s,
                 gateway_image,
+                lemonade_image,
                 image_archive,
                 device_groups,
                 values,
                 registry_host,
                 server_kind,
-                several_hosts: match (several_hosts, yes) {
-                    (false, _) => SeveralHosts::No,
-                    (true, false) => SeveralHosts::Ask,
-                    (true, true) => SeveralHosts::Yes,
-                },
-                panic: if no_panic_reboot {
-                    Panic::Hang
-                } else {
-                    Panic::Reboot
-                },
+                several_hosts: SeveralHosts::of(several_hosts, yes),
+                panic: Panic::of(no_panic_reboot),
                 allow_removal,
                 audit_days,
             }
@@ -665,11 +708,7 @@ impl NodeCommand {
 impl Join {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let time_server = self.time_server.as_deref();
-        let panic = if self.no_panic_reboot {
-            Panic::Hang
-        } else {
-            Panic::Reboot
-        };
+        let panic = Panic::of(self.no_panic_reboot);
         join::join(
             settings,
             &self.name,

@@ -50,8 +50,11 @@ updates:
       crates:
         patterns: ["*"]
 
+  # Lemonade's image in values.yaml and the one deploy/lemonade builds from, in one pull request, as CI requires.
   - package-ecosystem: docker
-    directory: /deploy/chart/lemonnetes
+    directories:
+      - /deploy/chart/lemonnetes
+      - /deploy/lemonade
     schedule:
       interval: weekly
     cooldown:

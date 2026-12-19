@@ -13,6 +13,7 @@ release:
   name: lemonade
   namespace: lemonade
 set:
+  slimImage: l8s-lemonade:test
   devices: null
   # Lemonade's own memory, so these tests' models need no sizes; deployment_test.yaml sizes engines.
   resources.requests.memory: 4Gi

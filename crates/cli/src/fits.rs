@@ -775,6 +775,8 @@ mod tests {
                     "--set",
                     "gateway.image=l8s-gateway:test",
                     "--set",
+                    "slimImage=l8s-lemonade:test",
+                    "--set",
                     "node=host-1",
                 ])
                 .args(set)
@@ -928,10 +930,7 @@ mod tests {
         assert_eq!(name, "lemonade");
         assert_eq!(*requested, 8.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2));
         // Still pinned where the chart pins it.
-        assert!(
-            pod.affinity.is_some() && pod.node_selector.is_some(),
-            "{pod:?}"
-        );
+        assert!(pod.affinity.is_some(), "{pod:?}");
         // A volume's size in bytes, a string in values, which the PVC's template renders unquoted.
         let sized = rendered(
             &chart(),
@@ -1398,25 +1397,32 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn memory_counts_only_the_nodes_lemonade_s_pod_may_run_on() {
-        // The chart pins Lemonade to node, host-1, by name, and to amd64 Nodes.
-        let requests = lemonade_requests(&rendered(&chart(), &[]));
-        let small = node("host-1", "7.0.0-42-generic", "4Gi");
-        let big = node("host-2", "7.0.0-42-generic", "32Gi");
+        // The chart pins Lemonade to node, host-1, by name, and here to Nodes labeled zone=a.
+        let requests = lemonade_requests(&rendered(
+            &chart(),
+            &["--set-json", r#"nodeSelector={"zone": "a"}"#],
+        ));
+        let zoned = |name: &str, allocatable: &str| {
+            let mut zoned = node(name, "7.0.0-42-generic", allocatable);
+            zoned.metadata.labels = Some([("zone".to_owned(), "a".to_owned())].into());
+            zoned
+        };
+        let small = zoned("host-1", "4Gi");
+        let big = zoned("host-2", "32Gi");
         let refused = memory_verdict(&requests, Ok(&[small, big.clone()])).unwrap_err();
         assert!(
             refused.starts_with("lemonade's pod requests 7.5 GiB of memory, more than the allocatable memory of any Node it may run on, 4.0 GiB: "),
             "{refused}"
         );
-        let mut arm = node("host-1", "7.0.0-42-generic", "64Gi");
-        arm.metadata.labels = Some([("kubernetes.io/arch".to_owned(), "arm64".to_owned())].into());
+        let elsewhere = node("host-1", "7.0.0-42-generic", "64Gi");
         assert_eq!(
-            memory_verdict(&requests, Ok(&[arm, big.clone()])),
+            memory_verdict(&requests, Ok(&[elsewhere, big.clone()])),
             Ok(vec![
                 "lemonade's pod requests 7.5 GiB of memory; it may run on no Node l8s lists"
                     .to_owned()
             ])
         );
-        let roomy = node("host-1", "7.0.0-42-generic", "16Gi");
+        let roomy = zoned("host-1", "16Gi");
         assert!(memory_verdict(&requests, Ok(&[roomy, big])).is_ok());
 
         // The scheduler's operators, on labels and the Node's name.

@@ -10,6 +10,7 @@ release:
   name: lemonade
   namespace: lemonade
 set:
+  slimImage: l8s-lemonade:test
   devices: null
   gateway.image: example.com/l8s-gateway:test
   gateway.apiServer.cidrs: [192.0.2.1/32]
@@ -33,7 +34,7 @@ tests:
     release:
       revision: 3
     set:
-      image: example.com/lemonade-server:test
+      slimImage: example.com/l8s-lemonade:test
     asserts:
       - isKind:
           of: Job
@@ -50,7 +51,7 @@ tests:
             argocd.argoproj.io/sync-wave: "1"
       - equal:
           path: spec.template.spec.containers[0].image
-          value: example.com/lemonade-server:test
+          value: example.com/l8s-lemonade:test
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: HOME, value: /var/lib/lemonade}
@@ -379,9 +380,18 @@ tests:
           path: spec.template.spec.automountServiceAccountToken
           value: false
 
-  - it: runs only on amd64 nodes, as Lemonade's image does
+  - it: runs on any node with the slim image, built for amd64 and arm64
     template: download.yaml
     documentIndex: 2
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  - it: runs only on amd64 nodes with Lemonade's own image, as Lemonade does
+    template: download.yaml
+    documentIndex: 2
+    set:
+      slim: false
     asserts:
       - equal:
           path: spec.template.spec.nodeSelector

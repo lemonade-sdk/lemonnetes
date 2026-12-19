@@ -751,7 +751,7 @@ fn values_go_to_a_fresh_install_where_helm_finds_no_release() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("helm upgrade --install lemonade deploy/chart/lemonnetes "),
+        stdout.contains("helm upgrade --install --skip-crds lemonade deploy/chart/lemonnetes "),
         "{stdout}"
     );
 }

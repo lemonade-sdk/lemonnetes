@@ -1,0 +1,55 @@
+apiVersion: krew.googlecontainertools.github.com/v1alpha2
+kind: Plugin
+metadata:
+  name: l8s
+spec:
+  version: v${version}
+  homepage: https://github.com/lemonade-sdk/lemonnetes
+  shortDescription: Install Lemonnetes, and manage its people, keys, and models
+  description: |
+    Lemonnetes serves Lemonade on Kubernetes, for a team, with a key per person. This plugin is its
+    CLI, l8s, as kubectl l8s: it installs Lemonnetes, joins hosts, and manages its models, people,
+    and keys.
+  platforms:
+    - selector:
+        matchLabels:
+          os: linux
+          arch: amd64
+      uri: ${url}/l8s-linux-amd64.tar.gz
+      sha256: ${linux_amd64_tar_gz}
+      bin: l8s
+    - selector:
+        matchLabels:
+          os: linux
+          arch: arm64
+      uri: ${url}/l8s-linux-arm64.tar.gz
+      sha256: ${linux_arm64_tar_gz}
+      bin: l8s
+    - selector:
+        matchLabels:
+          os: darwin
+          arch: amd64
+      uri: ${url}/l8s-macos-amd64.tar.gz
+      sha256: ${macos_amd64_tar_gz}
+      bin: l8s
+    - selector:
+        matchLabels:
+          os: darwin
+          arch: arm64
+      uri: ${url}/l8s-macos-arm64.tar.gz
+      sha256: ${macos_arm64_tar_gz}
+      bin: l8s
+    - selector:
+        matchLabels:
+          os: windows
+          arch: amd64
+      uri: ${url}/l8s-windows-amd64.tar.gz
+      sha256: ${windows_amd64_tar_gz}
+      bin: l8s.exe
+    - selector:
+        matchLabels:
+          os: windows
+          arch: arm64
+      uri: ${url}/l8s-windows-arm64.tar.gz
+      sha256: ${windows_arm64_tar_gz}
+      bin: l8s.exe

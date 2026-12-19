@@ -62,6 +62,7 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
   - Images: `sd-cpp`.
 
   With `backend: cpu`, the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build; with several hosts, each host's kind sets their backend.
+- **`vllm` models run Lemonade's own image:** vLLM's Triton compiles at runtime, and Lemonnetes's slim image, which every other engine runs by default, has no compiler, so a pod with a `vllm` engine runs `image`.
 - **`vllm` models pin their whole snapshot:** Lemonade lists a vLLM model as one snapshot directory, so its `files` name every file in it, and its `revision` is required. The download's error lists the files it found, when they differ from the pins. A vLLM engine needs a GPU: Lemonade refuses to download one where it finds none.
 - **`flm` models have no `files`:** FastFlowLM keeps its own downloads. Approving one approves a name: each new download, as onto a new volume, fetches what the repository holds then. `flm` needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it. Engine slot and cache settings apply only to `llamacpp` and `llamacpp-hrx`.
 - **Engine builds:** when they change, the Job runs `lemonade backends install` with Lemonade's devices. It installs the llama.cpp build `backend` names, or with `auto`, one already on the volume, or else Vulkan's. A newer chart's image pins newer builds.

@@ -6,7 +6,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|k3d|rancher-desktop" \
-    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE]" >&2
+    "[--workspace DIRECTORY] [--workspace-image IMAGE] [--build | --gateway-image IMAGE [--lemonade-image IMAGE]] [--release NAME] [--namespace NAMESPACE]" >&2
   echo "       deploy/coder/demo.sh --sign-ins [--release NAME] [--namespace NAMESPACE]" >&2
   exit 2
 }
@@ -15,6 +15,7 @@ distribution=
 workspace=deploy/coder/claude-code
 workspace_image=
 gateway_image=
+lemonade_image=
 build_from_source=
 release=lemonade
 namespace=lemonade
@@ -22,11 +23,12 @@ named=
 sign_ins=
 while [ $# -gt 0 ]; do
   case $1 in
-    --distribution | --workspace | --workspace-image | --gateway-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
+    --distribution | --workspace | --workspace-image | --gateway-image | --lemonade-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
     --distribution) distribution=$2 ;;
     --workspace) workspace=$2 ;;
     --workspace-image) workspace_image=$2 ;;
     --gateway-image) gateway_image=$2 ;;
+    --lemonade-image) lemonade_image=$2 ;;
     --release) release=$2 named=yes ;;
     --namespace) namespace=$2 ;;
     --build) build_from_source=yes; shift; continue ;;
@@ -40,7 +42,8 @@ case $distribution in
   '') [ -n "$sign_ins" ] || usage ;;
   *) usage ;;
 esac
-[ -z "$build_from_source" ] || [ -z "$gateway_image" ] || usage
+[ -z "$build_from_source" ] || [ -z "$gateway_image$lemonade_image" ] || usage
+[ -z "$lemonade_image" ] || [ -n "$gateway_image" ] || usage
 if [ -z "$sign_ins" ] && { [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; }; then
   echo "$workspace needs a Dockerfile and a check.sh" >&2
   exit 2
@@ -104,7 +107,7 @@ build() {
     k0s) docker save "$tagged" | "${k0s[@]}" ctr images import - ;;
     kind) kind load docker-image "$tagged" ;;
     minikube) minikube image load "$tagged" ;;
-    k3d) k3d image import "$tagged" --cluster "${K3D_CLUSTER:-l8s}" ;;
+    k3d) bash .github/scripts/load-image.sh k3d "$tagged" ;;
   esac
   docker image rm "$tagged" > /dev/null
 }
@@ -168,7 +171,7 @@ if [ -n "$sign_ins" ]; then
 fi
 (umask 077 && mkdir -p .demo/bin)
 
-# By default, the release's chart, whose gateway image it pins, and the l8s the README's Try it downloads.
+# By default, the release's chart, whose gateway and slim Lemonade images it pins, and the l8s the README's Try it downloads.
 chart=(oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml | tr -d '\r')")
 image=()
 l8s=l8s
@@ -176,9 +179,11 @@ if [ -n "$build_from_source" ] || [ -n "$gateway_image" ]; then
   chart=(deploy/chart/lemonnetes)
 fi
 if [ -n "$build_from_source" ]; then
-  echo "== Building the gateway's image and the l8s CLI from this clone"
+  echo "== Building the gateway's and the slim Lemonade images and the l8s CLI from this clone"
   build l8s-gateway crates
   gateway_image=$tagged
+  build l8s-lemonade deploy/lemonade
+  lemonade_image=$tagged
   if [ "$distribution" = rancher-desktop ]; then
     nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
   else
@@ -191,6 +196,17 @@ elif [ -z "$gateway_image" ] && ! command -v l8s >/dev/null; then
   l8s=./l8s
 fi
 [ -z "$gateway_image" ] || image=(--set gateway.image="$gateway_image")
+# A chart from the clone pins no slimImage, and --reset-then-reuse-values keeps only the values given, so without
+# --lemonade-image it runs the one the existing release runs, as a released chart's default.
+if [ "${chart[0]}" = deploy/chart/lemonnetes ] && [ -z "$lemonade_image" ]; then
+  current=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null || echo '{}')
+  if [ "$(jq -b -r '.slim' <<< "$current")" != false ]; then
+    lemonade_image=$(jq -b -r '.slimImage // ""' <<< "$current")
+    [ -n "$lemonade_image" ] ||
+      { echo "Pass --lemonade-image with an image built from deploy/lemonade: a chart from this clone pins none" >&2; exit 2; }
+  fi
+fi
+[ -z "$lemonade_image" ] || image+=(--set slimImage="$lemonade_image")
 # An image already in the cluster, such as one CI built where no Docker builds Linux images, takes the build's place.
 if [ -z "$workspace_image" ]; then
   echo "== Building the workspace's image and loading it into the cluster"
@@ -243,7 +259,7 @@ if [ -n "$server" ]; then
     : > .demo/key-exposed
   fi
 fi
-curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
 echo "bba93565fd7e55e64a258f61c419145fa07851853d19f5bf6d95bd4d7b2e20a2  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
@@ -343,9 +359,15 @@ elif [ -f .demo/key-exposed ]; then
   done
 fi
 rm -f .demo/key-exposed
-"$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
-  --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
-  --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
+# Coder's terraform init downloads the providers from GitHub and doesn't retry a download; a push that fails changes nothing.
+for attempt in 1 2 3; do
+  "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
+    --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
+    --variable max_output_tokens="$(jq -b -r '[.ctxSize / 8, 8192] | min | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes && break
+  [ "$attempt" -lt 3 ] || { echo "Coder didn't take the template in 3 pushes; their output, above, says why" >&2; exit 1; }
+  echo "== The template's push $attempt of 3 failed; pushing again in 15 s"
+  sleep 15
+done
 
 echo "== alice's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then

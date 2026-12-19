@@ -1490,6 +1490,8 @@ mod tests {
                     "--set",
                     "gateway.image=l8s-gateway:test",
                     "--set",
+                    "slimImage=l8s-lemonade:test",
+                    "--set",
                     "node=host-1",
                     "--set",
                     "backend=cpu",

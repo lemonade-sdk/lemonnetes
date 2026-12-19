@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+from typing import Self
 
 import pytest
 from conftest import Lemonade, forwarded, gateway_metrics, kubectl, pinned
@@ -279,15 +280,14 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
     )
     assert (status, refused["error"]["code"]) == (400, "invalid_body"), refused
     # A sandbox is deleted with its call, so its log is read while the program still runs.
-    earlier = set(claimed_sandboxes())
     mcp = Mcp(gateway, keys["finance"]).start()
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    with SandboxWatch() as sandboxes, concurrent.futures.ThreadPoolExecutor(1) as pool:
         running = pool.submit(
             mcp.run,
             "python",
             f"import time\nprint('{canary}', flush=True)\ntime.sleep(8)",
         )
-        ours = new_claims(earlier, 1)
+        ours = sandboxes.claims(1)
         sandbox_logs = every_log(SANDBOXES, [f"pod/{name}" for name in ours])
         result = ran(running.result())
     assert result["stdout"] == f"{canary}\n", result
@@ -428,39 +428,71 @@ def run_seconds() -> int:
     )
 
 
-def new_claims(earlier: set[str], count: int) -> dict[str, str]:
-    """Waits up to 60 s for `count` sandboxes claimed since `earlier`, each claimed only once the
-    gateway has admitted its call.
+class SandboxWatch:
+    """The sandboxes calls claim while it's open, as one kubectl watch reports each, so a sandbox that
+    lives only seconds is seen whatever each kubectl's start takes."""
 
-    Args:
-        earlier: The claimed sandboxes before the calls.
-        count: How many new ones to wait for.
+    def __init__(self) -> None:
+        # Sandboxes of earlier calls may still be going away.
+        self.earlier = set(claimed_sandboxes())
+        self.claimed: dict[str, str] = {}
+        self.changed = threading.Condition()
+        self.process = subprocess.Popen(
+            [
+                *["kubectl", "-n", SANDBOXES, "get", "pods", "--watch", "-v=6", "-o"],
+                r'jsonpath={.metadata.name} {.metadata.labels.l8s\.lemonade-server\.ai/caller-kind}{"\n"}',
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+        )
+        # kubectl logs its watch request once the API server has opened it.
+        for line in self.process.stderr:
+            if "watch=true" in line and "200 OK" in line:
+                break
+        else:
+            raise AssertionError("kubectl's watch of the sandboxes never opened")
+        threading.Thread(target=self.process.stderr.read, daemon=True).start()
+        threading.Thread(target=self.read, daemon=True).start()
 
-    Returns:
-        The new ones, by name, to their caller's kind.
-    """
-    deadline = time.monotonic() + 60
-    while True:
-        ours = {
-            name: kind
-            for name, kind in claimed_sandboxes().items()
-            if name not in earlier
-        }
-        if len(ours) >= count:
-            return ours
-        assert time.monotonic() < deadline, f"{len(ours)} of {count} sandboxes came up"
-        time.sleep(0.5)
+    def read(self) -> None:
+        for line in self.process.stdout:
+            name, _, kind = line.strip().partition(" ")
+            if kind and name not in self.earlier:
+                with self.changed:
+                    self.claimed[name] = kind
+                    self.changed.notify_all()
+
+    def claims(self, count: int) -> dict[str, str]:
+        """Waits up to 60 s for `count` sandboxes claimed since the watch opened, each claimed only
+        once the gateway has admitted its call.
+
+        Args:
+            count: How many to wait for.
+
+        Returns:
+            Them, by name, to their caller's kind.
+        """
+        with self.changed:
+            came = self.changed.wait_for(lambda: len(self.claimed) >= count, timeout=60)
+            assert came, f"{len(self.claimed)} of {count} sandboxes came up"
+            return dict(self.claimed)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.process.terminate()
+        self.process.wait()
 
 
 def test_a_sandbox_carries_the_callers_kind_from_the_gateway_never_the_client(
     gateway, keys
 ):
-    # Sandboxes of earlier calls may still be going away.
-    earlier = set(claimed_sandboxes())
     mcp = Mcp(gateway, keys["finance"], {"l8s-caller-kind": "person"}).start()
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    with SandboxWatch() as sandboxes, concurrent.futures.ThreadPoolExecutor(1) as pool:
         running = pool.submit(mcp.run, "shell", "sleep 8")
-        ours = new_claims(earlier, 1)
+        ours = sandboxes.claims(1)
         assert ran(running.result())["exitCode"] == 0
     assert list(ours.values()) == ["unknown"], ours
 
@@ -468,7 +500,6 @@ def test_a_sandbox_carries_the_callers_kind_from_the_gateway_never_the_client(
 def test_a_call_whose_client_leaves_has_its_sandbox_deleted_at_once(gateway, keys):
     runs_for = run_seconds()
     mcp = Mcp(gateway, keys["finance"]).start()
-    earlier = set(claimed_sandboxes())
     request = gateway.request(
         "/mcp",
         {
@@ -488,8 +519,9 @@ def test_a_call_whose_client_leaves_has_its_sandbox_deleted_at_once(gateway, key
     connection = http.client.HTTPSConnection(
         url.hostname, url.port, context=gateway.context
     )
-    connection.request("POST", url.path, request.data, dict(request.header_items()))
-    new_claims(earlier, 1)
+    with SandboxWatch() as sandboxes:
+        connection.request("POST", url.path, request.data, dict(request.header_items()))
+        sandboxes.claims(1)
     # The program has started; the client leaves while it runs.
     started = time.monotonic()
     connection.close()
