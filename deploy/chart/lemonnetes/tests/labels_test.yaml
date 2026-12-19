@@ -116,6 +116,7 @@ tests:
   - it: labels every object without the gateway
     set:
       deviceGroups: [992]
+      slimImage: l8s-lemonade:test
       gateway.enabled: false
       metrics.podMonitor.enabled: true
     asserts: *labelled

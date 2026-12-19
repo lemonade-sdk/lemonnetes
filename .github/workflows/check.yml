@@ -62,6 +62,23 @@ jobs:
       - name: Python format
         run: ruff format --check
 
+      - name: Lemonnetes's Lemonade image builds from the image values.yaml pins, as Dependabot bumps both, and lemond from that release
+        run: |
+          pinned=$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)
+          from=$(sed -n 's/^FROM --platform=linux\/amd64 \(ghcr.io\/lemonade-sdk\/lemonade-server:[^ ]*\) AS lemonade$/\1/p' deploy/lemonade/Dockerfile)
+          echo "Lemonade: $pinned in values.yaml, $from in deploy/lemonade/Dockerfile"
+          [ -n "$pinned" ] && [ "$pinned" = "$from" ] ||
+            { echo "::error::deploy/lemonade/Dockerfile builds from $from, not values.yaml's image, $pinned; name the same in both"; exit 1; }
+          # Dependabot moves the image alone, so lemond's archives, by hand, must name its release.
+          tag=${pinned#*:}
+          tag=${tag%@*}
+          archives=$(grep -o 'lemonade/releases/download/[^/]*/lemonade-embeddable-[^ ]*' deploy/lemonade/Dockerfile)
+          echo "lemond's archives: $archives"
+          if [ "$(grep -c . <<< "$archives")" != 2 ] || grep -v "/download/$tag/lemonade-embeddable-${tag#v}-" <<< "$archives"; then
+            echo "::error::deploy/lemonade/Dockerfile takes lemond from other releases than $tag; name $tag's embeddable archives, with their SHA-256"
+            exit 1
+          fi
+
       - name: Every bash and PowerShell block in the docs runs in a job, or is exempt with its reason
         run: python3 .github/scripts/docs-blocks.py check
 
@@ -79,15 +96,15 @@ jobs:
           every=deploy/chart/lemonnetes/tests/all-values.yaml
           # The Kubernetes of the K3s the CLI installs.
           k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
-          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
+          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
           # Catalog entries join models after the schema checks values, so each goes through it here.
           catalog=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 .models < deploy/chart/lemonnetes/catalog.yaml)
-          helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set "deviceGroups={992}" \
+          helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set "deviceGroups={992}" \
             --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" --set-json "models=$catalog"
           {
-            helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set metrics.podMonitor.enabled=true
+            helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set metrics.podMonitor.enabled=true
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$RUNNER_TEMP/every.yaml"
             echo ---
@@ -110,7 +127,7 @@ jobs:
           # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
           # renders, and a catalog changed to give any other is refused.
           names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
-          rendered=(--set gateway.enabled=false --set gateway.image=example.com/l8s-gateway:test --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
+          rendered=(--set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set gateway.image=example.com/l8s-gateway:test --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}"
             --set "gateway.apiServer.ports={6443}" --set-json "models=$names")
           helm template lemonade deploy/chart/lemonnetes "${rendered[@]}" > /dev/null
           for change in \
@@ -198,15 +215,20 @@ jobs:
             echo "::error::preventative healthcare and MRI analysis run without --internet"; exit 1
           fi
 
-      - name: The agents workspace's Helm, and the README's, are the version CI runs, with the same SHA-256
+      - name: The agents workspace's Helm, and the README's, are the version CI runs, with the same SHA-256, and the README's arm64 Helm has Helm's own
         run: |
           for file in deploy/coder/claude-code/Dockerfile README.md; do
-            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$file")
+            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
             echo "Helm: $helm in $file, $HELM_VERSION in CI"
             [ -n "$helm" ]
             [ "$helm" = "$HELM_VERSION" ]
             grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
           done
+          # No job downloads the arm64 archive, so its SHA-256 is checked against the one Helm publishes.
+          arm64=$(curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-arm64.tar.gz.sha256sum" | cut -d' ' -f1)
+          echo "Helm's arm64 SHA-256: $arm64"
+          grep -qF "arm64) sum=$arm64 " README.md ||
+            { echo "::error file=README.md::Try it's arm64 Helm doesn't have Helm's SHA-256 for $HELM_VERSION, $arm64"; exit 1; }
 
       - name: Checks needs every other job, so a job that fails fails the required check
         run: |
@@ -416,9 +438,9 @@ jobs:
           every=deploy/chart/lemonnetes/tests/all-values.yaml
           # Helm 3's offline Kubernetes is older than the chart's kubeVersion, so these give the K3s the CLI installs.
           k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
-          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --kube-version "$k3s"
+          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --kube-version "$k3s"
           helm lint --strict deploy/chart/lemonnetes -f "$every" --kube-version "$k3s"
-          helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --kube-version "$k3s" >/dev/null
+          helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --kube-version "$k3s" >/dev/null
           helm template lemonade deploy/chart/lemonnetes -f "$every" --kube-version "$k3s" >/dev/null
           # Several hosts' templates too: the admission policies that keep keys on the server. Offline, Helm reads no Node,
           # so no host renders; helm unittest checks each host's Lemonade.
@@ -428,7 +450,7 @@ jobs:
           grep -qx '  name: l8s-lemonade-lemonade-on-server-nodes' "$RUNNER_TEMP/hosts.yaml"
           # Helm 3 creates each resource, and fails on the volume a hook made first, so on one host with models its install
           # downloads after Helm makes the release's resources, with no volume Job; Helm 4's server-side apply takes the volume over.
-          helm template lemonade deploy/chart/lemonnetes -f tests/e2e/models.yaml --set devices=null --set backend=cpu --set gateway.enabled=false --set gateway.image=example.com/l8s-gateway:test \
+          helm template lemonade deploy/chart/lemonnetes -f tests/e2e/models.yaml --set devices=null --set backend=cpu --set gateway.enabled=false --set gateway.image=example.com/l8s-gateway:test --set slimImage=example.com/l8s-lemonade:dev \
             --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" --kube-version "$k3s" > "$RUNNER_TEMP/models.yaml"
           [ "$(grep -c '^    helm.sh/hook: post-install,pre-upgrade,pre-rollback$' "$RUNNER_TEMP/models.yaml")" -gt 0 ]
           [ "$(grep -c -e 'pre-install' -e '^  name: lemonade-volume$' "$RUNNER_TEMP/models.yaml")" = 0 ]
@@ -503,9 +525,15 @@ jobs:
       - name: Licenses, advisories, and sources
         run: |
           source ../.github/scripts/annotate-failures.sh "Licenses, advisories, and sources"
-          cargo deny --log-level error check --show-stats
+          # cargo-deny clones the advisory database once, without retrying, so the checks run offline on what these tries fetch.
+          for try in 1 2 3; do
+            cargo deny fetch all && cargo deny --manifest-path gateway/fuzz/Cargo.toml fetch all && break
+            [ "$try" -lt 3 ] || { echo "::error::cargo-deny couldn't fetch the advisory database and the crates' index in 3 tries"; exit 1; }
+            sleep $((try * 10))
+          done
+          cargo deny --offline --log-level error check --show-stats
           # The fuzz targets' own workspace, under the same deny.toml.
-          cargo deny --manifest-path gateway/fuzz/Cargo.toml --log-level error check --show-stats
+          cargo deny --offline --manifest-path gateway/fuzz/Cargo.toml --log-level error check --show-stats
 
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
@@ -601,21 +629,27 @@ jobs:
           source .github/scripts/annotate-failures.sh "CoreDNS's query log"
           python3 .github/scripts/dns-leaks.py log
 
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
       - name: Base chart, the latest release's
         id: base
         env:
           CHART: deploy/chart/lemonnetes
         run: |
           source .github/scripts/annotate-failures.sh "base chart"
-          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||' | sort -V | tail -n 1)
+          latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
           if [ -z "$latest" ]; then
             echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
             exit 0
           fi
+          # The chart as released, with the images its tag's source leaves for CI to set.
+          helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$RUNNER_TEMP/base/${CHART%/*}"
           git fetch --depth 1 --no-tags origin "refs/tags/v$latest:refs/tags/v$latest"
-          mkdir "$RUNNER_TEMP/base"
-          # The release's own test models, which its chart's schema takes.
-          git archive "v$latest" "$CHART" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
+          # The release's test models, which its chart's schema takes, and its every value, which the package leaves out.
+          git archive "v$latest" "$CHART/tests/all-values.yaml" tests/e2e/models.yaml | tar -x -C "$RUNNER_TEMP/base"
           echo "chart=$RUNNER_TEMP/base/$CHART" >> "$GITHUB_OUTPUT"
 
       - &download-build
@@ -634,6 +668,39 @@ jobs:
           load-balancer: "true"
           slow: "true"
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
+
+      - name: The slim Lemonade image answers as Lemonade's own image does
+        if: matrix.shard == 'read'
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh 'slim answers'
+          registered() {
+            # shellcheck disable=SC2016 # Expanded in Lemonade's container.
+            kubectl -n lemonade exec deploy/lemonade -c lemonade -- sh -c 'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" \
+              http://127.0.0.1:13305/v1/models/user.Qwen3-0.6B' | jq -e .downloaded > /dev/null
+          }
+          export -f registered
+          ask() {
+            # Lemonade is Ready before its register container imports the model, which a request until then doesn't find.
+            timeout 300 bash -c 'until registered; do sleep 2; done' ||
+              { echo "Lemonade didn't register user.Qwen3-0.6B within 5 minutes" >&2; return 1; }
+            jq -nc '{model: "user.Qwen3-0.6B", temperature: 0, seed: 42, max_tokens: 64,
+              messages: [{role: "user", content: "Name the capital of France and one fact about it. /no_think"}]}' |
+              kubectl -n lemonade exec -i deploy/lemonade -c lemonade -- sh -c "curl -sf -H \"Authorization: Bearer \$LEMONADE_API_KEY\" \
+                -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:13305/api/v1/chat/completions" |
+              jq -r '.choices[0].message.content'
+          }
+          image() { kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[0].image}'; }
+          [ "$(image)" = l8s-lemonade:ci ]
+          slim=$(ask)
+          # devices again, as the upgrade above sets it, since --reuse-values drops a null.
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reuse-values --set "devices.amd\.com/gpu=0" --set slim=false
+          kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+          [ "$(image)" = "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ]
+          full=$(ask)
+          echo "The slim image answered: $slim"
+          echo "Lemonade's own image answered: $full"
+          [ -n "$slim" ] && [ "$slim" = "$full" ]
 
       - name: The API server's audit log keeps a Session's create, the gateway's writes, others' reads of a Secret, and the gateway's own read of one, and none of its watches
         run: |
@@ -924,13 +991,13 @@ jobs:
           source .github/scripts/annotate-failures.sh "upgrade again"
           # The release's own values: the base's after the rollback, or this commit's, whose tools need the gateway. The base's name
           # no gateway image, which this repository's chart, unlike a released one, doesn't pin, and its Jobs run.
-          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.image=l8s-gateway:ci
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.image=l8s-gateway:ci -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
           kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=5m
           kubectl -n lemonade get pvc lemonade-models
-          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
 
@@ -962,6 +1029,7 @@ jobs:
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - &buildx-cache
+        id: buildx-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
@@ -980,23 +1048,27 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$RUNNER_TEMP/try-it" --language bash --count 3
           cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it/3.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
+          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install "
           grep -qxF "$download" "$script" ||
             { echo "::error::Try it no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qF "$install" "$script" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
-          # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with the gateway's image pinned.
+          # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with
+          # the gateway's and the slim Lemonade images pinned.
           docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/cli" --target cli --build-arg "L8S_VERSION=$version" --output . crates
           [ "$(./l8s --version)" = "l8s $version" ]
-          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --output type=docker,dest=gateway.tar crates
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --load crates
+          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/lemonade" -t l8s-lemonade:ci --platform linux/amd64 --load deploy/lemonade
+          docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(grep -c '^  image: ""$' "$values")" = 1 ]
-          sed -i 's|^  image: ""$|  image: l8s-gateway:ci|' "$values"
+          [ "$(grep -c '^slimImage: ""$' "$values")" = 1 ]
+          sed -i -e 's|^  image: ""$|  image: l8s-gateway:ci|' -e 's|^slimImage: ""$|slimImage: l8s-lemonade:ci|' "$values"
           helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP"
           {
             echo 'source .github/scripts/annotate-failures.sh "Try it, as written"'
-            grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive gateway.tar #"
+            grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
           } > "$script.ci"
           if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
             tail -n 40 "$RUNNER_TEMP/try-it.log" | bash .github/scripts/redact-credentials.sh
@@ -1007,7 +1079,7 @@ jobs:
       - name: Lemonade on Kubernetes's steps as written, after Try it, each checked by an answer or a refusal, and the models playbook's pin lookup and Lemonade port-forward
         timeout-minutes: 30
         env:
-          INSTALL: l8s install --cpu --image-archive gateway.tar
+          INSTALL: l8s install --cpu --image-archive images.tar
         run: |
           source .github/scripts/annotate-failures.sh "Lemonade on Kubernetes's steps"
           dir=$RUNNER_TEMP/playbook
@@ -1110,7 +1182,7 @@ jobs:
       - name: Uninstall as written, keeping K3s, leaves only what the playbook says it keeps, and a reinstall serves alice's key again; then all of it leaves the host as before Try it
         timeout-minutes: 20
         env:
-          INSTALL: l8s install --cpu --image-archive gateway.tar
+          INSTALL: l8s install --cpu --image-archive images.tar
         run: |
           source .github/scripts/annotate-failures.sh "Uninstall"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1
@@ -1160,9 +1232,13 @@ jobs:
         run: KUBECONFIG=~/.config/l8s/kubeconfig bash .github/scripts/cluster-state.sh k3s
 
   build:
-    name: The gateway's and the docs fetcher's images, and the CLI for Linux and Windows
+    name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI for Linux and Windows
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      # For prune-build-cache: the cache the build restored, and the one it saves.
+      old-cache: ${{ steps.buildx-cache.outputs.cache-matched-key }}
+      new-cache: buildx-${{ github.sha }}
     env:
       # Only runs by people with write access save; pull requests and anything else only read.
       SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
@@ -1192,6 +1268,7 @@ jobs:
           }
           build gateway -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
           build docs-fetch -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+          build lemonade -t l8s-lemonade:ci --platform linux/amd64 --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
           # For demo.sh on Windows, where nothing builds Linux images.
           build workspace -t l8s-workspace:ci --output "type=docker,dest=$out/workspace.tar" tests/e2e/workspace
           build cli --target cli --output "type=local,dest=$out" crates
@@ -1206,11 +1283,11 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code)
+          declare -A context=([gateway]=crates [docs-fetch]=deploy/docs-fetch [lemonade]=deploy/lemonade [workspace]=tests/e2e/workspace [claude-code]=deploy/coder/claude-code)
           # The files that decide what Trivy finds in each: every download is pinned, and the gateway's crates come from Cargo.lock,
           # with the manifests choosing which of its crates each binary links.
           declare -A inputs=([gateway]="crates/Dockerfile crates/Cargo.lock :(glob)crates/**/Cargo.toml" [docs-fetch]="deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
-            [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile)
+            [lemonade]="deploy/lemonade/Dockerfile deploy/lemonade/sources.txt" [workspace]=tests/e2e/workspace/Dockerfile [claude-code]=deploy/coder/claude-code/Dockerfile)
           failed=
           for image in "$RUNNER_TEMP"/build/*.tar; do
             name=$(basename "$image" .tar)
@@ -1221,11 +1298,15 @@ jobs:
                 echo "$name: this pull request leaves ${paths[*]} as main has them, so its image has main's findings"
                 continue
               fi
-              # The merge's first parent is main's head.
-              mkdir -p "$RUNNER_TEMP/base"
-              git archive HEAD^1 "${context[$name]}" | tar -x -C "$RUNNER_TEMP/base"
-              base=$RUNNER_TEMP/base/$name.tar
-              docker buildx build --output "type=docker,dest=$base" "$RUNNER_TEMP/base/${context[$name]}"
+              # The merge's first parent is main's head. An image new to main has no build there, so each of its findings is its own.
+              if git cat-file -e "HEAD^1:${context[$name]}" 2>/dev/null; then
+                mkdir -p "$RUNNER_TEMP/base"
+                git archive HEAD^1 "${context[$name]}" | tar -x -C "$RUNNER_TEMP/base"
+                base=$RUNNER_TEMP/base/$name.tar
+                # From main's build cache, which the build job restores; where there's none, buildx warns and builds it all.
+                docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$name" --output "type=docker,dest=$base" \
+                  "$RUNNER_TEMP/base/${context[$name]}"
+              fi
             fi
             .github/scripts/new-findings.sh "$image" ${base:+"$base"} || failed+=" $name"
           done
@@ -1248,6 +1329,31 @@ jobs:
           name: build
           path: ${{ runner.temp }}/build
           retention-days: 1
+
+  # Each build cache is about 3.5 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
+  # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
+  prune-build-cache:
+    name: Delete the build cache the build job's new one replaces
+    needs: build
+    if: contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) && needs.build.outputs.old-cache != '' && needs.build.outputs.old-cache != needs.build.outputs.new-cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Once the new cache is listed, delete the one the build restored, by its exact key, in this run's ref only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ needs.build.outputs.new-cache }}
+          OLD: ${{ needs.build.outputs.old-cache }}
+        run: |
+          if ! saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$NEW&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length'); then
+            echo "::warning::the caches didn't list, so $OLD stays"
+            exit 0
+          fi
+          [ "$saved" = 1 ] || { echo "::warning::$NEW isn't saved, so $OLD stays"; exit 0; }
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$OLD&ref=$GITHUB_REF" >/dev/null ||
+            echo "::warning::$OLD stays: it isn't this ref's, or another run deleted it"
 
   e2e-windows:
     name: End-to-end on Windows, on K3s in WSL2 (${{ matrix.shard }})
@@ -1282,7 +1388,7 @@ jobs:
           cat > "$RUNNER_TEMP/load-images.ps1" <<'EOF'
           $ErrorActionPreference = 'Stop'
           # The kubelet looks in containerd's k8s.io namespace, by each image's full name.
-          $loaded = foreach ($image in 'gateway', 'docs-fetch', 'workspace') {
+          $loaded = foreach ($image in 'gateway', 'docs-fetch', 'lemonade', 'workspace') {
             $tar = wsl.exe -d l8s -u root -e wslpath -a "$env:RUNNER_TEMP\build\$image.tar"
             wsl.exe -d l8s -u root -e k3s ctr -n k8s.io images import $tar | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1541,7 +1647,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "Try it's Windows steps"
           trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=README step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          download="curl.exe -fsSL --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           install="l8s install "
           # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
           # names itself on the run's page.
@@ -1549,15 +1655,18 @@ jobs:
           grep -qF "$install" "$RUNNER_TEMP/try-it/1.ps1" ||
             { echo "::error::Try it no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
-          # Try it starts a stopped Rancher Desktop, as after a person installs it; the image stays loaded.
+          nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
+          # Try it starts a stopped Rancher Desktop, as after a person installs it; the images stay loaded.
           rdctl shutdown
-          # The CLI where the download leaves it, in the folder Try it puts on PATH, and the chart with the gateway's image pinned, as the release packages it.
+          # The CLI where the download leaves it, in the folder Try it puts on PATH, and the chart with the gateway's and the slim Lemonade images
+          # pinned, as the release packages it.
           folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
           mkdir -p "$folder"
           cp "$RUNNER_TEMP/build/l8s.exe" "$folder/"
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
+          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
+          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
           helm package deploy/chart/lemonnetes
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
@@ -1713,6 +1822,9 @@ jobs:
           $images = kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.containers[*].image}'
           Write-Output "The gateway's images: $images"
           if (-not ($images -split ' ' -contains 'l8s-gateway:dev')) { throw "The gateway doesn't run the image the clone built" }
+          $lemonade = kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[?(@.name=="lemonade")].image}'
+          Write-Output "Lemonade's image: $lemonade"
+          if ($lemonade -ne 'l8s-lemonade:dev') { throw "Lemonade doesn't run the slim image the clone built" }
           l8s user add alice
           $env:L8S_KEY = l8s key create --user alice --expires 1h
           l8s env | Invoke-Expression
@@ -1815,7 +1927,7 @@ jobs:
           block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
           [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
           [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
-          download="curl.exe -fsSL -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
           [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
             { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
@@ -1826,9 +1938,11 @@ jobs:
           (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
           block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
+          nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           values=deploy/chart/lemonnetes/values.yaml
           [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          sed -i 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' "$values"
+          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
+          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
           helm package -d "$work" deploy/chart/lemonnetes
           build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
           {
@@ -1897,6 +2011,9 @@ jobs:
           - flavor: k0s
             shard: ${{ inputs.full && 'read' || 'smoke' }}
             install-as: namespace-admin
+          # Lemonade's own image, which slim: false runs, on one flavor, so that it stays tested.
+          - flavor: minikube
+            slim: "false"
     env:
       FLAVOR: ${{ matrix.flavor }}
     steps:
@@ -1949,6 +2066,7 @@ jobs:
           flavor: ${{ matrix.flavor }}
           install-as: ${{ matrix.install-as || 'cluster-admin' }}
           proxy: ${{ env.PROXY }}
+          slim: ${{ matrix.slim || 'true' }}
           suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
 
       - name: On kind, the download Job fetched the model through the proxy
@@ -2155,7 +2273,9 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'one host'
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/load-image.sh k3d l8s-gateway:ci
+          bash .github/scripts/load-image.sh k3d l8s-lemonade:ci
           install -D -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/l8s"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -2185,7 +2305,7 @@ jobs:
           if [ "$CASE" = fresh ]; then
             several=(--several-hosts --yes)
           fi
-          l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci "${several[@]}" "${values[@]}"
+          l8s install --no-k3s --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci "${several[@]}" "${values[@]}"
           if [ "$CASE" = fresh ]; then
             [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade-k3d-l8s-server-0 ]
             [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
@@ -2402,8 +2522,12 @@ jobs:
           container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
           k -n kube-system create secret generic kept --from-literal=value=l8s-kept-value
           sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver' > "$RUNNER_TEMP/starts.txt"
-          "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci \
-            --image-archive "$RUNNER_TEMP/build/gateway.tar" --model "$MODEL"
+          # One archive with both images, which K3s imports as it starts.
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          docker save l8s-gateway:ci l8s-lemonade:ci -o "$RUNNER_TEMP/images.tar"
+          "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci \
+            --image-archive "$RUNNER_TEMP/images.tar" --model "$MODEL"
           args=$(systemctl show k3s -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
           while read -r flag; do
             grep -qF -- " $flag " <<< " $args " || { echo "::error::K3s runs without $flag"; exit 1; }
@@ -2831,15 +2955,17 @@ jobs:
           done
           # On the CPU, as the playbook's On the CPU says, with this pull request's chart and the build job's gateway image and CLI in place of the release's.
           awk -v install="$install" -v agents="$agents" '
-            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B-GGUF --no-k3s --gateway-image l8s-gateway:dev"}
+            $0 == install {$0 = "l8s install --chart deploy/chart/lemonnetes --cpu --model Qwen3-0.6B-GGUF --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev"}
             $0 == agents {$0 = "deploy/coder/demo.sh --distribution kind --workspace tests/e2e/workspace --gateway-image l8s-gateway:dev --release lemonade"}
             {print}' "$script" | sed "s#$released#deploy/chart/lemonnetes#g" > "$script.ci"
           ! grep -F oci://ghcr.io/lemonade-sdk/charts/lemonnetes "$script.ci" ||
             { echo "::error::The demo's steps install a released chart other than $released, which this job can't replace with this pull request's"; exit 1; }
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           docker tag l8s-gateway:ci l8s-gateway:dev
+          docker tag l8s-lemonade:ci l8s-lemonade:dev
           install -m 755 "$RUNNER_TEMP/build/l8s" .
-          kind load docker-image l8s-gateway:dev --name "$KIND_CLUSTER_NAME"
+          kind load docker-image l8s-gateway:dev l8s-lemonade:dev --name "$KIND_CLUSTER_NAME"
           export PATH="$PWD:$PATH"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           bash -euo pipefail "$script.ci"
@@ -2954,8 +3080,10 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'Argo CD'
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/load-image.sh kind l8s-gateway:ci
-          bash .github/scripts/argo-cd.sh l8s-gateway:ci
+          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          bash .github/scripts/argo-cd.sh l8s-gateway:ci l8s-lemonade:ci
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -2997,8 +3125,8 @@ jobs:
           source .github/scripts/annotate-failures.sh "Your first hour's steps"
           dir=$RUNNER_TEMP/first-hour
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-amd64"
-          install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev "
+          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
+          install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
           python3 .github/scripts/docs-blocks.py blocks README.md "## Try it" "$dir/try-it" --language bash --count 3 --drop "$download" \
@@ -3017,8 +3145,10 @@ jobs:
             --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
 
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           docker tag l8s-gateway:ci l8s-gateway:dev
-          kind load docker-image l8s-gateway:dev --name "$KIND_CLUSTER_NAME"
+          docker tag l8s-lemonade:ci l8s-lemonade:dev
+          kind load docker-image l8s-gateway:dev l8s-lemonade:dev --name "$KIND_CLUSTER_NAME"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
           # A person's own folder, where Try it's download leaves the CLI.
@@ -3560,10 +3690,69 @@ jobs:
       contents: read
     uses: ./.github/workflows/blueprint-images.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
 
+  e2e-arm64:
+    name: End-to-end on arm64, on K3s on the CPU, with the images built there
+    needs: [lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: BuildKit, as the Release workflow runs it
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI, for arm64, where the end-to-end action finds the build job's
+        run: |
+          out=$RUNNER_TEMP/build
+          mkdir -p "$out"
+          docker buildx build -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
+          docker buildx build -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+          docker buildx build -t l8s-lemonade:ci --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
+          docker buildx build --target cli --output "type=local,dest=$out" crates
+          file "$out/l8s" | grep -q 'ARM aarch64'
+          echo "::notice title=timing::build took $SECONDS s"
+
+      - name: No compiler, linker, or apt in the slim Lemonade image on arm64, as the Release workflow checks on amd64
+        run: |
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          found=$(docker run --rm l8s-lemonade:ci sh -c \
+            'uname -m; for tool in cc gcc c++ g++ clang ld as make apt apt-get; do command -v "$tool"; done; true')
+          [ "$(head -n 1 <<< "$found")" = aarch64 ]
+          if [ -n "$(tail -n +2 <<< "$found")" ]; then
+            echo "::error::The slim Lemonade image has $(tail -n +2 <<< "$found" | paste -sd ' ')"
+            exit 1
+          fi
+
+      - name: K3s
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh k3s
+
+      - name: Install Lemonnetes on arm64 and run the end-to-end smoke tests
+        uses: ./.github/actions/e2e-cpu # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
+        timeout-minutes: 45
+        # llama.cpp's engines alone: whisper.cpp, Kokoro, and stable-diffusion.cpp have no arm64 build.
+        with:
+          flavor: k3s
+          engines: finance finance-legal embeddings rerank
+          suites: smoke
+
+      - name: Lemonade's pods run on the arm64 node, unpinned to amd64
+        run: |
+          kubectl get nodes -o jsonpath='{.items[*].metadata.labels.kubernetes\.io/arch}' | grep -qx arm64
+          [ -z "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].spec.template.spec.nodeSelector.kubernetes\.io/arch}')" ]
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: bash .github/scripts/cluster-state.sh k3s
+
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

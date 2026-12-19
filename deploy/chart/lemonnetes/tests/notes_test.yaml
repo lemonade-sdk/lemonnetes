@@ -162,3 +162,7 @@ tests:
           pattern: "Delete each now; the policy keeps its kubelet from creating it again:\n  kubectl -n ai delete pod probe-host-b\n  kubectl -n coder delete pod probe-host-a\n"
       - notMatchRegexRaw:
           pattern: "team-ai-gateway-x"
+  - it: shows helm test, and the key's Secret it reads, with the gateway
+    asserts:
+      - matchRegexRaw:
+          pattern: "key create --user alice --expires 1h --secret ai/team-ai-test-key\n  helm test team-ai -n ai --logs\n"

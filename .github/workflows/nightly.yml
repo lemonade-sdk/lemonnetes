@@ -13,6 +13,8 @@ jobs:
     name: Check, with the full suite on every distribution
     permissions:
       contents: read
+      # The most Check's jobs may ask for: its prune-build-cache job deletes the build cache a new one replaces.
+      actions: write
     uses: ./.github/workflows/check.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
     with:
       full: true

@@ -1,0 +1,124 @@
+suite: helm test, which asks the gateway, and with a key's Secret, a model through it
+templates:
+  - helm-test.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  slimImage: l8s-lemonade:test
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  node: node-a
+  models:
+    - name: Qwen3-0.6B
+      recipe: llamacpp
+      weightsMiB: 365
+      kvCacheKiBPerToken: 112
+      computeKiBPerToken: 57
+      kvCacheMiBPerSlot: 0
+      checkpoints:
+        main:
+          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+          files:
+            Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    - nomic-embed-text-v1-GGUF
+  engines:
+    - name: public
+      model: Qwen3-0.6B
+      tags: []
+      ctxSize: 8192
+tests:
+  - it: makes nothing without the gateway
+    set:
+      gateway.enabled: false
+      engines: []
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: runs as helm test, under restricted Pod Security, reaching only DNS and the gateway
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: test
+      - isKind:
+          of: NetworkPolicy
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: gateway
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].ports
+          value: [{port: https}]
+        documentIndex: 0
+      - isKind:
+          of: Pod
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation
+        documentIndex: 1
+      - equal:
+          path: spec.automountServiceAccountToken
+          value: false
+        documentIndex: 1
+      - equal:
+          path: spec.securityContext.runAsNonRoot
+          value: true
+        documentIndex: 1
+      - equal:
+          path: spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+        documentIndex: 1
+      - equal:
+          path: spec.containers[0].securityContext.capabilities.drop
+          value: [ALL]
+        documentIndex: 1
+  - it: asks the gateway at its Service name, with the CA in its TLS Secret, and offers the chat models alone
+    documentIndex: 1
+    asserts:
+      - contains:
+          path: spec.containers[0].env
+          content:
+            name: GATEWAY
+            value: https://lemonade.lemonade.svc:13308
+      - contains:
+          path: spec.containers[0].env
+          content:
+            name: CHAT_MODELS
+            value: Qwen3-0.6B
+      - contains:
+          path: spec.volumes
+          content:
+            name: gateway-ca
+            secret:
+              secretName: lemonade-gateway-tls
+              items: [{key: ca.crt, path: ca.crt}]
+  - it: mounts the key's Secret if it's there, as <release>-test-key unless tests.keySecret names another
+    documentIndex: 1
+    asserts:
+      - contains:
+          path: spec.volumes
+          content:
+            name: key
+            secret:
+              secretName: lemonade-test-key
+              optional: true
+              items: [{key: key, path: key}]
+  - it: mounts the Secret tests.keySecret names
+    documentIndex: 1
+    set:
+      tests.keySecret: my-key
+    asserts:
+      - equal:
+          path: spec.volumes[2].secret.secretName
+          value: my-key

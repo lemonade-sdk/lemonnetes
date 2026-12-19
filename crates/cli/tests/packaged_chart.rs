@@ -39,7 +39,7 @@ fn install_keeps_a_packaged_chart_s_full_path_for_later_commands() {
         String::from_utf8_lossy(&output.stderr)
     );
     let chart = stdout
-        .split_once("upgrade --install lemonade ")
+        .split_once("upgrade --install --skip-crds lemonade ")
         .and_then(|(_, rest)| rest.split_whitespace().next())
         .unwrap_or_else(|| panic!("no chart upgrade in {stdout}"))
         .trim_matches('\'');

@@ -56,27 +56,29 @@ l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's mem
 
 ## Run it from a clone
 
-The README and the playbooks install the released chart and CLI. To run your changes, build the `l8s` CLI and the gateway's image from a clone. Install the clone's chart with them. On Linux, with Docker:
+The README and the playbooks install the released chart and CLI. To run your changes, build the `l8s` CLI, the gateway's image, and the slim Lemonade image from a clone. Install the clone's chart with them. On Linux, with Docker:
 
 ```bash
 git clone https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
 docker build --target cli --output . crates
 docker build -t l8s-gateway:dev crates
-docker save l8s-gateway:dev -o gateway.tar
+docker build -t l8s-lemonade:dev deploy/lemonade
+docker save l8s-gateway:dev l8s-lemonade:dev -o images.tar
 export PATH="$PWD:$PATH"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --image-archive gateway.tar
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev --image-archive images.tar
 ```
 
-On Windows, in PowerShell, `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
+On Windows, in PowerShell, `nerdctl` builds the images where Rancher Desktop's Kubernetes finds them:
 
 ```powershell
 git clone https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
 nerdctl build --target cli-windows --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
+nerdctl --namespace k8s.io build -t l8s-lemonade:dev deploy/lemonade
 $env:Path = "$PWD;$env:Path"
-l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev
+l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507-GGUF --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev
 ```
 
 Build the docs fetcher's image the same way, and name it in `tools.docsFetch.image`:
@@ -231,13 +233,13 @@ The chart: lint, with every catalog model checked against the schema, two render
 out=$(mktemp -d)
 every=deploy/chart/lemonnetes/tests/all-values.yaml
 k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
-helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
+helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
 helm lint --strict deploy/chart/lemonnetes -f "$every"
 helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
 catalog=$(docker run --rm -i "$(pin docker.io/mikefarah/yq:)" -o=json -I=0 .models < deploy/chart/lemonnetes/catalog.yaml)
-helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" --set-json "models=$catalog"
+helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set "deviceGroups={992}" --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" --set-json "models=$catalog"
 {
-  helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set metrics.podMonitor.enabled=true
+  helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set metrics.podMonitor.enabled=true
   echo ---
   helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$out/every.yaml"
   echo ---
@@ -265,15 +267,16 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" 
 
 In K3s, the end-to-end tests run after an upgrade from the latest release's chart, whose values this chart must still take. Before the first release, the job installs this commit's chart without an upgrade. The upgrade runs with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) CPU command and the [dashboards playbook's](../docs/playbooks/dashboards.md#install-prometheus-and-perses) monitor, alerts, and dashboard. Then the job rolls back, upgrades, uninstalls, and installs again, checking that the model stays on its volume, and the keys stay the same until the uninstall.
 
-To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`:
+To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`, and the slim Lemonade image built from deploy/lemonade as `l8s-lemonade:ci` and loaded into it, as below:
 
 ```bash
 base=$(mktemp -d)
-git archive origin/main deploy/chart/lemonnetes | tar -x -C "$base"
-helm install lemonade "$base/deploy/chart/lemonnetes" --namespace lemonade --set devices=null --set backend=cpu --set settings.ctx_size=8192 --set gateway.enabled=false
+latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$base"
+helm install lemonade "$base/lemonnetes" --namespace lemonade --set devices=null --set backend=cpu --set settings.ctx_size=8192 --set gateway.enabled=false
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonnetes/crds/
-helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu --set gateway.enabled=false
+helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu --set gateway.enabled=false --set slimImage=l8s-lemonade:ci
 ```
 
 The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a test install. Each test has 10 minutes. Past that, pytest prints every thread's stack and ends the run. In GitHub Actions, the first 10 failures and timeouts, and the command that fails a step of the end-to-end action, also show as errors on the run's page, which anyone can read signed out, with anything like a key redacted.
@@ -289,12 +292,14 @@ With no GPU, run them as the [end-to-end action](actions/e2e-cpu/action.yml) doe
 ```bash
 eval "$(bash .github/scripts/cluster.sh kind | tail -n 2)"
 docker build -t l8s-gateway:ci crates
+docker build -t l8s-lemonade:ci deploy/lemonade
 docker build --target cli --output type=local,dest=/tmp/l8s-bin crates
-kind load docker-image l8s-gateway:ci --name l8s
+kind load docker-image l8s-gateway:ci l8s-lemonade:ci --name l8s
 mkdir -p /tmp/l8s-e2e
 node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 cat > /tmp/l8s-e2e/gateway.yaml <<EOF
 gateway: {enabled: true, image: l8s-gateway:ci}
+slimImage: l8s-lemonade:ci
 node: $node
 service: {type: ClusterIP}
 tools: {enabled: false}
@@ -410,11 +415,12 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 | --- | --- |
 | Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Open WebUI's image in [its values](../deploy/open-webui/values.yaml); Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
-| Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, and cargo-deny, as check.yml pins it |
+| Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, cargo-deny, as check.yml pins it, nfpm, the cosign that cosign-installer installs, Artifact Hub's ah, and krew and Scoop's installer, which the package-managers job installs |
 | Hand, in [install.rs](../crates/cli/src/install.rs) | `HELM_MINIMUM`, the oldest Helm `l8s` takes and the chart's Helm 3 job runs: raise it, and the requirements in the README and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements), when `l8s` or the chart needs a newer Helm |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
 | Hand, in the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile) | Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches: a later date brings Debian's security updates |
 | Dependabot, then hand | zot's chart: Dependabot bumps [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml) and Chart.lock, then `helm dependency update deploy/chart/lemonnetes` on its branch writes the archive in `charts/`, which the lint job checks, and its version goes in [about.hbs](../crates/about.hbs). Coder's image: Dependabot bumps it in [the pins file](pins/Dockerfile), then a person sets its tag and digest in [deploy/coder/values.yaml](../deploy/coder/values.yaml), which the lint job holds to the pin, and the Coder chart of the same version in [demo.sh](../deploy/coder/demo.sh), on its branch |
+| Hand, in the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile) | `SNAPSHOT`, the moment of Debian's archive it installs from, once Debian fixes a HIGH or CRITICAL vulnerability in it, since the Release workflow's Trivy check fails every pull request until then; the Mesa source RADV is built from, with each Mesa a new snapshot brings, which the build checks; and [its sources.txt](../deploy/lemonade/sources.txt) with either, which the Release workflow checks too. Dependabot moves its `FROM` images, with Lemonade's in values.yaml |
 | Hand, in [sources.txt](../deploy/docs-fetch/sources.txt) | The sources of the docs fetcher's copyleft code, with each change of its lxml or base image; the Release workflow fails until they match |
 | Hand, elsewhere | The versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), the CLI's [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, with the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints) |
 

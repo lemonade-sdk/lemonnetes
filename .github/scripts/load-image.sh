@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Load a locally built image into the container runtime of a cluster that cluster.sh started.
+# Load a locally built image into the container runtime of a cluster that cluster.sh started, or with k3d, of the
+# cluster K3D_CLUSTER names, l8s by default.
 set -euo pipefail
 
 flavor=${1:?usage: load-image.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d IMAGE}
@@ -16,11 +17,18 @@ case "$flavor" in
     ;;
   kubeadm) docker save "$image" | sudo ctr -n k8s.io images import - ;;
   k3d)
-    # Into each node directly: through its tools node, k3d has reported success with the image on no node.
-    k3d image import "$image" --cluster l8s --mode direct
-    for node in $(k3d node list --no-headers | awk '$3 == "l8s" && ($2 == "server" || $2 == "agent") { print $1 }'); do
-      docker exec "$node" crictl inspecti "$image" >/dev/null ||
-        { echo "load-image.sh: $image isn't on $node after k3d's import" >&2; exit 1; }
+    # Into each node in turn, on a stream of its own, and checked there: k3d's import through its tools node has
+    # reported success with the image on no node, and its direct mode, one stream shared by the nodes, has failed on all.
+    cluster=${K3D_CLUSTER:-l8s}
+    for node in $(k3d node list --no-headers | awk -v cluster="$cluster" '$3 == cluster && ($2 == "server" || $2 == "agent") { print $1 }'); do
+      for attempt in 1 2 3; do
+        if docker save "$image" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null &&
+          docker exec "$node" crictl inspecti "$image" >/dev/null; then
+          break
+        fi
+        [ "$attempt" -lt 3 ] || { echo "load-image.sh: $image isn't on $node after 3 imports" >&2; exit 1; }
+        echo "load-image.sh: importing $image into $node failed; trying again" >&2
+      done
     done
     ;;
   *)
