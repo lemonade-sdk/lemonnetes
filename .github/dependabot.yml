@@ -62,6 +62,9 @@ updates:
     groups:
       chart-images:
         patterns: ["*"]
+    ignore:
+      # Dependabot's proxy refuses egress to cr.agentgateway.dev, so this one's bumped by hand.
+      - dependency-name: agentgateway
 
   # The zot subchart; the docker entry above bumps the chart's images.
   - package-ecosystem: helm
