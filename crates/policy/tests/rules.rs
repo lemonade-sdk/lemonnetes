@@ -1,7 +1,7 @@
 //! The tag rules: a session within its person's clearance, on an engine of exactly its label,
 //! and with tools approved for each of its tags.
 
-use policy::{CallerKind, Denial, Label};
+use policy::{Denial, Label};
 
 #[test]
 fn a_session_is_usable_only_within_its_persons_clearance() {
@@ -76,19 +76,4 @@ fn a_tool_that_reaches_the_internet_receives_public_sessions_only_whatever_it_is
         policy::tool_receives(&Label::new(["finance"]), &approved, true),
         Err(Denial::InternetToolPublicOnly)
     );
-}
-
-#[test]
-fn a_caller_kind_is_one_of_four_and_anything_else_is_unknown() {
-    for kind in [
-        CallerKind::Person,
-        CallerKind::AgentSupervised,
-        CallerKind::AgentUnattended,
-        CallerKind::Unknown,
-    ] {
-        assert_eq!(CallerKind::parse(kind.as_str()), kind);
-    }
-    for other in ["", "Person", "agent", "alice"] {
-        assert_eq!(CallerKind::parse(other), CallerKind::Unknown);
-    }
 }

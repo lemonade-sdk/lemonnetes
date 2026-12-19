@@ -11,7 +11,6 @@ use kube::api::{ApiResource, AttachParams, DeleteParams, DynamicObject, PostPara
 use kube::core::GroupVersionKind;
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client, ResourceExt};
-use policy::CallerKind;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -35,6 +34,8 @@ const CLAIM_MARGIN: Duration = Duration::from_secs(60);
 const API_TIMEOUT: Duration = Duration::from_secs(10);
 /// The bytes kept of each of stdout and stderr; the rest is read and counted.
 pub const MAX_OUTPUT: usize = 64 << 10;
+/// The label of a pod a call has claimed, which the monitoring stack counts as unattributed work.
+const CLAIMED: &str = "l8s.lemonade-server.ai/claimed";
 /// The annotation of a Sandbox whose pod came from a warm pool, naming the pod.
 const POD_NAME: &str = "agents.x-k8s.io/pod-name";
 
@@ -185,7 +186,6 @@ impl Sandboxes {
         &self,
         language: Language,
         code: &str,
-        caller: CallerKind,
         cancelled: &CancellationToken,
     ) -> Result<Ran, Failed> {
         // A ready sandbox is one that can't reach cluster DNS, which shows its NetworkPolicy
@@ -211,7 +211,7 @@ impl Sandboxes {
             "metadata": {"name": name, "labels": {"app.kubernetes.io/managed-by": "l8s-code-runner"}},
             "spec": {
                 "warmPoolRef": {"name": self.pool},
-                "additionalPodMetadata": {"labels": {CallerKind::LABEL: caller.as_str()}},
+                "additionalPodMetadata": {"labels": {CLAIMED: "true"}},
                 "lifecycle": {"shutdownTime": shutdown.to_string(), "shutdownPolicy": "Delete"},
             },
         }))
@@ -611,12 +611,7 @@ mod tests {
         sandboxes.cluster_dns = address;
         let run = tokio::spawn(async move {
             sandboxes
-                .run(
-                    Language::Shell,
-                    "true",
-                    CallerKind::Unknown,
-                    &CancellationToken::new(),
-                )
+                .run(Language::Shell, "true", &CancellationToken::new())
                 .await
         });
         for _ in 0..50 {

@@ -404,15 +404,15 @@ def test_each_call_runs_in_a_new_sandbox_deleted_after_it(gateway, keys):
 
 
 def claimed_sandboxes() -> dict[str, str]:
-    """Each sandbox pod a call has claimed, by name, to its caller's kind: the waiting ones carry
-    no kind."""
+    """Each sandbox pod a call has claimed, by name, to its claimed label: the waiting ones carry
+    none."""
     pods = json.loads(kubectl("-n", SANDBOXES, "get", "pods", "-o", "json"))["items"]
     return {
         pod["metadata"]["name"]: pod["metadata"]["labels"][
-            "l8s.lemonade-server.ai/caller-kind"
+            "l8s.lemonade-server.ai/claimed"
         ]
         for pod in pods
-        if "l8s.lemonade-server.ai/caller-kind" in pod["metadata"].get("labels", {})
+        if "l8s.lemonade-server.ai/claimed" in pod["metadata"].get("labels", {})
     }
 
 
@@ -440,7 +440,7 @@ class SandboxWatch:
         self.process = subprocess.Popen(
             [
                 *["kubectl", "-n", SANDBOXES, "get", "pods", "--watch", "-v=6", "-o"],
-                r'jsonpath={.metadata.name} {.metadata.labels.l8s\.lemonade-server\.ai/caller-kind}{"\n"}',
+                r'jsonpath={.metadata.name} {.metadata.labels.l8s\.lemonade-server\.ai/claimed}{"\n"}',
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -457,10 +457,10 @@ class SandboxWatch:
 
     def read(self) -> None:
         for line in self.process.stdout:
-            name, _, kind = line.strip().partition(" ")
-            if kind and name not in self.earlier:
+            name, _, claimed = line.strip().partition(" ")
+            if claimed and name not in self.earlier:
                 with self.changed:
-                    self.claimed[name] = kind
+                    self.claimed[name] = claimed
                     self.changed.notify_all()
 
     def claims(self, count: int) -> dict[str, str]:
@@ -471,7 +471,7 @@ class SandboxWatch:
             count: How many to wait for.
 
         Returns:
-            Them, by name, to their caller's kind.
+            Them, by name, to their claimed label.
         """
         with self.changed:
             came = self.changed.wait_for(lambda: len(self.claimed) >= count, timeout=60)
@@ -484,17 +484,6 @@ class SandboxWatch:
     def __exit__(self, *_: object) -> None:
         self.process.terminate()
         self.process.wait()
-
-
-def test_a_sandbox_carries_the_callers_kind_from_the_gateway_never_the_client(
-    gateway, keys
-):
-    mcp = Mcp(gateway, keys["finance"], {"l8s-caller-kind": "person"}).start()
-    with SandboxWatch() as sandboxes, concurrent.futures.ThreadPoolExecutor(1) as pool:
-        running = pool.submit(mcp.run, "shell", "sleep 8")
-        ours = sandboxes.claims(1)
-        assert ran(running.result())["exitCode"] == 0
-    assert list(ours.values()) == ["unknown"], ours
 
 
 def test_a_call_whose_client_leaves_has_its_sandbox_deleted_at_once(gateway, keys):

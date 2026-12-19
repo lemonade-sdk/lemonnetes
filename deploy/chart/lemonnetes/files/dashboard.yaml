@@ -13,7 +13,7 @@ spec:
         name: view
         display:
           name: View
-          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         allowAllValue: false
         allowMultiple: false
         defaultValue: host
@@ -27,7 +27,7 @@ spec:
                 label: "Serving (shared)"
               - value: "people|unattributed"
                 label: "People's work"
-              - value: "agents-supervised|agents-unattended|unattributed"
+              - value: "agents-supervised|unattributed"
                 label: "Agents' work"
               - value: system
                 label: Lemonnetes system
@@ -37,7 +37,7 @@ spec:
       spec:
         display:
           name: CPU
-          description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -61,7 +61,7 @@ spec:
       spec:
         display:
           name: Memory
-          description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         plugin:
           kind: TimeSeriesChart
           spec:

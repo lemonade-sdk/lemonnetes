@@ -25,7 +25,6 @@ use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
-use policy::CallerKind;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -94,9 +93,6 @@ impl ServerHandler for Runner {
         if request.name != "run" {
             return Err(ErrorData::invalid_params("the only tool is run", None));
         }
-        let Some(caller) = caller_of(context.extensions.get::<http::request::Parts>()) else {
-            return Ok(failed("the call came without its caller's kind from the gateway").into());
-        };
         let arguments = request.arguments.unwrap_or_default();
         let language = arguments
             .get("language")
@@ -116,16 +112,11 @@ impl ServerHandler for Runner {
         let Ok(_run) = self.runs.clone().try_acquire_owned() else {
             return Ok(failed("the code runner is busy; try again shortly").into());
         };
-        let result = match self
-            .sandboxes
-            .run(language, code, caller, &context.ct)
-            .await
-        {
+        let result = match self.sandboxes.run(language, code, &context.ct).await {
             Ok(ran) => {
                 tracing::info!(
                     started_in_ms = ran.started_in.as_millis(),
                     exit_code = ran.exit_code,
-                    caller_kind = caller.as_str(),
                     "ran a program"
                 );
                 let text = |o: &sandbox::Output| String::from_utf8_lossy(&o.kept).into_owned();
@@ -150,17 +141,6 @@ impl ServerHandler for Runner {
         };
         Ok(result.into())
     }
-}
-
-/// The caller's kind the gateway set on the request, never its client; none if it's missing, as
-/// on a request that didn't come through the gateway and agentgateway.
-fn caller_of(request: Option<&http::request::Parts>) -> Option<CallerKind> {
-    let value = request?.headers.get(CallerKind::HEADER)?;
-    Some(
-        value
-            .to_str()
-            .map_or(CallerKind::Unknown, CallerKind::parse),
-    )
 }
 
 fn setting(name: &str) -> Result<String, String> {
@@ -273,32 +253,5 @@ fn main() -> ExitCode {
             tracing::error!(error, "stopped");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_call_needs_the_callers_kind_from_the_gateway() {
-        let with = |value: Option<&str>| {
-            let mut request = http::Request::post("/mcp");
-            if let Some(value) = value {
-                request = request.header(CallerKind::HEADER, value);
-            }
-            request.body(()).unwrap().into_parts().0
-        };
-
-        assert_eq!(caller_of(None), None);
-        assert_eq!(caller_of(Some(&with(None))), None);
-        assert_eq!(
-            caller_of(Some(&with(Some("agent-unattended")))),
-            Some(CallerKind::AgentUnattended)
-        );
-        assert_eq!(
-            caller_of(Some(&with(Some("someone")))),
-            Some(CallerKind::Unknown)
-        );
     }
 }

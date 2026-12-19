@@ -108,8 +108,8 @@ Each panel's description, beside its title, says what it shows and what empty me
 
 - **Host total:** everything on each host, from node-exporter.
 - **Serving (shared):** Lemonade and its engines, unsplit, since one engine serves chat and agents at once.
-- **People's work:** Open WebUI, and tool sandboxes a person called.
-- **Agents' work:** Coder's workspaces, as supervised, and tool sandboxes an agent called, supervised or unattended.
+- **People's work:** Open WebUI, and tool sandboxes, whose caller isn't known.
+- **Agents' work:** Coder's workspaces, as supervised, and the same tool sandboxes.
 - **Lemonnetes system:** the gateway with control, the download Job, Coder's server, and the monitoring stack.
 
 How to read them:
@@ -160,7 +160,7 @@ The metrics keep people's names out:
 
 - **The gateway's metrics,** and the Lemonade metrics it relays, name no person, key, Session, or request ([design.md](../design.md#metrics-and-the-dashboard)). The relay drops labels such as `checkpoint`, a path that can name a person.
 - **kube-state-metrics** names pods and Jobs only in `lemonade` and `monitoring`, since elsewhere a pod's name, such as a workspace's, can name a person. It reads no Users or Sessions.
-- **cAdvisor's relabeling** keeps pod names only in `lemonade`, `monitoring`, and `coder`. In the other namespaces it reads, it keeps only each pod's UID and scope, before Prometheus stores anything. The recording rules join a sandbox's caller's kind by that UID.
+- **cAdvisor's relabeling** keeps pod names only in `lemonade`, `monitoring`, and `coder`. In the other namespaces it reads, it keeps only each pod's UID and scope, before Prometheus stores anything. The recording rules find a claimed sandbox by that UID.
 
 ## Use your own Prometheus and Perses
 

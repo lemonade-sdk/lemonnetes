@@ -13,7 +13,7 @@ use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use parking_lot::Mutex;
-use policy::{CallerKind, Label, TOOL_ANSWER_TIMEOUT};
+use policy::{Label, TOOL_ANSWER_TIMEOUT};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -360,8 +360,6 @@ impl Gateway {
             return refused(refusal.status, &refusal, &Value::Null);
         };
         upstream = upstream.header(TAGS_HEADER, tags);
-        // Sessions don't record their caller's kind yet.
-        upstream = upstream.header(CallerKind::HEADER, CallerKind::Unknown.as_str());
         let (body, id, held) = if method == Method::POST {
             match self.message(&key, user, tools, request).await {
                 Ok(taken) => taken,
@@ -664,7 +662,6 @@ mod tests {
             .header(AUTHORIZATION, format!("Bearer {key}"))
             .header(ACCEPT, "application/json, text/event-stream")
             .header(TAGS_HEADER, "")
-            .header(CallerKind::HEADER, "person")
             .header(
                 label::HEADER,
                 r#"{"version":1,"confidentiality":[],"integrity":"untrusted"}"#,
@@ -827,13 +824,6 @@ mod tests {
             ["finance"]
         );
         assert_eq!(headers[SESSION], "session-1");
-        assert_eq!(
-            headers
-                .get_all(CallerKind::HEADER)
-                .iter()
-                .collect::<Vec<_>>(),
-            ["unknown"]
-        );
         for absent in [AUTHORIZATION.as_str(), label::HEADER] {
             assert!(headers.get(absent).is_none(), "{absent}");
         }
