@@ -1368,7 +1368,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download-upgrade, download-change, download-removal, download-rollout, apps]
+        # The apps' playbooks each in a job of their own: in one, they took 13 of its 18 minutes.
+        shard: [read, upgrade, download-upgrade, download-change, download-removal, download-rollout, apps-demo, apps-open-webui, apps-dashboards]
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1413,17 +1414,17 @@ jobs:
         # Kokoro, the largest engine, runs on Linux only; Windows keeps an audio route through whisper.cpp.
         with:
           engines: finance finance-legal embeddings rerank transcriptions
-          suites: ${{ matrix.shard == 'apps' && 'none' || matrix.shard }}
+          suites: ${{ startsWith(matrix.shard, 'apps') && 'none' || matrix.shard }}
 
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
-        if: matrix.shard == 'apps'
+        if: matrix.shard == 'apps-demo'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "demo"
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --workspace-image l8s-workspace:ci --gateway-image l8s-gateway:ci --release lemonade
 
       - name: The Connect apps playbook's Open WebUI, and the shared tools playbook's Claude Code, by their Windows steps as written, in Windows PowerShell, with answers through Open WebUI, a rotated key refused, and the MCP server connected
-        if: matrix.shard == 'apps'
+        if: matrix.shard == 'apps-open-webui'
         timeout-minutes: 30
         env:
           DISABLE_AUTOUPDATER: "1"
@@ -1535,7 +1536,7 @@ jobs:
           exit "$status"
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
-        if: matrix.shard == 'apps'
+        if: matrix.shard == 'apps-dashboards'
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "dashboards"
