@@ -1068,7 +1068,7 @@ jobs:
           sed -i -e 's|^  image: ""$|  image: l8s-gateway:ci|' -e 's|^slimImage: ""$|slimImage: l8s-lemonade:ci|' "$values"
           helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP"
           {
-            echo 'source .github/scripts/annotate-failures.sh "The Quickstart's install, as written"'
+            echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
             grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
           } > "$script.ci"
           if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
