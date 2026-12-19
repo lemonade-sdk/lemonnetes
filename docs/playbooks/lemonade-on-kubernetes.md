@@ -143,6 +143,11 @@ Give each person a key of their own. A key carries the tags of the data in its c
 
 Without `engines`, the chart makes one engine per chat model in `models`, for keys with no tags. An engine without a `ctxSize` gets 16,384, or 4,096 on the CPU.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/key-path.dark.svg">
+  <img alt="alice's key, labeled finance, and a key with no label both ask for Qwen3-4B-Instruct-2507-GGUF. The gateway sends alice's requests only to the engine qwen-finance, and the other key's only to qwen-public. Both engines serve the same model in one Lemonade pod, each in its own process with its own prompt cache." src="../assets/key-path.light.svg" width="720">
+</picture>
+
 1. Declare engines in a values file. Each serves one [declared model](models.md#declare-models) to one set of tags, in place of the default engines. Save as `engines.yaml`:
 
    ```yaml
