@@ -15,7 +15,9 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=12GB')
 
 $rootfs = Join-Path $dir 'rootfs.tar.gz'
-Invoke-WebRequest -Uri $env:UBUNTU_WSL_URL -OutFile $rootfs -MaximumRetryCount 5 -RetryIntervalSec 5 -OperationTimeoutSeconds 20
+# Invoke-WebRequest retries only an HTTP error status, not a connection that fails or stalls, which curl retries.
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $rootfs $env:UBUNTU_WSL_URL
+if ($LASTEXITCODE -ne 0) { throw "curl exited $LASTEXITCODE for $env:UBUNTU_WSL_URL" }
 $hash = (Get-FileHash -Algorithm SHA256 $rootfs).Hash
 if ($hash -ne $env:UBUNTU_WSL_SHA256) { throw "$env:UBUNTU_WSL_URL is $hash, not $env:UBUNTU_WSL_SHA256" }
 wsl.exe --import $Distro (Join-Path $dir $Distro) $rootfs --version 2
@@ -33,7 +35,8 @@ $scriptSha256 = [regex]::Match($install, 'const K3S_INSTALL_SH_SHA256: &str = "(
 $networks = [regex]::Match($install, 'const K3S_NETWORKS: &str = "([^"]+)"').Groups[1].Value
 if (-not $k3sVersion -or -not $scriptSha256 -or -not $networks) { throw "crates/cli/src/install.rs no longer names K3S_VERSION, K3S_INSTALL_SH_SHA256, and K3S_NETWORKS" }
 $script = Join-Path $dir 'k3s-install.sh'
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh" -OutFile $script -MaximumRetryCount 5 -RetryIntervalSec 5 -OperationTimeoutSeconds 20
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $script "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh"
+if ($LASTEXITCODE -ne 0) { throw "curl exited $LASTEXITCODE for K3s's install.sh at $k3sVersion" }
 $hash = (Get-FileHash -Algorithm SHA256 $script).Hash
 if ($hash -ne $scriptSha256) { throw "K3s's install.sh at $k3sVersion is $hash, not $scriptSha256" }
 $server = Join-Path $dir 'k3s-server.sh'
@@ -71,7 +74,7 @@ if ($LASTEXITCODE -ne 0) { throw "reading K3s's kubeconfig exited $LASTEXITCODE"
 Set-Content -Encoding ascii $kubeconfig ($config -replace 'https://127\.0\.0\.1:6443', "https://$($address):6443")
 $deadline = [DateTime]::UtcNow.AddSeconds(60)
 do {
-    kubectl get nodes -o wide 2>$null
+    kubectl get nodes -o wide --request-timeout=10s 2>$null
     $reached = $LASTEXITCODE -eq 0
     if (-not $reached) { Start-Sleep -Seconds 2 }
 } while (-not $reached -and [DateTime]::UtcNow -lt $deadline)
