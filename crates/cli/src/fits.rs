@@ -728,7 +728,7 @@ pub fn adding(
         if !files.iter().all(|file| held.contains(file)) {
             let shared = counted
                 .iter()
-                .filter(|(others, _)| others.is_subset(files))
+                .filter(|(others, _)| !others.is_empty() && others.is_subset(files))
                 .max_by_key(|(_, mib)| *mib);
             if !files
                 .iter()
@@ -1506,6 +1506,39 @@ mod tests {
             volume_verdict(total, downloaded, volume, Some("ebs.csi.aws.com")),
             Ok(None)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_whose_files_all_go_shares_none_with_another_the_volume_keeps() {
+        let catalog = catalog();
+        let a = "a".repeat(40);
+        let release = |main: &str, qwen: bool| {
+            let (mut manifests, mut values) = mine(&[("main", main, "mine.gguf", 'c')], &a, false);
+            if qwen {
+                values["models"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!("Qwen3-0.6B-GGUF"));
+                let set = format!("models={}", values["models"]);
+                manifests = rendered(
+                    &chart(),
+                    &["--set-json", &set, "--set", "gateway.enabled=false"],
+                );
+            }
+            (manifests, values)
+        };
+        // Mine-GGUF's file goes before its replacement downloads, while Qwen3-0.6B-GGUF, which
+        // the upgrade drops, stays for one more upgrade.
+        let ((deployed, before), (now, values)) = (release(Q4, true), release(Q8, false));
+        let (_, kept) = adding_and_kept(
+            &now,
+            &declared(&values, &catalog),
+            &deployed,
+            &before,
+            &catalog,
+        );
+        assert_eq!(kept.bytes, 365 << 20);
     }
 
     #[cfg(unix)]
