@@ -1,12 +1,12 @@
 # Clinical diagnostic assistant
 
-[Clinical diagnostic assistant](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/clinical-diagnostic-assistant) reads a clinical note and proposes possible diagnoses, ranked, each with the note's evidence for it. It's for clinicians. A person pastes a note in SOAP form, the usual structure of a patient encounter, and presses **Analyze**. GLiNER-BioMed finds the symptoms, diseases, findings, and procedures in it, SapBERT groups the ones that mean the same, and the model sorts them, proposes diagnoses, reasons over the evidence, and checks itself. The page shows the entities in the note, the diagnoses with their confidence and reasoning, and the raw result to copy. AMD's documentation says it's for research and development, not for diagnosis or treatment.
+[Clinical diagnostic assistant](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/clinical-diagnostic-assistant) reads a clinical note and proposes ranked diagnoses for clinicians, each with the note's evidence for it. You paste a note in SOAP form, the usual structure of a patient encounter, and press **Analyze**. GLiNER-BioMed finds the symptoms, diseases, findings, and procedures in it, SapBERT groups the ones that mean the same, and the model sorts them, proposes diagnoses, reasons over the evidence, and checks itself. AMD's documentation says it's for research and development, not for diagnosis or treatment.
 
 Checked with its chart 0.2.3 and images 0.2.3, from the commit [Run AMD's solution blueprints](README.md) names, in its `standard` profile: without MedCAT's coding or the Neo4j knowledge graph, which need a UMLS licence.
 
 ## What it sends to the model
 
-Every call goes through the gateway, with the key's person and tags, one at a time:
+Every call goes through the gateway, one at a time:
 
 - whether the text is a clinical note with enough to analyze, given at most 15 seconds;
 - the entities, to sort into symptoms, diseases, findings, procedures, and other;
@@ -24,7 +24,7 @@ The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`. Google
 
 ## Install it
 
-You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the repository at the release's tag, as for Open WebUI in [Connect apps](../connect-apps.md#open-webui).
+You need what [Set up a namespace](README.md#set-up-a-namespace) lists, and Docker for step 3.
 
 1. Name the namespace, as [the kustomization](../../../deploy/blueprints/clinical-diagnostic-assistant/kustomization.yaml) does. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), with `--internet` added to `l8s connect`, in the same shell. Step 5 closes the internet again, once GLiNER-BioMed and SapBERT are downloaded:
 
@@ -36,7 +36,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    $ns = "bp-clinical"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it. bash prints `aimsb-clinical-diagnostic-assistant-0.2.3.tgz: OK`:
+2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
 
    ```bash
    mkdir -p deploy/blueprints/clinical-diagnostic-assistant/chart/charts
@@ -115,7 +115,7 @@ Forward the page's port. On Windows, run it in a second PowerShell window, witho
 kubectl -n "$ns" port-forward svc/aimsb-cda-clinical-ui 8080:8080 >/dev/null &
 ```
 
-Open `http://localhost:8080`. Pick one of the sample notes on the left, or add your own with **+**, and press **Analyze**. The dots at the top show each service's health.
+Open `http://localhost:8080`. Pick a sample note on the left, or add your own with **+**, and press **Analyze**. The dots at the top show each service's health. The page shows the entities in the note, the diagnoses with their confidence and reasoning, and the raw result to copy.
 
 Or analyze one from the shell, a short made-up note, and print the diagnoses with their confidence:
 
@@ -166,10 +166,10 @@ The answer comes when every step is done: in 58 seconds on the CPU under [Measur
 
 Before real patient data, read [Patient data](README.md#patient-data).
 
-- **The notes:** the page holds them, and the results, until you reload it. The orchestrator keeps none on disk, but its log records what it finds in each, such as `bilateral knee joint pain`, and its diagnoses' reasoning, in the pod's log, which the cluster keeps by its own rules.
-- **Who uses it:** the app has no sign-in. Anyone who reaches its port analyzes notes as bob. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
-- **Web pages:** with `corsOrigins` set, a page from another site, open in your browser while the port-forward runs, can't read results, nor start an analysis, which takes a JSON request. Stop the port-forward when you're done.
-- **The internet:** none after step 5. Step 4 downloads GLiNER-BioMed and SapBERT from Hugging Face once, each at the commit the kustomization pins. Both load from safetensors, so no pickle is read: GLiNER-BioMed's `main` holds only a PyTorch pickle, `pytorch_model.bin`, so its pin is Hugging Face's safetensors conversion. Its download still brings the pickle, and two training files, which GLiNER never opens: replaced by junk, GLiNER-BioMed still loaded and found the same entities.
+- **The notes:** the page holds them, and the results, until you reload it. The orchestrator keeps none on disk, but its log records what it finds in each, such as `bilateral knee joint pain`, and its diagnoses' reasoning. The cluster keeps pod logs by its own rules.
+- **Who uses it:** the app has no sign-in, so anyone who reaches its port analyzes notes as bob.
+- **Web pages:** with `corsOrigins` set, a page from another site, open in your browser while the port-forward runs, can't read results, nor start an analysis. Stop the port-forward when you're done.
+- **The internet:** none after step 5. Step 4 downloads GLiNER-BioMed and SapBERT from Hugging Face once, each at the commit the kustomization pins. Both load from safetensors, so no pickle is read. GLiNER-BioMed's `main` holds only a PyTorch pickle, so its pin is Hugging Face's safetensors conversion. Its download still brings the pickle and two training files, which GLiNER never opens: replaced by junk, they changed nothing.
 
 ## Measured
 

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 262" width="840" height="262" role="img" aria-labelledby="t d">
+  <title id="t">A release, from prepare to manifests</title>
+  <desc id="d">1, prepare: a pull request for the pins Dependabot can't update, then the release pull request, with the version and its changes. 2, merge: the run drafts a pre-release, unless Trivy finds a fixable HIGH or CRITICAL vulnerability, cargo-deny denies something in the crates, or a sources.txt is behind. 3, publish: edit and publish the draft, approve the release environment; the run rebuilds every file from the tag, compares it byte for byte with the draft's, then pushes to ghcr.io, attests, and signs with cosign. 4: merge the manifests pull request, from the manifests-v&lt;version&gt; branch the run pushes.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="262" rx="18" fill="#10151C"/>
+    <rect x="16" y="24" width="186" height="150" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="52" y="45" font-size="14" font-weight="700">Prepare</text>
+    <text x="28" y="62" fill="#A1ABB6">a pins pull request, then</text>
+    <text x="28" y="79" fill="#A1ABB6">the release pull request:</text>
+    <text x="28" y="96" fill="#A1ABB6">version and changes</text>
+    <circle cx="36" cy="40" r="10.5" fill="#7AA2F2"/>
+    <text x="36" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">1</text>
+    <rect x="223" y="24" width="186" height="150" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="259" y="45" font-size="14" font-weight="700">Merge</text>
+    <text x="235" y="62" fill="#A1ABB6">the run drafts a</text>
+    <text x="235" y="79" fill="#A1ABB6">pre-release, gated by:</text>
+    <circle cx="243" cy="40" r="10.5" fill="#7AA2F2"/>
+    <text x="243" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">2</text>
+    <path d="M204 99 H219" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="430" y="24" width="186" height="150" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="466" y="45" font-size="14" font-weight="700" fill="#1F2328">Publish</text>
+    <text x="442" y="62" fill="#1F2328">publish the draft, and</text>
+    <text x="442" y="79" fill="#1F2328">approve the release</text>
+    <text x="442" y="96" fill="#1F2328">environment; the run</text>
+    <text x="442" y="113" fill="#1F2328">rebuilds, compares byte</text>
+    <text x="442" y="130" fill="#1F2328">for byte, pushes,</text>
+    <text x="442" y="147" fill="#1F2328">attests, and signs</text>
+    <circle cx="450" cy="40" r="10.5" fill="#1F2328"/>
+    <text x="450" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#FFD43B">3</text>
+    <path d="M411 99 H426" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="637" y="24" width="186" height="150" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="673" y="45" font-size="14" font-weight="700">Manifests</text>
+    <text x="649" y="62" fill="#A1ABB6">merge the pull request</text>
+    <text x="649" y="79" fill="#A1ABB6">from the branch the run</text>
+    <text x="649" y="96" fill="#A1ABB6">pushes: Homebrew,</text>
+    <text x="649" y="113" fill="#A1ABB6">Scoop, and krew</text>
+    <circle cx="657" cy="40" r="10.5" fill="#7AA2F2"/>
+    <text x="657" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">4</text>
+    <path d="M618 99 H633" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="235" y="86" width="162" height="22" rx="11" fill="#241B12" stroke="#F7A957" stroke-width="1.2"/>
+    <text x="316.0" y="101.5" font-size="12.5" font-weight="700" text-anchor="middle">Trivy</text>
+    <rect x="235" y="113" width="162" height="22" rx="11" fill="#241B12" stroke="#F7A957" stroke-width="1.2"/>
+    <text x="316.0" y="128.5" font-size="12.5" font-weight="700" text-anchor="middle">cargo-deny</text>
+    <rect x="235" y="140" width="162" height="22" rx="11" fill="#241B12" stroke="#F7A957" stroke-width="1.2"/>
+    <text x="316.0" y="155.5" font-size="12.5" font-weight="700" text-anchor="middle">sources.txt</text>
+    <text x="16" y="204" font-size="12.5" fill="#A1ABB6">The draft only exists once Trivy, cargo-deny, and the sources.txt files pass.</text>
+    <text x="16" y="224" font-size="12.5" fill="#A1ABB6">Publishing rebuilds the same bytes, so it doesn't run Trivy or cargo-deny again.</text>
+  </g>
+</svg>

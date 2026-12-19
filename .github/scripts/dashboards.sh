@@ -169,11 +169,11 @@ for _ in $(seq 60); do
 done
 jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
 
-# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its table names.
+# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its list names.
 python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## What each graph shows" "$RUNNER_TEMP/alerts" --language bash --count 1
 bash "$RUNNER_TEMP/alerts/1.sh" >"$RUNNER_TEMP/port-forward-prometheus.log" 2>&1 &
 prometheus_forward=$!
-documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^| .\(L8s[A-Za-z]*\). |.*/\1/p' | sort)
+documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^- \*\*.\(L8s[A-Za-z]*\).:\*\*.*/\1/p' | sort)
 listed=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors 'http://localhost:9090/api/v1/rules?type=alert' |
   jq -r '.data.groups[].rules[].name' | tr -d '\r' | grep '^L8s' | sort -u)
 echo "Prometheus lists these alerts: $(tr "\n" " " <<< "$listed")"

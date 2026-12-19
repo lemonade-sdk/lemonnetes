@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 470" width="840" height="470" role="img" aria-labelledby="t d">
+  <title id="t">What CI runs on a pull request, and every night</title>
+  <desc id="d">A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for them. On the CPU: 7 jobs on K3s and 7 on Windows, in K3s in WSL2 (read, upgrade, four download jobs, and apps); 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 7 each, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="470" rx="18" fill="#10151C"/>
+    <rect x="16" y="20" width="150" height="34" rx="17" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="91" y="42" font-size="13.5" font-weight="700" text-anchor="middle">A pull request</text>
+    <path d="M91 54 V84" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="16" y="88" width="150" height="168" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="109" font-size="14" font-weight="700">First</text>
+    <rect x="28" y="118" width="126" height="26" rx="8" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="38" y="136" font-size="12.5">Lint</text>
+    <rect x="28" y="151" width="126" height="26" rx="8" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="38" y="169" font-size="12.5">Build</text>
+    <rect x="28" y="184" width="126" height="26" rx="8" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="38" y="202" font-size="12.5">Helm 3's chart check</text>
+    <rect x="28" y="217" width="126" height="26" rx="8" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="38" y="235" font-size="12.5">Comment check</text>
+    <path d="M166 172 H192" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="196" y="20" width="444" height="236" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="208" y="41" font-size="14" font-weight="700">Install jobs, on the CPU</text>
+    <text x="212" y="62" font-size="12.5" font-weight="700">K3s</text>
+    <text x="368" y="62" font-size="12.5" font-weight="700" fill="#7AA2F2">7 jobs</text>
+    <text x="436" y="62" font-size="12.5" fill="#A1ABB6">read, upgrade, 4 download, apps</text>
+    <rect x="208" y="83" width="420" height="1" rx="0" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="212" y="100" font-size="12.5" font-weight="700">Windows, K3s in WSL2</text>
+    <text x="368" y="100" font-size="12.5" font-weight="700" fill="#7AA2F2">7 jobs</text>
+    <text x="436" y="100" font-size="12.5" fill="#A1ABB6">the same 7</text>
+    <rect x="208" y="121" width="420" height="1" rx="0" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="212" y="138" font-size="12.5" font-weight="700">Several hosts, k3d</text>
+    <text x="368" y="138" font-size="12.5" font-weight="700" fill="#7AA2F2">3 jobs</text>
+    <text x="436" y="138" font-size="12.5" fill="#A1ABB6">tests, upgrade, apps</text>
+    <rect x="208" y="159" width="420" height="1" rx="0" fill="#262D38" stroke="#262D38" stroke-width="0"/>
+    <text x="212" y="176" font-size="12.5" font-weight="700">kind, k0s, minikube,</text>
+    <text x="368" y="176" font-size="12.5" font-weight="700" fill="#7AA2F2">1 smoke</text>
+    <text x="436" y="176" font-size="12.5" fill="#A1ABB6">the NetworkPolicy check,</text>
+    <text x="212" y="194" font-size="12.5" font-weight="700">RKE2, kubeadm</text>
+    <text x="368" y="194" font-size="12.5" font-weight="700" fill="#7AA2F2">job each</text>
+    <text x="436" y="194" font-size="12.5" fill="#A1ABB6">the demo, the smoke tests</text>
+    <text x="212" y="238" font-size="12.5" fill="#A1ABB6">Each installs the build's images and runs the suites.</text>
+    <rect x="656" y="20" width="168" height="104" rx="12" fill="#262D38" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="668" y="41" font-size="14" font-weight="700">Release dry run</text>
+    <text x="668" y="58" fill="#A1ABB6">builds every file twice,</text>
+    <text x="668" y="75" fill="#A1ABB6">byte for byte, and</text>
+    <text x="668" y="92" fill="#A1ABB6">publishes nothing</text>
+    <rect x="656" y="140" width="168" height="116" rx="12" fill="#262D38" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="668" y="161" font-size="14" font-weight="700">And more</text>
+    <text x="668" y="178" fill="#A1ABB6">fuzzing, a minute a</text>
+    <text x="668" y="195" fill="#A1ABB6">target; the CLI on</text>
+    <text x="668" y="212" fill="#A1ABB6">Windows and macOS;</text>
+    <text x="668" y="229" fill="#A1ABB6">arm64; playbooks as</text>
+    <text x="668" y="246" fill="#A1ABB6">written</text>
+    <path d="M418 256 V290" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M740 256 V276 Q740 282 734 282 H424 Q418 282 418 288 V290" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="278" y="294" width="280" height="56" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="290" y="315" font-size="13.5" font-weight="700">Merge</text>
+    <text x="290" y="332" fill="#A1ABB6">once Checks and the dry run pass</text>
+    <rect x="16" y="376" width="808" height="82" rx="14" fill="#241B12" stroke="#F7A957" stroke-width="1.5"/>
+    <text x="30" y="398" font-size="13.5" font-weight="700">Nightly, on main</text>
+    <text x="30" y="418" font-size="12.5">Every job on every cluster, the full 7 each; half an hour of fuzzing per target; the other blueprints.</text>
+    <text x="30" y="438" font-size="12.5" fill="#A1ABB6">A failure opens an issue labeled nightly, or comments on the open one.</text>
+  </g>
+</svg>

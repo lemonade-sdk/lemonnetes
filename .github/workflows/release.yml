@@ -1019,7 +1019,7 @@ jobs:
             echo "This drafts nothing: the version is $VERSION, and was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Write the notes' prototype warning, and how to verify the release's files
+      - name: Write the notes' prototype warning, how to upgrade, and how to verify the release's files
         env:
           DIGEST: ${{ steps.package.outputs.digest }}
           FETCH_DIGEST: ${{ steps.package.outputs.fetch-digest }}
@@ -1027,9 +1027,16 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           mkdir "$RUNNER_TEMP/notes"
+          if [ -e docs/playbooks/upgrade.md ]; then
+            upgrade="To upgrade, follow the [upgrade playbook](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/upgrade.md)."
+          else
+            upgrade="To upgrade, put this release's \`l8s\` on your PATH, and run \`l8s install\` again: a newer CLI installs its own release's chart."
+          fi
           cat > "$RUNNER_TEMP/notes/notes.md" <<EOF
           > [!WARNING]
-          > **Prototype.** Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
+          > **Prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may change things.
+
+          $upgrade
 
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
@@ -1041,11 +1048,11 @@ jobs:
 
           The images and the charts are also signed with cosign, keylessly, by this workflow at this tag: \`cosign verify $IMAGE:$VERSION --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v$VERSION\`, and the same for \`$FETCH_IMAGE:$VERSION\`, \`$LEMONADE_IMAGE:$VERSION\`, \`ghcr.io/lemonade-sdk/charts/lemonnetes:$VERSION\`, and \`ghcr.io/lemonade-sdk/charts/lemonnetes-crds:$VERSION\`.
 
-          Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/README.md#try-it) steps, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
+          Then install the file you verified as the [Quickstart](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/quickstart.md#1-install) does, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
 
           For Helm alone, \`lemonnetes-crds-$VERSION.tgz\`, also at \`oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds\`, holds the custom resource definitions as a chart of their own, which \`helm upgrade\` updates and \`helm uninstall\` keeps.
 
-          By default, Lemonade's pods and Jobs run Lemonnetes's slim build of Lemonade's server by its digest, \`$LEMONADE_IMAGE:$VERSION@$LEMONADE_DIGEST\`, for amd64 and arm64: Lemonade's own \`lemond\` on Debian 13, without a compiler or apt, and with far fewer known vulnerabilities than Lemonade's image ([why](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/design.md#lemonades-image)); \`slim: false\` runs Lemonade's own image. With \`gateway.enabled\`, the chart runs the gateway's image, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, \`<file>.sbom.spdx.json\`, and every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart. It's also packaged for apt and dnf, as \`l8s-linux-<arch>.deb\` and \`.rpm\`, which install its completions for bash, zsh, and fish, and its manual page; \`l8s.bash\`, \`l8s.zsh\`, \`l8s.fish\`, \`l8s.ps1\`, and \`l8s.1\` are those files alone, with PowerShell's. Each CLI is also archived with its license for krew, as \`l8s-<os>-<arch>.tar.gz\`, and Homebrew, Scoop, and krew install it from this repository once the pull request that points them at this release merges.
+          By default, Lemonade's pods and Jobs run Lemonnetes's slim build of Lemonade's server by its digest, \`$LEMONADE_IMAGE:$VERSION@$LEMONADE_DIGEST\`, for amd64 and arm64: Lemonade's own \`lemond\` on Debian 13, without a compiler or apt, and with far fewer known vulnerabilities than Lemonade's image ([why](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/design.md#lemonades-image)); a pod with a vLLM engine, and every pod with \`slim: false\`, runs Lemonade's own image. With \`gateway.enabled\`, the chart runs the gateway's image, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, \`<file>.sbom.spdx.json\`, and every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart. It's also packaged for apt and dnf, as \`l8s-linux-<arch>.deb\` and \`.rpm\`, which install its completions for bash, zsh, and fish, and its manual page; \`l8s.bash\`, \`l8s.zsh\`, \`l8s.fish\`, \`l8s.ps1\`, and \`l8s.1\` are those files alone, with PowerShell's. Each CLI is also archived with its license for krew, as \`l8s-<os>-<arch>.tar.gz\`, and Homebrew, Scoop, and krew install it from this repository once the pull request that points them at this release merges.
 
           \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/THIRD-PARTY.md) sums them up. \`sources-$VERSION.tar\` and \`lemonade-sources-$VERSION.tar\` hold the source of the docs fetcher's and the slim Lemonade image's code under the LGPL, the GPL, the MPL, and Sleepycat's license.
           EOF
