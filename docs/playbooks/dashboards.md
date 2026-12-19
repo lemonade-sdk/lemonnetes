@@ -2,6 +2,11 @@
 
 This playbook gives whoever runs the cluster one dashboard for its hosts, engines, and requests: what's up, what waits, how full the GPUs are, and what's wrong. [Prometheus](https://prometheus.io) collects the numbers, and [Perses](https://perses.dev) draws them, each from its own chart, with values in [deploy/monitoring](../../deploy/monitoring). The dashboard needs the gateway, which the chart runs by default.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/metrics.dark.svg">
+  <img alt="node-exporter on every node, kube-state-metrics, each node's kubelet through cAdvisor, and the gateway's /metrics and /metrics/lemonade on port 13310, through its PodMonitor, feed one Prometheus, with no Alertmanager. Perses, read-only, draws the dashboard from Prometheus, and you open it through kubectl port-forward on localhost:8081. Only Prometheus reaches node-exporter, kube-state-metrics, and port 13310; only Perses reaches Prometheus; and no pod reaches Perses." src="../assets/metrics.light.svg" width="720">
+</picture>
+
 ## Install Prometheus and Perses
 
 You'll install two charts, then turn on the monitor and dashboard. Work in a clone of the repository at the release's tag, such as the one [Run the demo](agents-with-coder.md#run-the-demo) makes.
