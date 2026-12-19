@@ -4,7 +4,7 @@
 //! cleared for every one of them may read it. An empty list is public data. `integrity` is always
 //! `untrusted`, since model output can be steered by its input.
 
-use policy::Label;
+use control::policy::Label;
 use serde_json::json;
 
 pub const HEADER: &str = "l8s-label";

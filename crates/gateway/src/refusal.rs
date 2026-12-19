@@ -1,8 +1,8 @@
 //! A refused request as a client sees it.
 
+use control::policy::Denial;
 use control::{ErrorCode, ErrorReply};
 use http::StatusCode;
-use policy::Denial;
 
 /// Seconds a client waits after a busy refusal: a full engine, the gateway's byte budget, or a
 /// person's body share clears as soon as a request ends.

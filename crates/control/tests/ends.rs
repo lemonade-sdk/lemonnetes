@@ -8,8 +8,8 @@ use common::{
     user,
 };
 use control::Answer;
+use control::policy::Denial;
 use kube::ResourceExt;
-use policy::Denial;
 
 #[tokio::test]
 async fn a_request_ends_once_and_only_its_end_is_audited() {

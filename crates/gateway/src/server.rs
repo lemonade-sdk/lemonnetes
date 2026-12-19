@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
+use control::policy::Denial;
 use control::{Answer, Candidate, Control, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
 use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
@@ -23,7 +24,6 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 #[cfg(not(all(test, feature = "shuttle")))]
 use parking_lot::Mutex;
-use policy::Denial;
 use serde_json::{Value, json};
 #[cfg(all(test, feature = "shuttle"))]
 use shuttle_parking_lot::Mutex;
@@ -552,7 +552,7 @@ pub fn live<B>(request: &Request<B>) -> Response<Body> {
     }
 }
 
-fn labeled(mut response: Response<Body>, label: &policy::Label) -> Response<Body> {
+fn labeled(mut response: Response<Body>, label: &control::policy::Label) -> Response<Body> {
     if let Ok(value) = HeaderValue::from_str(&label::header_value(label)) {
         response.headers_mut().insert(label::HEADER, value);
     }
@@ -2009,6 +2009,7 @@ mod tests {
         Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Sampling, ServiceRef,
         Session, SessionSpec, Thinking, Tool, User, UserSpec,
     };
+    use control::policy::Denial;
     use control::{DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, Stores};
     use futures::stream::{self, StreamExt};
     use http::header::SET_COOKIE;
@@ -2022,7 +2023,6 @@ mod tests {
     use kube::Resource;
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
-    use policy::Denial;
     use rustls::pki_types::pem::PemObject;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

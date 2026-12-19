@@ -1,7 +1,7 @@
 //! The tag rules: a session within its person's clearance, on an engine of exactly its label,
 //! and with tools approved for each of its tags.
 
-use policy::{Denial, Label};
+use control::policy::{self, Denial, Label};
 
 #[test]
 fn a_session_is_usable_only_within_its_persons_clearance() {

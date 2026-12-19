@@ -420,7 +420,6 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "parking_lot 0.13.0",
- "policy",
  "schemars",
  "serde",
  "serde-saphyr 3.0.0",
@@ -896,7 +895,6 @@ dependencies = [
  "kube",
  "multer",
  "parking_lot 0.13.0",
- "policy",
  "prometheus-client",
  "rustls",
  "serde",
@@ -1809,10 +1807,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "policy"
-version = "0.1.0"
-
-[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2103,6 +2097,7 @@ name = "runner"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "control",
  "hex",
  "http",
  "http-body-util",
@@ -2110,7 +2105,6 @@ dependencies = [
  "hyper-util",
  "k8s-openapi",
  "kube",
- "policy",
  "rmcp",
  "serde_json",
  "tokio",

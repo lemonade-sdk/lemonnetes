@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use control::policy::{Label, TOOL_ANSWER_TIMEOUT};
 use control::{KeyHash, Name, TAGS_HEADER};
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use parking_lot::Mutex;
-use policy::{Label, TOOL_ANSWER_TIMEOUT};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};

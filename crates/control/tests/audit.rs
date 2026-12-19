@@ -8,8 +8,8 @@ use common::{
     Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, remove, session, user,
 };
 use control::Answer;
+use control::policy::Denial;
 use kube::ResourceExt;
-use policy::Denial;
 
 #[tokio::test]
 async fn each_decision_is_audited_before_its_reply_by_uid_alone() {

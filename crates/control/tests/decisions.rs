@@ -13,13 +13,13 @@ use common::{
     session, user, user_with_uid,
 };
 use control::crd::{HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
+use control::policy::{Denial, Label};
 use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, STALE_AFTER};
 use k8s_openapi::api::discovery::v1::EndpointPort;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::watcher;
 use kube::{Config, Resource, ResourceExt};
-use policy::{Denial, Label};
 
 /// Opens a request for `key` and starts it on `deployment`.
 fn started(world: &World, key: &str, deployment: &str) -> u64 {

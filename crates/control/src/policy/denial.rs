@@ -1,4 +1,4 @@
-use crate::label::Label;
+use super::Label;
 
 /// Why a call was refused. It carries labels and object names, never content, so a decision
 /// stays explainable without exposing restricted data. Only `reason` goes to clients.

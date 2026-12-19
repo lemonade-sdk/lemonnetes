@@ -1,8 +1,8 @@
 //! Tools: whether a session may call one, each `Tool`'s status, and agentgateway's configuration,
 //! which holds every tool control serves and the rule of each, so it changes only with a `Tool`.
 
+use crate::policy::{self, Denial, Label};
 use kube::ResourceExt;
-use policy::{Denial, Label};
 use serde_json::{Value, json};
 
 use super::{Audit, CONDITION_TYPES, Control, endpoint_ready};
@@ -217,6 +217,7 @@ impl Control {
 mod tests {
     use std::time::Duration;
 
+    use crate::policy::Denial;
     use k8s_openapi::api::core::v1::Node;
     use k8s_openapi::api::discovery::v1::EndpointSlice;
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
@@ -224,7 +225,6 @@ mod tests {
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
     use kube::{Api, Client, Config, Resource};
-    use policy::Denial;
     use serde_json::json;
 
     use super::super::{Control, Stores};

@@ -24,7 +24,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// agentgateway stop waiting for it.
 const MAX_RUN: Duration = Duration::from_secs(480);
 const _: () = assert!(
-    START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60 <= policy::TOOL_ANSWER_TIMEOUT.as_secs()
+    START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60
+        <= control::policy::TOOL_ANSWER_TIMEOUT.as_secs()
 );
 /// How long past its run a claim lives if the runner stops before deleting it: agent-sandbox
 /// deletes it then.

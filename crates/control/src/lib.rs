@@ -18,6 +18,7 @@ mod call;
 mod control;
 pub mod crd;
 mod lemonades;
+pub mod policy;
 mod watch;
 mod wire;
 
