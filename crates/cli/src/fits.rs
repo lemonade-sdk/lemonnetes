@@ -465,10 +465,18 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
                 .filter(|m| !m.is_null()),
         );
     }
-    Ok((
-        manifests,
-        release.get("config").cloned().unwrap_or(Value::Null),
-    ))
+    let mut values = release
+        .get("config")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    // Helm's config holds only what was set; a list left unset is the chart's whole.
+    if let Some(set) = values.as_object_mut()
+        && !set.contains_key("models")
+        && let Some(models) = release.pointer("/chart/values/models")
+    {
+        set.insert("models".to_owned(), models.clone());
+    }
+    Ok((manifests, values))
 }
 
 /// Each model's files in `manifests`, Helm's rendered objects, from the `ConfigMap`s Lemonade and
@@ -761,7 +769,22 @@ fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value, St
             r#"{{ range .Release.Chart.Files }}{{ if eq .Name "catalog.yaml" }}{{ printf "%s" .Data }}{{ end }}{{ end }}"#,
         ],
     )?;
-    let (manifests, values) = rendered(release.as_bytes())?;
+    // helm status leaves out the chart's defaults, and config too where nothing was set.
+    let values = helm_output(
+        settings,
+        &[
+            "get",
+            "values",
+            &settings.release,
+            "--all",
+            "--revision",
+            &revision,
+            "-o",
+            "json",
+        ],
+    )?;
+    let values = serde_json::from_str(&values).map_err(|e| e.to_string())?;
+    let (manifests, _) = rendered(release.as_bytes())?;
     Ok(Some((manifests, values, catalog)))
 }
 
@@ -1566,6 +1589,8 @@ mod tests {
             "models:\n  - name: Older-GGUF\n",
         )
         .unwrap();
+        // Declared by the chart's defaults alone, which Helm's release config leaves out.
+        fs::write(dir.join("chart/values.yaml"), "models: [Older-GGUF]\n").unwrap();
         let upgraded = helm_output(&settings, &["upgrade", &settings.release, &chart]);
         let deployed = deployed_release(&settings);
         helm_output(&settings, &["uninstall", &settings.release]).unwrap();
@@ -1573,8 +1598,23 @@ mod tests {
         assert!(installed.is_err(), "{installed:?}");
         assert!(matches!(never, Ok(None)), "{never:?}");
         upgraded.unwrap();
-        let (_, _, catalog) = deployed.unwrap().unwrap();
+        let (_, values, catalog) = deployed.unwrap().unwrap();
         assert_eq!(catalog, "models:\n  - name: Older-GGUF\n");
+        assert_eq!(values["models"], serde_json::json!(["Older-GGUF"]));
+    }
+
+    #[test]
+    fn models_the_chart_declares_by_default_count_as_declared() {
+        // Helm's release, as helm upgrade -o json writes it: config holds only what was set.
+        let release = serde_json::json!({"manifest": "", "config": {"backend": "cpu"},
+            "chart": {"values": {"models": ["Qwen3-0.6B-GGUF"], "backend": "vulkan"}}});
+        let (_, values) = super::rendered(release.to_string().as_bytes()).unwrap();
+        assert_eq!(values["models"], serde_json::json!(["Qwen3-0.6B-GGUF"]));
+        // A list set at all replaces the chart's whole.
+        let release = serde_json::json!({"manifest": "", "config": {"models": []},
+            "chart": {"values": {"models": ["Qwen3-0.6B-GGUF"]}}});
+        let (_, values) = super::rendered(release.to_string().as_bytes()).unwrap();
+        assert_eq!(values["models"], serde_json::json!([]));
     }
 
     #[test]
