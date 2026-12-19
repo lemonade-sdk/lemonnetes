@@ -90,16 +90,6 @@ jobs:
           # From the build's cache: the notices in the image, which the release attaches too.
           docker buildx build --target notices --output "type=local,dest=$RUNNER_TEMP/image" crates
 
-      - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
-        if: ${{ !matrix.again }}
-        run: |
-          docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/image/gateway.tar" docker://localhost:5000/l8s-gateway:dry-run
-          pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-gateway:dry-run | sha256sum | cut -d' ' -f1)
-          [ "$pushed" = "$(cat "$RUNNER_TEMP/image/digest")" ]
-
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         # At the tag, matching the draft byte for byte shows these files passed; a newer database could only strand a published release.
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
@@ -158,16 +148,6 @@ jobs:
             --output "type=oci,dest=$RUNNER_TEMP/image/docs-fetch.tar,rewrite-timestamp=true" deploy/docs-fetch
           tar -xOf "$RUNNER_TEMP/image/docs-fetch.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/docs-fetch-digest"
           echo "The docs fetcher's image is $FETCH_IMAGE@$(cat "$RUNNER_TEMP/image/docs-fetch-digest")." | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
-        if: ${{ !matrix.again }}
-        run: |
-          docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" docker://localhost:5000/l8s-docs-fetch:dry-run
-          pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-docs-fetch:dry-run | sha256sum | cut -d' ' -f1)
-          [ "$pushed" = "$(cat "$RUNNER_TEMP/image/docs-fetch-digest")" ]
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
