@@ -385,17 +385,16 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* Any resource beyond the CPU, memory, and storage, from any vendor, unless 0 of it, with any sign, or a claim, may be a GPU. */}}
+{{- /* Any resource beyond the CPU, memory, and storage, from any vendor, unless 0 of it, with any sign, may be a GPU. */}}
 {{- $resourceDevice := false }}
 {{- range $section, $names := .Values.resources | default dict }}
-{{- if has $section (list "limits" "requests") }}
+{{- if not (has $section (list "limits" "requests")) }}
+{{- fail (printf "resources.%s isn't passed to Lemonade's container, which gets only resources.requests and resources.limits: give it a GPU with devices, or resources.limits" $section) }}
+{{- end }}
 {{- range $name, $quantity := $names | default dict }}
 {{- if not (or (has $name (list "cpu" "memory" "ephemeral-storage")) (hasPrefix "hugepages-" $name) (regexMatch "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[A-Za-z]*)$" (toString $quantity))) }}
 {{- $resourceDevice = true }}
 {{- end }}
-{{- end }}
-{{- else if $names }}
-{{- $resourceDevice = true }}
 {{- end }}
 {{- end }}
 {{- range $lemonade := $lemonades }}
