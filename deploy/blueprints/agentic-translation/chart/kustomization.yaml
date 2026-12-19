@@ -3,7 +3,6 @@ helmGlobals:
 helmCharts:
   - name: aimsb-agentic-translation
     releaseName: tr
-    namespace: bp-translate
     valuesFile: values.yaml
 images:
   - name: docker.io/amdenterpriseai/image-aimsb-agentic-translation-application

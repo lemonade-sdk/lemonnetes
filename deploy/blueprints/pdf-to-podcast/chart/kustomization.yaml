@@ -3,7 +3,6 @@ helmGlobals:
 helmCharts:
   - name: aimsb-pdf-to-podcast
     releaseName: pp
-    namespace: bp-podcast
     valuesFile: values.yaml
 images:
   - name: docker.io/amdenterpriseai/image-aimsb-pdf-to-podcast-application

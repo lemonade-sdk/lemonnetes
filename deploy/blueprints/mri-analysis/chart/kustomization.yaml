@@ -3,7 +3,6 @@ helmGlobals:
 helmCharts:
   - name: aimsb-mri-analysis
     releaseName: mri
-    namespace: bp-mri
     valuesFile: values.yaml
 patches:
   - target: {kind: Deployment, name: aimsb-mri-analysis-mri}

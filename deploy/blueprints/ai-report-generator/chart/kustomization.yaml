@@ -3,7 +3,6 @@ helmGlobals:
 helmCharts:
   - name: aimsb-ai-report-generator
     releaseName: rg
-    namespace: bp-report
     valuesFile: values.yaml
 patches:
   - target: {kind: Deployment, name: aimsb-ai-report-generator-rg}
