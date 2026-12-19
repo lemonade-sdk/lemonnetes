@@ -184,8 +184,8 @@ To set up K3s and the chart yourself, as with Helm alone:
      - admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml
      - audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml
      - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
-     - audit-log-maxage=30
-     - audit-log-maxbackup=10
+     - audit-log-maxage=14
+     - audit-log-maxbackup=22
      - audit-log-maxsize=100
      - service-account-extend-token-expiration=false
    kube-controller-manager-arg: [terminated-pod-gc-threshold=100]

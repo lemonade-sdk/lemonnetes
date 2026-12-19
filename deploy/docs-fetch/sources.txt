@@ -8,7 +8,7 @@
 7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a  https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz
 b26c6dbd7eae62b62e701a4ed47ed17d5f5aebe56035126bed4fbcc347caa484  https://raw.githubusercontent.com/lxml/lxml/lxml-6.2.1/libxml2-2.14.6-backport1.patch
 5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a  https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz
-02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  https://zlib.net/fossils/zlib-1.4.tar.gz
+02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  https://zlib.net/fossils/zlib-1.4.tar.gz https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz
 # The Debian source packages, at the image's versions, of its packages with code under the GPL, the LGPL, the MPL, or
 # Sleepycat's license, from snapshot.debian.org: /mr/package/<source>/<version>/srcfiles?fileinfo=1 names each file.
 034d399f488ceb536a407fd1138eb6b564ec709be4c19f636ff9166bb7295472  https://snapshot.debian.org/archive/debian/20261116T143410Z/pool/main/b/base-files/base-files_13.8+deb13u8.dsc

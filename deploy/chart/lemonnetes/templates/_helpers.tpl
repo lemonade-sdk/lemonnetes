@@ -1246,7 +1246,7 @@ Otherwise empty. */}}
 {{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
 {{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
 {{- end }}
-{{- $measure := "Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
+{{- $measure := "Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
 {{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $root.Values.engineParallel) }}
 {{- $ubatch := include "l8s.ubatch" (list . $engine $root.Values.engineParallel) | atoi }}
 {{- /* With flash attention, llama.cpp's compute buffer is its batch times the model's share per token and a 2-byte mask per token of a slot's context. */}}
@@ -1257,7 +1257,7 @@ Otherwise empty. */}}
 {{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds engine %s's vision projector's compute buffer. %s" .name $engine.name $measure) .computeMiB) }}
 {{- end }}
 {{- else }}
-{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a catalog model that has it, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
+{{- $memory = add $memory (required (printf "model %s needs computeMiB: on the CPU, Lemonade's memory request holds what engine %s's process takes beyond its weights. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure its peak, as the models playbook's section on a model the catalog hasn't measured says" .name $engine.name) .computeMiB) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -1348,7 +1348,7 @@ precheck() {
       [ -d "$snapshot" ] || continue
       {{- /* Only the pinned revision's, which check_pins requires, not one the download Job fetched before its pin arrives. */}}
       [ ! -e "$revision" ] || [ "${snapshot##*/}" = "$(cat "$revision")" ] || continue
-      (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
+      (cd "$snapshot" && pinned_sums "/etc/lemonade/$pins" --strict > "$state/sums" 2>&1) && passed=$snapshot && break
       grep -v ': OK$' "$state/sums" >> "$state/differ"
       [ "$snapshot" != "$served" ] || grep -q ': FAILED$' "$state/sums" || missing=$snapshot
     done
@@ -1517,6 +1517,21 @@ download Job, and in Lemonade's pod before it registers a model's engines. */}}
 whose snapshot directory checked, a file of "role root" lines, names was hashed already, so only its file list is compared.
 It returns 2 for files that differ from their pins, 3 for files only missing, and 1 when Lemonade didn't answer, which may
 pass. */}}
+{{- /* pinned_sums list [option...]: sha256sum -c list, with its options, in the current directory, except that a listed
+path that is there but isn't a regular file fails unread, as sha256sum would block reading a pipe or a device. */}}
+pinned_sums() {
+  pinned_list=$1
+  shift
+  pinned_odd=$(sed 's/^[0-9a-f]*  //' "$pinned_list" | while IFS= read -r pinned_file; do
+    [ ! -e "$pinned_file" ] || [ -f "$pinned_file" ] || printf '%s: FAILED\n' "$pinned_file"
+  done)
+  [ -z "$pinned_odd" ] || {
+    printf '%s\n' "$pinned_odd"
+    echo "l8s: a pinned path isn't a regular file, so it isn't read"
+    return 1
+  }
+  sha256sum "$@" -c "$pinned_list"
+}
 check_pins() {
   gone=
   while read -r id role scope pins; do
@@ -1542,13 +1557,13 @@ check_pins() {
       echo "l8s: $id's $role files are" $found "but its pins list" $pinned
       {{- /* Only missing, as while the download Job moves them aside; a file that differs in another role counts first. */}}
       [ -z "$(printf '%s\n' "$found" | grep -vxF "$pinned")" ] &&
-        ! { [ -z "$found" ] || (cd "$root" && sha256sum --strict --quiet --ignore-missing -c "/etc/lemonade/$pins" 2>&1); } |
+        ! { [ -z "$found" ] || (cd "$root" && pinned_sums "/etc/lemonade/$pins" --strict --quiet --ignore-missing 2>&1); } |
         grep -q ': FAILED$' || return 2
       gone=yes
       continue
     }
     [ -z "${2:-}" ] || ! grep -qxF "$role $root" "$2" || continue
-    (cd "$root" && sha256sum --strict --quiet -c "/etc/lemonade/$pins") || {
+    (cd "$root" && pinned_sums "/etc/lemonade/$pins" --strict --quiet) || {
       echo "l8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
       return 2
     }

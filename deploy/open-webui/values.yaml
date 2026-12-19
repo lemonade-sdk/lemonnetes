@@ -90,6 +90,10 @@ volumeMounts:
   container:
     - name: tmp
       mountPath: /tmp
+# Measured on kind, page cache included: 701 to 950 MiB idle, and at most 1,177 MiB while its own model embeds a 1.1 MB document.
+resources:
+  requests: {cpu: 50m, memory: 768Mi}
+  limits: {memory: 1536Mi}
 extraResources:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use crate::config::{RELEASE_VERSION, Settings};
-use crate::install::{self, helm_output, is_local};
+use crate::install::{self, CPU_ENGINE_PARALLEL, helm_output, is_local};
 use crate::people::table;
 use crate::plan::Plan;
 use crate::status::list_kind;
@@ -278,6 +278,19 @@ pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
     })
 }
 
+impl Catalog {
+    /// This catalog's engine sizes with the models of `text`, another chart version's catalog.yaml.
+    pub fn with_models_of(&self, text: &str) -> Result<Catalog, String> {
+        let file: CatalogFile = serde_saphyr::from_str(text)
+            .map_err(|e| format!("the deployed chart's catalog.yaml: {e}"))?;
+        Ok(Catalog {
+            models: file.models,
+            parallel: self.parallel,
+            overhead: self.overhead,
+        })
+    }
+}
+
 /// The release's own values.
 pub fn release_values(settings: &Settings) -> Result<Value, String> {
     let json = helm_output(
@@ -341,10 +354,12 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
         {
             continue;
         }
-        let cpu = model.cpu_mib(CPU_CONTEXT, catalog.parallel).map_or_else(
-            || "not measured".to_owned(),
-            |parts| gib(model.weights + parts.iter().sum::<u64>()),
-        );
+        let cpu = model
+            .cpu_mib(CPU_CONTEXT, CPU_ENGINE_PARALLEL.into())
+            .map_or_else(
+                || "not measured".to_owned(),
+                |parts| gib(model.weights + parts.iter().sum::<u64>()),
+            );
         let gpu = if model.recipe == "kokoro" {
             "on the CPU".to_owned()
         } else {
@@ -371,8 +386,8 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
     let mut text = table(&rows);
     let _ = writeln!(
         text,
-        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots of {} tokens, and its model's files; not measured: the chart serves it only on a GPU. On a GPU: the GPU memory an engine of {} slots takes at its default context, the model's own or {} tokens, as the chart counts it against gpuMemoryMiB. l8s models show <name> gives each part.",
-        catalog.parallel,
+        "\nOn the CPU: the host memory Lemonade's pod requests for an engine of {} slots, as l8s install gives each on the CPU, of {} tokens, and its model's files; not measured: the chart serves it only on a GPU. On a GPU: the GPU memory an engine of {} slots takes at its default context, the model's own or {} tokens, as the chart counts it against gpuMemoryMiB. l8s models show <name> gives each part.",
+        CPU_ENGINE_PARALLEL,
         thousands(CPU_CONTEXT),
         catalog.parallel,
         thousands(DEVICE_CONTEXT)
@@ -411,7 +426,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
         }
     }
     let _ = writeln!(text, "  Weights: {} MiB", thousands(model.weights));
-    let (weights, parallel) = (model.weights, catalog.parallel);
+    let weights = model.weights;
     let context = CONTEXT_RECIPES.contains(&model.recipe.as_str());
     if context {
         let _ = match model.kv_cache {
@@ -422,13 +437,13 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
             ),
         };
     }
-    let _ = match model.cpu_mib(CPU_CONTEXT, parallel) {
+    let _ = match model.cpu_mib(CPU_CONTEXT, CPU_ENGINE_PARALLEL.into()) {
         Some([own, kv, working]) => writeln!(
             text,
             "  On the CPU, {} adds {} MiB to Lemonade's memory request: {} MiB of files, which engines of one model share, {} MiB of weights, its own, {}and {} MiB of compute buffer and working memory",
             if context {
                 format!(
-                    "an engine of {parallel} slots of {} tokens",
+                    "an engine of {CPU_ENGINE_PARALLEL} slots, as l8s install gives each, of {} tokens",
                     thousands(CPU_CONTEXT)
                 )
             } else {
@@ -1361,7 +1376,7 @@ mod tests {
         for part in [
             "    main: unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      Qwen3-4B-Instruct-2507-Q4_K_M.gguf  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597\n",
             "  KV cache: 144 KiB a token\n",
-            "an engine of 4 slots of 4,096 tokens adds 7,186 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 2,308 MiB of KV cache and per-slot buffers, and 114 MiB of compute buffer and working memory\n",
+            "an engine of 2 slots, as l8s install gives each, of 4,096 tokens adds 6,032 MiB to Lemonade's memory request: 2,382 MiB of files, which engines of one model share, 2,382 MiB of weights, its own, 1,154 MiB of KV cache and per-slot buffers, and 114 MiB of compute buffer and working memory\n",
             "  On a GPU, an engine of 4 slots of 16,384 tokens, its default, takes 13,138 MiB of the GPU's memory, as the chart counts it: 2,382 MiB of weights, a copy per engine, 9,220 MiB of KV cache and per-slot buffers, and 1,536 MiB beyond them, engineOverheadMiB\n",
         ] {
             assert!(text.contains(part), "{text}");
@@ -1449,6 +1464,77 @@ mod tests {
         // Kokoro runs on the CPU beside a GPU, so it takes none of the GPU's memory.
         let speech = all.lines().find(|l| l.starts_with("kokoro-v1 ")).unwrap();
         assert!(speech.contains("  on the CPU  "), "{speech}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_catalog_s_cpu_column_is_what_lemonade_asks_for_on_an_l8s_install_on_the_cpu() {
+        let catalog = repository_s();
+        let output = {
+            let _fork = crate::test_support::FORK.lock().unwrap();
+            Command::new("helm")
+                .args([
+                    "template",
+                    "lemonade",
+                    "../../deploy/chart/lemonnetes",
+                    "--kube-version",
+                    "1.36.0",
+                ])
+                .args([
+                    "--set",
+                    "gateway.apiServer.cidrs={192.0.2.1/32}",
+                    "--set",
+                    "gateway.apiServer.ports={6443}",
+                ])
+                .args([
+                    "--set",
+                    "gateway.image=l8s-gateway:test",
+                    "--set",
+                    "slimImage=l8s-lemonade:test",
+                    "--set",
+                    "node=host-1",
+                    "--set",
+                    "backend=cpu",
+                ])
+                .args([
+                    "--set-json",
+                    r#"devices={"amd.com/gpu":0}"#,
+                    "--set-json",
+                    r#"models=["Qwen3-4B-Instruct-2507-GGUF"]"#,
+                ])
+                .arg("--set")
+                .arg(format!("engineParallel={CPU_ENGINE_PARALLEL}"))
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .unwrap()
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let rendered = String::from_utf8(output.stdout).unwrap();
+        let (_, memory) = rendered.split_once("memory-mib: \"").unwrap();
+        let (memory, _) = memory.split_once('"').unwrap();
+        // Lemonade's own 512 MiB, which the column leaves out.
+        let engine = memory.parse::<u64>().unwrap() - 512;
+        let table = catalog_table(&catalog, Some("llamacpp"), &[]);
+        let row = table
+            .lines()
+            .find(|l| l.starts_with("Qwen3-4B-Instruct-2507-GGUF "))
+            .unwrap();
+        assert!(
+            row.contains(&format!("  {}  ", gib(engine))),
+            "{row}, {engine} MiB"
+        );
+        let shown = show(&catalog, "Qwen3-4B-Instruct-2507-GGUF").unwrap();
+        assert!(
+            shown.contains(&format!(
+                "adds {} MiB to Lemonade's memory request",
+                thousands(engine)
+            )),
+            "{shown}"
+        );
     }
 
     fn pod(name: &str, node: &str, phase: &str) -> Pod {
