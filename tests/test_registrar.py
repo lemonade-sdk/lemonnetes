@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -150,7 +151,7 @@ def registrar(
     functions = "".join(
         m.group(0)
         for m in re.finditer(
-            r"^(repositories|precheck|tag)\(\) \{\n.*?^\}\n",
+            r"^(repositories|precheck|tag|pinned_sums)\(\) \{\n.*?^\}\n",
             script,
             re.MULTILINE | re.DOTALL,
         )
@@ -158,7 +159,10 @@ def registrar(
     assert all(f"{name}()" in functions for name in ("repositories", "precheck", "tag"))
     run = f"set -u\nstate={state}\nhub={tmp_path}/hub\n{functions.replace('/etc/lemonade/', f'{etc}/')}"
     run += f'{call}\necho "status=$?"\n'
-    done = subprocess.run(["sh", "-c", run], check=True, capture_output=True, text=True)
+    # A read the check shouldn't make, as of a pipe, would block it for good.
+    done = subprocess.run(
+        ["sh", "-c", run], check=True, capture_output=True, text=True, timeout=60
+    )
     status = int(re.findall(r"^status=(\d+)$", done.stdout, re.MULTILINE)[-1])
     return status, done.stdout
 
@@ -292,3 +296,14 @@ def test_the_pinned_revision_s_snapshot_passes(tmp_path, rendered):
     assert (
         tmp_path / "state" / "roots" / MODEL
     ).read_text() == f"main {tmp_path}/hub/{REPO}/snapshots/b-pinned-next\n"
+
+
+def test_a_pipe_in_a_served_file_s_place_differs_without_being_read(tmp_path, rendered):
+    snapshot(tmp_path, "a-served", None)
+    os.mkfifo(tmp_path / "hub" / REPO / "snapshots" / "a-served" / FILE)
+    status, said = registrar(
+        tmp_path, rendered, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
+    )
+    assert status == 2, said
+    assert f"{FILE}: FAILED" in said, said
+    assert "l8s: a pinned path isn't a regular file, so it isn't read" in said, said

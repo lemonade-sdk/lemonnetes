@@ -1348,7 +1348,7 @@ precheck() {
       [ -d "$snapshot" ] || continue
       {{- /* Only the pinned revision's, which check_pins requires, not one the download Job fetched before its pin arrives. */}}
       [ ! -e "$revision" ] || [ "${snapshot##*/}" = "$(cat "$revision")" ] || continue
-      (cd "$snapshot" && sha256sum --strict -c "/etc/lemonade/$pins" > "$state/sums" 2>&1) && passed=$snapshot && break
+      (cd "$snapshot" && pinned_sums "/etc/lemonade/$pins" --strict > "$state/sums" 2>&1) && passed=$snapshot && break
       grep -v ': OK$' "$state/sums" >> "$state/differ"
       [ "$snapshot" != "$served" ] || grep -q ': FAILED$' "$state/sums" || missing=$snapshot
     done
@@ -1517,6 +1517,21 @@ download Job, and in Lemonade's pod before it registers a model's engines. */}}
 whose snapshot directory checked, a file of "role root" lines, names was hashed already, so only its file list is compared.
 It returns 2 for files that differ from their pins, 3 for files only missing, and 1 when Lemonade didn't answer, which may
 pass. */}}
+{{- /* pinned_sums list [option...]: sha256sum -c list, with its options, in the current directory, except that a listed
+path that is there but isn't a regular file fails unread, as sha256sum would block reading a pipe or a device. */}}
+pinned_sums() {
+  pinned_list=$1
+  shift
+  pinned_odd=$(sed 's/^[0-9a-f]*  //' "$pinned_list" | while IFS= read -r pinned_file; do
+    [ ! -e "$pinned_file" ] || [ -f "$pinned_file" ] || printf '%s: FAILED\n' "$pinned_file"
+  done)
+  [ -z "$pinned_odd" ] || {
+    printf '%s\n' "$pinned_odd"
+    echo "l8s: a pinned path isn't a regular file, so it isn't read"
+    return 1
+  }
+  sha256sum "$@" -c "$pinned_list"
+}
 check_pins() {
   gone=
   while read -r id role scope pins; do
@@ -1542,13 +1557,13 @@ check_pins() {
       echo "l8s: $id's $role files are" $found "but its pins list" $pinned
       {{- /* Only missing, as while the download Job moves them aside; a file that differs in another role counts first. */}}
       [ -z "$(printf '%s\n' "$found" | grep -vxF "$pinned")" ] &&
-        ! { [ -z "$found" ] || (cd "$root" && sha256sum --strict --quiet --ignore-missing -c "/etc/lemonade/$pins" 2>&1); } |
+        ! { [ -z "$found" ] || (cd "$root" && pinned_sums "/etc/lemonade/$pins" --strict --quiet --ignore-missing 2>&1); } |
         grep -q ': FAILED$' || return 2
       gone=yes
       continue
     }
     [ -z "${2:-}" ] || ! grep -qxF "$role $root" "$2" || continue
-    (cd "$root" && sha256sum --strict --quiet -c "/etc/lemonade/$pins") || {
+    (cd "$root" && pinned_sums "/etc/lemonade/$pins" --strict --quiet) || {
       echo "l8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
       return 2
     }

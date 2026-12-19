@@ -91,7 +91,18 @@ tests:
           value: Never
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\ncheck_pins "" \|\| exit \$\?\nfor engine in '
+          pattern: '\n *\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\ncheck_pins "" \|\| exit \$\?\nfor engine in '
+
+  - it: hashes only regular files in its pin check, so a pipe or a device in a pinned file's place differs without a read that would block it
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s: FAILED\\\\n' \"\\$pinned_file\"\\n"
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet --ignore-missing 2>&1\)'
 
   - it: on the CPU, installs whisper.cpp's and stable-diffusion.cpp's CPU builds, unless settings name another backend, which Lemonade then serves them on
     template: download.yaml

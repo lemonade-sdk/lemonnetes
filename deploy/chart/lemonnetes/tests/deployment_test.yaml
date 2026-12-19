@@ -2075,7 +2075,7 @@ tests:
           pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *absent=yes\n *continue\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$absent" \] \|\| return 3\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: 'echo "l8s: \$id''s \$role files are" \$found "but its pins list" \$pinned\n *\[ -z "\$\(printf ''%s\\n'' "\$found" \| grep -vxF "\$pinned"\)" \] &&\n *! \{ \[ -z "\$found" \] \|\| \(cd "\$root" && sha256sum --strict --quiet --ignore-missing -c "/etc/lemonade/\$pins" 2>&1\); \} \|\n *grep -q '': FAILED\$'' \|\| return 2\n *gone=yes\n *continue\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n'
+          pattern: 'echo "l8s: \$id''s \$role files are" \$found "but its pins list" \$pinned\n *\[ -z "\$\(printf ''%s\\n'' "\$found" \| grep -vxF "\$pinned"\)" \] &&\n *! \{ \[ -z "\$found" \] \|\| \(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet --ignore-missing 2>&1\); \} \|\n *grep -q '': FAILED\$'' \|\| return 2\n *gone=yes\n *continue\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n'
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'
@@ -2114,6 +2114,25 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '(\n|\|\| ) *lemonade (import|delete) '
+
+  - it: has the registrar hash only regular files, so a pipe or a device in a pinned file's place differs without a read that would block its passes
+    template: deployment.yaml
+    set:
+      gateway.image: l8s-gateway:test
+      node: node-a
+      gateway.apiServer.cidrs: [192.0.2.1/32]
+      gateway.apiServer.ports: [6443]
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s: FAILED\\\\n' \"\\$pinned_file\"\\n"
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\(cd "\$snapshot" && pinned_sums "/etc/lemonade/\$pins" --strict > "\$state/sums" 2>&1\) && passed=\$snapshot && break'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'sha256sum (--strict|-c)'
 
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml
