@@ -294,7 +294,7 @@ impl Cluster {
                 "metadata": {"name": name},
                 "spec": {
                     "selector": {"l8s.lemonade-server.ai/test-engine": name},
-                    "ports": [{"port": 8080}],
+                    "ports": [{"name": "http", "port": 8080}],
                 },
             }))
             .unwrap(),

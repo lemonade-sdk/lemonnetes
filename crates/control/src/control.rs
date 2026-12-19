@@ -543,11 +543,11 @@ impl Control {
         let ready: Vec<(Option<&str>, Option<&String>, Option<i32>)> = slices
             .iter()
             .flat_map(|s| {
-                let ports = s.ports.iter().flatten();
-                let port = ports
-                    .clone()
+                let port = s
+                    .ports
+                    .iter()
+                    .flatten()
                     .find(|p| p.name.as_deref() == Some("http"))
-                    .or_else(|| ports.clone().next().filter(|_| ports.count() == 1))
                     .and_then(|p| p.port);
                 s.endpoints
                     .iter()
@@ -669,7 +669,7 @@ impl Control {
                 false,
                 "EndpointWithoutPort",
                 format!(
-                    "Service {service}'s ready endpoints have no address, or no port named http or only port"
+                    "Service {service}'s ready endpoints have no address, or no port named http"
                 ),
             ),
             Err(Unready::WaitingForMemory { endpoint }) => (

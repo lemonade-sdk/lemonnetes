@@ -552,17 +552,16 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
 }
 
 #[tokio::test]
-async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
+async fn the_gateway_dials_the_endpoints_port_named_http() {
     let mut world = World::new();
     let endpoint = |world: &World| {
         world
             .control
-            .open_request(&key_hash("key-a"), None)
+            .engine_endpoints()
             .unwrap()
-            .candidates
             .into_iter()
-            .find(|c| c.deployment == DEPLOYMENT)
-            .map(|c| c.endpoint)
+            .find(|(engine, _)| engine == DEPLOYMENT)
+            .map(|(_, endpoint)| endpoint)
     };
     let port = |name: Option<&str>, port| EndpointPort {
         name: name.map(str::to_owned),
@@ -576,12 +575,7 @@ async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
             "10.42.0.17",
             Some("10.42.0.17:13305"),
         ),
-        (
-            vec![port(None, 8080)],
-            "IPv4",
-            "10.42.0.17",
-            Some("10.42.0.17:8080"),
-        ),
+        (vec![port(None, 8080)], "IPv4", "10.42.0.17", None),
         (
             vec![port(Some("http"), 13305)],
             "IPv6",
@@ -604,9 +598,6 @@ async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
             e.addresses = vec![address.to_owned()];
         }
         put(&mut world.endpoint_slices, slice);
-        world.control.registrations(
-            expected.map(|e| (e.to_owned(), Some(BTreeSet::from([DEPLOYMENT.to_owned()])))),
-        );
         assert_eq!(endpoint(&world).as_deref(), expected, "{family} {address}");
     }
 }

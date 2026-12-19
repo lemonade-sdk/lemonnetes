@@ -226,7 +226,7 @@
                 "description": "An engine serving one model on one node, to sessions of exactly one label, named by\n`metadata.name`.",
                 "properties": {
                   "engineService": {
-                    "description": "The Service in front of the engine pod, in this namespace: the engine is ready when its\n`EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,\nand the gateway connects to one of them, at its port named `http` or the slice's only\nport.",
+                    "description": "The Service in front of the engine pod, in this namespace: the engine is ready when its\n`EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,\nand the gateway connects to one of them, at its port named `http`.",
                     "properties": {
                       "name": {
                         "description": "A Service's name, a DNS label: the gateway puts it in a URL.",
