@@ -1621,7 +1621,7 @@ kubernetes.io/hostname among them, to the server's, and zot holds every image ho
 {{- if or .Values.zot.nodeSelector (not $byName) }}
 {{- fail (printf "pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: [{key: metadata.name, operator: In, values: [%s]}], and leave zot.nodeSelector empty: a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's, and zot holds every image hosts mount" .Values.node) }}
 {{- end }}
-{{- if eq .Values.zot.service.type "NodePort" }}
+{{- if ne .Values.zot.service.type "ClusterIP" }}
 {{- with .Values.registry.address }}
 {{- $port := regexFind "[0-9]+$" . }}
 {{- $listens := toString (int $.Values.zot.service.nodePort) }}
