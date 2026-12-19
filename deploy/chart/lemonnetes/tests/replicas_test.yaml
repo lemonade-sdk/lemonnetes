@@ -187,6 +187,28 @@ tests:
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
 
+  - it: names the server its pinned files alone, since the snapshot may hold others
+    template: replicas.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      models:
+        - <<: *replica
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Q4/b-00002-of-00002.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+                Q4/b-00001-of-00002.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: L8S_MODEL_FILES
+            value: Q4/b-00001-of-00002.gguf Q4/b-00002-of-00002.gguf
+
   - it: checks the files against their pins before the server starts
     template: replicas.yaml
     asserts:

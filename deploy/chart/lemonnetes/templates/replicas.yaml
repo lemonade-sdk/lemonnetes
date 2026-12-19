@@ -107,6 +107,8 @@ spec:
               value: /tmp
             - name: L8S_MODEL_DIR
               value: {{ $dir }}
+            - name: L8S_MODEL_FILES
+              value: {{ keys .checkpoint.files | sortAlpha | join " " | quote }}
             - name: L8S_MODEL
               value: {{ .model | quote }}
             - name: L8S_PORT
