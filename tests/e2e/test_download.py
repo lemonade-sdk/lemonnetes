@@ -11,7 +11,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
 import urllib.request
 
 import pytest
@@ -1496,6 +1498,8 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
 # t_max_predict_ms ends its generation at half that, timed from its first token, however slow the runner, so a runner
 # slower than its short stream measured can't run it past either.
 UNSTREAMED_MS = 300_000
+# How many tokens each answer of a chain is, so a chain ends soon after the change it spans.
+LINK_TOKENS = 96
 
 
 def long_answer(
@@ -1542,9 +1546,11 @@ def long_answer(
             "ended": time.monotonic(),
         }
     finished = done = False
-    with urllib.request.urlopen(
-        request, timeout=900, context=gateway.context
-    ) as answer:
+    try:
+        opened = urllib.request.urlopen(request, timeout=900, context=gateway.context)
+    except urllib.error.HTTPError as refused:
+        return {"status": refused.code, "whole": False, "ended": time.monotonic()}
+    with opened as answer:
         for line in answer:
             event = line.removeprefix(b"data: ").strip()
             if not line.startswith(b"data: "):
@@ -1584,6 +1590,30 @@ def held_tokens(gateway: Lemonade, key: str, model: str) -> tuple[float, int]:
     long_answer(gateway, key, model, True, 64, times)
     rate = (len(times) - 1) / (times[-1] - times[0])
     return rate, min(3000, int(rate * HOLD_SECONDS))
+
+
+def chained(
+    gateway: Lemonade, key: str, model: str, stream: bool, until: threading.Event
+) -> list[dict]:
+    """Asks for one answer after another, each `LINK_TOKENS` long, until `until` is set, so one is open whenever a
+    change comes.
+
+    Args:
+        gateway: The gateway.
+        key: The key to ask with.
+        model: The model to ask.
+        stream: Whether to stream them.
+        until: Set once the change has happened.
+
+    Returns:
+        Each answer, as `long_answer` gives it, with when it was asked.
+    """
+    answered = []
+    while not until.is_set():
+        started = time.monotonic()
+        answer = long_answer(gateway, key, model, stream, LINK_TOKENS)
+        answered.append({**answer, "started": started})
+    return answered
 
 
 def loaded(model_name: str) -> bool:
@@ -1628,40 +1658,63 @@ def test_removing_an_engine_waits_for_its_answers(
             ]
             if item["spec"]["trustedFor"] == ["legal"]
         ]
+        removing = threading.Event()
         with (
             Load(gateway, finance_key, model, threads=4, name="remove") as load,
-            concurrent.futures.ThreadPoolExecutor(3) as pool,
+            concurrent.futures.ThreadPoolExecutor(5) as pool,
         ):
-            rate, tokens = held_tokens(gateway, legal_key, model)
-            streamed = pool.submit(long_answer, gateway, legal_key, model, True, tokens)
-            unstreamed = pool.submit(
-                long_answer, gateway, legal_key, model, False, tokens
-            )
-            time.sleep(5)
-            started = time.monotonic()
+            # Two chains of each kind, half a link apart, so one of each is open when the deployment goes.
+            chains = {True: [], False: []}
+            for _ in range(2):
+                for stream, futures in chains.items():
+                    futures.append(
+                        pool.submit(
+                            chained, gateway, legal_key, model, stream, removing
+                        )
+                    )
+                time.sleep(2)
+            started = present = time.monotonic()
             upgrading = pool.submit(
                 upgrade_models, tmp_path, installed["models"], installed["engines"]
             )
-            while kubectl(
-                "get", "modeldeployments", "--ignore-not-found", "-o", "name", removed
-            ):
+            while True:
+                looked = time.monotonic()
+                if not kubectl(
+                    "get",
+                    "modeldeployments",
+                    "--ignore-not-found",
+                    "-o",
+                    "name",
+                    removed,
+                ):
+                    break
+                present = looked
                 assert not upgrading.done(), upgrading.result().stderr
                 time.sleep(0.5)
-            measured = (
-                f"{rate:.1f} tokens/s on a short stream, {tokens} tokens each, the deployment deleted "
-                f"{time.monotonic() - started:.0f} s into the upgrade"
-            )
-            assert not streamed.done() and not unstreamed.done(), (
-                f"an answer ended before the upgrade deleted its engine's deployment: {measured}"
-            )
+            gone = time.monotonic()
+            removing.set()
             cut = upgrading.result()
             assert cut.returncode == 0, cut.stderr
-            stream = streamed.result()
-            assert stream["status"] == 200 and stream["whole"], stream
-            # A removal isn't a revocation: an answer not yet streamed finishes too.
-            whole = unstreamed.result()
-            assert whole["whole"], (whole, measured)
-            deadline = max(stream["ended"], whole["ended"]) + 10
+            measured = f"the deployment deleted {gone - started:.0f} s into the upgrade"
+            ended = 0.0
+            for stream, futures in chains.items():
+                answers = [a for future in futures for a in future.result()]
+                # Each answer before the upgrade ends whole; one asked as it ran may find e3 gone, and is refused.
+                assert all(
+                    a["whole"]
+                    for a in answers
+                    if a["started"] < started or a["status"] == 200
+                ), (stream, answers, measured)
+                # A removal isn't a revocation: an answer open as e3 goes, streamed or not yet, finishes too.
+                assert any(
+                    a["whole"] and a["started"] <= present and a["ended"] >= gone
+                    for a in answers
+                ), (
+                    f"no answer {'streamed' if stream else 'not streamed'} was open as e3 went: {measured}",
+                    answers,
+                )
+                ended = max([ended, *(a["ended"] for a in answers)])
+            deadline = ended + 10
             while loaded(removed):
                 assert time.monotonic() < deadline, (
                     "Lemonade kept the removed engine loaded"
