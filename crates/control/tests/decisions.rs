@@ -727,33 +727,71 @@ async fn a_cordoned_or_unready_node_takes_no_new_work_but_lets_started_streams_f
 }
 
 #[tokio::test]
-async fn a_node_deleted_or_joined_again_refuses_its_requests() {
+async fn a_node_or_model_created_again_cuts_a_request_only_if_its_label_or_trust_changed() {
     let mut world = World::new();
     let deleted = started(&world, "key-a", DEPLOYMENT);
     let rejoined = started(&world, "key-b", OTHER_DEPLOYMENT);
-
     remove(&mut world.nodes, node(NODE, "uid-node-a", true, false));
     put(
         &mut world.nodes,
         node(OTHER_NODE, "uid-node-b-again", true, false),
     );
+    let mut again = model("qwen3", MODEL, &["finance", "legal"]);
+    again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+    put(&mut world.models, again);
+    // Without a host kind, a Node's identity carries no trust, and its deletion ends its pods.
+    for (key, request) in [("key-a", deleted), ("key-b", rejoined)] {
+        assert_eq!(
+            world
+                .control
+                .complete_request(&key_hash(key), request, Answer::Held),
+            Ok(())
+        );
+    }
 
+    let narrowed = started(&world, "key-b", OTHER_DEPLOYMENT);
+    let mut again = model("qwen3", MODEL, &["legal"]);
+    again.meta_mut().uid = Some("uid-qwen3-narrowed".to_owned());
+    put(&mut world.models, again);
     assert_eq!(
         denial(
             world
                 .control
-                .complete_request(&key_hash("key-a"), deleted, Answer::Held)
+                .complete_request(&key_hash("key-b"), narrowed, Answer::Held)
         ),
-        Denial::RequestCut
+        Denial::DeploymentServesOtherLabel
     );
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), rejoined, Answer::Held)
-        ),
-        Denial::RequestCut
-    );
+
+    // Made again narrower behind an older Model of its served name, its engine is no longer
+    // accepted, and its deployment, once deleted, is no longer there: either way, still cut.
+    let at = |s: i64| Some(Time(Timestamp::from_second(s).unwrap()));
+    for delete_engine in [false, true] {
+        let mut world = World::new();
+        let request = started(&world, "key-b", DEPLOYMENT);
+        if delete_engine {
+            remove(
+                &mut world.deployments,
+                deployment(DEPLOYMENT, NODE, &["finance"]),
+            );
+        } else {
+            let mut copy = model("qwen3-copy", MODEL, &["finance", "legal"]);
+            copy.meta_mut().creation_timestamp = at(2_000);
+            put(&mut world.models, copy);
+        }
+        let mut again = model("qwen3", MODEL, &["legal"]);
+        again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+        again.meta_mut().creation_timestamp = at(3_000);
+        put(&mut world.models, again);
+        assert_eq!(
+            denial(
+                world
+                    .control
+                    .complete_request(&key_hash("key-b"), request, Answer::Held)
+            ),
+            Denial::DeploymentServesOtherLabel,
+            "engine deleted: {delete_engine}"
+        );
+    }
 }
 
 /// Node-a, Ready, with `labels`.
@@ -869,53 +907,6 @@ async fn an_engine_not_placed_by_host_labels_ignores_its_nodes_labels() {
     let mut world = World::new();
     put(&mut world.nodes, labeled(&[(HOST_KIND_LABEL, "cpu")]));
     started(&world, "key-a", DEPLOYMENT);
-}
-
-#[tokio::test]
-async fn an_engine_takes_work_only_on_a_node_with_an_identity() {
-    let mut world = World::new();
-    let mut nameless = node(NODE, "unused", true, false);
-    nameless.meta_mut().uid = None;
-    put(&mut world.nodes, nameless);
-
-    let opened = world
-        .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
-        .unwrap();
-    let candidates: Vec<&str> = opened
-        .candidates
-        .iter()
-        .map(|c| c.deployment.as_str())
-        .collect();
-    assert_eq!(candidates, [OTHER_DEPLOYMENT]);
-    assert_eq!(
-        denial(
-            world
-                .control
-                .dispatch(&key_hash("key-a"), opened.request, &name(DEPLOYMENT))
-        ),
-        Denial::NodeNotReady {
-            node: NODE.to_owned()
-        },
-        "a stream with no node UID to compare could outlive its node"
-    );
-}
-
-#[tokio::test]
-async fn a_model_created_again_refuses_its_requests() {
-    let mut world = World::new();
-    let request = started(&world, "key-b", OTHER_DEPLOYMENT);
-    let mut again = model("qwen3", MODEL, &["finance", "legal"]);
-    again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
-    put(&mut world.models, again);
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), request, Answer::Held)
-        ),
-        Denial::RequestCut
-    );
 }
 
 #[tokio::test]

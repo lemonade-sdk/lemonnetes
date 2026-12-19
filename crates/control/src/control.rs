@@ -123,16 +123,15 @@ struct Request {
     started: Option<Started>,
 }
 
-/// What a started request runs on: its Node and `Model` by UID, and its deployment, by UID and by
-/// the engine it is a version of.
+/// What a started request runs on: its Node, and its deployment, by UID and by the engine it is a
+/// version of.
 struct Started {
     deployment: String,
     deployment_uid: Option<String>,
     version_of: String,
     model: String,
-    model_uid: Option<String>,
+    trusted_for: Label,
     node: String,
-    node_uid: Option<String>,
     /// The labels its Node had to carry when it started, which it must still carry, even once
     /// its deployment is gone.
     trust: Vec<(String, String)>,
@@ -149,19 +148,16 @@ struct Holder {
 struct Engine {
     name: String,
     uid: Option<String>,
-    model_uid: Option<String>,
     model_created: Option<Timestamp>,
     served: String,
     /// The one label it serves: its `trustedFor` within its `Model`'s `approvedFor`.
     label: Label,
+    model: String,
+    trusted_for: Label,
     node: String,
-    node_uid: Option<String>,
-    /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
     /// The engine this deployment is a version of: its `ENGINE` label, else its name.
     version_of: String,
-    /// The `metadata.name` of its `Model`.
-    model: String,
     /// With a host kind, the labels its Node must carry, each as `(key, value)`: the kind's, then
     /// each tag's of its label.
     trust: Vec<(String, String)>,
@@ -441,19 +437,18 @@ impl Control {
         Ok(Engine {
             name: deployment.name_any(),
             uid: deployment.uid(),
-            model_uid: model.uid(),
             model_created: model.creation_timestamp().map(|t| t.0),
             served: model.spec.name.clone(),
             label,
+            model: spec.model.clone(),
+            trusted_for: Label::new(&spec.trusted_for),
             node: spec.node.clone(),
-            node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
             version_of: deployment
                 .labels()
                 .get(ENGINE)
                 .cloned()
                 .unwrap_or_else(|| deployment.name_any()),
-            model: spec.model.clone(),
             trust,
             thinking,
         })
@@ -515,12 +510,7 @@ impl Control {
     /// The engine's address and port, from a ready endpoint of its Service on its node.
     fn endpoint(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let spec = &deployment.spec;
-        // A stream is cut when its node's UID changes, so a node needs one to take work.
-        let node = engine
-            .node_seen
-            .as_ref()
-            .filter(|_| engine.node_uid.is_some())
-            .ok_or(Unready::NodeNotFound)?;
+        let node = engine.node_seen.as_ref().ok_or(Unready::NodeNotFound)?;
         if let Some(label) = lacking(Some(node), &engine.trust) {
             return Err(Unready::NodeNotTrusted { label });
         }
@@ -904,9 +894,8 @@ impl Control {
                         deployment_uid: engine.uid.clone(),
                         version_of: engine.version_of.clone(),
                         model: engine.model.clone(),
-                        model_uid: engine.model_uid.clone(),
+                        trusted_for: engine.trusted_for.clone(),
                         node: engine.node.clone(),
-                        node_uid: engine.node_uid.clone(),
                         trust: engine.trust.clone(),
                     });
                 })
@@ -958,13 +947,13 @@ impl Control {
     }
 
     /// Whether `request`'s session may still use it: the same live, unexpired session, its
-    /// `User`, and its clearance, and once it has started, its Node, never deleted or created
-    /// again and still carrying the host labels it started under, its `Model`, if it stands,
-    /// never created again, and its deployment, if it stands, and every live later version of
-    /// its engine, each serving exactly the session's label. So a deployment deleted lets its
-    /// open answers finish, and a retagged engine or a host's lost label cuts them. Readiness
-    /// isn't checked again, so a started stream finishes on a node that has since gone not ready
-    /// or been cordoned.
+    /// `User`, and its clearance, and once it has started, its Node still carrying the host labels
+    /// it started under, the `trustedFor` it started with within the approvals of the `Model` of
+    /// its name now, if one stands, and its deployment, if it stands, and every live later version
+    /// of its engine, each serving exactly the session's label. So a deployment deleted lets its
+    /// open answers finish, and a retagged engine, a Model made again with other approvals, or a
+    /// host's lost label cuts them. Readiness isn't checked again, so a started stream finishes on
+    /// a node that has since gone not ready or been cordoned.
     fn still_allowed(&self, request: &Request) -> Result<(), Denial> {
         let session = self
             .get(&self.inner.stores.sessions, &request.session)
@@ -979,16 +968,16 @@ impl Control {
             return Ok(());
         };
         let node = self.get(&self.inner.stores.nodes, &started.node);
-        let model = self.get(&self.inner.stores.models, &started.model);
-        if node.as_ref().and_then(|n| n.uid()) != started.node_uid
-            || model.is_some_and(|m| m.uid() != started.model_uid)
-        {
-            return Err(Denial::RequestCut);
-        }
         if lacking(node.as_deref(), &started.trust).is_some() {
             return Err(Denial::NodeNotTrusted {
                 node: started.node.clone(),
             });
+        }
+        if let Some(model) = self.get(&self.inner.stores.models, &started.model) {
+            let now = started
+                .trusted_for
+                .meet(&Label::new(&model.spec.approved_for));
+            policy::serves(&label, &now)?;
         }
         for deployment in self.inner.stores.deployments.state() {
             let Ok(engine) = self.engine(&deployment) else {

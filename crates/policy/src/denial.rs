@@ -45,8 +45,7 @@ pub enum Denial {
     UnknownRequest,
     RequestNotUnstarted,
     RequestNotStarted,
-    /// What the request runs on was replaced: its node was deleted, or it or its `Model` created
-    /// again, or its engine retagged, a version of it serving another label.
+    /// Its engine was retagged: a later version of it serves another label.
     RequestCut,
     /// A watch has failed for longer than control trusts its cache, so nothing can be checked.
     WatchFailing,

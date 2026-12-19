@@ -275,8 +275,7 @@ The gateway refuses a key's new requests, and withholds answers not yet streamed
 
 - the key closes or expires;
 - its User is deleted, or loses clearance for its label;
-- its engine is retagged to serve another label;
-- its Node is deleted or recreated, or its Model recreated;
+- its engine comes to serve another label, by a retag or its Model's approvals;
 - with several hosts, its engine's host loses its kind's label or a tag of the engine's label, even once an upgrade removes their ModelDeployments.
 
 Deleting an engine's ModelDeployment or Model, as an upgrade does, refuses new requests to it at once, and lets its open answers finish, unstreamed ones included, within the gateway's timeouts. An answer already streaming runs to its end, bounded by `max_tokens`; [live cuts](proposals/live-cuts.md) would end it.
