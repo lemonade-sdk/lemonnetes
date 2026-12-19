@@ -36,21 +36,11 @@ Install it as [Connect apps](../connect-apps.md#open-webui) says; it needs nothi
    kubectl -n "$ns" delete secret l8s-key
    ```
 
-3. Download LibreChat's chart, check its SHA-256, and unpack it:
+3. Download LibreChat's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/chat/chart/charts
-   helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat --version 3.2.4 -d deploy/blueprints/chat/chart/charts
-   (cd deploy/blueprints/chat/chart/charts && echo "3962f6e6caea1683ad2c66cfce230c2eb4a46986bbdd9dd3af8944ec1270e291  librechat-3.2.4.tgz" | sha256sum -c) &&
-   tar -xzf deploy/blueprints/chat/chart/charts/librechat-3.2.4.tgz -C deploy/blueprints/chat/chart/charts
-   ```
-
-   ```powershell
-   $charts = "deploy/blueprints/chat/chart/charts"
-   New-Item -ItemType Directory -Force $charts | Out-Null
-   helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat --version 3.2.4 -d $charts
-   if ((Get-FileHash "$charts/librechat-3.2.4.tgz").Hash -ne "3962f6e6caea1683ad2c66cfce230c2eb4a46986bbdd9dd3af8944ec1270e291") { throw "librechat-3.2.4.tgz doesn't match its SHA-256" }
-   tar -xzf "$charts/librechat-3.2.4.tgz" -C $charts
+   helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat@sha256:2bfd51851f72de7dbdc423ac41d90ace7fce012a2ccd0c2734d6ee426a571c74 -d deploy/blueprints/chat/chart
+   tar -xzf deploy/blueprints/chat/chart/librechat@sha256-2bfd51851f72de7dbdc423ac41d90ace7fce012a2ccd0c2734d6ee426a571c74.tgz -C deploy/blueprints/chat/chart
    ```
 
 4. Make LibreChat's secrets, on standard input: the keys that encrypt people's keys and sign sign-ins, and MongoDB's password:

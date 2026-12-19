@@ -1,5 +1,5 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-pdf-to-podcast
     releaseName: pp

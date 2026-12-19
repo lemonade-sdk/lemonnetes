@@ -1,5 +1,5 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-financial-stock-intelligence
     releaseName: fsi

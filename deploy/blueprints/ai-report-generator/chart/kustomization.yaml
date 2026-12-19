@@ -1,5 +1,5 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-ai-report-generator
     releaseName: rg

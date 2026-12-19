@@ -63,9 +63,9 @@ kubectl -n "$ns" apply -f deploy/blueprints/network-policy.yaml
 
 - **amd64 nodes:** AMD's images, like Lemonade's, are built for amd64 alone, so [amd64](../../../deploy/blueprints/amd64/kustomization.yaml) keeps each blueprint's pods on amd64 nodes.
 
-The playbook's next steps download AMD's chart, check its SHA-256, and install it:
+The playbook's next steps download AMD's chart and install it:
 
-- **The checksum is the chart's only pin,** since kustomize doesn't compare a `helmCharts` entry's version with the chart it finds. In bash, `sha256sum` prints the chart's file and `OK`.
+- **The digest is the chart's only pin,** since kustomize doesn't compare a `helmCharts` entry's version with the chart it finds. A registry that doesn't hold it answers `not found`.
 - **`kubectl` warns** that the Deployments would violate restricted Pod Security. That's expected: restricted-defaults.yaml gives their pods the settings as Kubernetes creates them.
 - **To change a setting later,** edit the blueprint's folder and run its install lines again.
 
@@ -126,7 +126,7 @@ Lemonnetes is a prototype, not meant for real patient data yet. This maps what i
 
 - **Access control, (a).** Lemonnetes: a key per person, and a label that keeps a tag's data on its own engines; Secrets encrypted in K3s's datastore (`--secrets-encryption`), with the key on the same disk. You add: one install per person, since the blueprints' apps have no sign-in, reached through a port-forward on that person's Kubernetes credentials; LUKS on the disk that holds `/var/lib/rancher/k3s/storage`, since local-path volumes aren't encrypted; and a shorter `JWT_EXPIRES_IN` in Open WebUI than its 4 weeks.
 - **Audit controls, (b).** Lemonnetes: a content-free audit line per gateway decision, and the API server's audit log, kept 14 days by default (`l8s install --audit-days` changes it), in files of 100 MB. You add: shipping both off the host, kept as long as your policy says. Treat pod logs as patient data: the clinical orchestrator logs what it finds in each note.
-- **Integrity, (c).** Lemonnetes: charts checked by SHA-256, images pinned by digest, or built from the repository and checked by digest, and restricted Pod Security through admission policies. You add: backups off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local`.
+- **Integrity, (c).** Lemonnetes: charts pinned by digest, images pinned by digest or built from the repository and checked by digest, and restricted Pod Security through admission policies. You add: backups off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local`.
 - **Person or entity authentication, (d).** Lemonnetes: keys stored only as SHA-256 hashes, and issued only by `l8s:operators`. You add: what (a) says, since the apps authenticate no one.
 - **Transmission security, (e).** Lemonnetes: TLS to the gateway, from the key sidecar too; WireGuard between hosts; NetworkPolicies that let a blueprint's pods reach only DNS, the gateway, and each other; and no `--internet` once a namespace is set up. You add: TLS in front of an app's page for anyone not on the host.
 

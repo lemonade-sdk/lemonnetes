@@ -26,19 +26,11 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
    $ns = "bp-podcast"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/pdf-to-podcast/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --version 0.3.0 -d deploy/blueprints/pdf-to-podcast/chart/charts
-   (cd deploy/blueprints/pdf-to-podcast/chart/charts && echo "c0c4f441a4c839883a0107ad6b3b126c3f5ae570d9060a1a0aa819f64cde2233  aimsb-pdf-to-podcast-0.3.0.tgz" | sha256sum -c && tar -xzf aimsb-pdf-to-podcast-0.3.0.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/pdf-to-podcast/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --version 0.3.0 -d deploy/blueprints/pdf-to-podcast/chart/charts
-   if ((Get-FileHash deploy/blueprints/pdf-to-podcast/chart/charts/aimsb-pdf-to-podcast-0.3.0.tgz).Hash -ne "c0c4f441a4c839883a0107ad6b3b126c3f5ae570d9060a1a0aa819f64cde2233") { throw "aimsb-pdf-to-podcast-0.3.0.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/pdf-to-podcast/chart/charts/aimsb-pdf-to-podcast-0.3.0.tgz -C deploy/blueprints/pdf-to-podcast/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast@sha256:8a432391334ba65498be07e22a17ba0216868cd2a46e7cb0cf319119072fee12 -d deploy/blueprints/pdf-to-podcast/chart
+   tar -xzf deploy/blueprints/pdf-to-podcast/chart/aimsb-pdf-to-podcast@sha256-8a432391334ba65498be07e22a17ba0216868cd2a46e7cb0cf319119072fee12.tgz -C deploy/blueprints/pdf-to-podcast/chart
    ```
 
 3. Build the app's image from [its Dockerfile](../../../deploy/blueprints/pdf-to-podcast/image/Dockerfile), check that it's the image this playbook was checked with (bash prints `true`), and load it into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:

@@ -22,19 +22,11 @@ Checked with its chart 0.8.10, from the commit [Run AMD's solution blueprints](R
    $ns = "bp-translate"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/agentic-translation/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-translation --version 0.8.10 -d deploy/blueprints/agentic-translation/chart/charts
-   (cd deploy/blueprints/agentic-translation/chart/charts && echo "56deb3fd80b8d9d7ff91f6d3dcebccfb67edf3e5d19adbbcb99601446572c1e4  aimsb-agentic-translation-0.8.10.tgz" | sha256sum -c && tar -xzf aimsb-agentic-translation-0.8.10.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/agentic-translation/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-translation --version 0.8.10 -d deploy/blueprints/agentic-translation/chart/charts
-   if ((Get-FileHash deploy/blueprints/agentic-translation/chart/charts/aimsb-agentic-translation-0.8.10.tgz).Hash -ne "56deb3fd80b8d9d7ff91f6d3dcebccfb67edf3e5d19adbbcb99601446572c1e4") { throw "aimsb-agentic-translation-0.8.10.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/agentic-translation/chart/charts/aimsb-agentic-translation-0.8.10.tgz -C deploy/blueprints/agentic-translation/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-translation@sha256:bd23c3a84c5721e0fee85f57f110f8e77d0ed36643fac39e4590fccba3681978 -d deploy/blueprints/agentic-translation/chart
+   tar -xzf deploy/blueprints/agentic-translation/chart/aimsb-agentic-translation@sha256-bd23c3a84c5721e0fee85f57f110f8e77d0ed36643fac39e4590fccba3681978.tgz -C deploy/blueprints/agentic-translation/chart
    ```
 
 3. Build the blueprint's image from [its Dockerfile](../../../deploy/blueprints/agentic-translation/image/Dockerfile), and check that it's the image this playbook was checked with. bash prints `true`. Then [load it into your cluster](README.md#build-a-blueprints-image):

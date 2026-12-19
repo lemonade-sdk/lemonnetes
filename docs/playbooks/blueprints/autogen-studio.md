@@ -22,19 +22,11 @@ Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](RE
    $ns = "bp-studio"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/autogen-studio/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-autogenstudio --version 0.5.9 -d deploy/blueprints/autogen-studio/chart/charts
-   (cd deploy/blueprints/autogen-studio/chart/charts && echo "3a612ed14943ba25dc4834dd47bf0b2e6c2ec6e514382510ce9ed9bcad2b1b88  aimsb-autogenstudio-0.5.9.tgz" | sha256sum -c && tar -xzf aimsb-autogenstudio-0.5.9.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/autogen-studio/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-autogenstudio --version 0.5.9 -d deploy/blueprints/autogen-studio/chart/charts
-   if ((Get-FileHash deploy/blueprints/autogen-studio/chart/charts/aimsb-autogenstudio-0.5.9.tgz).Hash -ne "3a612ed14943ba25dc4834dd47bf0b2e6c2ec6e514382510ce9ed9bcad2b1b88") { throw "aimsb-autogenstudio-0.5.9.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/autogen-studio/chart/charts/aimsb-autogenstudio-0.5.9.tgz -C deploy/blueprints/autogen-studio/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-autogenstudio@sha256:112d7c7d82b3afd16f06d6c7f28ce47fd1117072f0a7e40bcda85e4b7b2f31af -d deploy/blueprints/autogen-studio/chart
+   tar -xzf deploy/blueprints/autogen-studio/chart/aimsb-autogenstudio@sha256-112d7c7d82b3afd16f06d6c7f28ce47fd1117072f0a7e40bcda85e4b7b2f31af.tgz -C deploy/blueprints/autogen-studio/chart
    ```
 
 3. Build the blueprint's image from [its Dockerfile](../../../deploy/blueprints/autogen-studio/image/Dockerfile), and check that it's the image this playbook was checked with. bash prints `true`. Then [load it into your cluster](README.md#build-a-blueprints-image):
