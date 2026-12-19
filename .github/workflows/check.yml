@@ -15,10 +15,10 @@ on:
 permissions:
   contents: read
 
-# A pull request's newer commit cancels its older commit's run. A rerun, attempt 2 or later, takes a group of its own,
-# so it never cancels a newer commit's first attempt.
+# A pull request's newer commit cancels its older commit's first attempt. A rerun, attempt 2 or later, takes its run's
+# own group, so it cancels nothing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}-attempt-{1}', github.ref, github.run_attempt) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && (github.run_attempt == '1' && format('{0}-first', github.ref) || format('{0}-rerun-{1}', github.ref, github.run_id)) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
