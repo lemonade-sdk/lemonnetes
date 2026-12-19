@@ -685,9 +685,7 @@ jobs:
 
   e2e-cpu:
     name: End-to-end on K3s, after an upgrade (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
@@ -1502,9 +1500,7 @@ jobs:
 
   e2e-windows:
     name: End-to-end on Windows, on K3s in WSL2 (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: windows-2025
     strategy:
       fail-fast: false
@@ -1716,9 +1712,7 @@ jobs:
 
   readme-windows:
     name: ${{ matrix.doc }}'s Windows steps, in Rancher Desktop
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -2070,9 +2064,8 @@ jobs:
 
   upgrade-windows:
     name: The upgrade playbook's in-place steps on Windows, from the latest release, in Rancher Desktop
-    needs: [build, lint, helm3, comment-slop, upgrade-base]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() && needs.upgrade-base.outputs.version }}
+    needs: [build, upgrade-base]
+    if: needs.upgrade-base.outputs.version
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
@@ -2173,9 +2166,7 @@ jobs:
 
   e2e-flavors:
     name: End-to-end on ${{ matrix.flavor }} (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2278,9 +2269,7 @@ jobs:
 
   e2e-hosts:
     name: End-to-end across hosts, on k3d (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -2417,9 +2406,7 @@ jobs:
 
   e2e-grow:
     name: Run one host, then two, then one, with l8s install, on k3d, with requests flowing throughout (${{ matrix.case }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -2643,9 +2630,7 @@ jobs:
 
   install-over-k3s:
     name: l8s install over an older install's K3s
-    needs: [build, lint, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -2757,9 +2742,7 @@ jobs:
 
   e2e-join:
     name: l8s join, with the several-hosts playbook's steps, on hosts in containers
-    needs: [build, lint, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -3087,9 +3070,7 @@ jobs:
 
   run-the-demo:
     name: The demo's steps, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -3235,9 +3216,7 @@ jobs:
 
   argo-cd:
     name: Argo CD's first install, a sync with no change, its deletion, and its takeover of a Helm install, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -3275,9 +3254,7 @@ jobs:
 
   first-hour:
     name: The Quickstart's steps, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -3500,9 +3477,7 @@ jobs:
 
   blueprints:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -3698,9 +3673,9 @@ jobs:
 
   blueprints-nightly:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU, nightly
-    needs: [build, lint, helm3, comment-slop]
+    needs: build
     # Nightly only: each leg here takes longer on a runner than the about 10 minutes a pull request gives a whole leg.
-    if: ${{ inputs.full && !failure() && !cancelled() }}
+    if: inputs.full
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -3899,9 +3874,6 @@ jobs:
 
   e2e-arm64:
     name: End-to-end on arm64, on K3s on the CPU, with the images built there
-    needs: [lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
