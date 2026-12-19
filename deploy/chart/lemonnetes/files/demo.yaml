@@ -23,10 +23,10 @@ spec:
             width: 7
             height: 7
             content:
-              "$ref": "#/spec/panels/gpu-busy"
+              "$ref": "#/spec/panels/engine-requests"
           - x: 17
             "y": 0
             width: 7
             height: 7
             content:
-              "$ref": "#/spec/panels/gpu-memory"
+              "$ref": "#/spec/panels/gpu-busy"

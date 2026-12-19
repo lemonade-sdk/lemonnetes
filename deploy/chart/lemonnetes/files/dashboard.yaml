@@ -801,8 +801,8 @@ spec:
       kind: Panel
       spec:
         display:
-          name: Requests at each engine
-          description: "Through the gateway: requests each engine is running, up to engineParallel, and those waiting for a slot, waiting dashed; 0 while idle."
+          name: Slots busy / total
+          description: "Through the gateway: each engine's slots in use, its slots in all, engineParallel, dotted, and requests waiting for one, dashed; 0 busy and waiting while idle."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -815,6 +815,8 @@ spec:
               min: 0
             querySettings:
               - queryIndex: 1
+                lineStyle: dotted
+              - queryIndex: 2
                 lineStyle: dashed
         queries:
           - kind: TimeSeriesQuery
@@ -823,7 +825,14 @@ spec:
                 kind: PrometheusTimeSeriesQuery
                 spec:
                   query: "sum by (engine) (l8s_gateway_engine_requests{state=\"running\"})"
-                  seriesNameFormat: "{{engine}} running"
+                  seriesNameFormat: "{{engine}} busy"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "max by (engine) (l8s_gateway_engine_slots)"
+                  seriesNameFormat: "{{engine}} slots"
           - kind: TimeSeriesQuery
             spec:
               plugin:

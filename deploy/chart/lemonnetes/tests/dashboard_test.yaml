@@ -67,7 +67,7 @@ tests:
       # The demo's panels are the dashboard's own, copied by each item's $ref.
       - matchRegex:
           path: data["demo.json"]
-          pattern: '"panels":\{"gpu-busy":\{"kind":"Panel","spec":\{"display":\{"description":"Whole host: how busy each AMD GPU is'
+          pattern: '"gpu-busy":\{"kind":"Panel","spec":\{"display":\{"description":"Whole host: how busy each AMD GPU is'
       - notMatchRegex:
           path: data["demo.json"]
           pattern: '"true":'
