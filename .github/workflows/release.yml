@@ -1012,7 +1012,7 @@ jobs:
             echo "This drafts nothing: the version is $VERSION, and was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Write the notes' prototype warning, and how to verify the release's files
+      - name: Write the notes' prototype warning, how to upgrade, and how to verify the release's files
         env:
           DIGEST: ${{ steps.package.outputs.digest }}
           FETCH_DIGEST: ${{ steps.package.outputs.fetch-digest }}
@@ -1020,9 +1020,16 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           mkdir "$RUNNER_TEMP/notes"
+          if [ -e docs/playbooks/upgrade.md ]; then
+            upgrade="To upgrade, follow the [upgrade playbook](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/upgrade.md)."
+          else
+            upgrade="To upgrade, put this release's \`l8s\` on your PATH, and run \`l8s install\` again: a newer CLI installs its own release's chart."
+          fi
           cat > "$RUNNER_TEMP/notes/notes.md" <<EOF
           > [!WARNING]
           > **Prototype.** Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
+
+          $upgrade
 
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 

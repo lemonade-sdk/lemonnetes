@@ -29,7 +29,7 @@ One private AI endpoint for a group: Lemonade's local models, with Kubernetes' c
 - **A small team** starts on one computer and adds Linux hosts as it grows, all behind one URL.
 
 > [!WARNING]
-> Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
+> 🍋 **Fresh-squeezed prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may change things; each release's notes say how to upgrade.
 
 <!-- The demo GIF goes here. -->
 
