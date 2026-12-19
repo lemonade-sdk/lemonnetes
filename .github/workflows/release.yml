@@ -399,10 +399,10 @@ jobs:
       matrix:
         again: [false, true]
         build:
-          - {target: cli, platform: linux/amd64, file: l8s-linux-amd64}
-          - {target: cli, platform: linux/arm64, file: l8s-linux-arm64}
-          - {target: cli-windows, platform: windows/amd64, file: l8s-windows-amd64.exe}
-          - {target: cli-windows-arm64, platform: windows/arm64, file: l8s-windows-arm64.exe}
+          - {platform: linux/amd64, file: l8s-linux-amd64}
+          - {platform: linux/arm64, file: l8s-linux-arm64}
+          - {platform: windows/amd64, file: l8s-windows-amd64.exe}
+          - {platform: windows/arm64, file: l8s-windows-arm64.exe}
     steps:
       - *checkout
 
@@ -412,10 +412,9 @@ jobs:
         env:
           FILE: ${{ matrix.build.file }}
           PLATFORM: ${{ matrix.build.platform }}
-          TARGET: ${{ matrix.build.target }}
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          docker buildx build --platform "$PLATFORM" --target "$TARGET" --build-arg "L8S_VERSION=$version" \
+          docker buildx build --platform "$PLATFORM" --target cli --build-arg "L8S_VERSION=$version" \
             --output "type=local,dest=$RUNNER_TEMP/build" crates
           mkdir "$RUNNER_TEMP/cli"
           mv "$RUNNER_TEMP"/build/l8s* "$RUNNER_TEMP/cli/$FILE"

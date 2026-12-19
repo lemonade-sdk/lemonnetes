@@ -24,11 +24,10 @@ Besides Lemonnetes's own code:
 - **Rust's standard library**, under Apache-2.0 or MIT, with the crates it's built from.
 - **Runtimes**, linked statically:
   - in the gateway, the code runner, and the Linux CLI: musl and zig's own runtime code, under MIT, and LLVM's libunwind, under Apache-2.0 with LLVM's exception;
-  - in the Windows CLI for amd64: the MinGW-w64 runtime, under the Zope Public License 2.1 and permissive licenses, winpthreads, under MIT and BSD-3-Clause, and GCC's runtime library, under the GPL version 3 with the GCC Runtime Library Exception;
-  - in the Windows CLI for arm64: the MinGW-w64 runtime, zig's own runtime code, and LLVM's libunwind;
+  - in the Windows CLIs: the MinGW-w64 runtime, under the Zope Public License 2.1 and permissive licenses, zig's own runtime code, and LLVM's libunwind;
   - in the macOS CLI, none: it calls macOS's own libraries.
 
-None of this code is copyleft except GCC's runtime library, whose exception lets the Windows CLI be distributed under any terms. So redistributing the gateway's image or the CLI as published obliges no offer of source code, only the notices passed on with it.
+None of this code is copyleft. So redistributing the gateway's image or the CLI as published obliges no offer of source code, only the notices passed on with it.
 
 ## Models
 

@@ -195,7 +195,7 @@ if [ -n "$build_from_source" ]; then
   build l8s-lemonade deploy/lemonade
   lemonade_image=$tagged
   if [ "$distribution" = rancher-desktop ]; then
-    nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
+    nerdctl build --target cli --platform windows/amd64 --output type=local,dest=.demo/bin crates
   else
     docker build --target cli --output type=local,dest=.demo/bin crates
   fi

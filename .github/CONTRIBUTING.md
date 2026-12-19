@@ -44,7 +44,7 @@ On Windows, in PowerShell, `nerdctl` builds the images where Rancher Desktop's K
 ```powershell
 git clone https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
-nerdctl build --target cli-windows --output type=local,dest=. crates
+nerdctl build --target cli --platform windows/amd64 --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
 nerdctl --namespace k8s.io build -t l8s-lemonade:dev deploy/lemonade
 $env:Path = "$PWD;$env:Path"
@@ -377,7 +377,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
   - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, and the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints).
 
-A pin by hand changes with its checksum or digest. A new Rust, zig, MinGW-w64, or GCC also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
+A pin by hand changes with its checksum or digest. A new Rust or zig also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
 Admins release from the browser, as [RELEASING.md](RELEASING.md) describes.
 
