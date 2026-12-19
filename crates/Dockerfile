@@ -132,15 +132,20 @@ RUN case $BUILDARCH in \
     echo "$2  /about.tar.gz" | sha256sum -c -
 
 # The licenses of the crates in the gateway, the code runner, and the CLIs and of the runtimes linked into them,
-# then Rust's own notices for its standard library, which about.hbs takes as the partial rust-library.
+# then Rust's own notices for its standard library. about.hbs takes Rust's notices, and the texts of the runtimes zig
+# bundles, as partials.
 FROM rust AS build-notices
 COPY --from=about /about.tar.gz /tmp/
 RUN tar -xzf /tmp/about.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/cargo-about'; \
     rm /tmp/about.tar.gz
+COPY --from=zigbuild /opt/zig/LICENSE /zig/zig
+COPY --from=zigbuild /opt/zig/lib/libc/musl/COPYRIGHT /zig/musl
+COPY --from=zigbuild /opt/zig/lib/libunwind/LICENSE.TXT /zig/libunwind
 WORKDIR /src
 COPY . .
 RUN mkdir /about /licenses; \
     cp about.hbs /about/; \
+    for text in /zig/*; do printf '%s' "$(< "$text")" > "/about/${text##*/}.hbs"; done; \
     sed '1,/<body>/d; /<\/body>/,$d' "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" > /about/rust-library.hbs; \
     cargo about generate --fail --locked --name about -o /licenses/NOTICES.html /about; \
     touch -d @0 /licenses /licenses/NOTICES.html
