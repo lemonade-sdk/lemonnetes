@@ -28,7 +28,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: puts the dashboard and its project, parsed and in JSON, in Perses's namespace
+  - it: puts the dashboards and their project, parsed and in JSON, in Perses's namespace
     set:
       gateway.enabled: true
       metrics.namespace: monitoring
@@ -57,6 +57,19 @@ tests:
           pattern: '"items":\[\{"content":\{"\$ref":"#/spec/panels/nodes-down"\},"height":5,"width":3,"x":0,"y":0\}'
       - notMatchRegex:
           path: data["dashboard.json"]
+          pattern: '"true":'
+      - matchRegex:
+          path: data["demo.json"]
+          pattern: '^\{"kind":"Dashboard","metadata":\{"name":"demo","project":"lemonnetes"\},"spec":\{.*"refreshInterval":"5s"'
+      - matchRegex:
+          path: data["demo.json"]
+          pattern: '"items":\[\{"content":\{"\$ref":"#/spec/panels/requests"\},"height":7,"width":10,"x":0,"y":0\}'
+      # The demo's panels are the dashboard's own, copied by each item's $ref.
+      - matchRegex:
+          path: data["demo.json"]
+          pattern: '"panels":\{"gpu-busy":\{"kind":"Panel","spec":\{"display":\{"description":"Whole host: how busy each AMD GPU is'
+      - notMatchRegex:
+          path: data["demo.json"]
           pattern: '"true":'
 
   - it: names Perses's namespace as a string, even one YAML would read as a number

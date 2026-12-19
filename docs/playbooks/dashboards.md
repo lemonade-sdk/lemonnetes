@@ -61,7 +61,7 @@ metrics:
 l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
 ```
 
-Perses loads the dashboard within two minutes.
+Perses loads the dashboards within two minutes.
 
 ### What it installs
 
@@ -90,13 +90,15 @@ Forward Perses's port:
 kubectl -n monitoring port-forward svc/perses 8081:8080
 ```
 
-Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. From another computer, forward it over SSH first:
+Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. For a recording, its `demo` dashboard, <http://localhost:8081/projects/lemonnetes/dashboards/demo>, scrolled down, fits a 640×400 corner. From another computer, forward it over SSH first:
 
 ```bash
 ssh -N -L 8081:localhost:8081 <you>@<host>
 ```
 
 Perses runs any query it's given, so NetworkPolicies keep every pod out. Only someone who may port-forward in `monitoring` reads the graphs, and no one can edit them.
+
+Lemonade's own Monitor shows each engine's throughput and slots: run `kubectl -n lemonade port-forward svc/lemonade-lemonade 13305` (`-<host>` on several hosts), open <http://localhost:13305/#/monitor/performance>, and enter Lemonade's `api-key` in its Settings. The key bypasses the gateway, so use it only if you may read its Secret, in a throwaway browser profile (`--user-data-dir=$(mktemp -d)`) closed afterwards.
 
 ## On Windows
 

@@ -57,6 +57,13 @@ for _ in $(seq 60); do
   curl -fs -o "$RUNNER_TEMP/dashboard.json" "$perses/api/v1/projects/lemonnetes/dashboards/lemonnetes" && break
   sleep 5
 done
+for _ in $(seq 60); do
+  curl -fs -o "$RUNNER_TEMP/demo.json" "$perses/api/v1/projects/lemonnetes/dashboards/demo" && break
+  sleep 5
+done
+# The demo shows the dashboard's own panels, so the checks below cover its queries.
+jq -e --slurpfile main "$RUNNER_TEMP/dashboard.json" \
+  '(.spec.panels | length > 0) and (.spec.panels | to_entries | all(.value == $main[0].spec.panels[.key]))' "$RUNNER_TEMP/demo.json" >/dev/null
 jq -r '.spec.panels | to_entries[] | .key as $panel | .value.spec.plugin.kind as $kind | .value.spec.queries[] | "\($panel)\t\($kind)\t\(.spec.plugin.spec.query)"' \
   "$RUNNER_TEMP/dashboard.json" | tr -d '\r' > "$RUNNER_TEMP/queries.tsv"
 [ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -c '^ *query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
