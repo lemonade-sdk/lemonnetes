@@ -369,7 +369,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 - **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh).
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
-  - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, nfpm, cosign, Artifact Hub's ah, and krew and Scoop's installer.
+  - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, nfpm, cosign, Artifact Hub's ah, and Scoop's installer.
   - **In [install.rs](../crates/cli/src/install.rs):** `HELM_MINIMUM`, the oldest Helm `l8s` takes, with the requirements in the [Quickstart](../docs/playbooks/quickstart.md) and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements).
   - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.

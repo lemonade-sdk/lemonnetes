@@ -45,11 +45,11 @@ Then the release pull request:
 
 The merge generates the release notes from the pull requests merged since the last release. First, label any that break something `breaking`, security fixes `security`, and fixes `bug`. Merge when the checks pass.
 
-**Check:** **Releases** has a draft, `v<version>`, marked **Pre-release**, with notes that start with the prototype warning, and thirty-three files attached:
+**Check:** **Releases** has a draft, `v<version>`, marked **Pre-release**, with notes that start with the prototype warning, and twenty-seven files attached:
 
 - **The charts:** `lemonnetes-<version>.tgz`, and its custom resource definitions as a chart of their own, `lemonnetes-crds-<version>.tgz`.
 - **The CLI:** `l8s` for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, `<file>.sbom.spdx.json`.
-- **Packages:** the CLI for apt and dnf, `l8s-linux-<arch>.deb` and `.rpm`, on amd64 and arm64; and each CLI archived with its license for krew, `l8s-<os>-<arch>.tar.gz`.
+- **Packages:** the CLI for apt and dnf, `l8s-linux-<arch>.deb` and `.rpm`, on amd64 and arm64.
 - **Completions and manual:** `l8s.bash`, `l8s.zsh`, `l8s.fish`, and `l8s.ps1`, and the manual page, `l8s.1`, which the packages install too.
 - **Licenses and sources:** `NOTICES.html`, the licenses of the third-party code in the gateway and the CLI; and `sources-<version>.tar` and `lemonade-sources-<version>.tar`, the source of the docs fetcher's and the slim Lemonade image's copyleft code.
 - **`SHA256SUMS`.**
@@ -77,7 +77,7 @@ It doesn't run Trivy or cargo-deny again: they passed these same bytes at the dr
 - `docker pull ghcr.io/lemonade-sdk/l8s-gateway:<version>`, `docker pull ghcr.io/lemonade-sdk/l8s-docs-fetch:<version>`, and `docker pull ghcr.io/lemonade-sdk/l8s-lemonade:<version>` work;
 - [Verify a release](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) succeeds, its `gh attestation verify` and its `cosign verify` alike.
 
-The run then pushes a branch, `manifests-v<version>`, with the formula in `Formula`, the Scoop manifest in `bucket`, and the krew plugin manifest in `plugins`, each pinning the release's files by SHA-256. Its summary links the pull request to open. Open it, and merge it once its checks pass. To run that job again, delete the branch first: it never pushes over one.
+The run then pushes a branch, `manifests-v<version>`, with the formula in `Formula` and the Scoop manifest in `bucket`, each pinning the release's files by SHA-256. Its summary links the pull request to open. Open it, and merge it once its checks pass. To run that job again, delete the branch first: it never pushes over one.
 
 **Check:** `brew install lemonade-sdk/lemonnetes/l8s`, after `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, installs the new version.
 
