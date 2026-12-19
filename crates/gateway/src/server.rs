@@ -750,7 +750,7 @@ impl Gateway {
             .engine_labels()
             .unwrap_or_default()
             .iter()
-            .map(|(engine, label)| (engine.clone(), label::tags(label)))
+            .map(|(engine, label)| (engine.clone(), label.to_string()))
             .collect();
         let mut loads: BTreeMap<String, (usize, usize)> = reported
             .keys()
@@ -914,7 +914,7 @@ impl Gateway {
             Ok(holder) => (holder.user, holder.label),
             Err(reply) => return Ok(unauthenticated(&reply.into())),
         };
-        let tags = label::tags(&label);
+        let tags = label.to_string();
         let answered = match served {
             Served::Models => self
                 .models(&key, None)
