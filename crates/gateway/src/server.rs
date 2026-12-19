@@ -1311,19 +1311,19 @@ impl Gateway {
         (Response<BoxBody<Bytes, std::io::Error>>, Option<Held>),
         (&'static str, &'static str),
     > {
-        let asked = tokio::time::timeout(self.headers_timeout, self.client.request(upstream));
+        let asked = self.client.request(upstream);
         if !engine.replica {
-            let response = head(asked.await)?;
+            let response = head(tokio::time::timeout(self.headers_timeout, asked).await)?;
             return Ok((
                 response.map(|body| body.map_err(std::io::Error::other).boxed()),
                 Some(held),
             ));
         }
         let (answered, answer) = tokio::sync::oneshot::channel();
-        let idle = self.idle_timeout;
+        // The client's waits are timed on its side; this task holds the slot until the engine ends.
         tokio::spawn(async move {
             let _held = held;
-            let (parts, mut incoming) = match head(asked.await) {
+            let (parts, mut incoming) = match head(Ok(asked.await)) {
                 Ok(response) => response.into_parts(),
                 Err(no) => return drop(answered.send(Err(no))),
             };
@@ -1332,7 +1332,7 @@ impl Gateway {
                 read.poll_recv(cx)
             }));
             drop(answered.send(Ok(Response::from_parts(parts, body.boxed()))));
-            while let Ok(Some(frame)) = tokio::time::timeout(idle, incoming.frame()).await {
+            while let Some(frame) = incoming.frame().await {
                 let failed = frame.is_err();
                 // Once no one reads the answer, the rest is read to its end, unread.
                 if !frames.is_closed() {
@@ -1344,10 +1344,7 @@ impl Gateway {
             }
         });
         Ok((
-            answer.await.unwrap_or(Err((
-                "engine_unreachable",
-                "the model's engine didn't answer",
-            )))?,
+            head(tokio::time::timeout(self.headers_timeout, answer).await)??,
             None,
         ))
     }
@@ -1664,12 +1661,9 @@ impl Gateway {
 }
 
 /// An engine's answer's head, or the code and message of why there's none.
-fn head(
-    asked: Result<
-        Result<Response<hyper::body::Incoming>, hyper_util::client::legacy::Error>,
-        tokio::time::error::Elapsed,
-    >,
-) -> Result<Response<hyper::body::Incoming>, (&'static str, &'static str)> {
+fn head<T, E>(
+    asked: Result<Result<T, E>, tokio::time::error::Elapsed>,
+) -> Result<T, (&'static str, &'static str)> {
     match asked {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(_)) => Err(("engine_unreachable", "the model's engine didn't answer")),
@@ -5966,6 +5960,103 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         first.abort();
         assert!(first.await.unwrap_err().is_cancelled());
+        let second = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), engine.accept())
+                .await
+                .is_err(),
+            "the second request reached the replica while it still answered the first"
+        );
+        socket.write_all(rest.as_bytes()).await.unwrap();
+        assert_eq!(answered(second, &engine).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_replica_s_slot_stays_taken_while_it_answers_a_client_whose_wait_for_its_head_ran_out()
+     {
+        let (control, engine) = replica(1);
+        let gateway = Arc::new(
+            Gateway::new(
+                control,
+                Some("lemonade-key".to_owned()),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            )
+            .with_waits(Duration::from_millis(200), SLOT_WAIT),
+        );
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let first = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        let response = first.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let second = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), engine.accept())
+                .await
+                .is_err(),
+            "the second request reached the replica while it still answered the first"
+        );
+        let answer = r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#;
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answered(second, &engine).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_replica_s_slot_stays_taken_while_its_answer_is_silent_past_its_clients_idle_wait() {
+        let (control, engine) = replica(1);
+        let gateway = Arc::new(Gateway::new(
+            control,
+            Some("lemonade-key".to_owned()),
+            ROOMY,
+            Duration::from_millis(200),
+            PARALLEL,
+        ));
+        let engine = tokio::net::TcpListener::from_std(engine).unwrap();
+        let first = tokio::spawn(
+            gateway
+                .clone()
+                .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+        );
+        let (mut socket, _) = engine.accept().await.unwrap();
+        received(&mut socket).await;
+        let answer = r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#;
+        let (start, rest) = answer.split_at(10);
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{start}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        // The engine goes silent past the idle wait, and then goes on.
+        let response = first.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         let second = tokio::spawn(
             gateway
                 .clone()
