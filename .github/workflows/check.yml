@@ -3730,9 +3730,8 @@ jobs:
           # Its leg took 25.6 minutes on a runner.
           - playbook: clinical-diagnostic-assistant
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $bundle > bundle.json'
-            values: .pipeline.llmModel
-            model: MedGemma-4b-it-GGUF
-            # Lemonnetes starts with no model: the playbook's step 1 declares MedGemma 4B.
+            # Lemonnetes starts with no model, and the playbook's step 1 declares MedGemma 4B, which the chart's values
+            # name, so the leg runs the model the blueprint ships with, unchanged.
             install: 'models: []'
             # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
             connect: --internet
