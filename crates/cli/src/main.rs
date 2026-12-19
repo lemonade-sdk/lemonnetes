@@ -17,6 +17,7 @@
 mod checks;
 mod config;
 mod connect;
+mod fits;
 mod grow;
 mod hardware;
 mod install;
@@ -27,6 +28,7 @@ mod models;
 mod node;
 mod people;
 mod plan;
+mod progress;
 mod redact;
 mod registry;
 mod status;
@@ -92,6 +94,9 @@ struct Global {
     /// Print what would change, and change nothing.
     #[arg(long, global = true, display_order = 100)]
     dry_run: bool,
+    /// Show nothing while l8s waits; steps, results, and errors still print.
+    #[arg(long, short = 'q', global = true, display_order = 100)]
+    quiet: bool,
 }
 
 #[derive(Args)]
@@ -167,6 +172,11 @@ enum Command {
         /// otherwise refuses, naming them.
         #[arg(long)]
         allow_removal: bool,
+        /// The days the K3s server keeps its API server's audit log. Each day kept takes up to
+        /// 0.15 GB of its disk, twice an idle install's 0.076 GB [default: the last install's,
+        /// else 14].
+        #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=3650))]
+        audit_days: Option<u32>,
     },
     /// Uninstall Lemonnetes, keeping its models, its Users and keys, and the gateway's certificate
     /// for a reinstall; and on Linux, where l8s install or l8s join set up K3s, K3s, with all it
@@ -564,7 +574,9 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         kubeconfig,
         context,
         dry_run,
+        quiet,
     } = cli.global;
+    progress::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
     let base = Flags {
         kubeconfig,
         context,
@@ -589,6 +601,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             yes,
             host,
             allow_removal,
+            audit_days,
             ..
         } => {
             Options {
@@ -606,6 +619,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 panic: host.panic(),
                 gpu_isolation: host.gpu_isolation(),
                 allow_removal,
+                audit_days,
             }
             .run(&settings, dry_run)
             .await?;

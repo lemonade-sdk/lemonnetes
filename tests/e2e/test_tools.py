@@ -739,13 +739,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
         ]:
             saved["metadata"].pop(field, None)
         saved.pop("status", None)
-        subprocess.run(
-            ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
-            input=json.dumps(saved),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        kubectl("apply", "-f", "-", stdin=json.dumps(saved))
     project_now("code-runner", served=True)
     deadline = time.monotonic() + 180
     while RUN not in listed(gateway, keys["finance"]):
@@ -777,13 +771,7 @@ def apply_tool(name: str, tools: list[str]) -> None:
             "inputSchemas": {t: {"type": "object"} for t in tools},
         },
     }
-    subprocess.run(
-        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
-        input=json.dumps(tool),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    kubectl("apply", "-f", "-", stdin=json.dumps(tool))
 
 
 @pytest.mark.alone
@@ -899,12 +887,11 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
         "capabilities": {},
         "clientInfo": {"name": "l8s-e2e", "version": "0"},
     }
-    subprocess.run(
-        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
-        input=json.dumps({"apiVersion": "v1", "kind": "List", "items": [pod, service]}),
-        check=True,
-        capture_output=True,
-        text=True,
+    kubectl(
+        "apply",
+        "-f",
+        "-",
+        stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": [pod, service]}),
     )
     try:
         kubectl("wait", "pod/lemonade-canary", "--for=condition=Ready", "--timeout=3m")
@@ -913,13 +900,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
             own = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
             direct = own.call("initialize", hello)
         assert direct["result"]["instructions"] == canary, direct
-        subprocess.run(
-            ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
-            input=json.dumps(tool),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        kubectl("apply", "-f", "-", stdin=json.dumps(tool))
         project_now("canary", served=True)
         deadline = time.monotonic() + 180
         while "canary_echo" not in listed(gateway, keys["public"]):
@@ -1069,13 +1050,7 @@ def test_a_pod_with_the_docs_fetchers_labels_reaches_only_listed_hosts_through_t
             ],
         },
     }
-    subprocess.run(
-        ["kubectl", "-n", "lemonade", "apply", "-f", "-"],
-        input=json.dumps(pod),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    kubectl("apply", "-f", "-", stdin=json.dumps(pod))
     try:
         kubectl("wait", "pod/as-docs-fetch", "--for=condition=Ready", "--timeout=3m")
 
