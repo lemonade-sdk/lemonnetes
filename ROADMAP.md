@@ -18,7 +18,6 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 ## Tools and agents
 
 - **Tools at a label:** per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret per tool server that only it mounts, plus a short-lived token per call from the gateway naming the person and the Session. When a team asks ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53), [proposal](docs/proposals/tools.md)).
-- **AI blueprints:** ready-made apps on the gateway, AMD's among them, each installed with kustomize from its own folder, with its key in an Envoy sidecar outside the app, and a playbook CI runs ([#136](https://github.com/lemonade-sdk/lemonnetes/pull/136)).
 - **Tools with side effects:** web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages. With the first tool that has side effects, or when a team asks.
 - **The docs fetcher behind a proxy:** when a team behind one needs it.
 - **The code runner's sandboxes in VMs:** with agents in microVMs, or code from untrusted sources.
