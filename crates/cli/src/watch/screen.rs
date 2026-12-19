@@ -1,0 +1,830 @@
+//! `l8s watch`'s screen: the engines and their slots, the requests as they go, and each host's GPU
+//! memory, or its requests, over time.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use k8s_openapi::jiff::Timestamp;
+use k8s_openapi::jiff::tz::TimeZone;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::{Constraint, Layout};
+use ratatui::style::{Modifier, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph};
+
+use super::{Asked, Outcome, Row, SAMPLES, Snapshot, Trace};
+use crate::live::{self, Card};
+
+const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+/// Which requests and engines show: all, or one person's, one label's, or one host's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Filter {
+    person: Option<String>,
+    label: Option<String>,
+    host: Option<String>,
+}
+
+/// What the screen shows, and what it's kept to show next.
+#[derive(Debug, Clone)]
+pub struct App {
+    pub snapshot: Snapshot,
+    pub trace: Trace,
+    /// Counts the frames drawn, which move the requests in flight along.
+    pub frame: u64,
+    /// Whether to draw the compact screen at any size.
+    pub compact: bool,
+    zone: TimeZone,
+    /// Each host's samples, oldest first: its GPU use in percent, or its GPU memory in use, in
+    /// bytes, or with no GPU, the requests that ended there since the refresh before.
+    history: BTreeMap<String, VecDeque<u64>>,
+    refreshed: Timestamp,
+    filter: Filter,
+    /// The screen as it was when paused, drawn until unpaused.
+    paused: Option<Box<(App, Timestamp)>>,
+    notes: VecDeque<String>,
+}
+
+impl App {
+    pub fn new(snapshot: Snapshot, zone: TimeZone, now: Timestamp) -> Self {
+        let mut app = Self {
+            snapshot: snapshot.clone(),
+            trace: Trace::default(),
+            frame: 0,
+            compact: false,
+            zone,
+            history: BTreeMap::new(),
+            refreshed: now,
+            filter: Filter::default(),
+            paused: None,
+            notes: VecDeque::new(),
+        };
+        app.refresh_at(snapshot, now);
+        app
+    }
+
+    pub fn refresh(&mut self, snapshot: Snapshot) {
+        self.refresh_at(snapshot, Timestamp::now());
+    }
+
+    /// Takes a new `snapshot`, read at `now`, and samples each host's sparkline.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Lemonade's GPU use is a percent, from 0 to 100"
+    )]
+    fn refresh_at(&mut self, snapshot: Snapshot, now: Timestamp) {
+        for host in &snapshot.hosts {
+            let sample = match (&host.cards, host.busy) {
+                (Ok(cards), Some(busy)) if !cards.is_empty() => busy.round() as u64,
+                (Ok(cards), None) if !cards.is_empty() => memory(cards).0,
+                _ => self
+                    .trace
+                    .rows()
+                    .filter(|row| row.host.as_deref() == Some(host.name.as_str()))
+                    .filter_map(|row| row.ended.as_ref())
+                    .filter(|(at, _)| *at > self.refreshed && *at <= now)
+                    .count() as u64,
+            };
+            let samples = self.history.entry(host.name.clone()).or_default();
+            if samples.len() == SAMPLES {
+                samples.pop_front();
+            }
+            samples.push_back(sample);
+        }
+        self.refreshed = now;
+        self.snapshot = snapshot;
+    }
+
+    /// Notes a problem following a log, newest kept.
+    pub fn note(&mut self, note: String) {
+        if self.notes.len() == 3 {
+            self.notes.pop_front();
+        }
+        self.notes.push_back(note);
+    }
+
+    /// Acts on `key`, and returns whether to quit.
+    pub fn press(&mut self, key: KeyEvent) -> bool {
+        if key.kind != KeyEventKind::Press {
+            return false;
+        }
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return true,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return true,
+            KeyCode::Char('p' | ' ') => {
+                self.paused = match self.paused.take() {
+                    Some(_) => None,
+                    None => Some(Box::new((self.clone(), Timestamp::now()))),
+                };
+            }
+            KeyCode::Char('f') => {
+                let people = self
+                    .trace
+                    .rows()
+                    .filter(|row| row.user.is_some())
+                    .map(|row| row.person(&self.snapshot.people))
+                    .collect();
+                self.filter.person = next(&people, self.filter.person.take());
+            }
+            KeyCode::Char('l') => {
+                let labels = self
+                    .trace
+                    .rows()
+                    .filter_map(Row::tags)
+                    .map(str::to_owned)
+                    .chain(self.snapshot.engines.iter().map(|e| e.tags.clone()))
+                    .collect();
+                self.filter.label = next(&labels, self.filter.label.take());
+            }
+            KeyCode::Char('h') => {
+                let hosts = self.snapshot.hosts.iter().map(|h| h.name.clone()).collect();
+                self.filter.host = next(&hosts, self.filter.host.take());
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn shows(&self, row: &Row) -> bool {
+        let Filter {
+            person,
+            label,
+            host,
+        } = &self.filter;
+        person
+            .as_ref()
+            .is_none_or(|p| row.person(&self.snapshot.people) == *p)
+            && label.as_deref().is_none_or(|l| row.tags() == Some(l))
+            && host
+                .as_deref()
+                .is_none_or(|h| row.host.as_deref() == Some(h))
+    }
+
+    /// Draws the screen at `now`: as it was paused, if it is; compact when asked, or when the
+    /// terminal is smaller than the full screen needs.
+    pub fn draw(&self, frame: &mut Frame, now: Timestamp) {
+        let (app, now) = match &self.paused {
+            Some(paused) => (&paused.0, paused.1),
+            None => (self, now),
+        };
+        let area = frame.area();
+        let paused = self.paused.is_some();
+        if self.compact || area.width < 100 || area.height < 30 {
+            app.draw_compact(frame, now, paused);
+        } else {
+            app.draw_full(frame, now, paused);
+        }
+    }
+
+    fn draw_full(&self, frame: &mut Frame, now: Timestamp, paused: bool) {
+        let area = frame.area();
+        let engines = self.engine_lines(false);
+        let problems = self.problem_lines();
+        let top = u16::try_from(engines.len() + problems.len() + 2)
+            .unwrap_or(u16::MAX)
+            .clamp(3, (area.height / 3).max(3));
+        let hosts = u16::try_from(self.snapshot.hosts.len().min(6) + 2).unwrap_or(8);
+        let [top_area, trace_area, hosts_area, keys_area] = Layout::vertical([
+            Constraint::Length(top),
+            Constraint::Min(3),
+            Constraint::Length(hosts),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let title = format!(
+            " Lemonnetes ─ {} ─ {} ",
+            count(self.snapshot.hosts.len(), "host"),
+            count(self.snapshot.engines.len(), "engine")
+        );
+        let mut corner = vec![Span::from(format!(" {} ", self.clock(now)))];
+        if paused {
+            corner.insert(0, " paused ".black().on_yellow().bold());
+        }
+        let block = Block::bordered()
+            .title(Line::from(title).bold())
+            .title(Line::from(corner).right_aligned());
+        frame.render_widget(
+            Paragraph::new([engines, problems].concat()).block(block),
+            top_area,
+        );
+        let rows = self.request_lines(usize::from(trace_area.height.saturating_sub(2)), false);
+        let filtered = self.filtered();
+        let heading = if filtered.is_empty() {
+            " Requests ".to_owned()
+        } else {
+            format!(" Requests: {} ", filtered.join(", "))
+        };
+        frame.render_widget(
+            Paragraph::new(rows).block(Block::bordered().title(heading)),
+            trace_area,
+        );
+        let lines = self.host_lines(usize::from(hosts_area.width.saturating_sub(2)), false);
+        frame.render_widget(
+            Paragraph::new(lines).block(Block::bordered().title(" Hosts ")),
+            hosts_area,
+        );
+        frame.render_widget(Paragraph::new(self.keys(false)), keys_area);
+    }
+
+    /// The screen for a corner of a video: a bar with the clock, the engines, the requests,
+    /// which get the most room, the hosts, and the keys, with no borders.
+    fn draw_compact(&self, frame: &mut Frame, now: Timestamp, paused: bool) {
+        let area = frame.area();
+        let mut engines = self.engine_lines(true);
+        engines.truncate(3);
+        engines.extend(self.problem_lines().into_iter().take(1));
+        let hosts = self.host_lines(usize::from(area.width), true);
+        let hosts = hosts.into_iter().take(2).collect::<Vec<_>>();
+        let [bar_area, engines_area, trace_area, hosts_area, keys_area] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(u16::try_from(engines.len()).unwrap_or(4)),
+            Constraint::Min(3),
+            Constraint::Length(u16::try_from(hosts.len()).unwrap_or(2)),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let state = if paused { "PAUSED  " } else { "" };
+        let left = format!(
+            " Lemonnetes  {}  {}",
+            count(self.snapshot.hosts.len(), "host"),
+            count(self.snapshot.engines.len(), "engine")
+        );
+        let right = format!("{state}{} ", self.clock(now));
+        let gap =
+            usize::from(area.width).saturating_sub(left.chars().count() + right.chars().count());
+        let bar = Line::from(format!("{left}{:gap$}{right}", ""))
+            .black()
+            .on_yellow()
+            .bold();
+        frame.render_widget(Paragraph::new(bar), bar_area);
+        frame.render_widget(Paragraph::new(engines), engines_area);
+        let rows = self.request_lines(usize::from(trace_area.height), true);
+        frame.render_widget(Paragraph::new(rows), trace_area);
+        frame.render_widget(Paragraph::new(hosts), hosts_area);
+        frame.render_widget(Paragraph::new(self.keys(true)), keys_area);
+    }
+
+    fn clock(&self, now: Timestamp) -> String {
+        now.to_zoned(self.zone.clone())
+            .strftime("%H:%M:%S %Z")
+            .to_string()
+    }
+
+    fn filtered(&self) -> Vec<&str> {
+        [
+            self.filter.person.as_deref(),
+            self.filter.label.as_deref(),
+            self.filter.host.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    fn problem_lines(&self) -> Vec<Line<'static>> {
+        self.snapshot
+            .problems
+            .iter()
+            .chain(&self.notes)
+            .map(|p| Line::from(format!(" {p}")).red().bold())
+            .collect()
+    }
+
+    fn keys(&self, compact: bool) -> Line<'static> {
+        let value = |v: &Option<String>| v.clone().unwrap_or_else(|| "all".to_owned());
+        let named = |name: &str| {
+            if compact {
+                String::new()
+            } else {
+                format!("{name}: ")
+            }
+        };
+        Line::from(vec![
+            " [f]".bold(),
+            format!(" {}{}  ", named("person"), value(&self.filter.person)).into(),
+            "[l]".bold(),
+            format!(" {}{}  ", named("label"), value(&self.filter.label)).into(),
+            "[h]".bold(),
+            format!(" {}{}  ", named("host"), value(&self.filter.host)).into(),
+            "[p]".bold(),
+            " pause  ".into(),
+            "[q]".bold(),
+            " quit".into(),
+        ])
+    }
+
+    /// Each engine's line: its model, host, and tags, its slots, busy and free, what waits, and
+    /// its latest answer's speed.
+    fn engine_lines(&self, compact: bool) -> Vec<Line<'static>> {
+        let shown: Vec<_> = self
+            .snapshot
+            .engines
+            .iter()
+            .filter(|e| self.filter.host.as_ref().is_none_or(|h| e.host == *h))
+            .filter(|e| self.filter.label.as_ref().is_none_or(|l| e.tags == *l))
+            .collect();
+        let width = |of: fn(&super::Engine) -> &str| {
+            shown
+                .iter()
+                .map(|e| of(e).chars().count())
+                .max()
+                .unwrap_or(0)
+        };
+        let (model, host, tags) = (width(|e| &e.model), width(|e| &e.host), width(|e| &e.tags));
+        shown
+            .iter()
+            .map(|e| {
+                let mut spans = vec![Span::from(format!(" {:<model$}", e.model)).bold()];
+                if !compact {
+                    spans.push(Span::from(format!("  @{:<host$}", e.host)));
+                }
+                spans.push(Span::from(format!(" {:<tags$} ", e.tags)).cyan().bold());
+                let running = e.queue.map(|q| q.running);
+                match (running, e.slots) {
+                    (Some(running), Some(slots)) => {
+                        let busy = running.min(slots);
+                        let dots = |n: u64, dot: &str| dot.repeat(usize::try_from(n).unwrap_or(0));
+                        spans.push(Span::from(dots(busy, "●")).green().bold());
+                        spans.push(Span::from(dots(slots - busy, "○")));
+                    }
+                    (Some(running), None) => spans.push(Span::from(format!("{running} running"))),
+                    (None, _) => spans.push(Span::from("slots unknown")),
+                }
+                if let Some(waiting) = e.queue.map(|q| q.waiting).filter(|w| *w > 0) {
+                    spans.push(Span::from(format!(" {waiting} waiting")).yellow().bold());
+                }
+                if let Some(speed) = e.speed.and_then(|s| s.tokens_per_second) {
+                    spans.push(Span::from(format!(" {speed:.0} tok/s")));
+                }
+                if let Some(first) = e
+                    .speed
+                    .and_then(|s| s.first_token)
+                    .filter(|_| !compact)
+                    .and_then(|s| std::time::Duration::try_from_secs_f64(s).ok())
+                {
+                    spans.push(Span::from(format!(", first token {}", live::wait(first))));
+                }
+                if !e.ready {
+                    spans.push(Span::from(" not ready").red().bold());
+                }
+                Line::from(spans)
+            })
+            .collect()
+    }
+
+    /// The newest requests shown, as many as `height` holds, oldest first.
+    fn request_lines(&self, height: usize, compact: bool) -> Vec<Line<'static>> {
+        let mut shown: Vec<&Row> = self
+            .trace
+            .rows()
+            .rev()
+            .filter(|row| self.shows(row))
+            .take(height)
+            .collect();
+        shown.reverse();
+        let widest = |of: &dyn Fn(&Row) -> String| {
+            shown
+                .iter()
+                .map(|row| of(row).chars().count())
+                .max()
+                .unwrap_or(0)
+        };
+        let widths = (
+            widest(&|row| row.person(&self.snapshot.people)),
+            widest(&|row| wire_label(row)),
+        );
+        shown
+            .into_iter()
+            .map(|row| self.request_line(row, widths, compact))
+            .collect()
+    }
+
+    /// A request's line: who sent it, with which tags, through the gateway to which engine, and
+    /// how it ended, or where it is; its person and its wire's label padded to `widths`, and in
+    /// a compact line, its route only by its model.
+    fn request_line(
+        &self,
+        row: &Row,
+        (person, label): (usize, usize),
+        compact: bool,
+    ) -> Line<'static> {
+        let at = row
+            .opened
+            .or(row.ended.as_ref().map(|(at, _)| *at))
+            .map_or_else(String::new, |at| {
+                at.to_zoned(self.zone.clone())
+                    .strftime("%H:%M:%S")
+                    .to_string()
+            });
+        let mut spans = vec![
+            Span::from(format!(" {at} ")),
+            Span::from(format!("{:<person$}", row.person(&self.snapshot.people))).bold(),
+        ];
+        if compact {
+            spans.push(
+                Span::from(format!(" {:<label$} ", wire_label(row)))
+                    .cyan()
+                    .bold(),
+            );
+        } else {
+            let through = match &row.asked {
+                Asked::Tool(tool) => format!("[{tool}]"),
+                _ => "[gateway]".to_owned(),
+            };
+            spans.push(
+                Span::from(format!(" ──{:─<label$}──▶ ", wire_label(row)))
+                    .cyan()
+                    .bold(),
+            );
+            spans.push(Span::from(through));
+        }
+        let route = match (&row.asked, &row.engine) {
+            (Asked::Model(model), Some(engine)) if compact => {
+                Some(format!(" {}", model.as_deref().unwrap_or(engine)))
+            }
+            (Asked::Model(model), Some(engine)) => Some(format!(
+                " {} @{}",
+                model.as_deref().unwrap_or(engine),
+                row.host.as_deref().unwrap_or("?")
+            )),
+            _ => None,
+        };
+        spans.extend(self.progress(row, route.as_deref(), compact));
+        Line::from(spans)
+    }
+
+    /// Where a request is, moving along its wire to `route` while it runs, or how it ended.
+    fn progress(&self, row: &Row, route: Option<&str>, compact: bool) -> Vec<Span<'static>> {
+        let mut spans = Vec::new();
+        let wire = if compact {
+            "━━━"
+        } else {
+            " ━━━━━━"
+        };
+        let took = row
+            .took()
+            .map_or_else(String::new, |t| format!(" {}", live::wait(t)));
+        let routed = |spans: &mut Vec<Span<'static>>, wire: Span<'static>| {
+            if let Some(route) = route {
+                spans.push(wire);
+                spans.push(Span::from(route.to_owned()).bold());
+            }
+        };
+        match &row.ended {
+            None if route.is_some() => {
+                let step = usize::try_from(self.frame).unwrap_or(0)
+                    % wire.chars().filter(|c| *c == '━').count();
+                let mut moving: Vec<char> = wire.chars().collect();
+                let offset = usize::from(wire.starts_with(' '));
+                if let Some(at) = moving.get_mut(step + offset) {
+                    *at = '●';
+                }
+                let moving = format!("{}▶", moving.into_iter().collect::<String>());
+                routed(&mut spans, Span::from(moving).yellow().bold());
+            }
+            None => {
+                let dots = ["·  ", "·· ", "···"];
+                let dots = dots
+                    .get(usize::try_from(self.frame % 3).unwrap_or(0))
+                    .unwrap_or(&"");
+                let model = match (&row.asked, compact) {
+                    (Asked::Model(Some(model)), false) => format!(" for {model}"),
+                    _ => String::new(),
+                };
+                spans.push(
+                    Span::from(format!(" {dots} waiting{model}"))
+                        .yellow()
+                        .bold(),
+                );
+            }
+            Some((_, outcome)) => match outcome {
+                Outcome::Completed | Outcome::Allowed => {
+                    routed(&mut spans, Span::from(format!("{wire}▶")).green().bold());
+                    spans.push(
+                        Span::from(format!(" ✓{took}"))
+                            .green()
+                            .add_modifier(Modifier::BOLD),
+                    );
+                }
+                Outcome::Withheld(reason) => {
+                    routed(&mut spans, Span::from(format!("{wire}▶")));
+                    spans.push(
+                        Span::from(format!(" ✗ answer withheld: {}", super::words(reason)))
+                            .red()
+                            .bold(),
+                    );
+                }
+                Outcome::Failed(error) => {
+                    routed(&mut spans, Span::from(format!("{wire}▶")));
+                    let why = match (&row.denied, error) {
+                        (Some(denied), _) => super::words(denied),
+                        (None, Some(error)) => format!("failed after{took}: {error}"),
+                        (None, None) => format!("failed after{took}"),
+                    };
+                    spans.push(Span::from(format!(" ✗ {why}")).red().bold());
+                }
+                Outcome::Refused(reason) => {
+                    spans.push(
+                        Span::from(format!(" ✗ {}", super::words(reason)))
+                            .red()
+                            .bold(),
+                    );
+                }
+                Outcome::Lost => spans.push(Span::from(" ? its gateway pod stopped").yellow()),
+            },
+        }
+        spans
+    }
+
+    /// Each host's line, `width` wide: its GPU use over time, or with no GPU use known, its GPU
+    /// memory in use, or on a host with no GPU, the requests that ended there.
+    fn host_lines(&self, width: usize, compact: bool) -> Vec<Line<'static>> {
+        let name_width = self
+            .snapshot
+            .hosts
+            .iter()
+            .map(|h| h.name.chars().count())
+            .max()
+            .unwrap_or(0)
+            .min(if compact { 14 } else { usize::MAX });
+        self.snapshot
+            .hosts
+            .iter()
+            .filter(|h| self.filter.host.as_ref().is_none_or(|f| h.name == *f))
+            .take(6)
+            .map(|host| {
+                let samples = self.history.get(&host.name).cloned().unwrap_or_default();
+                let most = samples.iter().copied().max().unwrap_or(0);
+                let (label, top) = match (&host.cards, host.busy) {
+                    (Ok(cards), busy) if !cards.is_empty() => {
+                        let (used, total) = memory(cards);
+                        let unit = if compact { "G" } else { " GiB" };
+                        let memory = format!("{} / {}{unit}", gib(used), gib(total));
+                        match busy {
+                            Some(busy) if compact => (format!("GPU {busy:.0}%, {memory}"), 100),
+                            Some(busy) => (format!("GPU {busy:.0}% busy, {memory}"), 100),
+                            None => (format!("GPU {memory}"), total),
+                        }
+                    }
+                    (Ok(_), _) => {
+                        let ended = samples.back().copied().unwrap_or(0);
+                        let ended = count(usize::try_from(ended).unwrap_or(usize::MAX), "request");
+                        if compact {
+                            (format!("no GPU, {ended}"), most)
+                        } else {
+                            let refresh = super::REFRESH.as_secs();
+                            (format!("no GPU; {ended} ended in {refresh} s"), most)
+                        }
+                    }
+                    (Err(e), _) => (format!("GPU unknown, {e}"), most),
+                };
+                let name: String = host.name.chars().take(name_width).collect();
+                let bars_width = width
+                    .saturating_sub(name_width + label.chars().count() + 4)
+                    .min(SAMPLES);
+                let mut spans = vec![Span::from(format!(" {name:<name_width$} ")).bold()];
+                if !host.ready {
+                    spans.push(Span::from("not ready ").red().bold());
+                }
+                spans.push(Span::from(bars(&samples, top, bars_width)).green().bold());
+                spans.push(Span::from(format!(" {label}")));
+                Line::from(spans)
+            })
+            .collect()
+    }
+}
+
+/// What a request's wire is labeled with: its key's tags, through `/mcp` for a tool.
+fn wire_label(row: &Row) -> String {
+    match (&row.asked, row.tags()) {
+        (Asked::Key, _) => "key".to_owned(),
+        (Asked::Tool(_) | Asked::Tools, Some(tags)) => format!("/mcp {tags}"),
+        (_, Some(tags)) => tags.to_owned(),
+        (_, None) => "?".to_owned(),
+    }
+}
+
+/// The value after `current` among `values`, or none past the last, so a key cycles through all.
+fn next(values: &BTreeSet<String>, current: Option<String>) -> Option<String> {
+    match current {
+        None => values.iter().next().cloned(),
+        Some(current) => values.range(current..).nth(1).cloned(),
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
+
+/// The GPU memory in use, and in all, in bytes, of each card's larger pool: GTT on an APU whose
+/// VRAM is the smaller, and VRAM otherwise.
+fn memory(cards: &[Card]) -> (u64, u64) {
+    cards
+        .iter()
+        .filter_map(|card| {
+            [card.vram, card.gtt]
+                .into_iter()
+                .flatten()
+                .max_by_key(|pool| pool.total)
+        })
+        .fold((0, 0), |(used, total), pool| {
+            (used + pool.used, total + pool.total)
+        })
+}
+
+fn gib(bytes: u64) -> String {
+    let tenths = bytes.saturating_mul(10).saturating_add(1 << 29) >> 30;
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// The last `width` of `samples` as bars, each of eight heights, full at `top`.
+fn bars(samples: &VecDeque<u64>, top: u64, width: usize) -> String {
+    let skip = samples.len().saturating_sub(width);
+    let drawn: String = samples
+        .iter()
+        .skip(skip)
+        .map(|&sample| {
+            let level = sample
+                .min(top)
+                .saturating_mul(7)
+                .checked_div(top)
+                .and_then(|level| usize::try_from(level).ok())
+                .unwrap_or(0);
+            BARS.get(level).copied().unwrap_or(' ')
+        })
+        .collect();
+    format!("{drawn:<width$}")
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::live::{Queue, parse_lemonade, parse_lemonade_metrics};
+    use crate::watch::tests::{LOG, people};
+    use crate::watch::{Engine, Host};
+
+    const POD: &str = "lemonade-gateway-0";
+
+    fn at(time: &str) -> Timestamp {
+        format!("2026-12-19T{time}Z").parse().unwrap()
+    }
+
+    fn shown(app: &App, now: Timestamp) -> String {
+        shown_at(app, now, (110, 32))
+    }
+
+    fn shown_at(app: &App, now: Timestamp, (width, height): (u16, u16)) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame, now)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                let line: String = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect();
+                line.trim_end().to_owned() + "\n"
+            })
+            .collect()
+    }
+
+    /// The kind cluster the log came from, with alice's engine running `running` requests, and its
+    /// speed and GPU use as the gateway relayed its Lemonade's metrics; and a Strix Halo host, its
+    /// GPU memory as its Lemonade's pod read it.
+    fn snapshot(running: u64) -> Snapshot {
+        let strix_halo =
+            parse_lemonade(include_str!("../../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
+        let (speeds, busy) = parse_lemonade_metrics(include_str!(
+            "../../tests/fixtures/gateway-lemonade-metrics.txt"
+        ));
+        let queue = |slots, running| {
+            Some(Queue {
+                slots: Some(slots),
+                running,
+                waiting: 0,
+                longest_wait: None,
+            })
+        };
+        Snapshot {
+            hosts: vec![
+                Host {
+                    name: "host-1".to_owned(),
+                    ready: true,
+                    cards: Ok(strix_halo.cards),
+                    busy: None,
+                },
+                Host {
+                    name: "l8s-watch-control-plane".to_owned(),
+                    ready: true,
+                    cards: Ok(Vec::new()),
+                    busy: busy.get("lemonade-lemonade").copied(),
+                },
+            ],
+            engines: vec![
+                Engine {
+                    host: "host-1".to_owned(),
+                    model: "Qwen3.6-35B-A3B".to_owned(),
+                    tags: "public".to_owned(),
+                    ready: true,
+                    slots: Some(2),
+                    queue: queue(2, 0),
+                    speed: None,
+                    service: Some("lemonade-lemonade-host-1".to_owned()),
+                },
+                Engine {
+                    host: "l8s-watch-control-plane".to_owned(),
+                    model: "Qwen3-0.6B".to_owned(),
+                    tags: "finance".to_owned(),
+                    ready: true,
+                    slots: Some(4),
+                    queue: queue(4, running),
+                    speed: speeds.get("lemonade-finance-5304c89c").copied(),
+                    service: Some("lemonade-lemonade".to_owned()),
+                },
+            ],
+            people: people(),
+            problems: Vec::new(),
+            gateways: Ok(BTreeSet::from([POD.to_owned()])),
+        }
+    }
+
+    #[test]
+    fn requests_in_flight_move_along_their_wire_and_settle_with_their_outcome() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        let lines: Vec<&str> = LOG.lines().collect();
+        for line in &lines[..9] {
+            app.trace.take(POD, line);
+        }
+        app.refresh_at(snapshot(3), at("03:47:20.35"));
+        app.frame = 2;
+        crate::plan::golden("watch-in-flight", &shown(&app, at("03:47:20.4")));
+        assert!(!shown_at(&app, at("03:47:20.4"), (99, 32)).contains('┌'));
+        assert!(!shown_at(&app, at("03:47:20.4"), (110, 29)).contains('┌'));
+
+        for line in &lines[9..] {
+            app.trace.take(POD, line);
+        }
+        app.refresh_at(snapshot(0), at("03:47:22"));
+        app.refresh_at(snapshot(0), at("03:47:24"));
+        crate::plan::golden("watch-settled", &shown(&app, at("03:47:24")));
+    }
+
+    #[test]
+    fn a_small_terminal_or_compact_gets_the_requests_first_with_short_lines() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        for line in LOG.lines().take(17) {
+            app.trace.take(POD, line);
+        }
+        app.refresh_at(snapshot(1), at("03:47:22"));
+        app.frame = 1;
+        let small = shown_at(&app, at("03:47:22.5"), (60, 18));
+        crate::plan::golden("watch-compact", &small);
+        assert!(small.lines().all(|line| line.chars().count() <= 60));
+        assert_ne!(shown(&app, at("03:47:22.5")), small);
+        app.compact = true;
+        let forced = shown_at(&app, at("03:47:22.5"), (110, 32));
+        assert!(
+            forced.starts_with(" Lemonnetes  2 hosts  2 engines"),
+            "{forced}"
+        );
+        assert!(!forced.contains('┌'), "{forced}");
+    }
+
+    #[test]
+    fn keys_show_one_person_s_requests_pause_the_screen_and_quit() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        for line in LOG.lines() {
+            app.trace.take(POD, line);
+        }
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        while app.filter.person.as_deref() != Some("bob") {
+            assert!(!app.press(key('f')));
+        }
+        crate::plan::golden("watch-bob", &shown(&app, at("03:47:24")));
+        assert!(!app.press(key('f')));
+        assert_eq!(app.filter.person, None);
+
+        assert!(!app.press(key('p')));
+        let paused = shown(&app, at("03:47:24"));
+        assert!(paused.contains(" paused "), "{paused}");
+        let mut later = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        later.trace.take(POD, LOG.lines().next().unwrap());
+        app.trace = later.trace;
+        assert_eq!(shown(&app, at("03:50:00")), paused);
+        assert!(!app.press(key('p')));
+        assert!(!shown(&app, at("03:47:24")).contains(" paused "));
+
+        let mut released = key('q');
+        released.kind = KeyEventKind::Release;
+        assert!(!app.press(released));
+        assert!(app.press(key('q')));
+        assert!(app.press(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    }
+}

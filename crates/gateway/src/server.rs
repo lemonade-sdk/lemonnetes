@@ -768,6 +768,7 @@ impl Gateway {
             .map(|(engine, (running, waiting))| EngineLoad {
                 name: engine,
                 tags: reported.get(engine).map(String::as_str),
+                slots: self.engine_parallel,
                 running: *running,
                 waiting: *waiting,
                 longest_wait: waits
@@ -4184,6 +4185,8 @@ mod tests {
                 r#"l8s_gateway_tokens_total{engine="engine-finance",kind="completion"} 0"#,
                 r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
                 r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+                format!(r#"l8s_gateway_engine_slots{{engine="engine-finance"}} {PARALLEL}"#)
+                    .as_str(),
             ] {
                 assert_eq!(
                     text.lines().any(|line| line == sample),

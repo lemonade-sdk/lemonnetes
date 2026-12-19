@@ -61,7 +61,7 @@ metrics:
 l8s install --no-k3s --values deploy/monitoring/lemonnetes.yaml
 ```
 
-Perses loads the dashboard within two minutes.
+Perses loads the dashboards within two minutes.
 
 ### What it installs
 
@@ -90,13 +90,15 @@ Forward Perses's port:
 kubectl -n monitoring port-forward svc/perses 8081:8080
 ```
 
-Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. From another computer, forward it over SSH first:
+Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. For a recording, its `demo` dashboard, <http://localhost:8081/projects/lemonnetes/dashboards/demo>, scrolled down, fits a 640×400 corner. From another computer, forward it over SSH first:
 
 ```bash
 ssh -N -L 8081:localhost:8081 <you>@<host>
 ```
 
 Perses runs any query it's given, so NetworkPolicies keep every pod out. Only someone who may port-forward in `monitoring` reads the graphs, and no one can edit them.
+
+Don't open Lemonade's own UI with its `api-key`: the key bypasses the gateway, and Lemonade's Telemetry streams every user's prompts and answers, of every label, to whoever holds it. The `demo` dashboard shows the engines' load instead.
 
 ## On Windows
 
@@ -136,7 +138,7 @@ The graphs whose titles need more:
 - **Model download:** the download Job's state, host, start, and duration. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model.
 - **Nodes not ready, Engines not ready:** nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them.
 - **Time to first token:** from a request's arrival at the gateway to its streamed answer's first text or tool call.
-- **Requests by tags and outcome:** `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway).
+- **Requests by outcome:** served, `ok` or `cut` for a stream stopped early, in blue; refused, with a code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway), in red; and failed, such as `engine_error` for Lemonade's error, in dashed amber. **Refused, by reason** lists each refusal.
 - **Request bodies held:** bytes the gateway holds, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`.
 
 To see the alerts, forward Prometheus's port and open <http://localhost:9090/alerts>. The stack has no Alertmanager, so point them at your own.

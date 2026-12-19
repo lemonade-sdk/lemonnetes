@@ -166,6 +166,16 @@ Do these steps in order:
 7. Run `git commit` on the current branch with a short message, then run `git log -1` and check that it shows your commit. The task isn't done until it does.
 ```
 
+### Watch the requests
+
+Run `l8s watch` on the K3s server, in a terminal beside the demo. It updates live:
+
+- **Engines:** each one's model, host, and tags, its slots, busy ● and free ○, and its latest tokens per second and time to first token, from Lemonade.
+- **Requests:** each request and tool call as it starts, from its person and tags through the gateway to its engine and host, moving while it runs. It settles with its outcome and time, or why it was refused, such as a closed key or no engine at the key's tags.
+- **Hosts:** each host's GPU use over time, with its GPU memory, or on a host with no GPU, the requests that ended there.
+
+Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. Below 100 by 30, or with `--compact`, it draws a compact screen for a video's corner, legible at 60 by 18, beside the dashboards playbook's [`demo` dashboard](dashboards.md#open-it). Without a terminal, or with `--plain`, it prints a line as each request ends. It reads what `l8s status` reads, the gateway's audit lines, and Lemonade's metrics through the gateway, so it never shows a prompt, an answer, or a key.
+
 ## On one host
 
 Get the CLI as the [Quickstart](quickstart.md#1-install) does, and put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml. Then run these in place of steps 1 and 2:

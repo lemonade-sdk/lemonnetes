@@ -89,11 +89,12 @@ struct RouteName {
     route: &'static str,
 }
 
-/// An engine at a scrape: the tags of the keys it serves, once control reports it, its requests
-/// running and waiting, and its longest wait for a slot, now or lately.
+/// An engine at a scrape: the tags of the keys it serves, once control reports it, its slots, its
+/// requests running and waiting, and its longest wait for a slot, now or lately.
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
+    pub slots: usize,
     pub running: usize,
     pub waiting: usize,
     pub longest_wait: Duration,
@@ -118,6 +119,7 @@ pub struct Metrics {
     tokens: Family<Tokens, Counter>,
     first_token: Family<Client, Histogram, fn() -> Histogram>,
     engine_requests: Family<Engine, Gauge>,
+    engine_slots: Family<EngineName, Gauge>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
     longest_wait: Family<EngineName, Gauge<f64, AtomicU64>>,
     duration: Family<RouteName, Histogram, fn() -> Histogram>,
@@ -145,6 +147,7 @@ impl Default for Metrics {
             tokens: Family::default(),
             first_token,
             engine_requests: Family::default(),
+            engine_slots: Family::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
             longest_wait: Family::default(),
             duration: Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS)),
@@ -191,6 +194,11 @@ impl Metrics {
             "engine_requests",
             "Requests each engine is running, and those waiting for it",
             self.engine_requests.clone(),
+        );
+        registry.register(
+            "engine_slots",
+            "Slots each engine has: the requests the gateway runs on it at once",
+            self.engine_slots.clone(),
         );
         registry.register_with_unit(
             "engine_wait",
@@ -342,6 +350,11 @@ impl Metrics {
             }
         }
         for engine in engines {
+            self.engine_slots
+                .get_or_create(&EngineName {
+                    engine: engine.name.to_owned(),
+                })
+                .set(i64::try_from(engine.slots).unwrap_or(i64::MAX));
             for (state, count) in [("running", engine.running), ("waiting", engine.waiting)] {
                 self.engine_requests
                     .get_or_create(&Engine {

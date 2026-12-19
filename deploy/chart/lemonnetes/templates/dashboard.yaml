@@ -1,8 +1,20 @@
 {{- if and .Values.gateway.enabled ((.Values.metrics).dashboard) }}
-{{- $dashboard := .Files.Get "files/dashboard.yaml" | fromYaml }}
+{{- $dashboards := dict }}
+{{- range $name := list "dashboard" "demo" }}
+{{- $dashboard := $.Files.Get (printf "files/%s.yaml" $name) | fromYaml }}
 {{- if hasKey $dashboard "Error" }}
-{{- fail (printf "files/dashboard.yaml doesn't parse: %s" $dashboard.Error) }}
+{{- fail (printf "files/%s.yaml doesn't parse: %s" $name $dashboard.Error) }}
 {{- end }}
+{{- $_ := set $dashboards $name $dashboard }}
+{{- end }}
+{{- $panels := dict }}
+{{- range $layout := $dashboards.demo.spec.layouts }}
+{{- range $item := $layout.spec.items }}
+{{- $name := trimPrefix "#/spec/panels/" (index $item.content "$ref") }}
+{{- $_ := set $panels $name (index $dashboards.dashboard.spec.panels $name | required (printf "files/demo.yaml names %s, which files/dashboard.yaml has no panel of" $name)) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $dashboards.demo.spec "panels" $panels }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,5 +28,7 @@ metadata:
     perses.dev/resource: "true"
 data:
   project.json: {{ dict "kind" "Project" "metadata" (dict "name" "lemonnetes") | toJson | quote }}
-  dashboard.json: {{ toJson $dashboard | quote }}
+  {{- range $name, $dashboard := $dashboards }}
+  {{ $name }}.json: {{ toJson $dashboard | quote }}
+  {{- end }}
 {{- end }}

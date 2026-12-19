@@ -35,6 +35,7 @@ mod status;
 #[cfg(test)]
 mod test_support;
 mod uninstall;
+mod watch;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -253,6 +254,13 @@ enum Command {
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
     },
+    /// Watch each request through the gateway as it starts and ends, from its audit log, with each
+    /// engine's slots, busy and free, and speed, and each host's GPU use and memory, live.
+    ///
+    /// Full-screen in a terminal, and compact in one smaller than 100 by 30: f, l, and h show one
+    /// person's, label's, or host's requests, p pauses, and q quits. Without a terminal, or with
+    /// --plain, prints a line per request as it ends.
+    Watch(Watch),
 }
 
 /// What a kernel panic does to the host `l8s install` or `l8s join` sets up, and whether its GPUs
@@ -318,6 +326,27 @@ impl Text {
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
             written => written.map_err(|e| format!("printing to standard output: {e}")),
         }
+    }
+}
+
+#[derive(Args)]
+struct Watch {
+    /// Print a line per request as it ends, rather than the full screen.
+    #[arg(long, conflicts_with = "compact")]
+    plain: bool,
+    /// Draw the compact screen, for a corner of a video, at any size.
+    #[arg(long)]
+    compact: bool,
+}
+
+impl Watch {
+    async fn run(self, settings: &Settings) -> Result<(), String> {
+        let look = match (self.plain, self.compact) {
+            (true, _) => watch::Look::Plain,
+            (false, true) => watch::Look::Compact,
+            (false, false) => watch::Look::Screen,
+        };
+        watch::watch(settings.client(false).await?, settings, look).await
     }
 }
 
@@ -659,6 +688,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             let client = settings.client(false).await?;
             status::logs(client, &settings, part, follow, tail, host.as_deref()).await?;
         }
+        Command::Watch(args) => args.run(&settings).await?,
     }
     Ok(ExitCode::SUCCESS)
 }
