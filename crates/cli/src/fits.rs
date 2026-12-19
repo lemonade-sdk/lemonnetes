@@ -457,11 +457,11 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
     ))
 }
 
-/// The models' files in `manifests`, Helm's rendered objects, from the `ConfigMap`s Lemonade and its
-/// download read: each model's checkpoints, pins, and pinned revisions, which name the files it
-/// fetches, as the catalog or values resolve them, with the name of the first model that has them;
-/// models of other names with the same files share them on the volume.
-pub fn files(manifests: &[Value]) -> BTreeMap<String, String> {
+/// Each model's files in `manifests`, Helm's rendered objects, from the `ConfigMap`s Lemonade and
+/// its download read, by its name: each pinned file, by its repository, path, SHA-256, and the
+/// revision its checkpoint pins, as the catalog or values resolve them. Models that name the same
+/// file share it on the volume.
+pub fn files(manifests: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
     let mut files = BTreeMap::new();
     for data in manifests
         .iter()
@@ -485,39 +485,75 @@ pub fn files(manifests: &[Value]) -> BTreeMap<String, String> {
             let Some(name) = model.get("model_name").and_then(Value::as_str) else {
                 continue;
             };
-            let prefix = format!("model-{index}-");
-            // Its files' pins, and the revision any is pinned to, whose change downloads it again.
-            let pins: BTreeSet<&str> = data
-                .iter()
-                .filter(|(k, _)| {
-                    k.starts_with(&prefix) && (k.ends_with(".sha256") || k.ends_with(".revision"))
-                })
-                .filter_map(|(_, pins)| pins.as_str())
-                .collect();
+            let mut held = BTreeSet::new();
+            for (role, checkpoint) in model
+                .get("checkpoints")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                let repository = checkpoint.as_str().unwrap_or_default().split(':').next();
+                let read = |kind: &str| {
+                    data.get(&format!("model-{index}-{role}.{kind}"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                };
+                let revision = read("revision").trim();
+                held.extend(
+                    read("sha256").lines().map(|pin| {
+                        format!("{}\n{pin}\n{revision}", repository.unwrap_or_default())
+                    }),
+                );
+            }
+            // A model with no pins, which the chart refuses, still counts as files of its own.
+            if held.is_empty() {
+                held.insert(model.get("checkpoints").unwrap_or(&Value::Null).to_string());
+            }
             files
-                .entry(format!(
-                    "{}\n{}",
-                    model.get("checkpoints").unwrap_or(&Value::Null),
-                    pins.into_iter().collect::<String>()
-                ))
-                .or_insert_with(|| name.strip_prefix("user.").unwrap_or(name).to_owned());
+                .entry(name.strip_prefix("user.").unwrap_or(name).to_owned())
+                .or_insert(held);
         }
     }
     files
 }
 
-/// The bytes of `now`'s files, from `files`, that `other`'s don't hold, by the size in `sizes`,
-/// the models `now` comes from, of the model each is named for.
+/// The bytes of `now`'s files, from `files`, that `other`'s don't hold, each model sized by
+/// `sizes`, or `other`'s by `other_sizes`. Without each file's size, a model whose files are partly
+/// held adds its size less that of the largest model whose files are all its own, as a model's
+/// variant with one more file shares the others; else its whole size.
 pub fn adding(
-    now: &BTreeMap<String, String>,
-    other: &BTreeMap<String, String>,
+    now: &BTreeMap<String, BTreeSet<String>>,
     sizes: &[Declared],
+    other: &BTreeMap<String, BTreeSet<String>>,
+    other_sizes: &[Declared],
 ) -> u64 {
-    now.iter()
-        .filter(|(held, _)| !other.contains_key(*held))
-        .filter_map(|(_, name)| sizes.iter().find(|m| &m.name == name)?.mib)
-        .sum::<u64>()
-        << 20
+    let size = |name: &String, sizes: &[Declared]| sizes.iter().find(|m| &m.name == name)?.mib;
+    let mut counted: Vec<(&BTreeSet<String>, u64)> = other
+        .iter()
+        .map(|(name, files)| (files, size(name, other_sizes).unwrap_or_default()))
+        .collect();
+    let mut held: BTreeSet<&String> = other.values().flatten().collect();
+    let mut models: Vec<(&BTreeSet<String>, u64)> = now
+        .iter()
+        .filter_map(|(name, files)| Some((files, size(name, sizes)?)))
+        .collect();
+    // The largest first, so a variant counts once, whole, and its base adds nothing.
+    models.sort_by_key(|(_, mib)| std::cmp::Reverse(*mib));
+    let mut added = 0;
+    for (files, mib) in models {
+        if !files.iter().all(|file| held.contains(file)) {
+            let shared = counted
+                .iter()
+                .filter(|(others, _)| others.is_subset(files))
+                .map(|(_, mib)| *mib)
+                .max()
+                .unwrap_or_default();
+            added += mib.saturating_sub(shared);
+            held.extend(files);
+        }
+        counted.push((files, mib));
+    }
+    added << 20
 }
 
 /// What an upgrade to `manifests`, Helm's rendered objects, of the models `declared`, adds to the
@@ -532,9 +568,10 @@ pub fn adding_and_kept(
     catalog: &models::Catalog,
 ) -> (u64, u64) {
     let (now, before) = (files(manifests), files(deployed));
+    let kept = self::declared(values, catalog);
     (
-        adding(&now, &before, declared),
-        adding(&before, &now, &self::declared(values, catalog)),
+        adding(&now, declared, &before, &kept),
+        adding(&before, &kept, &now, declared),
     )
 }
 
@@ -586,7 +623,7 @@ impl Fits {
         declared: &[Declared],
         catalog: &models::Catalog,
     ) -> Result<(), String> {
-        let total = adding(&files(manifests), &BTreeMap::new(), declared);
+        let total = adding(&files(manifests), declared, &BTreeMap::new(), &[]);
         let claims: Api<PersistentVolumeClaim> =
             Api::namespaced(client.clone(), &settings.namespace);
         let existing = claims
@@ -1159,9 +1196,50 @@ mod tests {
         ];
         let deployed = held(serde_json::json!(["Qwen3-0.6B-GGUF"]));
         let both = held(serde_json::json!(["Qwen3-0.6B-GGUF", again]));
-        assert_eq!(adding(&both, &deployed, &sizes), 0);
+        assert_eq!(adding(&both, &sizes, &deployed, &sizes), 0);
         // Their files take the volume once.
-        assert_eq!(adding(&both, &BTreeMap::new(), &sizes), 365 << 20);
+        assert_eq!(adding(&both, &sizes, &BTreeMap::new(), &[]), 365 << 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_variant_that_shares_its_base_s_files_counts_only_its_own() {
+        // As Gemma-4-26B-A4B-it-MTP-GGUF is Gemma-4-26B-A4B-it-GGUF's main and mmproj, and a draft.
+        let checkpoint = |file: &str, sha: char| serde_json::json!({"checkpoint": format!("org/m-GGUF:{file}"), "files": {file: sha.to_string().repeat(64)}});
+        let model = |name: &str, mib: u64, draft: bool| {
+            let mut checkpoints = serde_json::json!({"main": checkpoint("m.gguf", 'a'), "mmproj": checkpoint("mmproj.gguf", 'b')});
+            if draft {
+                checkpoints["draft"] = checkpoint("draft.gguf", 'c');
+            }
+            serde_json::json!({"name": name, "recipe": "llamacpp", "weightsMiB": mib,
+                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1, "computeMiB": 10,
+                "checkpoints": checkpoints})
+        };
+        let held = |entries: Value| {
+            files(&rendered(
+                &chart(),
+                &["--set-json", &format!("models={entries}")],
+            ))
+        };
+        let sizes = [
+            Declared {
+                name: "M-GGUF".to_owned(),
+                mib: Some(1000),
+            },
+            Declared {
+                name: "M-MTP-GGUF".to_owned(),
+                mib: Some(1100),
+            },
+        ];
+        let both = held(serde_json::json!([
+            model("M-GGUF", 1000, false),
+            model("M-MTP-GGUF", 1100, true)
+        ]));
+        assert_eq!(adding(&both, &sizes, &BTreeMap::new(), &[]), 1100 << 20);
+        // The variant on a volume that holds the base adds its draft alone.
+        let base = held(serde_json::json!([model("M-GGUF", 1000, false)]));
+        let variant = held(serde_json::json!([model("M-MTP-GGUF", 1100, true)]));
+        assert_eq!(adding(&variant, &sizes, &base, &sizes), 100 << 20);
     }
 
     #[cfg(unix)]
@@ -1182,8 +1260,8 @@ mod tests {
             mib: Some(365),
         }];
         let (old, new) = (pinned("a".repeat(40)), pinned("b".repeat(40)));
-        assert_eq!(adding(&new, &old, &sizes), 365 << 20);
-        assert_eq!(adding(&old, &pinned("a".repeat(40)), &sizes), 0);
+        assert_eq!(adding(&new, &sizes, &old, &sizes), 365 << 20);
+        assert_eq!(adding(&old, &sizes, &pinned("a".repeat(40)), &sizes), 0);
     }
 
     #[cfg(unix)]
@@ -1215,10 +1293,16 @@ mod tests {
                 serde_json::json!({ "models": entries }),
             )
         };
-        let added = |(now, values): &(BTreeMap<String, String>, Value),
-                     (deployed, _): &(BTreeMap<String, String>, Value)| {
-            adding(now, deployed, &declared(values, &catalog)) >> 20
-        };
+        let added =
+            |(now, values): &(BTreeMap<String, BTreeSet<String>>, Value),
+             (deployed, before): &(BTreeMap<String, BTreeSet<String>>, Value)| {
+                adding(
+                    now,
+                    &declared(values, &catalog),
+                    deployed,
+                    &declared(before, &catalog),
+                ) >> 20
+            };
         let entries = serde_json::json!([
             "Qwen3-4B-Instruct-2507-GGUF",
             "Whisper-Tiny",
