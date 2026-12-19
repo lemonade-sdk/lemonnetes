@@ -62,7 +62,7 @@ RUN cd /src; \
     strip --strip-unneeded "/out/$lib/libvulkan_radeon.so"; \
     find /out -exec touch -h -d @0 {} +
 
-FROM trixie
+FROM trixie AS root
 # Once its packages are in, apt goes, so the image has no package manager, only dpkg's records, which scanners and SBOMs
 # read, and so do the packages of Debian's base image that no program here loads or runs: bash, PAM, systemd's
 # libraries, shadow's login and passwd, and the like, whose dependents (util-linux, for lscpu, and perl-base) run
@@ -92,6 +92,10 @@ COPY --from=lemond /out/lemond /out/lemonade /opt/lemonade/
 COPY --from=lemonade /opt/lemonade/resources /opt/lemonade/resources
 # Lemonade's license, which its image doesn't carry.
 COPY --from=lemond /out/LICENSE /usr/share/doc/lemonade/LICENSE
+
+# One layer, so the files the purge and the upgrade above remove or replace aren't left in Debian's.
+FROM scratch
+COPY --from=root / /
 ENV HOME=/opt/lemonade XDG_RUNTIME_DIR=/run/lemonade PATH=/opt/lemonade:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /opt/lemonade
 USER 10001:10001
