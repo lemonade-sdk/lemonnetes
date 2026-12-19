@@ -209,9 +209,10 @@ pub const K3S_PROXY_ENV: &str = "/etc/rancher/k3s/l8s-proxy.env";
 /// other process of yours can change what root's curl does.
 pub const K3S_CURL_HOME: &str = "/etc/rancher/k3s/l8s-curl";
 
-/// curl's retries for a download that GitHub, say, fails for a while, which K3s's install script
-/// doesn't ask for itself.
-const CURL_RETRIES: &str = "retry = 5\nretry-all-errors\nconnect-timeout = 20\n";
+/// curl's retries for a download that GitHub, say, fails or stalls for a while, which K3s's install
+/// script doesn't ask for itself: a transfer under 1 KiB/s for 20 s stops, and is tried again.
+const CURL_RETRIES: &str =
+    "retry = 5\nretry-all-errors\nconnect-timeout = 20\nspeed-limit = 1024\nspeed-time = 20\n";
 /// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
 const PROXY_SECRET: &str = "l8s-proxy";
 /// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
@@ -2296,6 +2297,10 @@ pub fn k3s_steps(
             "--retry-all-errors",
             "--connect-timeout",
             "20",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "20",
             "--create-dirs",
             "-o",
         ]
@@ -2311,7 +2316,7 @@ pub fn k3s_steps(
         &format!("{K3S_CURL_HOME}/.curlrc"),
         "0644",
         CURL_RETRIES,
-        "curl's retries for K3s's install script: 5, after any error, each connect at most 20 s",
+        "curl's retries for K3s's install script: 5, after any error, each connect at most 20 s, and a transfer under 1 KiB/s for 20 s stopped",
     ));
     let shell = match proxy {
         Some((proxy, direct)) => {
@@ -3171,30 +3176,18 @@ mod tests {
         );
     }
 
+    /// What the plan's K3s installer command, with the `.curlrc` the plan writes, prints when its
+    /// script downloads K3s as install.sh does, with `curl -o $1 -sfL $2` to a file, which curl can
+    /// start again where it couldn't standard output, from a server on localhost that `serve` runs.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn k3s_s_installer_s_downloads_retry_an_answer_that_failed() {
-        use std::io::{BufRead as _, Write as _};
+    fn installer_download(
+        serve: impl FnOnce(TcpListener) + Send + 'static,
+    ) -> std::process::Output {
+        use std::io::Write as _;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        // As GitHub did for 14 minutes on 2026-12-16: a 504, then the file.
-        let server = std::thread::spawn(move || {
-            for (status, body) in [("504 Gateway Timeout", ""), ("200 OK", "k3s")] {
-                let (stream, _) = listener.accept().unwrap();
-                let mut reader = std::io::BufReader::new(stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap() > 2 {
-                    line.clear();
-                }
-                write!(
-                    reader.get_mut(),
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }
-        });
-        let dir = std::env::temp_dir().join(format!("l8s-curl-home-{}", std::process::id()));
+        let server = std::thread::spawn(move || serve(listener));
+        let dir = std::env::temp_dir().join(format!("l8s-curl-home-{}-{port}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let steps = k3s_steps(
             &linux_settings(local_chart()),
@@ -3233,18 +3226,79 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        // How the install script downloads its hash file and K3s: curl -o $1 -sfL $2.
         script
             .stdin
             .take()
             .unwrap()
-            .write_all(format!("curl -o /dev/stdout -sfL http://127.0.0.1:{port}/k3s").as_bytes())
+            .write_all(
+                format!(
+                    "curl -o {0} -sfL http://127.0.0.1:{port}/k3s && cat {0}",
+                    dir.join("k3s").display()
+                )
+                .as_bytes(),
+            )
             .unwrap();
         let output = script.wait_with_output().unwrap();
         fs::remove_dir_all(&dir).unwrap();
+        server.join().unwrap();
+        output
+    }
+
+    /// Reads a request on `stream`, through its headers.
+    #[cfg(target_os = "linux")]
+    fn requested(stream: std::net::TcpStream) -> std::io::BufReader<std::net::TcpStream> {
+        use std::io::BufRead as _;
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        reader
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn k3s_s_installer_s_downloads_retry_an_answer_that_failed() {
+        use std::io::Write as _;
+        // As GitHub did for 14 minutes on 2026-12-16: a 504, then the file.
+        let output = installer_download(|listener| {
+            for (status, body) in [("504 Gateway Timeout", ""), ("200 OK", "k3s")] {
+                let mut reader = requested(listener.accept().unwrap().0);
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, b"k3s");
-        server.join().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "waits out the 20 s a stalled download has"]
+    fn k3s_s_installer_s_downloads_retry_one_that_stalled() {
+        use std::io::Write as _;
+        // As GitHub's release CDN did for 5 minutes on 2026-12-18: part of the file, then nothing.
+        let output = installer_download(|listener| {
+            let mut stalled = requested(listener.accept().unwrap().0);
+            write!(
+                stalled.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nk3s"
+            )
+            .unwrap();
+            let mut whole = requested(listener.accept().unwrap().0);
+            write!(
+                whole.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nk3s"
+            )
+            .unwrap();
+            drop(stalled);
+        });
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"k3s");
     }
 
     #[cfg(unix)]
