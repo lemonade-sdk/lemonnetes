@@ -57,10 +57,13 @@ ARG PLASM_COMMIT=5ef4d2db328f8b802dcb8a60f83daf3aad15b699
 RUN git init -q /plasm; \
     git -C /plasm fetch -q --depth 1 https://github.com/ROCm/plasm.git "$PLASM_COMMIT"; \
     git -C /plasm checkout -q FETCH_HEAD
-# llama.cpp v1.1.1's Unicode tables, which Plasm's tokenizer reads at run time.
+# llama.cpp v1.1.1's Unicode tables, which Plasm's tokenizer reads at run time, and its license, whose notice they carry.
 RUN curl -fsSL --retry 5 --retry-all-errors -o /unicode-data.cpp \
       https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/src/unicode-data.cpp; \
-    echo "83e7563f59fd92b6a08e09bff60dca3a4909e291a23ad88e06e867990c04e7ee  /unicode-data.cpp" | sha256sum -c -
+    echo "83e7563f59fd92b6a08e09bff60dca3a4909e291a23ad88e06e867990c04e7ee  /unicode-data.cpp" | sha256sum -c -; \
+    curl -fsSL --retry 5 --retry-all-errors -o /llama.cpp-LICENSE \
+      https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/LICENSE; \
+    echo "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d  /llama.cpp-LICENSE" | sha256sum -c -
 ARG MAX_SEQ=16384
 WORKDIR /plasm
 # Plasm's own build of its serve engine for gfx1151, as arch/gfx1151/README.md gives it, with the kernels' output
@@ -93,6 +96,7 @@ COPY --from=build --chmod=0755 /plasm/arch/gfx1151/build/engine/qwen4/build/qwen
 COPY --from=build /plasm/arch/gfx1151/tools/serve/plasm_openai.py /opt/plasm/arch/gfx1151/tools/serve/
 COPY --from=build /plasm/arch/gfx1201/tests/tok/tokref.py /plasm/arch/gfx1201/tests/tok/gguf_meta.py /opt/plasm/arch/gfx1201/tests/tok/
 COPY --from=build /unicode-data.cpp /opt/plasm/unicode-data.cpp
+COPY --from=build /llama.cpp-LICENSE /opt/plasm/LICENSE.llama.cpp
 COPY --chmod=0755 entrypoint.sh /opt/plasm/entrypoint.sh
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /tmp plasm
 USER 10001

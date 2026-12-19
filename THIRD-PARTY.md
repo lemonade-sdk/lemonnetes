@@ -32,7 +32,7 @@ None of this code is copyleft except GCC's runtime library, whose exception lets
 
 ## What Plasm's image contains
 
-No release publishes it: an operator builds it from [deploy/plasm](deploy/plasm/Dockerfile), as the [Plasm playbook](docs/playbooks/plasm.md) says. It holds [Plasm](https://github.com/ROCm/plasm)'s engine, front, and tokenizer, under MIT, with Plasm's license at `/opt/plasm/LICENSE`; llama.cpp's `src/unicode-data.cpp`, under MIT; and the official Python image, under Python's and Debian's licenses.
+No release publishes it: an operator builds it from [deploy/plasm](deploy/plasm/Dockerfile), as the [Plasm playbook](docs/playbooks/plasm.md) says. It holds [Plasm](https://github.com/ROCm/plasm)'s engine, front, and tokenizer, under MIT, with Plasm's license at `/opt/plasm/LICENSE`; llama.cpp's `src/unicode-data.cpp`, under MIT, with llama.cpp's license at `/opt/plasm/LICENSE.llama.cpp`; and the official Python image, under Python's and Debian's licenses.
 
 ## Models
 
