@@ -131,7 +131,8 @@ impl Waiting {
             Shown::Lines { out, .. } => {
                 let _ = writeln!(out, "l8s: {line}");
             }
-            shown => {
+            Shown::Quiet => {}
+            shown @ Shown::Line { .. } => {
                 clear(shown);
                 eprintln!("l8s: {line}");
             }
@@ -562,6 +563,35 @@ pub async fn release_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "run by a_quiet_wait_notes_nothing"]
+    fn a_quiet_wait_that_notes() {
+        Waiting::new("waiting".to_owned(), Shown::Quiet).note("l8s-noted");
+    }
+
+    #[test]
+    fn a_quiet_wait_notes_nothing() {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "progress::tests::a_quiet_wait_that_notes",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr),
+        );
+        assert!(
+            ran.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        assert!(!stderr.contains("l8s-noted"), "{stderr}");
+    }
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
