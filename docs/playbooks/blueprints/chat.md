@@ -170,7 +170,7 @@ echo "$answer"
 
 - **LibreChat,** from its chart, with the image pinned by digest. Its one endpoint, `Lemonnetes`, is the gateway. Agents, MCP servers, web and file search, the marketplace, and shared links are off, and its own Content Security Policy is on. Its liveness probe waits 5 minutes to start.
 - **MongoDB 8.0,** in place of the chart's, whose Bitnami images are frozen: for accounts, chats, and keys, with a password, a 2 GiB volume, and a 256 MiB cache, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml).
-- **Envoy,** the front door, from the docs fetcher's image: it serves HTTPS on port 443 with your certificate, and adds a second Content Security Policy to every response: `img-src 'self' data: blob:; media-src 'self' data: blob:`.
+- **Envoy,** the front door, the same Envoy image as the key sidecar: it serves HTTPS on port 443 with your certificate, and adds a second Content Security Policy to every response: `img-src 'self' data: blob:; media-src 'self' data: blob:`.
 - **NetworkPolicies:** only Envoy takes connections from outside the namespace, on its HTTPS port.
 
 **Why a second policy:** a model steered by a document or web page can write a Markdown image whose URL carries the chat, which the browser, unlimited by NetworkPolicies, fetches. LibreChat's own policy allows images from any HTTPS site, and browsers enforce every policy a page carries, so Envoy's narrows it. On kind, Chromium blocked such an image through Envoy, with reason `csp`, and fetched it through a port-forward to LibreChat.
