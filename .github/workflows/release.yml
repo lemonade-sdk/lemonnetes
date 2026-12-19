@@ -1027,7 +1027,7 @@ jobs:
           fi
           cat > "$RUNNER_TEMP/notes/notes.md" <<EOF
           > [!WARNING]
-          > **Prototype.** Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
+          > **Prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may change things.
 
           $upgrade
 
