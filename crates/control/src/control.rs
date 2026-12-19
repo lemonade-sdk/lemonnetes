@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -491,9 +492,9 @@ impl Control {
     fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let endpoint = self.endpoint(deployment, engine)?;
         let host = endpoint
-            .rsplit_once(':')
-            .map_or(endpoint.as_str(), |(h, _)| h)
-            .trim_matches(['[', ']']);
+            .parse::<SocketAddr>()
+            .map_or_else(|_| String::new(), |a| a.ip().to_string());
+        let host = host.as_str();
         // Lemonade's registrar registers a new engine only once its pod has the memory, which a
         // refused resize never gives it.
         let refused = self
@@ -603,15 +604,14 @@ impl Control {
         } else {
             ready
                 .into_iter()
-                .filter_map(|(_, address, port)| Some((address?, port?)))
-                .min()
-                .map(|(address, port)| {
-                    if address.contains(':') {
-                        format!("[{address}]:{port}")
-                    } else {
-                        format!("{address}:{port}")
-                    }
+                .filter_map(|(_, address, port)| {
+                    Some(SocketAddr::new(
+                        address?.parse().ok()?,
+                        port?.try_into().ok()?,
+                    ))
                 })
+                .min()
+                .map(|endpoint| endpoint.to_string())
                 .ok_or(Unready::EndpointWithoutPort { service })
         }
     }
@@ -1227,19 +1227,19 @@ impl Control {
 
     /// Records the endpoint, address and port, of every Lemonade pod, a stopping one's included.
     pub fn lemonade_pods(&self, endpoints: BTreeSet<String>) {
-        let hosts: BTreeSet<&str> = endpoints
+        let hosts: BTreeSet<String> = endpoints
             .iter()
-            .filter_map(|endpoint| endpoint.rsplit_once(':'))
-            .map(|(host, _)| host.trim_matches(['[', ']']))
+            .filter_map(|endpoint| endpoint.parse::<SocketAddr>().ok())
+            .map(|endpoint| endpoint.ip().to_string())
             .collect();
         self.inner.memory.send_if_modified(|memory| {
             let before = memory.len();
-            memory.retain(|address, _| hosts.contains(address.as_str()));
+            memory.retain(|address, _| hosts.contains(address));
             memory.len() != before
         });
         self.inner.refused.send_if_modified(|refused| {
             let before = refused.len();
-            refused.retain(|address, _| hosts.contains(address.as_str()));
+            refused.retain(|address, _| hosts.contains(address));
             refused.len() != before
         });
         self.inner.lemonades.send_replace(endpoints);
@@ -1342,8 +1342,8 @@ impl Control {
             .iter()
             .filter(|(endpoint, _)| {
                 endpoint
-                    .rsplit_once(':')
-                    .is_some_and(|(host, _)| host.trim_matches(['[', ']']) == address)
+                    .parse::<SocketAddr>()
+                    .is_ok_and(|endpoint| endpoint.ip().to_string() == address)
             })
             .peekable();
         at.peek().is_none()

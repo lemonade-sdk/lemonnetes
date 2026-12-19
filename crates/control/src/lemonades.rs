@@ -5,6 +5,7 @@
 //! registrar waits for before it registers a new engine.
 
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -113,11 +114,7 @@ fn endpoint(pod: &Pod) -> Option<String> {
         .flatten()
         .find(|p| p.name.as_deref() == Some("http"))?
         .container_port;
-    Some(if address.contains(':') {
-        format!("[{address}]:{port}")
-    } else {
-        format!("{address}:{port}")
-    })
+    Some(SocketAddr::new(address.parse().ok()?, port.try_into().ok()?).to_string())
 }
 
 /// The engines `config_map`'s `engines.txt` lists, the ones its memory request is sized to, by
