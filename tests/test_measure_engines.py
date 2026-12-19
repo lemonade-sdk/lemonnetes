@@ -25,11 +25,14 @@ DONE = b"data: [DONE]\n\n"
 
 @pytest.fixture
 def engine(request: pytest.FixtureRequest) -> Iterator[str]:
-    """A server that answers every chat request with the stream `request.param`."""
+    """A server that answers every chat request with the stream `request.param`, or with None, drops it unanswered."""
 
     class Streams(http.server.BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             self.rfile.read(int(self.headers["Content-Length"]))
+            if request.param is None:
+                self.close_connection = True
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -101,3 +104,31 @@ def test_a_failed_run_shows_in_the_table_and_in_no_figure() -> None:
     assert short[4].startswith("1.00 s (sd 0.00, 1.00 to 1.00, n=1)"), short
     every = measure_engines.speed({"short": [failed]})[1]
     assert every[2:] == ["0/0", "1/1", "none", "none", "none", "none"], every
+
+
+@pytest.mark.parametrize(
+    ("engine", "failure"),
+    [
+        (CONTENT + b'data: {"choices": [{"delta"\n\n', "the request failed"),
+        (None, "the request failed"),
+    ],
+    indirect=["engine"],
+)
+def test_a_broken_stream_or_a_dropped_connection_is_a_failed_run(
+    engine: str, failure: str
+) -> None:
+    answer = measure_engines.ask(
+        engine, ssl.create_default_context(), "key", "model", "prompt", 8
+    )
+    assert answer["failure"].startswith(failure), answer["failure"]
+
+
+def test_a_failed_runs_samples_count_in_no_resource_figure() -> None:
+    sampler = measure_engines.Sampler(measure_engines.Card(None), None)
+    sampler.samples = [
+        (1.0, {"gpu_busy_percent": 10.0}),
+        (2.0, {"gpu_busy_percent": 90.0}),
+        (3.0, {"gpu_busy_percent": 20.0}),
+    ]
+    sampler.exclude(1.5, 2.5)
+    assert sampler.summary()["GPU busy"] == "20.0 % peak, 15.0 mean"

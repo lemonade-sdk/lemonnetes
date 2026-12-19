@@ -6,9 +6,9 @@ to the first token, prompt and decode tokens per second, and the pod's major pag
 right answer, and a prompt of each of --lengths tokens, about, with a planted code to recall. The lengths, 256 new
 tokens, and greedy decoding follow Plasm's own gfx1151 benchmark (bench_qwen4.py, on jgmelber/plasm's strix-halo-qwen4
 branch), whose prompts are its own. Each figure is the mean, standard deviation, minimum, and maximum of --runs runs
-after a warm-up, from the runs whose stream ends with [DONE] and no error; it lists the others and exits 1. It prints
-plain tables, in a fixed order, as findings on one host: the conditions, which it can't read, go in --note. Run it on
-the engine's host, which needs no root: docs/playbooks/plasm.md, Measure it.
+after a warm-up, from the runs whose stream ends with [DONE] and no error, the resource readings too; it lists the
+others and exits 1. It prints plain tables, in a fixed order, as findings on one host: the conditions, which it can't
+read, go in --note. Run it on the engine's host, which needs no root: docs/playbooks/plasm.md, Measure it.
 """
 
 import argparse
@@ -148,12 +148,13 @@ class Pod:
 
 
 class Sampler:
-    """Reads the card and the pod every half second, from start to stop."""
+    """Reads the card and the pod every half second, from start to stop, and sums up those outside failed runs."""
 
     def __init__(self, card: Card, pod: Pod | None) -> None:
-        self.card, self.pod, self.samples, self.stopped = (
+        self.card, self.pod, self.samples, self.excluded, self.stopped = (
             card,
             pod,
+            [],
             [],
             threading.Event(),
         )
@@ -184,26 +185,38 @@ class Sampler:
         self.stopped.set()
         self.thread.join()
 
+    def exclude(self, start: float, end: float) -> None:
+        """Leaves the samples from `start` to `end`, a failed run's, out of the summary."""
+        self.excluded.append((start, end))
+
     def summary(self) -> dict[str, str]:
-        """Each reading's peak and mean over the samples, and the pod's CPU, or "not exposed"."""
+        """Each reading's peak and mean over the samples outside failed runs, and the pod's CPU, or "not exposed"."""
+        kept = [
+            (at, s)
+            for at, s in self.samples
+            if not any(start <= at <= end for start, end in self.excluded)
+        ]
         summary = {}
         for row, name, unit, size in READINGS:
-            values = [
-                s[name] / size for _, s in self.samples if s.get(name) is not None
-            ]
+            values = [s[name] / size for _, s in kept if s.get(name) is not None]
             summary[row] = (
                 f"{max(values):.1f} {unit} peak, {statistics.mean(values):.1f} mean"
                 if values
                 else "not exposed"
             )
-        cpu = [
-            (at, s["cpu_usec"])
-            for at, s in self.samples
-            if s.get("cpu_usec") is not None
+        # Over each pair of consecutive samples, both kept, so a failed run's CPU time counts nowhere.
+        pairs = [
+            (b[0] - a[0], b[1]["cpu_usec"] - a[1]["cpu_usec"])
+            for a, b in zip(self.samples, self.samples[1:])
+            if a in kept
+            and b in kept
+            and a[1].get("cpu_usec") is not None
+            and b[1].get("cpu_usec") is not None
         ]
+        seconds = sum(t for t, _ in pairs)
         summary["Pod CPU"] = (
-            f"{(cpu[-1][1] - cpu[0][1]) / 1e6 / (cpu[-1][0] - cpu[0][0]):.2f} cores mean"
-            if len(cpu) > 1
+            f"{sum(u for _, u in pairs) / 1e6 / seconds:.2f} cores mean"
+            if seconds
             else "not exposed"
         )
         return summary
@@ -264,8 +277,8 @@ def ask(
                 text += delta
     except urllib.error.HTTPError as error:
         failure = f"HTTP {error.code}: {error.read().decode(errors='replace').strip()}"
-    except http.client.IncompleteRead as error:
-        failure = f"the stream broke: {error!r}"
+    except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
+        failure = f"the request failed: {error!r}"
     if failure is None and not done:
         failure = "the stream ended without [DONE]"
     ended = time.monotonic()
@@ -410,11 +423,14 @@ def main() -> None:
     failures = []
     with Sampler(card, pod) as load:
         for name, prompt, expected in prompts:
+            started = time.monotonic()
             warm = ask(args.gateway, context, key, args.model, prompt, args.max_tokens)
             if warm["failure"]:
+                load.exclude(started, time.monotonic())
                 failures.append(f"{name}, warm-up: {warm['failure']}")
             for run in range(1, args.runs + 1):
                 faults = pod.read("pgmajfault") if pod else None
+                started = time.monotonic()
                 answer = ask(
                     args.gateway, context, key, args.model, prompt, args.max_tokens
                 )
@@ -425,11 +441,18 @@ def main() -> None:
                 )
                 results[name].append(answer)
                 if answer["failure"]:
+                    load.exclude(started, time.monotonic())
                     failures.append(f"{name}, run {run}: {answer['failure']}")
 
     loaded = pod.load_seconds() if pod else None
     print("\nResource use")
-    rows = [["Reading", f"Idle ({args.idle_seconds:.0f} s)", "Under load"]]
+    rows = [
+        [
+            "Reading",
+            f"Idle ({args.idle_seconds:.0f} s)",
+            "Under load, outside failed runs",
+        ]
+    ]
     rows += [[k, v, load.summary()[k]] for k, v in idle.summary().items()]
     rows.append(
         [
