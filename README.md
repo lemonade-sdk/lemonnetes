@@ -45,6 +45,13 @@ One private AI endpoint for a group: Lemonade's local models, with Kubernetes' c
 </tr>
 </table>
 
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.dark.svg">
+  <img alt="alice's apps, with a key for research, and bob's browser, through Open WebUI and a Coder workspace holding a public key, reach the gateway on the K3s server. The gateway sends MCP calls to the tools and each request only to Lemonade engines of its key's exact label: the server's research and public engines, or host-2's public engine. Prometheus and Perses chart every host and the gateway." src="docs/assets/architecture.light.svg" width="720">
+</picture>
+
 ## Built on
 
 <p align="center">
