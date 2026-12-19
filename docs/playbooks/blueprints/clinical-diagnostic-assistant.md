@@ -20,7 +20,7 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 
 [chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml) names Gemma-3-4b-it-GGUF, from the catalog, in `pipeline.llmModel`: it needs no Hugging Face token, runs on the CPU, and is what CI runs. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
 
-The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so it needs the `vllm` recipe, on a GPU with about 55 GB for its weights, more than a 32 GB Radeon AI PRO R9700 holds, and a Hugging Face token for its download, which Lemonnetes's chart doesn't give its download Job yet. MedGemma hasn't run this blueprint.
+The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so it needs the `vllm` recipe, on a GPU with about 55 GB for its weights, more than a 32 GB Radeon AI PRO R9700 holds, and a Hugging Face token for its download, which the chart's `huggingFace.existingSecret` gives the download Job, as [Gated models](../models.md#gated-models) says. MedGemma hasn't run this blueprint.
 
 ## Install it
 
