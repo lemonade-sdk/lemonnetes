@@ -17,8 +17,8 @@ use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, ResourceExt};
 use serde_json::json;
 
+use crate::Control;
 use crate::watch::api_failure;
-use crate::{Control, MemoryRefusal};
 
 /// Lemonade's pods and `ConfigMaps`, by the labels the chart gives both.
 const LEMONADES: &str = "app.kubernetes.io/name=l8s,app.kubernetes.io/component=lemonade";
@@ -35,7 +35,6 @@ const RETRY: Duration = Duration::from_secs(30);
 /// Keeps every Lemonade pod in `namespace` in step with its `ConfigMap`, at each change to either
 /// and every `RETRY`. Never ends: a failed watch backs off and starts again.
 pub(crate) async fn tend(client: Client, control: Control) {
-    // Until every cache has listed, a Node reads as missing, so a refused resize would read as one to ask again.
     control.synced().await;
     let namespace = control.namespace().to_owned();
     let pods: Api<Pod> = Api::namespaced(client.clone(), &namespace);
@@ -74,7 +73,7 @@ pub(crate) async fn tend(client: Client, control: Control) {
 }
 
 /// A memory quantity as the API server or the kubelet writes one, in whole MiB, rounded down.
-pub(crate) fn mib(quantity: &str) -> Option<u64> {
+fn mib(quantity: &str) -> Option<u64> {
     let digits = quantity
         .find(|c: char| !c.is_ascii_digit() && c != '.')
         .unwrap_or(quantity.len());
@@ -216,7 +215,7 @@ async fn step(
 }
 
 /// Resizes `pod`'s memory request to `wanted_mib`, unless it has that, or holds more while
-/// `draining`, or the API server refused that same resize to the same Node.
+/// `draining`.
 async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, control: &Control) {
     let Some(spec) = &pod.spec else {
         return;
@@ -229,7 +228,6 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         return;
     };
     let name = pod.name_any();
-    let wanted = format!("{wanted_mib}Mi");
     let requested = spec
         .containers
         .iter()
@@ -237,71 +235,49 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .and_then(|q| mib(&q.0));
     if requested == Some(wanted_mib) {
-        control.resize_refused(address, wanted_mib, None);
+        control.resize_refused(address, None);
         return;
     }
-    if (draining && requested > Some(wanted_mib)) || !control.may_resize(address, node, wanted_mib)
-    {
+    if draining && requested > Some(wanted_mib) {
         return;
     }
+    let wanted = format!("{wanted_mib}Mi");
     let resized = json!({"spec": {"containers": [
         {"name": "lemonade", "resources": {"requests": {"memory": wanted}}},
     ]}});
-    let result = pods
+    match pods
         .patch_subresource(
             "resize",
             &name,
             &PatchParams::default(),
             &Patch::Strategic(resized),
         )
-        .await;
-    let refused = result.as_ref().err().and_then(refusal);
-    if result.is_ok() || refused.is_some() {
-        control.resize_refused(address, wanted_mib, refused);
-    }
-    match (result, refused) {
-        (Ok(_), _) => tracing::info!(
-            k8s.pod.name = name,
-            memory = wanted,
-            "resized Lemonade's memory request to its engines'"
-        ),
-        (Err(_), Some(refused)) => tracing::warn!(
-            k8s.pod.name = name,
-            k8s.node.name = node,
-            needed_mib = refused.needed_mib,
-            allocatable_mib = refused.allocatable_mib,
-            "Kubernetes refused to resize Lemonade's memory request past its Node's allocatable memory; control asks again once its engines' need or the Node changes"
-        ),
-        (Err(error), None) => tracing::event!(
+        .await
+    {
+        Ok(_) => {
+            control.resize_refused(address, None);
+            tracing::info!(
+                k8s.pod.name = name,
+                memory = wanted,
+                "resized Lemonade's memory request to its engines'"
+            );
+        }
+        // Its message names the pod and the memory, never a person.
+        Err(kube::Error::Api(status)) if status.code == 403 => {
+            tracing::warn!(
+                k8s.pod.name = name,
+                k8s.node.name = node,
+                memory = wanted,
+                "Kubernetes refused to resize Lemonade's memory request; control asks again within 30 s"
+            );
+            control.resize_refused(address, Some(status.message));
+        }
+        Err(error) => tracing::event!(
             tracing::Level::WARN,
             { error.r#type = api_failure(&error), k8s.pod.name = name },
             "resizing Lemonade's memory request failed"
         ),
     }
-}
-
-/// The pod's whole memory request and its Node's allocatable memory, in MiB, from the API
-/// server's refusal of a resize past the Node's allocatable memory.
-fn refusal(error: &kube::Error) -> Option<MemoryRefusal> {
-    let kube::Error::Api(status) = error else {
-        return None;
-    };
-    if status.code != 403 {
-        return None;
-    }
-    let (_, counts) = status
-        .message
-        .split_once("didn't have enough allocatable resources: memory, ")?;
-    let count = |field: &str| {
-        counts
-            .split(", ")
-            .find_map(|c| c.strip_prefix(field))
-            .and_then(mib)
-    };
-    Some(MemoryRefusal {
-        needed_mib: count("requested: ")?,
-        allocatable_mib: count("allocatable: ")?,
-    })
 }
 
 #[cfg(test)]
@@ -313,8 +289,7 @@ mod tests {
 
     use k8s_openapi::api::core::v1::Pod;
 
-    use super::{defaults_of, listed, mib, refusal};
-    use crate::MemoryRefusal;
+    use super::{defaults_of, listed, mib};
 
     #[test]
     fn the_engines_a_config_map_lists_are_its_engines_txt_s_first_words_without_user() {
@@ -370,43 +345,5 @@ mod tests {
         ] {
             assert_eq!(mib(written), read, "{written}");
         }
-    }
-
-    #[test]
-    fn a_resize_past_the_nodes_allocatable_memory_is_read_from_the_api_servers_refusal() {
-        let refused = |code: u16, message: &str| {
-            kube::Error::Api(Box::new(
-                serde_json::from_value(json!({
-                    "kind": "Status", "apiVersion": "v1", "status": "Failure",
-                    "message": message, "reason": "Forbidden", "code": code,
-                }))
-                .unwrap(),
-            ))
-        };
-        // As Kubernetes 1.37 refused agent-0's resize on a 16 GB runner.
-        assert_eq!(
-            refusal(&refused(
-                403,
-                "pods \"lemonade-k3d-l8s-agent-0-68c444b5b7-5qcvr\" is forbidden: node didn't have enough allocatable resources: memory, requested: 41976594432, allocatable: 17592185856"
-            )),
-            Some(MemoryRefusal {
-                needed_mib: 40032,
-                allocatable_mib: 16777
-            })
-        );
-        assert_eq!(
-            refusal(&refused(
-                403,
-                "pods \"lemonade\" is forbidden: ValidatingAdmissionPolicy 'lemonade-lemonade-pods' denied request: control resizes only the lemonade container's memory request"
-            )),
-            None
-        );
-        assert_eq!(
-            refusal(&refused(
-                409,
-                "node didn't have enough allocatable resources: memory, requested: 1, allocatable: 0"
-            )),
-            None
-        );
     }
 }

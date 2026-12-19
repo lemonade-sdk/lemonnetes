@@ -21,7 +21,6 @@ use crate::call::{
 use crate::crd::{
     HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
 };
-use crate::lemonades::mib;
 use crate::sync::Mutex;
 use crate::watch::{SERVICE_SLICES, api_failure};
 use crate::wire::{KeyHash, Name};
@@ -43,21 +42,6 @@ const WATCHED: usize = 7;
 const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
-
-/// A resize of a Lemonade pod's memory request that the API server refused as past its Node's
-/// allocatable memory, in MiB, as the refusal counts them: the pod's whole request, and the Node's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemoryRefusal {
-    pub needed_mib: u64,
-    pub allocatable_mib: u64,
-}
-
-/// A refused resize, with the memory request asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Refused {
-    wanted_mib: u64,
-    refusal: MemoryRefusal,
-}
 
 /// The caches control decides from: kube's reflector stores, one per kind.
 #[derive(Clone)]
@@ -99,8 +83,8 @@ struct Inner {
     /// By Lemonade pod address, as `lemonades` last read it: whether the kubelet hasn't yet given
     /// it the memory its engines need, and the engines its `ConfigMap` lists.
     memory: watch::Sender<BTreeMap<String, (bool, BTreeSet<String>)>>,
-    /// By Lemonade pod address, the resize of its memory request the API server last refused.
-    refused: watch::Sender<BTreeMap<String, Refused>>,
+    /// By Lemonade pod address, the API server's refusal of the resize of its memory request.
+    refused: watch::Sender<BTreeMap<String, String>>,
     /// The endpoint of every Lemonade pod, a stopping one's included, as `lemonades` reads them.
     lemonades: watch::Sender<BTreeSet<String>>,
 }
@@ -220,34 +204,17 @@ enum Unaccepted {
 /// Why an accepted engine can't take work now.
 enum Unready {
     NodeNotFound,
-    NodeNotTrusted {
-        label: String,
-    },
+    NodeNotTrusted { label: String },
     NodeNotReady,
     NodeCordoned,
-    NoEndpointSlices {
-        service: String,
-    },
-    EndpointNotReady {
-        service: String,
-    },
-    EndpointOnOtherNode {
-        service: String,
-    },
-    EndpointWithoutPort {
-        service: String,
-    },
-    NotRegistered {
-        endpoint: String,
-    },
-    WaitingForMemory {
-        endpoint: String,
-    },
-    /// At its endpoint, its pod's memory request and its Node's allocatable memory, in MiB.
-    MemoryPastNode(String, u64, u64),
-    Unlisted {
-        endpoint: String,
-    },
+    NoEndpointSlices { service: String },
+    EndpointNotReady { service: String },
+    EndpointOnOtherNode { service: String },
+    EndpointWithoutPort { service: String },
+    NotRegistered { endpoint: String },
+    WaitingForMemory { endpoint: String },
+    ResizeRefused { endpoint: String, why: String },
+    Unlisted { endpoint: String },
 }
 
 impl Control {
@@ -502,12 +469,7 @@ impl Control {
         let host = host.as_str();
         // Lemonade's registrar registers a new engine only once its pod has the memory, which a
         // refused resize never gives it.
-        let refused = self
-            .inner
-            .refused
-            .borrow()
-            .get(host)
-            .map(|r| (r.refusal.needed_mib, r.refusal.allocatable_mib));
+        let refused = self.inner.refused.borrow().get(host).cloned();
         let registered = self
             .inner
             .registered
@@ -516,9 +478,7 @@ impl Control {
             .is_some_and(|names| names.contains(&engine.name));
         if !registered {
             return Err(match refused {
-                Some((needed, allocatable)) => {
-                    Unready::MemoryPastNode(endpoint.clone(), needed, allocatable)
-                }
+                Some(why) => Unready::ResizeRefused { endpoint, why },
                 None => Unready::NotRegistered { endpoint },
             });
         }
@@ -545,9 +505,7 @@ impl Control {
                 .is_some_and(|names| names.contains(&engine.name))
         {
             return Err(match refused {
-                Some((needed, allocatable)) => {
-                    Unready::MemoryPastNode(endpoint.clone(), needed, allocatable)
-                }
+                Some(why) => Unready::ResizeRefused { endpoint, why },
                 None => Unready::WaitingForMemory { endpoint },
             });
         }
@@ -721,11 +679,11 @@ impl Control {
                     "the Lemonade at {endpoint} is waiting for its new memory, or for a removed engine's answers to finish"
                 ),
             ),
-            Err(Unready::MemoryPastNode(endpoint, needed_mib, allocatable_mib)) => (
+            Err(Unready::ResizeRefused { endpoint, why }) => (
                 false,
-                "MemoryPastNode",
+                "ResizeRefused",
                 format!(
-                    "the Lemonade at {endpoint} needs its pod to request {needed_mib} MiB of memory for its engines, which Kubernetes refuses as past its Node's allocatable {allocatable_mib} MiB, so it starts none it hasn't loaded: serve fewer engines on {node}, give them a smaller ctxSize, or lower engineParallel"
+                    "Kubernetes refused the Lemonade at {endpoint} the memory its engines need, so it starts none it hasn't loaded: serve fewer engines on {node}, give them a smaller ctxSize, or lower engineParallel. It said: {why}"
                 ),
             ),
             Err(Unready::Unlisted { endpoint }) => (
@@ -1292,18 +1250,14 @@ impl Control {
         self.draining(address, listed)
     }
 
-    /// Records the outcome of resizing the memory request of the Lemonade pod at `address` to
-    /// `wanted_mib`: `None` once the resize is done or not refused as past the Node's allocatable
-    /// memory. A refusal keeps each engine it hasn't loaded from work, saying why.
-    pub fn resize_refused(&self, address: &str, wanted_mib: u64, refusal: Option<MemoryRefusal>) {
-        let now = refusal.map(|refusal| Refused {
-            wanted_mib,
-            refusal,
-        });
+    /// Records the API server's refusal to resize the memory request of the Lemonade pod at
+    /// `address`, in its own words, or `None` once a resize is done. A refusal keeps each engine
+    /// the pod hasn't loaded from work, saying why.
+    pub fn resize_refused(&self, address: &str, refusal: Option<String>) {
         let changed = self.inner.refused.send_if_modified(|refused| {
-            let before = refused.get(address).cloned();
-            match &now {
-                Some(now) => refused.insert(address.to_owned(), now.clone()),
+            let now = refusal.clone();
+            let before = match refusal {
+                Some(why) => refused.insert(address.to_owned(), why),
                 None => refused.remove(address),
             };
             before != now
@@ -1312,28 +1266,6 @@ impl Control {
             self.inner.registered.send_modify(|_| {});
             self.inner.updates.send_modify(|count| *count += 1);
         }
-    }
-
-    /// Whether to ask the API server to resize the memory request of the Lemonade pod at
-    /// `address`, on Node `node`, to `wanted_mib`: not while it refused that same resize, and the
-    /// Node's allocatable memory is still the one the refusal names, which the Node may have
-    /// changed from while the resize was in flight.
-    pub fn may_resize(&self, address: &str, node: &str, wanted_mib: u64) -> bool {
-        let allocatable = self
-            .inner
-            .stores
-            .nodes
-            .get(&ObjectRef::new(node))
-            .and_then(|n| n.status.clone()?.allocatable?.get("memory").cloned())
-            .and_then(|q| mib(&q.0));
-        self.inner
-            .refused
-            .borrow()
-            .get(address)
-            .is_none_or(|refused| {
-                refused.wanted_mib != wanted_mib
-                    || allocatable != Some(refused.refusal.allocatable_mib)
-            })
     }
 
     /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds

@@ -267,7 +267,7 @@ Without `gpuMemoryMiB`, as on the CPU, on Windows, after `l8s install --no-k3s`,
 
 ### Lemonade's host memory
 
-With the gateway, Lemonade's pod requests 512 MiB of host memory, plus its engines'. Control resizes the request in place as engines come and go, without a restart. An engine that doesn't fit waits to register. Past the Node's allocatable memory, the chart stops the install or upgrade where Helm can read the Node; otherwise, `l8s status` shows the engines Lemonade hasn't loaded unready, with the reason `MemoryPastNode`.
+With the gateway, Lemonade's pod requests 512 MiB of host memory, plus its engines'. Control resizes the request in place as engines come and go, without a restart. An engine that doesn't fit waits to register. Past the Node's allocatable memory, the chart stops the install or upgrade where Helm can read the Node; otherwise, `l8s status` shows the engines Lemonade hasn't loaded unready, with the reason `ResizeRefused` and Kubernetes' words.
 
 - **On a device,** each engine adds `engineMemoryMiB`, 1,024 by default and not measured, for its process.
 - **On the CPU,** each model adds its `weightsMiB` once, for its files' page cache, and each engine adds ([findings](../findings.md#on-the-cpu-each-engine-holds-its-own-copy-of-its-weights-its-kv-cache-and-a-compute-buffer-its-batch-sizes-beside-one-page-cached-copy-of-the-files)):

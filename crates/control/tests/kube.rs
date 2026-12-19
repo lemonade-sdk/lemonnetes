@@ -18,9 +18,9 @@ use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
 use control::{Agentgateway, Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
-use k8s_openapi::api::rbac::v1::{ClusterRoleBinding, Role, RoleBinding};
+use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
@@ -2052,65 +2052,11 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
     cluster.delete_namespace().await;
 }
 
-/// Control as `account`, started while it can't read Nodes, which it can 3 s later, as a busy API server lists them
-/// last; returned once its caches have synced.
-async fn control_reading_nodes_late(cluster: &Cluster, account: &str) -> (Control, JoinSet<()>) {
-    let bindings = Api::<ClusterRoleBinding>::all(cluster.client.clone());
-    let reads_nodes = bindings
-        .list(&ListParams::default())
-        .await
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|b| {
-            b.subjects.iter().flatten().any(|s| {
-                s.name == CONTROL_ACCOUNT && s.namespace.as_deref() == Some(&cluster.namespace)
-            })
-        })
-        .unwrap();
-    bindings
-        .delete(&reads_nodes.name_any(), &DeleteParams::default())
-        .await
-        .unwrap();
-    let (control, running) = Control::start(
-        impersonating(cluster.config.clone(), account, &[]),
-        &cluster.namespace,
-        DEFAULT_MAX_SESSION_LIFETIME,
-        None,
-    )
-    .unwrap();
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    bindings
-        .create(
-            &PostParams::default(),
-            &ClusterRoleBinding {
-                metadata: ObjectMeta {
-                    name: reads_nodes.metadata.name.clone(),
-                    labels: reads_nodes.metadata.labels.clone(),
-                    ..ObjectMeta::default()
-                },
-                ..reads_nodes
-            },
-        )
-        .await
-        .unwrap();
-    tokio::time::timeout(SYNC_TIMEOUT, control.synced())
-        .await
-        .expect("control's caches never synced");
-    (control, running)
-}
-
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_changes() {
+async fn a_resize_past_the_nodes_memory_is_refused_until_the_need_fits() {
     let (captured, _guard) = Captured::install();
-    let refusals = || {
-        captured
-            .text()
-            .lines()
-            .filter(|line| line.contains("Kubernetes refused to resize"))
-            .count()
-    };
+    let refused = || captured.text().contains("Kubernetes refused to resize");
     let cluster = Cluster::connect().await;
     let mut installed = cluster.apply(RBAC).await;
     installed.extend(cluster.apply(ADMISSION).await);
@@ -2130,58 +2076,16 @@ async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_cha
         )
         .await
         .unwrap();
-    // The Node cache lists last, as on a busy API server: control reads no Node until its binding is back, while the
-    // pod, with its address, and the ConfigMap are already there to step through.
-    tokio::time::timeout(
-        SYNC_TIMEOUT,
-        await_condition(cluster.api::<Pod>(), "lemonade", |p: Option<&Pod>| {
-            p.and_then(|p| p.status.as_ref()?.pod_ip.as_ref()).is_some()
-        }),
-    )
-    .await
-    .expect("the pod never got an address")
-    .unwrap();
-    let (control, _running) = control_reading_nodes_late(&cluster, &account).await;
-    let address = tokio::time::timeout(SYNC_TIMEOUT, async {
-        loop {
-            let pod = cluster.api::<Pod>().get("lemonade").await.unwrap();
-            if let Some(address) = pod.status.and_then(|s| s.pod_ip)
-                && !control.may_resize(&address, &cluster.node, 1_048_576)
-            {
-                return address;
-            }
+    let (_control, _running) = cluster
+        .control(impersonating(cluster.config.clone(), &account, &[]))
+        .await;
+    tokio::time::timeout(SYNC_TIMEOUT, async {
+        while !refused() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     })
     .await
-    .expect("control never recorded the API server's refusal");
-
-    // Another change to the ConfigMap, of the same budget, which control tells the pod of.
-    let changed = cluster
-        .api::<ConfigMap>()
-        .patch(
-            "lemonade-defaults",
-            &PatchParams::default(),
-            &Patch::Merge(json!({"data": {"other.txt": "1"}})),
-        )
-        .await
-        .unwrap();
-    tokio::time::timeout(
-        SYNC_TIMEOUT,
-        await_condition(cluster.api::<Pod>(), "lemonade", move |p: Option<&Pod>| {
-            p.is_some_and(|p| {
-                p.annotations().get("l8s.lemonade-server.ai/defaults")
-                    == changed.resource_version().as_ref()
-            })
-        }),
-    )
-    .await
-    .expect("control never told the pod of its ConfigMap's change")
-    .unwrap();
-    // The pod event of that write, which control steps through too.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(refusals(), 1, "control asked again for the same resize");
-    assert!(!control.may_resize(&address, &cluster.node, 1_048_576));
+    .expect("the API server never refused the resize");
 
     cluster
         .api::<ConfigMap>()
@@ -2204,8 +2108,6 @@ async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_cha
     .await
     .expect("control never resized the pod once its need fit")
     .unwrap();
-    assert!(control.may_resize(&address, &cluster.node, 640));
-    assert_eq!(refusals(), 1);
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
