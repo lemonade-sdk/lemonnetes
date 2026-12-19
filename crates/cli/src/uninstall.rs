@@ -34,9 +34,9 @@ use serde_json::json;
 
 use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
-    GATEWAY_ARCHIVE, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV, KERNEL_BEFORE,
-    KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os, RANCHER_DESKTOP_CONTEXT, helm,
-    kubelet_runs,
+    AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, GpuRule, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV,
+    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
+    RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
@@ -132,6 +132,11 @@ pub struct ThisHost {
     pub adopted: bool,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// What holds the place of the udev rule l8s install or join writes to keep amdgpu's
+    /// `enforce_isolation` at 1: only the rule as l8s wrote it is l8s's to remove.
+    pub gpu_isolation_rule: GpuRule,
+    /// This host's amdgpu GPUs.
+    pub gpus: Vec<AmdGpu>,
     /// The time server l8s join set for timesyncd.
     pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
@@ -161,6 +166,11 @@ impl ThisHost {
             TIMESYNCD,
         ]
         .map(|path| os == Os::Linux && root.join(path.trim_start_matches('/')).exists());
+        let gpu_isolation_rule = if os == Os::Linux {
+            GpuRule::at(root)
+        } else {
+            GpuRule::Absent
+        };
         // l8s install records its kubeconfig in config.json; the several-hosts playbook, without
         // it, has KUBECONFIG name l8s's copy of K3s's. A context, as l8s install --no-k3s records,
         // names another cluster, as install's own check takes it.
@@ -184,7 +194,12 @@ impl ThisHost {
             K3s::Agent { present: agent }
         } else if ours || (unsaved && server && before) {
             K3s::Server { present: server }
-        } else if (before || panic_unit) && !server && !agent {
+        } else if (before
+            || panic_unit
+            || (gpu_isolation_rule == GpuRule::Ours && settings.context.is_none()))
+            && !server
+            && !agent
+        {
             K3s::Left
         } else {
             K3s::Elsewhere
@@ -218,6 +233,12 @@ impl ThisHost {
             k3s,
             adopted: settings.file.k3s == Some(K3sOrigin::Adopted),
             panic_unit,
+            gpu_isolation_rule,
+            gpus: if gpu_isolation_rule == GpuRule::Ours {
+                AmdGpu::all(&root.join("sys"))
+            } else {
+                Vec::new()
+            },
             timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
             systemd: root.join("run/systemd/system").exists(),
@@ -273,7 +294,7 @@ impl ThisHost {
 /// The plan for `options` on `here`: on a cluster l8s didn't install, or with K3s kept, the release
 /// and its leftovers; then, to remove K3s's server or agent, K3s, or with it gone, the files l8s
 /// install or join wrote for it, and the kernel's settings as they were.
-pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
+pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Plan, String> {
     let mut steps = if here.has_release(options.keep_k3s) {
         release_steps(here, options, settings)
     } else {
@@ -296,10 +317,14 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
         if present && options.keep_k3s == KeepK3s::Restarted {
             steps.push(Step::Run(Run::root(here.restart())));
         }
-        return Plan(steps);
+        // The K3s server here stays, and other releases' pods on it may still want its GPUs isolated.
+        if here.k3s == (K3s::Server { present: true }) && here.gpu_isolation_rule == GpuRule::Ours {
+            steps.push(Step::GpuIsolationLeft);
+        }
+        return Ok(Plan(steps));
     }
     let (k3s, joined) = match here.k3s {
-        K3s::Elsewhere => return Plan(steps),
+        K3s::Elsewhere => return Ok(Plan(steps)),
         K3s::Server { present: true } => (Run::root([K3S_UNINSTALL]), false),
         K3s::Server { present: false } => (
             Run::root([
@@ -351,6 +376,8 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
     }
+    // A GPU whose setting can't be read stops the uninstall, which keeps the rule, before it removes anything.
+    steps.extend(GpuIsolation::Off.steps(&here.gpus, here.gpu_isolation_rule)?);
     if joined {
         steps.push(Step::JoinFirewall);
         if here.timesyncd {
@@ -364,7 +391,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
     // stops before it finds the host's cleanup still to finish.
     steps.push(Step::Kernel);
     steps.extend(config_steps(here, settings));
-    Plan(steps)
+    Ok(Plan(steps))
 }
 
 /// The files `l8s uninstall` removes from l8s's config directory on `here`: the registry's CA, but
@@ -459,7 +486,7 @@ impl Options {
         if here.edits_registries(options.keep_k3s) {
             here.registries.clone()?;
         }
-        let plan = plan(&here, options, settings);
+        let plan = plan(&here, options, settings)?;
         if dry_run {
             print!("{plan}");
             return Ok(());
@@ -1038,10 +1065,16 @@ mod tests {
 
     use super::*;
     use crate::config::{Dirs, File, Flags};
+    use crate::install::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::plan::golden;
     use serde_json::Value;
 
     use crate::registry::{Existing, REGISTRY_CA, registries_steps};
+
+    /// The plan for a host whose GPU settings all read.
+    fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
+        super::plan(here, options, settings).unwrap()
+    }
 
     /// Settings as l8s install leaves them, with `kubeconfig` in config.json.
     fn settings(kubeconfig: Option<&str>, context: Option<&str>) -> Settings {
@@ -1063,11 +1096,27 @@ mod tests {
         settings(Some("/home/alice/.config/l8s/kubeconfig"), None)
     }
 
-    fn host(k3s: K3s, panic_unit: bool) -> ThisHost {
+    /// A Linux host of `k3s`, with the optional files l8s writes, the unit `--no-panic-reboot` adds
+    /// and the GPU isolation rule, if `optional`.
+    fn host(k3s: K3s, optional: bool) -> ThisHost {
         ThisHost {
             os: Os::Linux,
             k3s,
-            panic_unit,
+            panic_unit: optional,
+            gpu_isolation_rule: if optional {
+                GpuRule::Ours
+            } else {
+                GpuRule::Absent
+            },
+            gpus: if optional {
+                vec![AmdGpu {
+                    device: PathBuf::from("/sys/class/drm/card1/device"),
+                    partitions: Some(Ok(1)),
+                    cleaner: true,
+                }]
+            } else {
+                Vec::new()
+            },
             timesyncd: true,
             registry_ca: true,
             adopted: false,
@@ -1634,6 +1683,28 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn keeping_k3s_it_still_runs_gpu_processes_at_once_again_with_the_release_gone() {
+        for keep_k3s in [KeepK3s::Yes, KeepK3s::Restarted] {
+            let options = Options {
+                keep_k3s,
+                ..Options::default()
+            };
+            // The release's own pods are gone, but another release's may still want them isolated.
+            let kept = plan(&host(SERVER, true), options, &ours());
+            assert_eq!(kept.0.last(), Some(&Step::GpuIsolationLeft), "{kept}");
+            assert!(
+                !kept.to_string().contains("enforce_isolation < [0]"),
+                "{kept}"
+            );
+            for here in [host(SERVER, false), host(K3s::Elsewhere, true)] {
+                let none = plan(&here, options, &settings(None, Some("remote"))).to_string();
+                assert!(!none.contains("GPU isolation"), "{none}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn once_k3s_is_gone_a_rerun_finishes_the_host_files_alone() {
         golden(
             "uninstall-linux-after-k3s",
@@ -1713,6 +1784,77 @@ mod tests {
                 .collect();
             run.run().unwrap();
         }
+    }
+
+    // Only Linux finds K3s.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_install_stopped_after_writing_the_gpu_rule_alone_is_left_to_finish_here() {
+        let root = root("gpu-rule-left", &[]);
+        let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
+        fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        fs::write(&rule, GPU_ISOLATION_UDEV).unwrap();
+        let k3s = |settings: &Settings| ThisHost::this(settings, None, &root).k3s;
+        assert_eq!(k3s(&settings(None, None)), K3s::Left);
+        // A release on another cluster, as --context names, is that cluster's to uninstall.
+        assert_eq!(k3s(&settings(None, Some("remote"))), K3s::Elsewhere);
+        // An admin's rule there is no sign of l8s's.
+        fs::write(&rule, "# the admin's\n").unwrap();
+        assert_eq!(k3s(&settings(None, None)), K3s::Elsewhere);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_gpu_setting_that_can_t_be_read_stops_the_uninstall_before_it_removes_anything() {
+        let mut here = host(SERVER, true);
+        here.gpus[0].partitions = Some(Err("Permission denied".to_owned()));
+        let refused = super::plan(&here, Options::default(), &ours()).unwrap_err();
+        assert!(refused.contains("l8s keeps"), "{refused}");
+    }
+
+    // Only Linux finds K3s.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn it_removes_the_gpu_isolation_rule_install_wrote_and_runs_gpu_processes_at_once_again() {
+        let root = root("gpu-isolation", &[K3S_UNINSTALL, KERNEL_BEFORE]);
+        let device = root.join("sys/class/drm/card1/device");
+        let isolation = device.join("enforce_isolation");
+        fs::create_dir_all(&device).unwrap();
+        fs::write(&isolation, "0\n").unwrap();
+        fs::write(device.join("run_cleaner_shader"), "").unwrap();
+        let amdgpu = root.join("sys/bus/pci/drivers/amdgpu");
+        fs::create_dir_all(&amdgpu).unwrap();
+        std::os::unix::fs::symlink(&amdgpu, device.join("driver")).unwrap();
+        run_as_root(
+            &root,
+            &GpuIsolation::On
+                .steps(&AmdGpu::all(&root.join("sys")), GpuRule::Absent)
+                .unwrap(),
+        );
+        let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
+        assert_eq!(fs::read_to_string(&rule).unwrap(), GPU_ISOLATION_UDEV);
+        assert_eq!(fs::read_to_string(&isolation).unwrap(), "1\n");
+        let here = ThisHost::this(&ours(), None, &root);
+        assert_eq!(
+            here.gpus,
+            [AmdGpu {
+                device,
+                partitions: Some(Ok(1)),
+                cleaner: true,
+            }]
+        );
+        let undone: Vec<Step> = plan(&here, Options::default(), &ours())
+            .0
+            .into_iter()
+            .filter(|step| {
+                matches!(step, Step::Run(run) if run.argv.iter().any(|arg| arg.ends_with("enforce_isolation") || arg == GPU_ISOLATION_RULE))
+            })
+            .collect();
+        assert_eq!(undone.len(), 2, "{undone:?}");
+        run_as_root(&root, &undone);
+        let left = (rule.exists(), fs::read_to_string(&isolation).unwrap());
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(left, (false, "0\n".to_owned()));
     }
 
     // Only Linux finds K3s.
@@ -1863,6 +2005,8 @@ mod tests {
             k3s: K3s::Elsewhere,
             adopted: false,
             panic_unit: false,
+            gpu_isolation_rule: GpuRule::Absent,
+            gpus: Vec::new(),
             timesyncd: false,
             registry_ca: false,
             registries: Ok(None),

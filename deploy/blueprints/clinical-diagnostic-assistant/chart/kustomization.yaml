@@ -1,0 +1,95 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-clinical-diagnostic-assistant
+    releaseName: clinical
+    namespace: bp-clinical
+    valuesFile: values.yaml
+images:
+  - name: registry-1.docker.io/amdenterpriseai/image-aimsb-clinical-diagnostic-assistant-ner
+    newName: l8s-bp-clinical-diagnostic-assistant-ner
+    newTag: "0.2.3"
+  - name: registry-1.docker.io/amdenterpriseai/image-aimsb-clinical-diagnostic-assistant-embedding
+    newName: l8s-bp-clinical-diagnostic-assistant-embedding
+    newTag: "0.2.3"
+# The UI mounts nginx's settings by subPath, which a changed ConfigMap never reaches, so they're generated, named by
+# their hash, and a change rolls the pod. The chart's own ConfigMap, of the same name, goes.
+configMapGenerator:
+  - name: aimsb-cda-clinical-ui-nginx
+    files: [ui.conf]
+patches:
+  - target: {kind: ConfigMap, name: aimsb-cda-clinical-ui-nginx, labelSelector: app.kubernetes.io/managed-by=Helm}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: any
+  - target: {kind: Deployment, name: aimsb-cda-clinical-orchestrator}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+  # Both download public models, so they need no token; HF_HUB_OFFLINE keeps them from reaching Hugging Face once warm.
+  # HF_MODEL_REVISION pins each model to a commit. GLiNER-BioMed's is Hugging Face's safetensors conversion of main.
+  - target: {kind: Deployment, name: aimsb-cda-clinical-ner}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aimsb-cda-clinical-ner
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ner
+                imagePullPolicy: Never
+                env:
+                  - name: HUGGING_FACE_HUB_TOKEN
+                    $patch: delete
+                  - name: HF_HUB_OFFLINE
+                    value: "1"
+                  - name: HF_MODEL_REVISION
+                    value: b4344d38e7acc73bfd88fb48c661582177e7ceb5
+  - target: {kind: Deployment, name: aimsb-cda-clinical-embedding}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aimsb-cda-clinical-embedding
+      spec:
+        template:
+          spec:
+            containers:
+              - name: embedding
+                imagePullPolicy: Never
+                env:
+                  - name: HUGGING_FACE_HUB_TOKEN
+                    $patch: delete
+                  - name: HF_HUB_OFFLINE
+                    value: "1"
+                  - name: HF_MODEL_REVISION
+                    value: 090663c3ae57bf35ffe4d0d468a2a88d03051a4d
+  - target: {kind: Deployment, name: aimsb-cda-clinical-ui}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ui
+                volumeMounts:
+                  - {name: nginx-cache, mountPath: /var/cache/nginx}
+                  - {name: nginx-run, mountPath: /run}
+            volumes:
+              - {name: nginx-cache, emptyDir: {}}
+              - {name: nginx-run, emptyDir: {}}
+  # The chart gives both caches one size; SapBERT is 418 MB, GLiNER-BioMed 1.8 GB.
+  - target: {kind: PersistentVolumeClaim, name: aimsb-cda-clinical-embedding-hf-cache}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 1Gi

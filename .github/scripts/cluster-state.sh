@@ -55,6 +55,10 @@ kubectl -n coder logs deploy/coder --tail=200
 kubectl -n agents describe pods
 kubectl -n open-webui describe pods
 kubectl -n open-webui logs statefulset/open-webui --tail=200
+for ns in $(kubectl get namespaces -o name | sed -n 's#^namespace/\(bp-.*\)#\1#p'); do
+  kubectl -n "$ns" describe pods
+  kubectl -n "$ns" logs -l app --all-containers --prefix --tail=200
+done
 cat .demo/port-forward.log
 kubectl -n monitoring describe pods
 cat "$RUNNER_TEMP/port-forward-perses.log"

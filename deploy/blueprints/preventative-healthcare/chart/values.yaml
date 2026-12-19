@@ -1,0 +1,11 @@
+image:
+  tag: 0.3.1@sha256:208c2592ae2c94a51b4b72d21ec674091d0b1f221b520bc100cddd78479cc9ba
+imagePullPolicy: IfNotPresent
+storage:
+  ephemeral:
+    storageClassName: local-path
+livenessProbe: null
+llm:
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+  model: Qwen3-VL-8B-Instruct-GGUF
