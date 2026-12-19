@@ -31,17 +31,6 @@ pub(crate) const ALLOCATED: &str = "l8s.lemonade-server.ai/memory-allocated";
 /// How often every pod is checked again besides at each change, so a failed write is retried.
 const RETRY: Duration = Duration::from_secs(30);
 
-/// A memory size in MiB as the API server writes a quantity of it: in the largest binary unit that
-/// holds it whole.
-pub(crate) fn quantity(mib: u64) -> String {
-    match mib {
-        0 => "0".to_owned(),
-        _ if mib.is_multiple_of(1 << 20) => format!("{}Ti", mib >> 20),
-        _ if mib.is_multiple_of(1 << 10) => format!("{}Gi", mib >> 10),
-        _ => format!("{mib}Mi"),
-    }
-}
-
 /// Keeps every Lemonade pod in `namespace` in step with its `ConfigMap`, at each change to either
 /// and every `RETRY`. Never ends: a failed watch backs off and starts again.
 pub(crate) async fn tend(client: Client, control: Control) {
@@ -182,7 +171,6 @@ async fn step(
         .annotations()
         .get(MEMORY)
         .and_then(|mib| mib.parse().ok());
-    let wanted = wanted_mib.map(quantity);
     let mut told = serde_json::Map::new();
     let version = config_map.resource_version();
     if let Some(version) = version
@@ -206,7 +194,7 @@ async fn step(
         let short = wanted_mib.is_some_and(|w| allocated_mib.unwrap_or(0) < w);
         draining = control.memory_short(address, short, &listed(&config_map));
     }
-    if wanted.is_some()
+    if wanted_mib.is_some()
         && let Some(allocated) = allocated
         && pod.annotations().get(ALLOCATED) != Some(&allocated)
     {
@@ -244,19 +232,18 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         return;
     };
     let name = pod.name_any();
-    let wanted = quantity(wanted_mib);
+    let wanted = format!("{wanted_mib}Mi");
     let requested = spec
         .containers
         .iter()
         .find(|c| c.name == "lemonade")
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
-        .map(|q| q.0.as_str());
-    if requested == Some(wanted.as_str()) {
+        .and_then(|q| mib(&q.0));
+    if requested == Some(wanted_mib) {
         control.resize_refused(address, wanted_mib, None);
         return;
     }
-    if (draining && requested.and_then(mib) > Some(wanted_mib))
-        || !control.may_resize(address, node, wanted_mib)
+    if (draining && requested > Some(wanted_mib)) || !control.may_resize(address, node, wanted_mib)
     {
         return;
     }
@@ -329,7 +316,7 @@ mod tests {
 
     use k8s_openapi::api::core::v1::Pod;
 
-    use super::{defaults_of, listed, mib, quantity, refusal};
+    use super::{defaults_of, listed, mib, refusal};
     use crate::MemoryRefusal;
 
     #[test]
@@ -367,15 +354,6 @@ mod tests {
         ]}}))
         .unwrap();
         assert_eq!(defaults_of(&unnamed), None);
-    }
-
-    #[test]
-    fn a_size_is_written_as_the_api_server_writes_it() {
-        assert_eq!(quantity(512), "512Mi");
-        assert_eq!(quantity(1536), "1536Mi");
-        assert_eq!(quantity(2048), "2Gi");
-        assert_eq!(quantity(1 << 20), "1Ti");
-        assert_eq!(quantity(0), "0");
     }
 
     #[test]
