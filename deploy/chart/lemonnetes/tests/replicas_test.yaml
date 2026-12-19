@@ -168,6 +168,7 @@ tests:
           recipe: llama-server
           replica:
             image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            args: [--cache-ram, "0"]
             slots: 2
             routes: [/v1/chat/completions]
             devices: {}

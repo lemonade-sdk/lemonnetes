@@ -101,6 +101,9 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and (eq $model.recipe "llama-server") (not (or (hasKey $flags "--cache-ram") (hasKey $flags "-cram"))) }}
+{{- fail (printf "model %s is a llama-server replica: give its replica.args --cache-ram 0, since llama-server keeps a host-memory prompt cache by default, which can restore one conversation into another (llama.cpp issue 27148)" $model.name) }}
+{{- end }}
 {{- end }}
 
 {{- /* "true" when every model in values is a replica, so no Lemonade runs; otherwise empty. A catalog name is never a

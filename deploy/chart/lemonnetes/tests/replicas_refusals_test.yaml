@@ -16,6 +16,7 @@ set:
       recipe: llama-server
       replica: &block
         image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        args: [--cache-ram, "0"]
         slots: 1
         routes: [/v1/chat/completions]
         memoryMiB: 1024
@@ -78,6 +79,23 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "--cache-ram 8192, which can restore one conversation into another"
+
+  - it: refuses a llama-server replica that leaves its host-memory prompt cache on, as llama-server does by default
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, args: ["--parallel", "1"]}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "is a llama-server replica: give its replica.args --cache-ram 0"
+
+  - it: takes the short form of the prompt cache's flag, and leaves another server's flags to it
+    set:
+      models:
+        - {<<: *replica, replica: {<<: *block, args: ["-cram", "0"]}}
+        - {<<: *replica, name: Plasm, recipe: plasm, replica: {<<: *block, args: []}}
+    asserts:
+      - hasDocuments:
+          count: 6
 
   - it: refuses Lemonade's engine settings on a replica's engine
     set:
