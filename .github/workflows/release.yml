@@ -1034,7 +1034,7 @@ jobs:
           Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
           \`\`\`bash
-          "$GITHUB_WORKSPACE/.github/scripts/retry.sh" helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION
+          helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION
           gh attestation verify lemonnetes-$VERSION.tgz --repo lemonade-sdk/lemonnetes \\
             --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v$VERSION
           \`\`\`
