@@ -385,6 +385,18 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* Any resource beyond the CPU, memory, and storage, from any vendor, unless 0 of it, with any sign, may be a GPU. */}}
+{{- $resourceDevice := false }}
+{{- range $section, $names := .Values.resources | default dict }}
+{{- if not (has $section (list "limits" "requests")) }}
+{{- fail (printf "resources.%s isn't passed to Lemonade's container, which gets only resources.requests and resources.limits: give it a GPU with devices, or resources.limits" $section) }}
+{{- end }}
+{{- range $name, $quantity := $names | default dict }}
+{{- if not (or (has $name (list "cpu" "memory" "ephemeral-storage")) (hasPrefix "hugepages-" $name) (regexMatch "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[A-Za-z]*)$" (toString $quantity))) }}
+{{- $resourceDevice = true }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $lemonade := $lemonades }}
 {{- /* A ROCm engine leaves its GPU local memory to a ROCm or Vulkan process running beside it, as findings.md
 measured for each, and an engine's backend can change as it loads, so engines of different labels on a host need
@@ -401,7 +413,8 @@ amdgpu to run one process at a time and clear that memory between them, whatever
 {{- end }}
 {{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
 {{- end }}
-{{- $_ := set $lemonade "isolated" (gt (len $labels) 1) }}
+{{- /* A pod given no device, by devices or resources, can't reach a GPU, so its engines need none of amdgpu's isolation. */}}
+{{- $_ := set $lemonade "isolated" (and (or (not (empty $lemonade.devices)) $resourceDevice) (gt (len $labels) 1)) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
 {{- if $lemonade.isolated }}
 {{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}

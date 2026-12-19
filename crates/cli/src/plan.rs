@@ -36,8 +36,8 @@ use crate::node::Admission;
 use crate::progress::{self, Waiting};
 use crate::status::condition;
 use crate::uninstall::{
-    delete_join_firewall_rules, delete_keys, delete_leftovers, delete_namespace,
-    delete_service_lb_label, pods_first, restore_kernel,
+    delete_join_firewall_rules, delete_keys, delete_leftovers, delete_service_lb_label, pods_first,
+    restore_kernel,
 };
 
 pub const FIELD_MANAGER: &str = "l8s";
@@ -471,7 +471,6 @@ pub enum Kube {
         namespace: String,
         release: String,
     },
-    DeleteNamespace(String),
     /// The label that keeps K3s's load balancer on the server's Node, off that Node.
     ServiceLb,
 }
@@ -594,10 +593,6 @@ impl fmt::Display for Kube {
             Kube::Keys { namespace, release } => write!(
                 f,
                 "delete the gateway's certificate, Secret {namespace}/{release}-gateway-tls or, with cert-manager, its CA, {release}-gateway-ca, and the custom resource definitions of l8s.lemonade-server.ai, with every User and key on the cluster"
-            ),
-            Kube::DeleteNamespace(name) => write!(
-                f,
-                "delete Namespace {name}, if it's there and holds no more than Kubernetes puts in each, its root CA's ConfigMap and its default ServiceAccount"
             ),
             Kube::ServiceLb => write!(
                 f,
@@ -1277,7 +1272,6 @@ impl Kube {
                 models,
             } => delete_leftovers(client, namespace, release, *models).await,
             Kube::Keys { namespace, release } => delete_keys(client, namespace, release).await,
-            Kube::DeleteNamespace(name) => delete_namespace(client, name).await,
             Kube::ServiceLb => delete_service_lb_label(client).await,
             Kube::Lemonades {
                 namespace,

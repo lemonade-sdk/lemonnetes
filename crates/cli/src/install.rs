@@ -322,7 +322,7 @@ pub fn gpu_isolation_note(gpus: &[AmdGpu]) -> Option<String> {
         .map(|gpu| gpu.device.display().to_string())
         .collect();
     (!unable.is_empty()).then(|| format!(
-        "amdgpu offers no enforce_isolation, or no cleaner shader, on {}, so GPU processes there run at once, and Lemonade won't start engines of more than one label on this host: update the kernel and the GPU's firmware",
+        "amdgpu offers no enforce_isolation, or no cleaner shader, on {}, so GPU processes there run at once, and a Lemonade given a GPU won't start engines of more than one label on this host: update the kernel and the GPU's firmware",
         unable.join(", ")
     ))
 }

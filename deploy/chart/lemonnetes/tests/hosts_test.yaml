@@ -239,13 +239,20 @@ tests:
           value: lemonade-lemonade-host-c
           matchMany: true
       # Both engines on host-c, which the cluster admin trusts for finance, so of two labels, and the finance one
-      # still not on host-b.
+      # still not on host-b. host-c's kind gives its pod no GPU, so it needs no GPU isolation.
       - exists:
           path: data["engine-1.json"]
         template: configmap.yaml
         documentSelector:
           path: metadata.name
-          value: lemonade-host-c-defaults-isolated
+          value: lemonade-host-c-defaults
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-host-c
       - equal:
           path: spec.model
           value: lemonade-qwen3-0.6b-884e502f

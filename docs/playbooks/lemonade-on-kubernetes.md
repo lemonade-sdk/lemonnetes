@@ -25,7 +25,7 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 - **K3s,** with WireGuard between hosts and K3s's embedded registry, and AMD's GPU device plugin.
 - **Reboot after a kernel panic.** Like any kubelet, K3s's sets the kernel to reboot about 10 s after a panic or oops ([why](../security.md#the-clusters-own-hardening)). On a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join`, so the host hangs instead until someone resets it.
-- **GPU isolation:** amdgpu's `enforce_isolation`, with the cleaner shader, on each GPU that offers it, and at each boot. A GPU then runs one process at a time and clears its local memory between them ([why](../security.md#threats)). Two engines at once decoded 13.6% less in total on ROCm, and 8.1% less on Vulkan. Lemonade serves more than one label on a host only with it on. `--no-gpu-isolation` turns it off, and removes l8s's udev rule.
+- **GPU isolation:** amdgpu's `enforce_isolation`, with the cleaner shader, on each GPU that offers it, and at each boot. A GPU then runs one process at a time and clears its local memory between them ([why](../security.md#threats)). Two engines at once decoded 13.6% less in total on ROCm, and 8.1% less on Vulkan. A Lemonade given a GPU serves more than one label on a host only with it on. `--no-gpu-isolation` turns it off, and removes l8s's udev rule.
 
 ## Behind a corporate proxy
 
@@ -436,4 +436,4 @@ On a cluster l8s didn't install, and with `--keep-k3s` on one it did:
 - **Rancher Desktop, on Windows:** Reset Kubernetes, on its Troubleshooting page, removes the rest.
 - **agent-sandbox, with tools:** `kubectl delete -f agent-sandbox.yaml` removes it and its namespace, `agent-sandbox-system`.
 
-With both `--remove-models` and `--remove-keys`, it deletes the `lemonade` namespace too, once nothing else is in it.
+It keeps the `lemonade` namespace, as `helm uninstall` does, and says how to delete it: `kubectl delete namespace lemonade`.
