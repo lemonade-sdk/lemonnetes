@@ -1413,21 +1413,23 @@ jobs:
           fi
           grep -F "this pod has no GPU's render node" <<< "$said"
 
-      # A Strix Halo's render node and KFD topology stand in for the GPU, so the entrypoint goes on to the model's files.
+      # A Strix Halo's render node and KFD topology stand in for the GPU, so the entrypoint goes on to the model's files. The
+      # topology goes over /sys/class, which every host has, since a runner has no /sys/class/kfd to mount on.
       - name: It serves its model's pinned files alone, though the snapshot holds another GGUF
         run: |
           fake=$RUNNER_TEMP/plasm-files
-          mkdir -p "$fake/nodes/0" "$fake/nodes/1" "$fake/snap/Q2_K" "$fake/snap/UD-Q4_K_M"
-          echo 0 > "$fake/nodes/0/gpu_id"
-          echo 1 > "$fake/nodes/1/gpu_id"
-          printf 'drm_render_minor 128\ngfx_target_version 110501\n' > "$fake/nodes/1/properties"
+          nodes=$fake/class/kfd/kfd/topology/nodes
+          mkdir -p "$nodes/0" "$nodes/1" "$fake/snap/Q2_K" "$fake/snap/UD-Q4_K_M"
+          echo 0 > "$nodes/0/gpu_id"
+          echo 1 > "$nodes/1/gpu_id"
+          printf 'drm_render_minor 128\ngfx_target_version 110501\n' > "$nodes/1/properties"
           : > "$fake/render"
           for file in Q2_K/m-Q2_K-00001-of-00001.gguf UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf UD-Q4_K_M/m-UD-Q4_K_M-00002-of-00002.gguf; do
             echo "$file" > "$fake/snap/$file"
           done
           chmod -R a+rX "$fake"
           traced=$(timeout 120 docker run --rm --read-only --network none --tmpfs /tmp:mode=1777 -v "$fake/render:/dev/dri/renderD128:ro" \
-            -v "$fake:/sys/class/kfd/kfd/topology:ro" -v "$fake/snap:/models/snap:ro" -e L8S_MODEL_DIR=/models/snap \
+            -v "$fake/class:/sys/class:ro" -v "$fake/snap:/models/snap:ro" -e L8S_MODEL_DIR=/models/snap \
             -e "L8S_MODEL_FILES=UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf UD-Q4_K_M/m-UD-Q4_K_M-00002-of-00002.gguf" \
             -e L8S_MODEL=m -e L8S_PORT=8080 --entrypoint sh l8s-plasm:ci -x /opt/plasm/entrypoint.sh 2>&1 || true)
           if ! grep -qF -- "--gguf /models/snap/UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf " <<< "$traced" || grep -qF Q2_K <<< "$traced"; then
