@@ -3327,6 +3327,8 @@ jobs:
         include:
           - playbook: preventative-healthcare
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > campaign.json'
+            # A key a nightly leg uses, which actionlint reads in this job's matrix too.
+            diagnose: ""
             values: .llm.model
             # Qwen3-0.6B picked no agent to speak, and returned no criteria.
             model: Qwen3-4B-Instruct-2507-GGUF
@@ -3387,27 +3389,6 @@ jobs:
               jq -e '.[0] | contains("RECOMMENDATION FOR AMD") and test("\\b(BUY|SELL|HOLD)\\b")' analysis.json &&
               jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not) and test("risk"; "i")' chat.json
             summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json
-          - playbook: agentic-testing
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
-            values: .llm.model
-            model: Qwen3-4B-Instruct-2507-GGUF
-            # Its playbook adds this to the shared step's l8s connect, for the browser.
-            connect: --internet
-            # Its second step's request was 7,579 tokens, past the CPU's 4,096 per slot.
-            install: |
-              models: [Qwen3-4B-Instruct-2507-GGUF]
-              engineParallel: 1
-              engines:
-                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
-            # Qwen3-4B answers PASS without the browser reaching the result, so the check asserts what the browser and the agent did.
-            check: >-
-              jq -e '.results[0].status == "completed" and (.pytest | test("def test_"))' testing.json &&
-              grep -q 'Page Title: AMD - Wikipedia' testing.log
-            summary: jq -r '"\(.results[0].iterations) steps, verdict \(.results[0].result | split("\n")[0])"' testing.json
-            # What the agent and the browser saw, when the browser opened no page.
-            diagnose: >-
-              grep -i -e error -e 'Page URL' -e 'Page Title' testing.log | tail -n 40;
-              kubectl -n bp-testing logs deploy/aimsb-agentic-testing-at-playwright-mcp --tail 100
           - playbook: autogen-studio
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
@@ -3452,18 +3433,6 @@ jobs:
               grep -q 'refused: the audit database /nowhere/audit.db' leg.log &&
               grep -q '^503 ' leg.log
             summary: jq -rs '"\(map(select(.event == "llm.request")) | length) model calls and \(map(select(.event == "axis.toolcall")) | length) commands in the audit"' audit.ndjson
-          - playbook: clinical-diagnostic-assistant
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $bundle > bundle.json'
-            values: .pipeline.llmModel
-            model: Gemma-3-4b-it-GGUF
-            # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
-            connect: --internet
-            check: >-
-              jq -e '.resourceType == "Bundle" and ([.entry[].resource | select(.resourceType == "RiskAssessment")] | length > 0)' bundle.json &&
-              jq -e '.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion | test("lyme"; "i")' bundle.json
-            summary: >-
-              jq -r '"\([.entry[].resource | select(.resourceType == "RiskAssessment")] | length) diagnoses,
-              \(.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion)"' bundle.json
           - playbook: chat
             model: Qwen3-0.6B-GGUF
             # alice's key is at finance, so an engine serves that tag.
@@ -3613,7 +3582,7 @@ jobs:
   blueprints-nightly:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU, nightly
     needs: [build, lint, helm3, comment-slop]
-    # Nightly only: its podcast took 17 minutes on a 32-core host, past a pull request's 20 for a whole leg on a runner.
+    # Nightly only: each leg here takes longer on a runner than a pull request's 20 minutes for a whole leg.
     if: ${{ inputs.full && !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -3621,6 +3590,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Its podcast took 17 minutes on a 32-core host.
           - playbook: pdf-to-podcast
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > status.json; ConvertTo-Json -Depth 100 -InputObject $transcript > transcript.json'
             file: chart/values.yaml
@@ -3646,6 +3616,41 @@ jobs:
               jq -e '.steps[] | select(.step_name == "final_json") | .response | fromjson | .dialogue | length > 3 and all(.[]; .text | length > 0)' transcript.json &&
               grep -q "MPEG ADTS, layer III" < <(file podcast.mp3)
             summary: jq -r '.steps[] | select(.step_name == "final_json") | .response | fromjson | "\(.dialogue | length) lines of dialogue"' transcript.json
+          # Its leg took 20.2 minutes on a runner.
+          - playbook: agentic-testing
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # Its playbook adds this to the shared step's l8s connect, for the browser.
+            connect: --internet
+            # Its second step's request was 7,579 tokens, past the CPU's 4,096 per slot.
+            install: |
+              models: [Qwen3-4B-Instruct-2507-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
+            # Qwen3-4B answers PASS without the browser reaching the result, so the check asserts what the browser and the agent did.
+            check: >-
+              jq -e '.results[0].status == "completed" and (.pytest | test("def test_"))' testing.json &&
+              grep -q 'Page Title: AMD - Wikipedia' testing.log
+            summary: jq -r '"\(.results[0].iterations) steps, verdict \(.results[0].result | split("\n")[0])"' testing.json
+            # What the agent and the browser saw, when the browser opened no page.
+            diagnose: >-
+              grep -i -e error -e 'Page URL' -e 'Page Title' testing.log | tail -n 40;
+              kubectl -n bp-testing logs deploy/aimsb-agentic-testing-at-playwright-mcp --tail 100
+          # Its leg took 25.6 minutes on a runner.
+          - playbook: clinical-diagnostic-assistant
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $bundle > bundle.json'
+            values: .pipeline.llmModel
+            model: Gemma-3-4b-it-GGUF
+            # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
+            connect: --internet
+            check: >-
+              jq -e '.resourceType == "Bundle" and ([.entry[].resource | select(.resourceType == "RiskAssessment")] | length > 0)' bundle.json &&
+              jq -e '.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion | test("lyme"; "i")' bundle.json
+            summary: >-
+              jq -r '"\([.entry[].resource | select(.resourceType == "RiskAssessment")] | length) diagnoses,
+              \(.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion)"' bundle.json
     env: *blueprint-env
     steps: *blueprint-steps
 
