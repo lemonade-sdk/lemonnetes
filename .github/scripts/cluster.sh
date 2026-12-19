@@ -98,7 +98,7 @@ case "$flavor" in
   rke2)
     fetch "https://raw.githubusercontent.com/rancher/rke2/v1.37.2+rke2r1/install.sh" \
       42983c86d1da64a92061d83afb57630cedd69241989f1b0673f3db6c3d92ee6b "$RUNNER_TEMP/rke2-install.sh"
-    sudo INSTALL_RKE2_VERSION=v1.37.2+rke2r1 sh "$RUNNER_TEMP/rke2-install.sh"
+    sudo CURL_HOME="$(cd "$(dirname "$0")/../curl" && pwd)" INSTALL_RKE2_VERSION=v1.37.2+rke2r1 sh "$RUNNER_TEMP/rke2-install.sh"
     # RKE2's control plane requests 2,176 MiB of memory by default, which leaves a 16 GB runner no room to grow Lemonade's.
     sudo install -d -m 755 /etc/rancher/rke2
     printf '%s\n' control-plane-resource-requests: '  - kube-apiserver-memory=256Mi' '  - etcd-memory=128Mi' \
