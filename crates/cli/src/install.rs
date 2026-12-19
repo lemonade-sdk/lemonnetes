@@ -213,6 +213,19 @@ pub const K3S_CURL_HOME: &str = "/etc/rancher/k3s/l8s-curl";
 /// script doesn't ask for itself: a transfer under 1 KiB/s for 20 s stops, and is tried again.
 const CURL_RETRIES: &str =
     "retry = 5\nretry-all-errors\nconnect-timeout = 20\nspeed-limit = 1024\nspeed-time = 20\n";
+
+/// `CURL_RETRIES` as flags, for l8s's own downloads.
+const CURL_RETRY_FLAGS: [&str; 9] = [
+    "--retry",
+    "5",
+    "--retry-all-errors",
+    "--connect-timeout",
+    "20",
+    "--speed-limit",
+    "1024",
+    "--speed-time",
+    "20",
+];
 /// The Secret holding a proxy's URL with its password, which the chart's Jobs read.
 const PROXY_SECRET: &str = "l8s-proxy";
 /// What a host running K3s always reaches directly: itself; the private ranges, which hold the LAN
@@ -1458,16 +1471,19 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
         .dirs
         .cache
         .join(format!("amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"));
-    let fetch = Run::new([
-        "curl".to_owned(),
-        "-fsSL".to_owned(),
-        "--create-dirs".to_owned(),
-        "-o".to_owned(),
-        archive.display().to_string(),
-        format!(
-            "https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-{DEVICE_PLUGIN_VERSION}/amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"
-        ),
-    ]);
+    let fetch = Run::new(
+        ["curl", "-fsSL"]
+            .into_iter()
+            .chain(CURL_RETRY_FLAGS)
+            .chain(["--create-dirs", "-o"])
+            .map(str::to_owned)
+            .chain([
+                archive.display().to_string(),
+                format!(
+                    "https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-{DEVICE_PLUGIN_VERSION}/amd-gpu-{DEVICE_PLUGIN_VERSION}.tgz"
+                ),
+            ]),
+    );
     let install = helm(
         installed,
         [
@@ -2289,27 +2305,15 @@ pub fn k3s_steps(
 ) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
     let mut steps = vec![Step::Run(Run::new(
-        [
-            "curl",
-            "-fsSL",
-            "--retry",
-            "5",
-            "--retry-all-errors",
-            "--connect-timeout",
-            "20",
-            "--speed-limit",
-            "1024",
-            "--speed-time",
-            "20",
-            "--create-dirs",
-            "-o",
-        ]
-        .map(str::to_owned)
-        .into_iter()
-        .chain([
-            script.display().to_string(),
-            format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
-        ]),
+        ["curl", "-fsSL"]
+            .into_iter()
+            .chain(CURL_RETRY_FLAGS)
+            .chain(["--create-dirs", "-o"])
+            .map(str::to_owned)
+            .chain([
+                script.display().to_string(),
+                format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
+            ]),
     ))];
     steps.extend(before);
     steps.push(root_file(
@@ -3276,6 +3280,54 @@ mod tests {
         });
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, b"k3s");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_device_plugin_s_chart_download_retries_an_answer_that_failed() {
+        use std::io::Write as _;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for (status, body) in [("504 Gateway Timeout", ""), ("200 OK", "chart")] {
+                let mut reader = requested(listener.accept().unwrap().0);
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("l8s-plugin-fetch-{}", std::process::id()));
+        let installed = linux_settings(local_chart());
+        let Some(Step::Kube(Kube::DevicePlugin(plugin))) =
+            device_plugin_steps(&installed, true).into_iter().next()
+        else {
+            panic!("no device plugin step")
+        };
+        // The plan's own download, to here, from the server above.
+        let archive = dir.join("amd-gpu.tgz");
+        let argv: Vec<String> = plugin
+            .fetch
+            .argv
+            .iter()
+            .map(|arg| match arg {
+                url if url.starts_with("https://") => {
+                    format!("http://127.0.0.1:{port}/amd-gpu.tgz")
+                }
+                path if *path == plugin.archive.display().to_string() => {
+                    archive.display().to_string()
+                }
+                other => other.clone(),
+            })
+            .collect();
+        let fetched = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+        let got = fs::read_to_string(&archive);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(fetched.status.success(), "{fetched:?}");
+        assert_eq!(got.unwrap(), "chart");
+        server.join().unwrap();
     }
 
     #[cfg(target_os = "linux")]
