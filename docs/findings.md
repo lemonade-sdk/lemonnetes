@@ -49,7 +49,7 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 
 - **Device:** the Strix Halo's GPU; the arithmetic holds on any device.
 - **Evidence:** at 16-bit precision, the KV cache takes 144 KiB per token on Qwen3-4B (36 layers, 8 key-value heads, head size 128) and 96 KiB on Qwen3-30B-A3B (48 layers, 4 heads, 128) (derived). At 8,192 tokens, a Qwen3-4B engine took 3,517–3,947 MiB of GTT over four loads, and a Qwen3-30B-A3B engine 18,320 and 18,412 MiB over two. The 262,144-token engine above fits: 262,144 × 144 KiB = 36,864 MiB, plus the 2,382 MiB file, is 39,246 of its 40,155 MiB (derived).
-- **At agent lengths (derived):** a 68,000-token conversation, Copilot's median agent call ([section 7](#7-what-do-real-chat-and-agent-workloads-look-like)), needs 9.3 GiB on Qwen3-4B and 6.2 GiB on Qwen3-30B-A3B; 122,100 tokens need 16.8 and 11.2 GiB.
+- **At agent lengths (derived):** a 68,000-token conversation, Copilot's median agent call ([section 7](#7-what-do-real-agent-workloads-look-like)), needs 9.3 GiB on Qwen3-4B and 6.2 GiB on Qwen3-30B-A3B; 122,100 tokens need 16.8 and 11.2 GiB.
 - **Conditions:** llama.cpp b12109 with `-ngl 99 --load-mode mmap -c 8192`, and Lemonade v2026.47.1 at `ctx_size` 8,192; one measurement per load; 16-bit KV cache only.
 - **Grade:** one session for the loads; derived for the rest.
 
@@ -191,7 +191,7 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 
 - **Evidence:** with `cache_prompt: false`, reading a turn's prompt took 2,527 ms at 3,955–4,581 tokens, 5,907 ms at 7,935–8,456, and 17,693 ms at 16,976–17,606; with the cache, 54.4, 70.4, and 100.8 ms (n = 10 turns each), so 46, 84, and 176 times as long without (derived). Through Lemonade, a repeated 1,995-token prompt's first token came in 16 ms with the cache and 1.03 s without. In the prototype, 16 agent sessions of 4 turns sharing one long system prompt ran at 58.5 tok/s in total with the cache and 44.5 without (−24%, derived), and 78.3 tok/s with each session sent back to its last slot.
 - **Conditions:** llama-server b12109, `-np 4 --kv-unified -c 81920`, Qwen3-4B, flash attention and batch sizes at the build's defaults, two conversations over four slots; Lemonade v2026.47.1 passed `cache_prompt` through. Prototype: 2026-11-18, Lemonade 2026.47.1 on Vulkan, Qwen3-30B-A3B Q4_0, 4 slots, unified KV cache, no pauses or tool calls between requests, 86.9% of prompt tokens cacheable, two interleaved runs per configuration, combined in a way not recorded.
-- **Limits:** only prompt reading was timed, without answer lengths. Published agent calls carry 68K–122K prompt tokens ([section 7](#7-what-do-real-chat-and-agent-workloads-look-like)), past these lengths; the prototype's load is heavier and more cacheable than published pacing.
+- **Limits:** only prompt reading was timed, without answer lengths. Published agent calls carry 68K–122K prompt tokens ([section 7](#7-what-do-real-agent-workloads-look-like)), past these lengths; the prototype's load is heavier and more cacheable than published pacing.
 - **Grade:** one session; prototype for the agent sessions.
 
 ### Each label's engine holds its own copy of the model's weights
@@ -520,17 +520,7 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - **Limits:** wake-ups over 1 ms late rose with the weight in all 5 blocks, from 0.17–0.37% to 0.59–0.70% of samples, for unknown reasons. The weighted 99th percentile, 3.09–3.12 ms in every block, matches the scheduler's default time slice for 32 CPUs (0.75 ms × 4), a hypothesis. A synthetic probe stood in for real applications, 1 ms isn't a perception threshold, and the owner's GPU use wasn't tested.
 - **Grade:** replicated.
 
-## 7. What do real chat and agent workloads look like?
-
-### People driving coding agents leave the model idle for 71.4% to 97.1% of a session, and agents call it one request at a time
-
-- **Device:** cloud model APIs and a public inference service.
-- **Evidence:**
-  - FreeInference: the user was idle 49.1% of session time, tools ran 22.3%, and the model decoded 18.3% and read prompts 10.3% (means over sessions); 6.8% of sessions used subagents, and 79.5% of fan-outs spawned one child. TraceLab: 92.3% human thinking, 4.8% tools, 3.3% model generation.
-  - GitHub Copilot's coding agent: model calls 1.2 s apart at the median within a turn (95th percentile 37 s) and 172 s across turns (95th percentile 4,500 s); tool calls 166 ms at the median and 79 s at the 99th percentile; 1.15 model calls in flight in the median turn (90th percentile 1.4); 93% of tool batches a single call.
-- **Conditions:** FreeInference: a provider's trace of human-driven coding-agent sessions on a public service, 3.5 months, 13 harnesses. TraceLab: 43 developers' own Claude Code and Codex logs, 4,265 sessions. Copilot: the first week of June 2026, 13.5 million sessions, US regions, from the paper's first version, cited throughout.
-- **Limits:** no study reports one team's arrivals or one person's requests in flight.
-- **Grade:** published: Nixon et al., "From Requests to Sessions" (FreeInference), Zenodo, 2026-11-03; Zhu et al., "TraceLab", arXiv 2606.30560; Liu et al., "Agentic Coding in the Wild", arXiv 2608.00101v1.
+## 7. What do real agent workloads look like?
 
 ### Agent calls carry 56,210 to 122,100 prompt tokens at the median, and most of each prompt repeats the previous call's
 
@@ -539,32 +529,13 @@ Each label gets its own engines, sharing the prompt cache only within the label 
   - Copilot's median call sent 68K prompt tokens, 63K from the provider's cache, and got 247 back, in a median session of 15 calls; from one public day (2026-06-04, 55,143 sessions) we computed 56,210 prompt tokens (47,205 cached), 175 output tokens, and 11 calls per session. In Copilot, 7.8% of sessions compacted, holding 44.2% of tokens, and the next call lost a median 66.1% of its hit rate.
   - FreeInference's median request had 122.1K input tokens, 493 uncached, and 222 output tokens; its hit rate was 97.2% after a tool ran, 84% after user idle time, and 19% after more than an hour. Replayed through a simulated cache, 15-minute retention left 58.6% more new prefill than a cache that never evicts, 30 minutes 34%, 1 hour 21%, and 1 day about 1%, with 1 hour needing 2.1 times the storage of 15 minutes.
   - In TraceLab, 95.7% of input tokens came from providers' caches.
+- **Conditions:** FreeInference: a provider's trace of human-driven coding-agent sessions on a public service, 3.5 months, 13 harnesses. TraceLab: 43 developers' own Claude Code and Codex logs, 4,265 sessions. Copilot: the first week of June 2026, 13.5 million sessions, US regions, from the paper's first version.
 - **Limits:** providers retain caches 5 minutes to 1 hour, so these hit rates understate a session's reuse.
-- **Grade:** published (as above), plus our computation from Copilot's public data (GitHub Copilot Coding Agent Traces, Azure Public Dataset).
-
-### Published chat is sparse and short, follows the working day, and comes mostly from a few users
-
-- **Device:** cloud services and organizations' own chat services.
-- **Evidence:**
-  - BurstGPT's ChatGPT conversation service averaged 0.016 requests a second over 231 days, at a provider with over 3,000 users across conversation and API services (our computation from the v2.0 release; the paper's 0.019 matches only its first, 61-day file). In its one file with conversation IDs (110 days, 55,920 conversations), 75.4% had four requests or fewer, 131 s apart at the median. Chat ran at 4.1 requests an hour at 06:00 and 203.1 at 16:00 (our computation).
-  - Median prompts were 448 tokens (ChatGPT) and 654 (GPT-4) in conversation logs, and 229 and 568 in API logs; median answers 168 and 319, and 12 and 44.
-  - Copilot's agent activity peaked by day at 4–5 times its overnight baseline (US regions).
-  - The busiest 20% of users consumed 69.4% of tokens in a hospital's employee chatbot (InternalGPT) and 61.9% in a health system's (Scout).
-  - Prompt reuse is short-lived and mostly within one user. In Alibaba's consumer-chat trace, an unlimited cache hit 62%, 80% of reuses came within 10 minutes, and reuse between users was low ("users tend to customize their own system prompts"); its business-API trace hit 54%, 80% within 10 seconds. On Chutes, 99% of reuse, per user and model, came within 15 minutes, over a period not stated. Anthropic and OpenAI share prompt caches only within an organization or workspace; an ICML 2025 audit found caches shared across users at seven API providers, OpenAI's text-embedding-3-small API among them, since patched.
-- **Limits:** no public trace comes from a self-hosted team of tens to hundreds, or reports one person's requests in flight. That a label-wide cache keeps most of the reuse is our inference.
-- **Grade:** published (BurstGPT, InternalGPT, and Scout; "KVCache Cache in the Wild", Alibaba's traces, two weeks, with results from one representative day each; "A Year in LLM Serving", Chutes; the providers' documentation, read 2026-12-01; Gu et al., "Auditing Prompt Caching in Language Model APIs", ICML 2025), plus our computation from BurstGPT's public data.
+- **Grade:** published: Nixon et al., "From Requests to Sessions" (FreeInference), Zenodo, 2026-11-03; Zhu et al., "TraceLab", arXiv 2606.30560; and Liu et al., "Agentic Coding in the Wild", arXiv 2608.00101v1; plus our computation from Copilot's public data (GitHub Copilot Coding Agent Traces, Azure Public Dataset).
 
 ## 8. What does Lemonnetes add, or cost, compared with running Lemonade alone?
 
 Lemonnetes's additions over Lemonade (a key per person bound to one label, routing by its exact label, refusal of clients' cache and slot controls, and revocation) are design ([design.md](design.md#the-gateway)), checked by randomized concurrency tests of control's routing and revocation; in the prototype, a conversation with a forged routing header reached only its label's trusted engine, 20 of 20. [Section 3](#3-what-does-keeping-labels-apart-cost) measures their cost; below, the gateway's and Kubernetes'.
-
-### The prototype's gateway held 24 MiB of memory at idle, beside 1.4 GiB for Kubernetes itself
-
-- **Device:** Strix Halo hosts; memory and CPU only.
-- **Evidence:** the prototype's gateway, control in its process, held 24 MiB resident at idle, and in another run, serving two engines, idled at 15.5m of CPU and 24.1 MiB over 60 s. The K3s server process held 860 MiB, at 8% of a core averaged since start; with containerd and its shims, K3s held 1.4 GiB, as the source rounds it. An idle Lemonade server (v2026.48.3, CPU only, no model) held 26 MiB and 0.05% of the CPU. In a later two-host run (2026-11-20, one idle working-set sample), kube-prometheus-stack 93.4.1 with the Perses dashboard chart 0.24.0 held 253 MiB across both hosts, Prometheus 92 MiB of it, all admitted by restricted Pod Security.
-- **Conditions:** 2026-11-19, K3s v1.37.2+k3s1, the engine idle; resident memory from `ps`, one sample each; the Lemonade sample from a second Strix Halo.
-- **Limits:** resident memory, not proportional set size; the prototype's gateway, not the release's; Coder's footprint unmeasured.
-- **Grade:** prototype.
 
 ### On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed request's first event, TLS handshake included
 
