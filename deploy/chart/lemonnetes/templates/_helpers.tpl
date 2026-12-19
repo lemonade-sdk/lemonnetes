@@ -1625,7 +1625,7 @@ kubernetes.io/hostname among them, to the server's, and zot holds every image ho
 {{- with .Values.registry.address }}
 {{- $port := regexFind "[0-9]+$" . }}
 {{- $listens := toString (int $.Values.zot.service.nodePort) }}
-{{- if ne $port $listens }}
+{{- if and (ne $port $listens) (or (eq $.Values.zot.service.type "NodePort") (ne $port (toString (int $.Values.zot.service.port)))) }}
 {{- fail (printf "registry.address, %s, names port %s, but zot would listen on zot.service.nodePort, %s: every host's registries.yaml pulls from the address, so keep the hosts' port with zot.service.nodePort: %s in your values (l8s install --values <file>, or Helm's --set zot.service.nodePort=%s); the chart's default was 30500 before it moved where random node ports don't reach" . $port $listens $port $port) }}
 {{- end }}
 {{- end }}

@@ -58,6 +58,14 @@ tests:
       - failedTemplate:
           errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050"
 
+  - it: leaves a LoadBalancer registry on the port its Service names
+    template: registry.yaml
+    set:
+      registry.address: registry.example:5000
+      zot.service.type: LoadBalancer
+    asserts:
+      - notFailedTemplate: {}
+
   - it: leaves a ClusterIP registry on the port its Service names
     template: registry.yaml
     set:
