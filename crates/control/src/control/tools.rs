@@ -155,10 +155,8 @@ impl Control {
                     server.service.name, server.port, server.path
                 )},
             }));
-            let approved: Vec<String> = Label::new(&tool.spec.approved_for)
-                .tags()
-                .map(|t| t.as_str().to_owned())
-                .collect();
+            let approved = Label::new(&tool.spec.approved_for);
+            let approved: Vec<&str> = approved.tags().collect();
             let receives = if tool.spec.capabilities.internet || approved.is_empty() {
                 format!("{tags} == \"\"")
             } else {

@@ -450,14 +450,11 @@ impl Control {
             .host_kind
             .iter()
             .flat_map(|kind| {
-                std::iter::once((HOST_KIND_LABEL.to_owned(), kind.clone())).chain(label.tags().map(
-                    |tag| {
-                        (
-                            format!("{TAG_LABEL_PREFIX}{}", tag.as_str()),
-                            "true".to_owned(),
-                        )
-                    },
-                ))
+                std::iter::once((HOST_KIND_LABEL.to_owned(), kind.clone())).chain(
+                    label
+                        .tags()
+                        .map(|tag| (format!("{TAG_LABEL_PREFIX}{tag}"), "true".to_owned())),
+                )
             })
             .collect();
         let fields = |sampling| match serde_json::to_value(sampling) {
