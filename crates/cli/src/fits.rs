@@ -1244,6 +1244,65 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_switch_to_a_variant_or_to_a_file_s_full_name_counts_only_what_s_new() {
+        let settings = Settings::resolve(
+            Flags {
+                chart: Some(chart().display().to_string()),
+                ..Flags::default()
+            },
+            File::default(),
+            Dirs {
+                config: PathBuf::new(),
+                cache: PathBuf::new(),
+            },
+        );
+        let catalog = models::catalog(&settings).unwrap();
+        // On a GPU, where the catalog serves Gemma-4-26B-A4B-it.
+        let release = |entries: Value| {
+            let set = format!("models={entries}");
+            let gpu = [
+                "--set",
+                "backend=auto",
+                "--set-json",
+                r#"devices={"amd.com/gpu":1}"#,
+            ];
+            let gpu = gpu.into_iter().chain([
+                "--set",
+                "gpuMemoryMiB=64000",
+                "--set-json",
+                "deviceGroups=[992]",
+            ]);
+            let manifests = rendered(
+                &chart(),
+                &gpu.chain(["--set-json", set.as_str()]).collect::<Vec<_>>(),
+            );
+            let values = serde_json::json!({ "models": entries });
+            (manifests, values)
+        };
+        let switched = |(now, values): &(Vec<Value>, Value),
+                        (before, deployed): &(Vec<Value>, Value)| {
+            let (added, kept) =
+                adding_and_kept(now, &declared(values, &catalog), before, deployed, &catalog);
+            (added >> 20, kept >> 20)
+        };
+        // Gemma-4-26B-A4B-it-GGUF to its MTP variant: the draft alone is new, and nothing goes.
+        let base = release(serde_json::json!(["Gemma-4-26B-A4B-it-GGUF"]));
+        let mtp = release(serde_json::json!(["Gemma-4-26B-A4B-it-MTP-GGUF"]));
+        assert_eq!(switched(&mtp, &base), (17741 - 17301, 0));
+        // A checkpoint's variant alias, then the same file by its full name.
+        let qwen = |checkpoint: &str| {
+            serde_json::json!([{"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365,
+                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
+                "checkpoints": {"main": {"checkpoint": checkpoint, "files": {
+                    "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}}])
+        };
+        let alias = release(qwen("unsloth/Qwen3-0.6B-GGUF:Q4_0"));
+        let full = release(qwen("unsloth/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q4_0.gguf"));
+        assert_eq!(switched(&full, &alias), (0, 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_model_pinned_to_another_revision_downloads_again() {
         let pinned = |revision: String| {
             let entry = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": 365,
