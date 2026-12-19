@@ -4,9 +4,15 @@ import json
 import pathlib
 import subprocess
 
+import pytest
 from test_kubectl import NOWHERE
+from test_redact import BASH
 
 DEMO = pathlib.Path(__file__).parent.parent / "deploy" / "coder" / "demo.sh"
+pytestmark = pytest.mark.skipif(
+    BASH is None,
+    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
+)
 
 
 def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(
@@ -20,7 +26,7 @@ def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(
     (workspace / "Dockerfile").write_text("FROM scratch\n")
     (workspace / "check.sh").write_text("")
     ran = subprocess.run(
-        ["bash", DEMO, "--distribution", "kind", "--workspace", workspace],
+        [BASH, str(DEMO), "--distribution", "kind", "--workspace", str(workspace)],
         cwd=tmp_path,
         capture_output=True,
         text=True,
