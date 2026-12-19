@@ -48,7 +48,7 @@ pub struct App {
 impl App {
     pub fn new(snapshot: Snapshot, zone: TimeZone, now: Timestamp) -> Self {
         let mut app = Self {
-            snapshot: Snapshot::default(),
+            snapshot: snapshot.clone(),
             trace: Trace::default(),
             frame: 0,
             compact: false,
@@ -751,7 +751,7 @@ mod tests {
             ],
             people: people(),
             problems: Vec::new(),
-            gateways: BTreeSet::from([POD.to_owned()]),
+            gateways: Ok(BTreeSet::from([POD.to_owned()])),
         }
     }
 

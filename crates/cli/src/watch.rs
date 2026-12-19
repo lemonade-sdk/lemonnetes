@@ -480,14 +480,14 @@ impl Engine {
 }
 
 /// What a refresh read: the hosts, the engines, the people by UID, and why any is unknown.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub hosts: Vec<Host>,
     pub engines: Vec<Engine>,
     pub people: BTreeMap<String, String>,
     pub problems: Vec<String>,
-    /// The gateway's running pods, whose logs the watch follows.
-    pub gateways: BTreeSet<String>,
+    /// The gateway's running pods, whose logs the watch follows, or why they're unknown.
+    pub gateways: Result<BTreeSet<String>, String>,
 }
 
 impl Snapshot {
@@ -564,13 +564,12 @@ impl Snapshot {
                     .collect()
             },
         );
-        let gateways = gateways.map_or_else(
-            |e| {
-                problems.push(format!("Gateway: unknown, listing its pods: {e}"));
-                BTreeSet::new()
-            },
-            |pods| pods.items.iter().map(ResourceExt::name_any).collect(),
-        );
+        let gateways = gateways
+            .map(|pods| pods.items.iter().map(ResourceExt::name_any).collect())
+            .map_err(|e| e.to_string());
+        if let Err(e) = &gateways {
+            problems.push(format!("Gateway: unknown, listing its pods: {e}"));
+        }
         Self {
             hosts,
             engines,
@@ -681,9 +680,11 @@ impl Watcher {
                 }
             }
             Message::Snapshot(snapshot, now) => {
-                self.app.trace.lose(&snapshot.gateways, now);
-                for pod in &snapshot.gateways {
-                    drop(self.follow(pod, Some(self.started)));
+                if let Ok(gateways) = &snapshot.gateways {
+                    self.app.trace.lose(gateways, now);
+                    for pod in gateways {
+                        drop(self.follow(pod, Some(self.started)));
+                    }
                 }
                 self.app.refresh(*snapshot);
             }
@@ -710,13 +711,16 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let started = Timestamp::now();
     let first = Snapshot::read(client.clone(), settings).await;
-    if first.gateways.is_empty() {
-        return Err(format!(
-            "no gateway pod runs in {}; l8s status says why",
-            settings.namespace
-        ));
-    }
-    let gateways = first.gateways.clone();
+    let gateways = match &first.gateways {
+        Ok(gateways) if !gateways.is_empty() => gateways.clone(),
+        Ok(_) => {
+            return Err(format!(
+                "no gateway pod runs in {}; l8s status says why",
+                settings.namespace
+            ));
+        }
+        Err(e) => return Err(format!("listing the gateway's pods: {e}")),
+    };
     let zone = TimeZone::try_system().unwrap_or(TimeZone::UTC);
     let mut watcher = Watcher {
         pods: Api::namespaced(client.clone(), &settings.namespace),
@@ -793,6 +797,7 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Dirs, File, Flags};
 
     /// A kind cluster's gateway's log, from `l8s watch`'s own run: alice's requests at finance, one
     /// cut by its client, three at once; bob's at legal, which no engine serves; a closed key; and
@@ -904,6 +909,56 @@ mod tests {
         );
         assert_eq!(tags(&["legal", "finance"], &["finance"]), "finance");
         assert_eq!(tags(&["finance"], &["legal"]), "public");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_listing_of_the_gateway_s_pods_loses_no_request() {
+        let pod = "lemonade-gateway-0";
+        let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+        let client = Client::try_from(unreachable).unwrap();
+        let settings = Settings::resolve(
+            Flags::default(),
+            File::default(),
+            Dirs {
+                config: "/home/alice/.config/l8s".into(),
+                cache: "/home/alice/.cache/l8s".into(),
+            },
+        );
+        let started = Timestamp::from_second(1_797_652_000).unwrap();
+        let first = Snapshot {
+            hosts: Vec::new(),
+            engines: Vec::new(),
+            people: BTreeMap::new(),
+            problems: Vec::new(),
+            gateways: Ok(BTreeSet::from([pod.to_owned()])),
+        };
+        let mut watcher = Watcher {
+            pods: Api::namespaced(client.clone(), &settings.namespace),
+            sender: mpsc::unbounded_channel().0,
+            following: BTreeSet::from([pod.to_owned()]),
+            started,
+            plain: false,
+            zone: TimeZone::UTC,
+            app: screen::App::new(first, TimeZone::UTC, started),
+        };
+        for line in LOG.lines().take(9) {
+            let line = Message::Line {
+                pod: pod.to_owned(),
+                text: line.to_owned(),
+            };
+            assert!(!watcher.handle(line));
+        }
+        let read = Snapshot::read(client, &settings).await;
+        assert!(
+            read.problems
+                .iter()
+                .any(|p| p.starts_with("Gateway: unknown, listing its pods")),
+            "{:?}",
+            read.problems
+        );
+        assert!(!watcher.handle(Message::Snapshot(Box::new(read), started)));
+        let open = watcher.app.trace.rows().filter(|row| row.ended.is_none());
+        assert_eq!(open.count(), 3);
     }
 
     #[test]
