@@ -498,6 +498,8 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
 
 /// A model as the download registers it with Lemonade, from the `ConfigMap`s it reads.
 struct Registration {
+    /// Where Lemonade downloads it from, which keeps its files in a cache directory of its own.
+    source: String,
     /// What Lemonade compares to tell a changed registration under the same name.
     recipe_and_checkpoints: (Value, Value),
     /// Each checkpoint role's repository, pinned revision, and `sha256sum` lines.
@@ -507,14 +509,16 @@ struct Registration {
 }
 
 impl Registration {
-    /// Each pinned file, by its repository, path, SHA-256, and the revision its checkpoint pins.
+    /// Each pinned file, by its source, repository, path, SHA-256, and the revision its checkpoint
+    /// pins.
     fn files(&self) -> BTreeSet<String> {
+        let source = &self.source;
         let mut held: BTreeSet<String> = self
             .roles
             .values()
             .flat_map(|(repository, revision, pins)| {
                 pins.iter()
-                    .map(move |pin| format!("{repository}\n{pin}\n{revision}"))
+                    .map(move |pin| format!("{source}\n{repository}\n{pin}\n{revision}"))
             })
             .collect();
         // A model with no pins, which the chart refuses, still counts as files of its own.
@@ -543,6 +547,11 @@ fn registrations(manifests: &[Value]) -> BTreeMap<String, Registration> {
             .lines()
             .filter_map(|line| line.split_whitespace().nth(2))
             .collect();
+        let default = data
+            .get("download.json")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|settings| Some(settings.get("default_model_source")?.as_str()?.to_owned()));
         for (key, text) in data {
             let Some(index) = key
                 .strip_prefix("model-")
@@ -560,6 +569,19 @@ fn registrations(manifests: &[Value]) -> BTreeMap<String, Registration> {
                 continue;
             };
             let checkpoints = model.get("checkpoints").cloned().unwrap_or(Value::Null);
+            // By any of Lemonade's names for a source, as the download's repositories() reads it.
+            let source = model
+                .get("source")
+                .and_then(Value::as_str)
+                .or(default.as_deref())
+                .filter(|source| !source.is_empty())
+                .unwrap_or("huggingface")
+                .to_lowercase();
+            let source = match source.as_str() {
+                "hf" => "huggingface".to_owned(),
+                "ms" => "modelscope".to_owned(),
+                _ => source,
+            };
             let roles = checkpoints
                 .as_object()
                 .into_iter()
@@ -584,6 +606,7 @@ fn registrations(manifests: &[Value]) -> BTreeMap<String, Registration> {
             registrations
                 .entry(name.strip_prefix("user.").unwrap_or(name).to_owned())
                 .or_insert(Registration {
+                    source,
                     recipe_and_checkpoints: (
                         model.get("recipe").cloned().unwrap_or(Value::Null),
                         checkpoints,
@@ -649,12 +672,11 @@ fn freed(
                                 .is_some_and(|(_, path)| paths.contains(path)))
             }));
         }
-        freed.extend(
-            files
-                .iter()
-                .filter(|file| !moved.contains(file))
-                .map(|(repository, revision, pin)| format!("{repository}\n{pin}\n{revision}")),
-        );
+        freed.extend(files.iter().filter(|file| !moved.contains(file)).map(
+            |(repository, revision, pin)| {
+                format!("{}\n{repository}\n{pin}\n{revision}", old.source)
+            },
+        ));
     }
     // Those of models the download doesn't delete this time, which Lemonade keeps.
     let used: BTreeSet<String> = before
@@ -1046,6 +1068,44 @@ mod tests {
             fetch_line(&declared, total),
             "the download fetches the files of Qwen3-0.6B-GGUF 365.0 MiB; Qwen3-0.6B-Again 365.0 MiB, 365.0 MiB in all, less any the models' volume holds already"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_same_files_from_another_source_count_apart() {
+        let catalog = catalog();
+        // The catalog's Qwen3-0.6B-GGUF, under a name of its own, from `source`, if any.
+        let again = |source: Option<&str>| {
+            let mut again = serde_json::json!({"name": "Qwen3-0.6B-Again", "recipe": "llamacpp",
+                "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
+                "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {
+                    "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}});
+            if let Some(source) = source {
+                again["source"] = serde_json::json!(source);
+            }
+            again
+        };
+        let total = |again: Value, settings: &str| {
+            let values = serde_json::json!({"models": ["Qwen3-0.6B-GGUF", again]});
+            let set = format!("models={}", values["models"]);
+            let manifests = rendered(&chart(), &["--set-json", &set, "--set-json", settings]);
+            adding(
+                &files(&manifests),
+                &declared(&values, &catalog),
+                &BTreeMap::new(),
+                &[],
+            )
+            .bytes
+                >> 20
+        };
+        // Lemonade keeps each source's files in a cache directory of its own,
+        assert_eq!(total(again(Some("modelscope")), "settings={}"), 730);
+        // and takes a model that names none from default_model_source.
+        let modelscope = r#"settings={"default_model_source": "ms"}"#;
+        assert_eq!(total(again(Some("huggingface")), modelscope), 730);
+        // Its names for one source are one source.
+        assert_eq!(total(again(Some("HF")), "settings={}"), 365);
+        assert_eq!(total(again(Some("modelscope")), modelscope), 365);
     }
 
     /// `chart`'s objects as Helm renders them for a CPU install of a catalog model, with `set`.
