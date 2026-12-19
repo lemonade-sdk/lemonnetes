@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 302" width="840" height="302" role="img" aria-labelledby="t d">
+  <title id="t">Each key reaches only its own label's engines</title>
+  <desc id="d">alice's key, labeled finance, and a key with no label both ask for Qwen3-4B-Instruct-2507-GGUF. The gateway sends alice's requests only to the engine qwen-finance, and the other key's only to qwen-public. Both engines serve the same model in one Lemonade pod, each in its own process with its own prompt cache.</desc>
+  <defs>
+    <marker id="m-public" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#6FBF52" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-tag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#7AA2F2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <symbol id="k" viewBox="0 0 20 12"><circle cx="5" cy="6" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.6 6 H18 M15 6 V9.5 M18 6 V9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="302" rx="18" fill="#10151C"/>
+    <rect x="16" y="50" width="196" height="72" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="71" font-size="14" font-weight="700">alice's key</text>
+    <rect x="28" y="82" width="83" height="20" rx="10" fill="#7AA2F2" stroke="#7AA2F2" stroke-width="0"/>
+    <use href="#k" x="35" y="86" width="20" height="12" color="#0D1117"/>
+    <text x="58" y="96.5" font-size="12.5" font-weight="700" fill="#0D1117">finance</text>
+    <rect x="16" y="178" width="196" height="72" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="199" font-size="14" font-weight="700">A key with no label</text>
+    <rect x="28" y="210" width="76" height="20" rx="10" fill="#6FBF52" stroke="#6FBF52" stroke-width="0"/>
+    <use href="#k" x="35" y="214" width="20" height="12" color="#0D1117"/>
+    <text x="58" y="224.5" font-size="12.5" font-weight="700" fill="#0D1117">public</text>
+    <rect x="258" y="40" width="160" height="220" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="270" y="61" font-size="14" font-weight="700" fill="#1F2328">Gateway</text>
+    <text x="270" y="78" fill="#1F2328">routes by the</text>
+    <text x="270" y="95" fill="#1F2328">key's exact tags,</text>
+    <text x="270" y="112" fill="#1F2328">never the request</text>
+    <path d="M212 86 H254" fill="none" stroke="#7AA2F2" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-tag)"/>
+    <path d="M212 214 H254" fill="none" stroke="#6FBF52" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-public)"/>
+    <rect x="464" y="16" width="360" height="268" rx="14" fill="#161C25" stroke="#5577BD" stroke-width="2"/>
+    <text x="476" y="36" font-weight="700">Lemonade's pod</text>
+    <text x="476" y="58" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#A1ABB6">Qwen3-4B-Instruct-2507-GGUF</text>
+    <rect x="480" y="72" width="328" height="82" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="492" y="93" font-size="14" font-weight="700">qwen-finance</text>
+    <text x="492" y="110" fill="#A1ABB6">its own process and prompt cache</text>
+    <rect x="492" y="120" width="83" height="20" rx="10" fill="#7AA2F2" stroke="#7AA2F2" stroke-width="0"/>
+    <use href="#k" x="499" y="124" width="20" height="12" color="#0D1117"/>
+    <text x="522" y="134.5" font-size="12.5" font-weight="700" fill="#0D1117">finance</text>
+    <rect x="480" y="182" width="328" height="82" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="492" y="203" font-size="14" font-weight="700">qwen-public</text>
+    <text x="492" y="220" fill="#A1ABB6">its own process and prompt cache</text>
+    <rect x="492" y="230" width="76" height="20" rx="10" fill="#6FBF52" stroke="#6FBF52" stroke-width="0"/>
+    <use href="#k" x="499" y="234" width="20" height="12" color="#0D1117"/>
+    <text x="522" y="244.5" font-size="12.5" font-weight="700" fill="#0D1117">public</text>
+    <path d="M418 112 H476" fill="none" stroke="#7AA2F2" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-tag)"/>
+    <path d="M418 222 H476" fill="none" stroke="#6FBF52" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-public)"/>
+    <path d="M418 132 L476 200" fill="none" stroke="#FF7B72" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4"/>
+    <path d="M418 202 L476 134" fill="none" stroke="#FF7B72" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4"/>
+    <circle cx="447" cy="167" r="10" fill="#10151C" stroke="#FF7B72" stroke-width="2"/>
+    <path d="M443.25 163.25 L450.75 170.75 M450.75 163.25 L443.25 170.75" stroke="#FF7B72" stroke-width="2.2" stroke-linecap="round"/>
+    <text x="16" y="288" font-size="12.5" fill="#A1ABB6">Both keys ask for Qwen3-4B-Instruct-2507-GGUF by name.</text>
+  </g>
+</svg>

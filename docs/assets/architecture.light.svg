@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 624" width="840" height="624" role="img" aria-labelledby="t d">
+  <title id="t">How Lemonnetes fits together</title>
+  <desc id="d">People reach one K3s cluster. alice's apps send HTTPS with alice's key, labeled research; bob's browser opens Open WebUI and bob's Coder workspace, which hold bob's key, labeled public. All of them reach the gateway on the K3s server, which checks each key, sends MCP calls to the tools (agentgateway, the code runner with a sandbox per call, and the docs fetcher), and routes each request only to Lemonade engines of the key's exact label: the server's research and public engines on its GPU, or the public engine on host-2, a joined host trusted for no tags, on its GPU or CPU. Prometheus and Perses chart each host and the gateway.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2F63D1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#3B7A28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <symbol id="k" viewBox="0 0 20 12"><circle cx="5" cy="6" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.6 6 H18 M15 6 V9.5 M18 6 V9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </defs>
+  <rect width="840" height="624" rx="18" fill="#FFFDF5"/>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+
+    <text x="20" y="40" font-size="13" font-weight="700" fill="#57606A" letter-spacing="1">PEOPLE</text>
+
+    <rect x="16" y="56" width="164" height="104" rx="14" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <circle cx="40" cy="81" r="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2"/>
+    <text x="40" y="85.5" font-size="13" font-weight="700" text-anchor="middle" fill="#1F2328">a</text>
+    <text x="60" y="86" font-size="16" font-weight="700">alice</text>
+    <text x="28" y="110" fill="#57606A">curl, OpenAI SDKs,</text>
+    <text x="28" y="126" fill="#57606A">Goose, Claude Code</text>
+    <rect x="28" y="134" width="96" height="20" rx="10" fill="#2F63D1"/>
+    <use href="#k" x="35" y="138" width="20" height="12" color="#FFFFFF"/>
+    <text x="59" y="148.5" font-size="12.5" font-weight="700" fill="#FFFFFF">research</text>
+
+    <rect x="16" y="176" width="164" height="84" rx="14" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <circle cx="40" cy="201" r="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2"/>
+    <text x="40" y="205.5" font-size="13" font-weight="700" text-anchor="middle" fill="#1F2328">b</text>
+    <text x="60" y="206" font-size="16" font-weight="700">bob</text>
+    <text x="28" y="230" fill="#57606A">a browser</text>
+    <rect x="94" y="216" width="76" height="20" rx="10" fill="#3B7A28"/>
+    <use href="#k" x="101" y="220" width="20" height="12" color="#FFFFFF"/>
+    <text x="125" y="230.5" font-size="12.5" font-weight="700" fill="#FFFFFF">public</text>
+
+    <text x="20" y="300" font-size="13" font-weight="700" fill="#57606A" letter-spacing="1">LABELS</text>
+    <text x="20" y="320" fill="#57606A">A key's label is its tags.</text>
+    <rect x="20" y="330" width="72" height="20" rx="10" fill="#2F63D1"/>
+    <text x="56" y="344.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">research</text>
+    <text x="100" y="344.5" fill="#57606A">one tag</text>
+    <rect x="20" y="358" width="72" height="20" rx="10" fill="#3B7A28"/>
+    <text x="56" y="372.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">public</text>
+    <text x="100" y="372.5" fill="#57606A">no tags</text>
+    <text x="20" y="400" fill="#57606A">An engine serves one</text>
+    <text x="20" y="416" fill="#57606A">label, in its own process.</text>
+
+    <text x="20" y="456" font-size="13" font-weight="700" fill="#57606A" letter-spacing="1">ENGINES</text>
+    <text x="20" y="476" fill="#57606A">Lemonade's llama.cpp,</text>
+    <text x="20" y="492" fill="#57606A">whisper.cpp, Kokoro,</text>
+    <text x="20" y="508" fill="#57606A">and stable-diffusion.cpp,</text>
+    <text x="20" y="524" fill="#57606A">on any host; vLLM on</text>
+    <text x="20" y="540" fill="#57606A">one host alone.</text>
+
+    <rect x="200" y="16" width="624" height="592" rx="20" fill="#F2F6FE" stroke="#2B5FD0" stroke-width="2.5"/>
+    <text x="216" y="40" font-size="14" font-weight="700" fill="#2B5FD0">One K3s cluster</text>
+
+    <rect x="212" y="52" width="600" height="376" rx="16" fill="#FFFFFF" stroke="#5F86D8" stroke-width="2"/>
+    <text x="228" y="76" font-size="14" font-weight="700">K3s server</text>
+    <text x="312" y="76" fill="#57606A">runs every pod that holds a key</text>
+
+    <rect x="228" y="128" width="144" height="48" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="240" y="148" font-size="14" font-weight="700">Open WebUI</text>
+    <text x="240" y="166" fill="#57606A">one install per key</text>
+
+    <rect x="228" y="196" width="144" height="44" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="240" y="215" font-size="14" font-weight="700">Coder</text>
+    <text x="240" y="232" fill="#57606A">and PostgreSQL</text>
+
+    <rect x="228" y="268" width="144" height="48" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="240" y="288" font-size="14" font-weight="700">Workspaces</text>
+    <text x="240" y="306" fill="#57606A">an agent per person</text>
+
+    <rect x="396" y="92" width="172" height="224" rx="18" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <g transform="translate(526 96) scale(0.28)">
+      <g fill="#326CE5">
+        <path id="s" d="M61.5 27 V21 C61.5 19 59.5 18 59.5 13.5 A4.5 4.5 0 0 1 68.5 13.5 C68.5 18 66.5 19 66.5 21 V27 Z M66.5 101 V107 C66.5 109 68.5 110 68.5 114.5 A4.5 4.5 0 0 1 59.5 114.5 C59.5 110 61.5 109 61.5 107 V101 Z"/>
+        <use href="#s" transform="rotate(45 64 64)"/>
+        <use href="#s" transform="rotate(90 64 64)"/>
+        <use href="#s" transform="rotate(135 64 64)"/>
+      </g>
+      <circle cx="64" cy="64" r="36" fill="#FFF3C4" stroke="#1F2328" stroke-width="7.8"/>
+      <circle cx="64" cy="64" r="28" fill="#FFD43B"/>
+      <path d="M64 35.5 V92.5 M35.5 64 H92.5 M43.85 43.85 L84.15 84.15 M84.15 43.85 L43.85 84.15" stroke="#FFF3C4" stroke-width="3.4" stroke-linecap="round"/>
+    </g>
+    <g fill="#1F2328">
+      <text x="412" y="124" font-size="19" font-weight="700">Gateway</text>
+      <text x="412" y="144" font-size="12.5">Rust, HTTPS on 13308</text>
+      <path d="M412 156 H552" stroke="#1F2328" stroke-width="1.5" stroke-linecap="round" opacity="0.5"/>
+      <text x="412" y="178">checks each key</text>
+      <text x="412" y="196">against its Session</text>
+      <text x="412" y="222">routes each request</text>
+      <text x="412" y="240">only to engines of</text>
+      <text x="412" y="258">the key's exact label</text>
+      <text x="412" y="284">control decides and</text>
+      <text x="412" y="302">audits every request</text>
+    </g>
+
+    <rect x="612" y="92" width="184" height="164" rx="14" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="624" y="113" font-size="14" font-weight="700">Tools, over MCP</text>
+    <rect x="624" y="122" width="160" height="28" rx="9" fill="#F1F3F5"/>
+    <text x="634" y="140.5" font-weight="700">agentgateway</text>
+    <text x="774" y="140.5" font-size="12" text-anchor="end" fill="#57606A">per tag</text>
+    <path d="M634 150 V230 M634 172 H644 M634 230 H644" fill="none" stroke="#57606A" stroke-width="1.5" stroke-linecap="round"/>
+    <text x="650" y="172" font-weight="700">Code runner</text>
+    <text x="650" y="189" font-size="12" fill="#57606A">a sandbox per call</text>
+    <text x="650" y="215" font-weight="700">Docs fetcher</text>
+    <text x="650" y="232" font-size="12" fill="#57606A">listed sites, public only</text>
+
+    <rect x="228" y="344" width="472" height="68" rx="14" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="244" y="372" font-size="15" font-weight="700">Lemonade</text>
+    <text x="244" y="392" fill="#57606A">an engine per label</text>
+    <rect x="404" y="364" width="84" height="26" rx="13" fill="#2F63D1"/>
+    <text x="446" y="381.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">research</text>
+    <rect x="498" y="364" width="84" height="26" rx="13" fill="#3B7A28"/>
+    <text x="540" y="381.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">public</text>
+    <rect x="608" y="362" width="76" height="30" rx="8" fill="#F1F3F5" stroke="#1F2328" stroke-width="1.5"/>
+    <text x="646" y="382" font-size="13" font-weight="700" text-anchor="middle">GPU</text>
+
+    <rect x="212" y="444" width="600" height="96" rx="16" fill="#FFFFFF" stroke="#5F86D8" stroke-width="2"/>
+    <text x="228" y="468" font-size="14" font-weight="700">host-2</text>
+    <text x="280" y="468" fill="#57606A">joined, trusted for no tags</text>
+    <rect x="228" y="480" width="568" height="48" rx="14" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="244" y="509" font-size="15" font-weight="700">Lemonade</text>
+    <text x="330" y="509" fill="#57606A">only labels it's trusted for</text>
+    <rect x="576" y="489" width="96" height="30" rx="8" fill="#F1F3F5" stroke="#1F2328" stroke-width="1.5"/>
+    <text x="624" y="509" font-size="13" font-weight="700" text-anchor="middle">GPU or CPU</text>
+    <rect x="694" y="491" width="84" height="26" rx="13" fill="#3B7A28"/>
+    <text x="736" y="508.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">public</text>
+
+    <rect x="212" y="556" width="600" height="40" rx="14" fill="#FFF6EB" stroke="#B4610E" stroke-width="2" stroke-dasharray="6 5"/>
+    <path d="M230 586 V576 M238 586 V568 M246 586 V572" stroke="#B4610E" stroke-width="3" stroke-linecap="round"/>
+    <text x="260" y="581" font-size="14" font-weight="700">Dashboard</text>
+    <text x="340" y="581" fill="#57606A">Prometheus and Perses chart every host and the gateway</text>
+
+    <g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M180 108 H392" stroke="#1F2328" marker-end="url(#a)"/>
+      <path d="M180 218 H224 M196 218 V152 H224" stroke="#57606A" marker-end="url(#a)"/>
+      <path d="M372 152 H392" stroke="#57606A" marker-end="url(#a)"/>
+      <path d="M372 292 H392" stroke="#57606A" marker-end="url(#a)"/>
+      <path d="M300 268 V244" stroke="#57606A" marker-end="url(#a)"/>
+      <path d="M568 124 H608" stroke="#57606A" marker-end="url(#a)"/>
+      <path d="M446 316 V360" stroke="#2F63D1" stroke-width="2.5" marker-end="url(#r)"/>
+      <path d="M540 316 V360" stroke="#3B7A28" stroke-width="2.5" marker-end="url(#p)"/>
+      <path d="M568 296 H726 Q736 296 736 306 V487" stroke="#3B7A28" stroke-width="2.5" marker-end="url(#p)"/>
+    </g>
+    <path d="M180 218 H196" fill="none" stroke="#57606A" stroke-width="2"/>
+    <text x="222" y="100" font-size="12" fill="#57606A">HTTPS, a key per person</text>
+    <text x="574" y="116" font-size="12" fill="#57606A">/mcp</text>
+    <text x="308" y="259" font-size="11.5" fill="#57606A">connects out</text>
+  </g>
+</svg>
