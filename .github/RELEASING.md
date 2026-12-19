@@ -24,14 +24,7 @@ An admin sets each once, before the first release. Each **Check** works in the b
 
 ## 1. Prepare
 
-First, in a pull request of its own, update the pins Dependabot can't, each with its checksum or digest:
-
-- the downloaded binaries' checksums: Helm, kind, k3d, cargo-deny, cargo-about, zig, cargo-zigbuild, cargo-auditable, and typos;
-- zot's chart;
-- the cert-manager, agent-sandbox, and local-path-provisioner manifests, and the images CI pins in them;
-- the CLI's `K3S_VERSION`, `K3S_INSTALL_SH_SHA256`, and `DEVICE_PLUGIN_*` constants, with the playbooks' copies.
-
-CONTRIBUTING's [Pinned versions](CONTRIBUTING.md#pinned-versions) says where each lives; the images in [the pins file](pins/Dockerfile) come from Dependabot.
+First, in a pull request of its own, update the pins Dependabot can't, each with its checksum or digest: those CONTRIBUTING's [Pinned versions](CONTRIBUTING.md#pinned-versions) lists under **Dependabot, then by hand** and **By hand**.
 
 Then the release pull request:
 
@@ -74,7 +67,7 @@ The run drafts nothing:
 2. **Publish.** Keep the warning first and **Set as a pre-release** ticked, then choose **Publish release**.
 3. **Approve.** In the **Release** run that starts, choose **Review deployments**, then **Approve and deploy**.
 
-The run builds every file again from the tag, and stops unless each matches the draft's byte for byte. Then it pushes the charts, the gateway's image, and the docs fetcher's image to ghcr.io, attests them and every file, and signs them with cosign, keylessly, as the Release workflow at the tag. The pull request's run signs and verifies the same images and chart, with a throwaway key, in a registry of its own.
+The run builds every file again from the tag, and stops unless each matches the draft's byte for byte. Then it pushes the charts, the gateway's image, the docs fetcher's, and the slim Lemonade image to ghcr.io, attests them and every file, and signs them with cosign, keylessly, as the Release workflow at the tag. The pull request's run signs and verifies the same images and chart, with a throwaway key, in a registry of its own.
 
 It doesn't run Trivy or cargo-deny again: they passed these same bytes at the draft, and an advisory published since then would only leave a public release without its chart and images. The **Nightly** run reports such advisories in the crates, and the daily **Image scan** in the latest release's images.
 

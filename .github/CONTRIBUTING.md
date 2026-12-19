@@ -374,7 +374,7 @@ One job builds the images and the CLI for Linux and Windows. The gateway's [Dock
 
 ### The release's dry run
 
-Each pull request runs the [Release](workflows/release.yml) workflow's dry run, which publishes nothing. It builds the gateway's and the docs fetcher's images, for amd64 and arm64, the CLI for Linux, macOS, and Windows, and the third-party notices twice, on different runners, and they must match byte for byte. Then it runs each CLI on its platform.
+Each pull request runs the [Release](workflows/release.yml) workflow's dry run, which publishes nothing. It builds the gateway's, the docs fetcher's, and the slim Lemonade images, for amd64 and arm64, the CLI for Linux, macOS, and Windows, and the third-party notices twice, on different runners, and they must match byte for byte. Then it runs each CLI on its platform.
 
 ### Every day, and every week
 
@@ -400,7 +400,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 
 A pin by hand changes with its checksum or digest. A new Rust, zig, MinGW-w64, or GCC also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
-Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is a release's, `0.MINOR.PATCH-alpha.N` with N rising from 1, or `0.MINOR.PATCH` after the alphas, no earlier than the latest release, and that the README and the playbooks use it everywhere.
+Admins release from the browser, as [RELEASING.md](RELEASING.md) describes.
 
 ### The catalog's push
 
