@@ -1349,8 +1349,7 @@ jobs:
           done
           [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix that this change adds to:$failed"; exit 1; }
 
-      - &new-cache
-        name: This build's cache, in place of the one it read
+      - name: This build's cache, in place of the one it read
         if: env.SAVE_CACHE == 'true'
         run: |
           rm -rf "$RUNNER_TEMP/buildx-cache"
@@ -1373,8 +1372,6 @@ jobs:
     name: Plasm's image, which operators build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1384,17 +1381,22 @@ jobs:
 
       - *buildkit
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Keyed on the files that decide the image, so a run that changes none of them builds from the cache and downloads
+      # none of its toolchains: a pull request reads main's, and a run whose files no cache has saves one, in its own ref.
+      - id: plasm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: plasm-buildx-${{ github.sha }}
+          path: ${{ runner.temp }}/buildx-cache/plasm
+          key: plasm-buildx-${{ hashFiles('deploy/plasm/**') }}
           restore-keys: plasm-buildx-
 
       - name: Build it
+        env:
+          SAVE_CACHE: ${{ steps.plasm-cache.outputs.cache-hit != 'true' }}
         run: |
-          cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache")
+          cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/plasm")
           if [ "$SAVE_CACHE" = true ]; then
-            cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new,mode=max")
+            cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new/plasm,mode=max")
           fi
           mkdir -p "$RUNNER_TEMP/build"
           docker buildx build "${cache[@]}" -t l8s-plasm:ci --output "type=docker,dest=$RUNNER_TEMP/build/plasm.tar" deploy/plasm
@@ -1434,14 +1436,20 @@ jobs:
             exit 1
           fi
 
-      - *new-cache
+      - name: This build's cache, in place of the one it read
+        if: steps.plasm-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/buildx-cache/plasm"
+          mv "$RUNNER_TEMP/buildx-cache-new/plasm" "$RUNNER_TEMP/buildx-cache/plasm"
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: env.SAVE_CACHE == 'true'
+        if: steps.plasm-cache.outputs.cache-hit != 'true'
         with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: plasm-buildx-${{ github.sha }}
+          path: ${{ runner.temp }}/buildx-cache/plasm
+          key: ${{ steps.plasm-cache.outputs.cache-primary-key }}
 
+  # Each build cache is about 3.5 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
+  # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
   prune-build-cache:
     name: Delete the build cache the build job's new one replaces
     needs: build
