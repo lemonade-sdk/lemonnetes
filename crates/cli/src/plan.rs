@@ -26,10 +26,10 @@ use serde_json::{Value, json};
 use crate::config::{File, Settings};
 use crate::fits::{Fits, may_run_on};
 use crate::install::{
-    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, INSTALLED_BY, KERNEL_BEFORE,
+    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, KERNEL_BEFORE,
     KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
-    Removals, amd_device_plugin, check_helm, check_k3s_here, check_kubernetes_version,
-    check_rancher_desktop, check_release, helm_output, k3s_network, rancher_desktop_settings,
+    Removals, check_helm, check_k3s_here, check_kubernetes_version, check_rancher_desktop,
+    check_release, device_plugin_runs, helm_output, k3s_network, rancher_desktop_settings,
 };
 use crate::node::Admission;
 use crate::progress::{self, Waiting};
@@ -1140,26 +1140,13 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
     let revisions = Api::<Secret>::namespaced(client, "kube-system")
         .list(&ListParams::default().labels(&format!("owner=helm,name={DEVICE_PLUGIN_RELEASE}")))
         .await
-        .map_err(|e| unread("Helm's releases in kube-system", e))?
-        .items;
-    let own = revisions.iter().any(|secret| {
-        secret
-            .metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(INSTALLED_BY))
-            .is_some_and(|by| by == "l8s")
-    });
-    if let Some(found) = amd_device_plugin(&nodes, &daemon_sets, own) {
+        .map(|list| list.items)
+        .map_err(|e| unread("Helm's releases in kube-system", e));
+    if let Some(found) = device_plugin_runs(&nodes, &daemon_sets, revisions.as_deref())? {
         eprintln!(
             "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
         );
         return Ok(());
-    }
-    if !own && !revisions.is_empty() {
-        return Err(format!(
-            "kube-system already has a Helm release named {DEVICE_PLUGIN_RELEASE}, which l8s didn't install, and l8s's device plugin would upgrade it: if it's AMD's device plugin, wait until a Node offers amd.com/gpu, else rename or remove that release, and run l8s install again"
-        ));
     }
     plugin.fetch.run(None)?;
     drop(checked_read(&plugin.archive, plugin.sha256)?);

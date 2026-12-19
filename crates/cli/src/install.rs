@@ -1218,6 +1218,43 @@ pub fn check_ptrace_scope() -> Result<(), String> {
     Ok(())
 }
 
+/// What runs AMD's GPU device plugin, by `amd_device_plugin`, where l8s leaves it as it is, or none,
+/// where l8s installs its own; `revisions`, those of Helm's release `amd-gpu` in kube-system, or why
+/// l8s couldn't list them. Refuses that release when l8s didn't install it, or when l8s can't read
+/// it and finds no plugin otherwise.
+pub fn device_plugin_runs(
+    nodes: &[Node],
+    daemon_sets: &[DaemonSet],
+    revisions: Result<&[Secret], &String>,
+) -> Result<Option<String>, String> {
+    let revisions = match revisions {
+        Ok(revisions) => revisions,
+        // Without its release, a plugin found is someone's, and none found could be l8s's own.
+        Err(e) => {
+            return amd_device_plugin(nodes, daemon_sets, false)
+                .map(Some)
+                .ok_or(e.clone());
+        }
+    };
+    let own = revisions.iter().any(|secret| {
+        secret
+            .metadata
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(INSTALLED_BY))
+            .is_some_and(|by| by == "l8s")
+    });
+    if let Some(found) = amd_device_plugin(nodes, daemon_sets, own) {
+        return Ok(Some(found));
+    }
+    if !own && !revisions.is_empty() {
+        return Err(format!(
+            "kube-system already has a Helm release named {DEVICE_PLUGIN_RELEASE}, which l8s didn't install, and l8s's device plugin would upgrade it: if it's AMD's device plugin, wait until a Node offers amd.com/gpu, else rename or remove that release, and run l8s install again"
+        ));
+    }
+    Ok(None)
+}
+
 /// What already runs AMD's GPU device plugin on a cluster, other than the release l8s installs,
 /// `amd-gpu` in kube-system, when `own` says that release is l8s's: as `DaemonSet namespace/name`,
 /// one running its image, as its own manifest, a Helm release of its chart, and the AMD GPU
@@ -5012,6 +5049,31 @@ mod tests {
         }
         .unwrap_err();
         golden("install-no-helm", &format!("{refused}\n"));
+    }
+
+    #[test]
+    fn a_device_plugin_found_is_left_as_it_is_even_when_l8s_can_t_read_kube_system_s_releases() {
+        let rocm: DaemonSet = serde_json::from_value(json!({
+            "metadata": {"namespace": "gpu-operator", "name": "amdgpu-device-plugin-daemonset"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "amdgpu-dp"}},
+                "template": {"spec": {"containers": [{"name": "c", "image": "docker.io/rocm/k8s-device-plugin:1.31.0.9"}]}}
+            }
+        }))
+        .unwrap();
+        let forbidden = "secrets is forbidden".to_owned();
+        assert_eq!(
+            device_plugin_runs(&[], std::slice::from_ref(&rocm), Err(&forbidden)),
+            Ok(Some(
+                "DaemonSet gpu-operator/amdgpu-device-plugin-daemonset".to_owned()
+            ))
+        );
+        // With no plugin found, a release l8s can't read could be one it would upgrade over.
+        assert_eq!(
+            device_plugin_runs(&[], &[], Err(&forbidden)),
+            Err(forbidden)
+        );
+        assert_eq!(device_plugin_runs(&[], &[], Ok(&[])), Ok(None));
     }
 
     #[test]
