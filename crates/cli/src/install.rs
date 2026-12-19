@@ -2986,8 +2986,8 @@ async fn has_gateway(installed: &Settings) -> bool {
 }
 
 /// What to do once l8s installed the release on `os`: with the gateway, give alice a key and say
-/// hello to `model`, as the README's Try it does, and connect an app; without it, as Helm's notes
-/// say.
+/// hello to `model`, as the Quickstart's Say hello does, and connect an app; without it, as Helm's
+/// notes say.
 pub fn next_steps(os: Os, model: Option<&str>, gateway: bool) -> String {
     let docs = format!(
         "https://github.com/lemonade-sdk/lemonnetes/blob/{}/docs/playbooks",
@@ -3165,8 +3165,8 @@ mod tests {
     }
 
     #[test]
-    fn an_install_ends_with_the_readme_s_commands_for_a_key_and_a_hello() {
-        let readme = include_str!("../../../README.md");
+    fn an_install_ends_with_the_quickstart_s_commands_for_a_key_and_a_hello() {
+        let quickstart = include_str!("../../../docs/playbooks/quickstart.md");
         for os in [Os::Linux, Os::Windows] {
             let text = next_steps(os, Some("Qwen3-4B-Instruct-2507-GGUF"), true);
             let commands: Vec<&str> = text
@@ -3176,8 +3176,8 @@ mod tests {
             assert_eq!(commands.len(), 5, "{text}");
             for command in commands {
                 assert!(
-                    readme.lines().any(|line| line == command),
-                    "the README's Try it doesn't run: {command}"
+                    quickstart.lines().any(|line| line == command),
+                    "the Quickstart's Say hello doesn't run: {command}"
                 );
             }
             assert!(
@@ -5183,7 +5183,7 @@ mod tests {
     }
 
     /// `--no-k3s` pins the context of the kubeconfig it used, which may sit where l8s keeps the
-    /// one it copies from K3s, as on kind in Your first hour's check.
+    /// one it copies from K3s, as on kind in the Quickstart's check.
     #[cfg(unix)]
     #[test]
     fn values_files_upgrade_a_no_k3s_install_whose_kubeconfig_sits_where_l8s_keeps_k3s_s() {

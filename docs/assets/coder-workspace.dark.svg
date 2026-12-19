@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 356" width="840" height="356" role="img" aria-labelledby="t d">
+  <title id="t">A person's Coder workspace</title>
+  <desc id="d">A person, in the browser or with coder ssh, reaches Coder, which starts the person's workspace pod in the agents namespace: Claude Code, non-root, with no Kubernetes token and its own user namespace. The pod takes the person's key from the Secret l8s-key-&lt;Coder user ID&gt; and the gateway's CA from the ConfigMap l8s-ca, and calls the gateway over HTTPS with the key, on /v1 and /mcp; the gateway sends each request to the engines of the key's tags. The internet, Lemonade's pods, and other pods are blocked.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="356" rx="18" fill="#10151C"/>
+    <rect x="16" y="128" width="140" height="76" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="149" font-size="14" font-weight="700">A person</text>
+    <text x="28" y="166" fill="#A1ABB6">in the browser, or</text>
+    <text x="28" y="183" fill="#A1ABB6">with coder ssh</text>
+    <rect x="184" y="128" width="126" height="76" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="196" y="149" font-size="14" font-weight="700">Coder</text>
+    <text x="196" y="166" fill="#A1ABB6">namespace coder</text>
+    <path d="M156 166 H180" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="340" y="16" width="280" height="248" rx="18" fill="#131D2C" stroke="#7AA2F2" stroke-width="2.5"/>
+    <text x="354" y="38" font-size="13.5" font-weight="700" fill="#7AA2F2">Namespace agents</text>
+    <rect x="352" y="44" width="256" height="80" rx="10" fill="#262D38" stroke="#C9D1D9" stroke-width="1.5"/>
+    <text x="364" y="63" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#E6EDF3">Secret l8s-key-&lt;Coder user ID&gt;</text>
+    <text x="364" y="79" font-size="12.5" fill="#A1ABB6">the person's key</text>
+    <text x="364" y="98" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#E6EDF3">ConfigMap l8s-ca</text>
+    <text x="364" y="114" font-size="12.5" fill="#A1ABB6">the gateway's CA</text>
+    <path d="M480 124 V144" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
+    <rect x="352" y="148" width="256" height="100" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="364" y="169" font-size="14" font-weight="700">The person's workspace</text>
+    <text x="364" y="186" fill="#A1ABB6">Claude Code, non-root</text>
+    <text x="364" y="203" fill="#A1ABB6">no Kubernetes token</text>
+    <text x="364" y="220" fill="#A1ABB6">its own user namespace</text>
+    <path d="M310 166 H322 Q328 166 328 172 V192 Q328 198 334 198 H348" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="696" y="120" width="128" height="76" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="708" y="141" font-size="14" font-weight="700" fill="#1F2328">Gateway</text>
+    <text x="708" y="158" fill="#1F2328">checks the key</text>
+    <text x="708" y="175" fill="#1F2328">and its tags</text>
+    <path d="M608 198 H692" fill="none" stroke="#E6EDF3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <text x="650" y="190" font-size="12" text-anchor="middle" fill="#A1ABB6">HTTPS</text>
+    <text x="650" y="214" font-size="12" text-anchor="middle" fill="#A1ABB6">/v1, /mcp</text>
+    <rect x="696" y="224" width="128" height="56" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="708" y="245" font-size="14" font-weight="700">Engines</text>
+    <text x="708" y="262" fill="#A1ABB6">of the key's tags</text>
+    <path d="M760 196 V220" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="282" y="300" width="132" height="40" rx="12" fill="#2D1517" stroke="#FF7B72" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="294" y="321" font-weight="700">The internet</text>
+    <path d="M480 248 L348 296" fill="none" stroke="#FF7B72" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4"/>
+    <circle cx="414.0" cy="274" r="10" fill="#10151C" stroke="#FF7B72" stroke-width="2"/>
+    <path d="M410.25 270.25 L417.75 277.75 M417.75 270.25 L410.25 277.75" stroke="#FF7B72" stroke-width="2.2" stroke-linecap="round"/>
+    <rect x="426" y="300" width="132" height="40" rx="12" fill="#2D1517" stroke="#FF7B72" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="438" y="321" font-weight="700">Lemonade's pods</text>
+    <path d="M480 248 L492 296" fill="none" stroke="#FF7B72" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4"/>
+    <circle cx="486.0" cy="274" r="10" fill="#10151C" stroke="#FF7B72" stroke-width="2"/>
+    <path d="M482.25 270.25 L489.75 277.75 M489.75 270.25 L482.25 277.75" stroke="#FF7B72" stroke-width="2.2" stroke-linecap="round"/>
+    <rect x="570" y="300" width="132" height="40" rx="12" fill="#2D1517" stroke="#FF7B72" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="582" y="321" font-weight="700">Other pods</text>
+    <path d="M480 248 L636 296" fill="none" stroke="#FF7B72" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4"/>
+    <circle cx="558.0" cy="274" r="10" fill="#10151C" stroke="#FF7B72" stroke-width="2"/>
+    <path d="M554.25 270.25 L561.75 277.75 M561.75 270.25 L554.25 277.75" stroke="#FF7B72" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+</svg>

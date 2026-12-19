@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 280" width="840" height="280" role="img" aria-labelledby="t d">
+  <title id="t">Claude Code tasks passed, of 15, per model</title>
+  <desc id="d">Five small tasks, 3 times each, on a Strix Halo's GPU. Passed of 15: Qwen3.6-35B-A3B 15, gpt-oss-120b 15, Qwen3-Coder-30B-A3B-Instruct 14, Qwen3-30B-A3B-Instruct-2507 10, and gpt-oss-20b 10.</desc>
+  <defs>
+
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+    <rect width="840" height="280" rx="18" fill="#FFFDF5"/>
+    <path d="M236.0 12 V208" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="236.0" y="226" font-size="12" text-anchor="middle" fill="#57606A">0</text>
+    <path d="M410.7 12 V208" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="410.7" y="226" font-size="12" text-anchor="middle" fill="#57606A">5</text>
+    <path d="M585.3 12 V208" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="585.3" y="226" font-size="12" text-anchor="middle" fill="#57606A">10</text>
+    <path d="M760.0 12 V208" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="760.0" y="226" font-size="12" text-anchor="middle" fill="#57606A">15</text>
+    <text x="16" y="32" font-size="12.5" font-weight="700">Qwen3.6-35B-A3B</text>
+    <text x="16" y="48" font-size="12.5" fill="#57606A">UD-Q4_K_XL</text>
+    <path d="M236 18 H756.0 Q760.0 18 760.0 22 V34 Q760.0 38 756.0 38 H236 Z" fill="#256abf"/>
+    <text x="766.0" y="31.5" font-size="12.5" font-weight="700">15 of 15</text>
+    <text x="16" y="70" font-size="12.5" font-weight="700">gpt-oss-120b</text>
+    <text x="16" y="86" font-size="12.5" fill="#57606A">Q4_K_M</text>
+    <path d="M236 56 H756.0 Q760.0 56 760.0 60 V72 Q760.0 76 756.0 76 H236 Z" fill="#256abf"/>
+    <text x="766.0" y="69.5" font-size="12.5" font-weight="700">15 of 15</text>
+    <text x="16" y="108" font-size="12.5" font-weight="700">Qwen3-Coder-30B-A3B-Instruct</text>
+    <text x="16" y="124" font-size="12.5" fill="#57606A">Q4_K_M</text>
+    <path d="M236 94 H721.1 Q725.1 94 725.1 98 V110 Q725.1 114 721.1 114 H236 Z" fill="#256abf"/>
+    <text x="731.1" y="107.5" font-size="12.5" font-weight="700">14 of 15</text>
+    <text x="16" y="146" font-size="12.5" font-weight="700">Qwen3-30B-A3B-Instruct-2507</text>
+    <text x="16" y="162" font-size="12.5" fill="#57606A">Q4_0</text>
+    <path d="M236 132 H581.3 Q585.3 132 585.3 136 V148 Q585.3 152 581.3 152 H236 Z" fill="#256abf"/>
+    <text x="591.3" y="145.5" font-size="12.5" font-weight="700">10 of 15</text>
+    <text x="16" y="184" font-size="12.5" font-weight="700">gpt-oss-20b</text>
+    <text x="16" y="200" font-size="12.5" fill="#57606A">Q4_K_M</text>
+    <path d="M236 170 H581.3 Q585.3 170 585.3 174 V186 Q585.3 190 581.3 190 H236 Z" fill="#256abf"/>
+    <text x="591.3" y="183.5" font-size="12.5" font-weight="700">10 of 15</text>
+    <path d="M236 12 V208" stroke="#57606A" stroke-width="1"/>
+    <text x="760" y="242" font-size="12" text-anchor="end" fill="#57606A">tasks passed, of 15</text>
+  </g>
+</svg>

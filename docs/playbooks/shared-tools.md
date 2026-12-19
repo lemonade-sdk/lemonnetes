@@ -1,8 +1,8 @@
 # Give keys shared tools
 
-With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only the tools approved for every one of its tags ([how they work](../design.md#tools)). There are two:
+Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Claude Code or Open WebUI. Each key sees and calls only the tools approved for every one of its tags ([how they work](../design.md#tools)). There are two:
 
-- **The code runner** runs each call's program in its own sandbox: Python, or a script for BusyBox's `sh`, with BusyBox's commands, such as `cat`, `sed`, `awk`, and `grep`. Sandboxes have no network, so a program can't install packages. `tools.codeRunner.sandbox.image` points at another image with `python3`, `sh`, `cat`, and `sleep`.
+- **The code runner** runs each call's Python or BusyBox `sh` script in its own sandbox, with no network, so it can't install packages. `tools.codeRunner.sandbox.image` points at another image with `python3`, `sh`, `cat`, and `sleep`.
 - **The docs fetcher** reads the sites you list, for keys with no tags only.
 
 ## Turn tools on
@@ -27,11 +27,14 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The patch lets agent-sandbox's controller, which runs as a user other than root, start under restricted Pod Security, which K3s enforces where `l8s install` installs it. The ConfigMap lets the code runner label each sandbox's pod `l8s.lemonade-server.ai/caller-kind`. Without it, each call fails after a minute, with agent-sandbox's reason. On [several hosts](several-hosts.md), the namespace's label keeps the controller, whose token creates pods in every namespace, on the K3s server. Installed before the chart, restart it again after the chart's install.
+   - **The patch** lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces.
+   - **The ConfigMap** lets the code runner label each sandbox's pod. Without it, each call fails after a minute.
+   - **The label** keeps the controller on the K3s server of [several hosts](several-hosts.md).
+   - **Installed before the chart,** restart the controller again after the chart's install.
 
-   Each sandbox gets its own user namespace, as an agent's workspace does, so nodes need what [Host agents with Coder](agents-with-coder.md#run-the-demo) lists for it: Linux 6.3 or later and containerd 2.0 or later. On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does, or every sandbox fails with `mounting "sysfs"`.
+   Sandboxes need user namespaces: Linux 6.3 or later and containerd 2.0 or later, as for [agents' workspaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
 
-2. Turn tools on, with the tags whose data the code runner may receive. Without tags, it serves only keys with no tags. Save this as `tools.yaml`:
+2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`:
 
    ```yaml
    tools:
@@ -47,13 +50,9 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
    kubectl -n lemonade get tools
    ```
 
-   `get tools` shows each Tool's tags and readiness. `kubectl -n lemonade describe tool code-runner` says whom it serves, or why control refuses it. To change a Tool's tags, run `kubectl -n lemonade delete tool code-runner`, then install with the new ones.
+   `get tools` shows each Tool's tags and readiness, and `kubectl -n lemonade describe tool code-runner` says why control refuses one. To change its tags, delete it with `kubectl -n lemonade delete tool code-runner`, and install again. With a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s install, apply the cluster-scoped objects again with these values.
 
-   If you apply a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s cluster-scoped objects, apply them again with these values.
-
-   On [several hosts](several-hosts.md), agentgateway, the code runner, the docs fetcher, and their sandboxes and proxy run on the server.
-
-3. Give alice a key and the certificate, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5 says, with the key in `L8S_KEY`. `l8s env` prints the tools' URL as `L8S_MCP_URL`. The code runner's tool is `code-runner_run`.
+3. Give alice a key and the certificate, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5 says. `l8s env` prints the tools' URL as `L8S_MCP_URL`, and the code runner's tool is `code-runner_run`.
    - **Claude Code:** run these in the shell that starts it:
 
      ```bash
@@ -70,11 +69,11 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
      claude mcp add --transport http -s user l8s $env:L8S_MCP_URL --header 'Authorization: Bearer ${L8S_KEY}'
      ```
 
-     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. Then `claude mcp list` shows the server connected, as with Claude Code 2.1.334. `${ANTHROPIC_AUTH_TOKEN}` gets a 401, since Claude Code leaves credential variables empty in MCP headers. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
+     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. `claude mcp list` then shows the server connected, as with Claude Code 2.1.334. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
 
-   - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, External Tool Servers, add a connection of type MCP (Streamable HTTP). Give it the ID `l8s`, the URL, and Bearer auth with the key. [Connect apps](connect-apps.md#open-webui)' values turn `ENABLE_PERSISTENT_CONFIG` off, so Open WebUI forgets the connection when it restarts. Add it again then. Everyone using it works at its key's tags. Use its access control to limit it to the people cleared for those tags.
+   - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, External Tool Servers, add a connection of type MCP (Streamable HTTP), with the ID `l8s`, the URL, and Bearer auth with the key. With [Connect apps](connect-apps.md#open-webui)' values, Open WebUI forgets the connection when it restarts, so add it again then. Everyone using it works at its key's tags, so limit it to the people cleared for them.
 
-4. To let keys with no tags read documentation, list the sites the docs fetcher may read. Save this as `docs-fetch.yaml`:
+4. List the sites the docs fetcher may read for keys with no tags, in `docs-fetch.yaml`:
 
    ```yaml
    tools:
@@ -82,17 +81,20 @@ With tools on, the gateway serves MCP at `/mcp`. Each key sees and calls only th
        hosts: [kubernetes.io, helm.sh, docs.github.com]
    ```
 
-   `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher, and nothing reaches the internet for it. Install with it. The released chart pins the docs fetcher's image on ghcr.io by digest:
+   `kubernetes.io` matches that host alone, and `*.kubernetes.io` every name under it. With no sites, the default, there's no docs fetcher. Install with it:
 
    ```bash
    l8s install --no-k3s --values docs-fetch.yaml
    ```
 
-   The tool, `docs-fetch_fetch`, names the listed sites in its description. It fetches a page over HTTPS and returns it as Markdown, 5,000 characters at a time. A page the site's robots.txt disallows comes back as an error. On kubernetes.io and helm.sh, the Markdown keeps no links. A model reaches another page only by a URL it knows, or with the `raw` argument, for HTML. The tool doesn't search. docs.github.com's search answers a fetch in JSON, such as `https://docs.github.com/api/search/v1?query=workflow%20syntax&version=free-pro-team@latest&language=en&client_name=lemonnetes`. kubernetes.io's and helm.sh's searches run only in the browser.
+   The tool, `docs-fetch_fetch`, fetches a page over HTTPS, and returns it as Markdown, 5,000 characters at a time. It honors the site's robots.txt, and doesn't search.
 
 ## Add a tool of your own
 
-Run its MCP server as a Deployment and Service in the gateway's namespace, speaking MCP's streamable HTTP. Label its pods `l8s.lemonade-server.ai/tool-server: "true"`, so agentgateway reaches them. Give it its own NetworkPolicy for what else it reaches. agentgateway calls it by its absolute name, `<service>.<namespace>.svc.<cluster domain>.` with the trailing dot, so a server that checks the Host header must accept that name. Then declare it:
+1. Run its MCP server as a Deployment and Service in the gateway's namespace, speaking MCP's streamable HTTP.
+2. Label its pods `l8s.lemonade-server.ai/tool-server: "true"`, so agentgateway reaches them, and give it its own NetworkPolicy for what else it reaches. A server that checks the Host header must accept `<service>.<namespace>.svc.<cluster domain>.`, with the trailing dot.
+
+Then declare it:
 
 ```yaml
 apiVersion: l8s.lemonade-server.ai/v1alpha1
@@ -114,4 +116,8 @@ spec:
       required: [keyword]
 ```
 
-Its tools appear as `notes_<tool>`. `tools` names the server's tools the Tool approves: agentgateway lists and calls no other, so a tool the server adds or renames later stays hidden and refused until you create a new Tool that names it. `descriptions` and `inputSchemas` give each of those tools the description and the JSON Schema of its arguments that a model reads in place of the server's own, so a server can't rewrite what an approved tool says. agentgateway lists each tool with only those and its name, and drops the instructions a server sends when a session starts. State the schema the server takes, as its `tools/list` shows it. Both can change in place. A tool with `internet: true` serves only keys with no tags, whatever its own tags. Control refuses `isolation: perLabel` unless `internet: true`. Nothing checks `internet` or `isolation`: they're your claims. Your NetworkPolicy decides what the server reaches, and a server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
+Its tools appear as `notes_<tool>`.
+
+- **`tools`** names the server's tools the Tool approves. agentgateway lists and calls no other, so a tool the server adds or renames stays hidden until a new Tool names it.
+- **`descriptions` and `inputSchemas`** replace the server's own, so a server can't rewrite what an approved tool says; agentgateway also drops the instructions a server sends when a session starts. State the schema the server takes, as its `tools/list` shows it. Both can change in place.
+- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and control refuses `isolation: perLabel` unless `internet: true`. A server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.

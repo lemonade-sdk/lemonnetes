@@ -1,14 +1,67 @@
-# Your first hour
+# Quickstart
 
 This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**, the window where you type commands: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
 
-You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 8,232 MiB of memory. On Windows, WSL at the README's 10 GB holds that, the gateway's 128 MiB, and Open WebUI's 768. If a step doesn't match what you see, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
+A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
+
+Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 8,232 MiB of memory. On Windows, WSL at the 10 GB step 1 gives it holds that, the gateway's 128 MiB, and Open WebUI's 768.
 
 ## 1. Install
 
-Run the first block of [Try it](../../README.md#try-it), for Linux or Windows, on the computer that becomes the host that runs Lemonade: x86-64, or Arm on Linux with `--cpu`. It downloads `l8s`, the Lemonnetes command, or, on Linux, apt or dnf installs it from the release's `.deb` or `.rpm`, as Try it shows, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB.
+Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonnetes command, installs Kubernetes and Lemonnetes there, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB. Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](lemonade-on-kubernetes.md#behind-a-corporate-proxy) says. To check your download, [verify the release](lemonade-on-kubernetes.md#verify-a-release).
 
-Along the way, it prints Helm's notes, a summary the chart writes for administrators, with commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. The download is done when the install prints its last line:
+### On Linux
+
+You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
+
+```bash
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-$arch.tar.gz
+case $arch in amd64) sum=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; arm64) sum=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; esac
+echo "$sum  helm.tar.gz" | sha256sum -c
+tar -xzf helm.tar.gz --strip-components=1 linux-$arch/helm
+sudo install helm /usr/local/bin/
+```
+
+Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
+
+```bash
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
+sudo install l8s /usr/local/bin/
+l8s install --model Qwen3-4B-Instruct-2507-GGUF
+```
+
+Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](../security.md#the-clusters-own-hardening)).
+
+### On Windows
+
+You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,672 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+
+```powershell
+$bin = "$env:LOCALAPPDATA\Programs\l8s"
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
+$env:Path += ";$bin"
+l8s install --model Qwen3-4B-Instruct-2507-GGUF
+```
+
+For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. Put it in your profile, the file `$PROFILE` names, to load it in each new PowerShell. A profile runs only once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a Windows client's default, Restricted, runs none.
+
+### With a package manager
+
+A package manager can install `l8s` in place of the download, before `l8s install`:
+
+- **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
+- **Homebrew,** on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, with its completions and `man l8s`.
+- **Scoop,** on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
+- **krew,** on Linux, as `kubectl l8s`: `kubectl krew index add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `kubectl krew install lemonnetes/l8s`.
+
+Homebrew, Scoop, and krew update it with each release.
+
+### Check every part
+
+Along the way, `l8s install` prints Helm's notes, a summary for administrators whose commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its last line:
 
 ```text
 l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env.
@@ -20,7 +73,7 @@ Check every part:
 l8s status
 ```
 
-Each part should be ready. On the CPU, it prints:
+Each part should be ready. On the CPU:
 
 ```text
 HOST                  READY  DEVICES  GPU MEMORY USED
@@ -37,11 +90,31 @@ lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-c3c39a68  l8s-gs-control-plane  Qwen
 Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer, here Qwen3-4B-Instruct-2507-GGUF for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
 
 ## 2. Say hello
 
-Run the second block of [Try it](../../README.md#try-it). Line by line:
+Give alice a key, load the gateway's URL and certificate, and say hello. On Linux, curl reads the key on its input, so it stays out of the process list other people on the computer see:
+
+```bash
+l8s user add alice
+export L8S_KEY=$(l8s key create --user alice)
+eval "$(l8s env)"
+echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello.json
+printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
+```
+
+Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file, and curl.exe reads the key from the environment:
+
+```powershell
+l8s user add alice
+$env:L8S_KEY = l8s key create --user alice
+l8s env | Invoke-Expression
+Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
+curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json"
+```
+
+Line by line:
 
 - `l8s user add alice` adds a person: `User alice is cleared for public.`
 - `l8s key create` gives alice a **key**, a secret that proves a request is alice's: `Issued a key to alice, expiring at <date>. It's shown only once:`. The terminal keeps the key in `L8S_KEY`.
@@ -233,6 +306,14 @@ It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
 ```
+
+## Good to know
+
+- **Reboots and updates:** K3s and Lemonnetes start again with the computer, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
+- **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
+- **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
+- **A VM with its GPU passed through,** as on Proxmox, isn't tested.
+- **Coming from Lemonade:** [How it compares with Lemonade on its own](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
 
 ## Where next
 
