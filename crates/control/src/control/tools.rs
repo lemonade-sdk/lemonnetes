@@ -5,7 +5,7 @@ use kube::ResourceExt;
 use policy::{Denial, Label};
 use serde_json::{Value, json};
 
-use super::{Audit, CONDITION_TYPES, Control};
+use super::{Audit, CONDITION_TYPES, Control, endpoint_ready};
 use crate::call::ErrorReply;
 use crate::crd::Tool;
 use crate::wire::{KeyHash, Name};
@@ -54,13 +54,11 @@ impl Control {
             format!("serves sessions whose tags are all within {approved}")
         };
         let service = &tool.spec.server.service.name;
-        let slices = self.inner.stores.endpoint_slices.state_filter(|slice| {
-            slice.labels().get("kubernetes.io/service-name") == Some(service)
-        });
+        let slices = self.slices(service);
         let any_ready = slices
             .iter()
             .flat_map(|s| s.endpoints.iter().flatten())
-            .any(|e| e.conditions.as_ref().and_then(|c| c.ready) != Some(false));
+            .any(endpoint_ready);
         let (status, reason, message) = if slices.is_empty() {
             (
                 false,

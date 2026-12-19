@@ -33,7 +33,7 @@ use crate::sync::Mutex;
 
 const FIELD_MANAGER: &str = "l8s-control";
 /// Every Service's `EndpointSlices`, whoever keeps them: kube-proxy routes over all of them.
-const SERVICE_SLICES: &str = "kubernetes.io/service-name";
+pub(crate) const SERVICE_SLICES: &str = "kubernetes.io/service-name";
 /// The first retry of a failed status write; each further failure doubles it, up to `MAX_RETRY`.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(300);

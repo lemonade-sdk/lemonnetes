@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Node;
-use k8s_openapi::api::discovery::v1::EndpointSlice;
+use k8s_openapi::api::discovery::v1::{Endpoint, EndpointSlice};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{Api, DeleteParams, Preconditions};
 use kube::runtime::reflector::{ObjectRef, Store};
@@ -23,7 +23,7 @@ use crate::crd::{
 };
 use crate::lemonades::mib;
 use crate::sync::Mutex;
-use crate::watch::api_failure;
+use crate::watch::{SERVICE_SLICES, api_failure};
 use crate::wire::{KeyHash, Name};
 
 mod tools;
@@ -182,6 +182,11 @@ struct Engine {
     /// each tag's of its label.
     trust: Vec<(String, String)>,
     thinking: Option<ThinkingSwitch>,
+}
+
+/// Whether `endpoint` is ready: unset means ready, as kube-proxy reads it.
+fn endpoint_ready(endpoint: &Endpoint) -> bool {
+    endpoint.conditions.as_ref().and_then(|c| c.ready) != Some(false)
 }
 
 /// The first of `trust`'s labels, as `key=value`, that `node` lacks.
@@ -573,9 +578,7 @@ impl Control {
             return Err(Unready::NodeCordoned);
         }
         let service = spec.engine_service.name.clone();
-        let slices = self.inner.stores.endpoint_slices.state_filter(|slice| {
-            slice.labels().get("kubernetes.io/service-name") == Some(&service)
-        });
+        let slices = self.slices(&service);
         if slices.is_empty() {
             return Err(Unready::NoEndpointSlices { service });
         }
@@ -591,8 +594,7 @@ impl Control {
                 s.endpoints
                     .iter()
                     .flatten()
-                    // Unset means ready, as kube-proxy reads it.
-                    .filter(|e| e.conditions.as_ref().and_then(|c| c.ready) != Some(false))
+                    .filter(|e| endpoint_ready(e))
                     .map(move |e| (e.node_name.as_deref(), e.addresses.first(), port))
             })
             .collect();
@@ -614,6 +616,16 @@ impl Control {
                 .map(|endpoint| endpoint.to_string())
                 .ok_or(Unready::EndpointWithoutPort { service })
         }
+    }
+
+    /// The `EndpointSlices` of Service `service`, whoever keeps them.
+    fn slices(&self, service: &str) -> Vec<Arc<EndpointSlice>> {
+        self.inner.stores.endpoint_slices.state_filter(|slice| {
+            slice
+                .labels()
+                .get(SERVICE_SLICES)
+                .is_some_and(|s| s == service)
+        })
     }
 
     /// Every accepted engine that `wanted` keeps, by name, with its readiness, which is looked
