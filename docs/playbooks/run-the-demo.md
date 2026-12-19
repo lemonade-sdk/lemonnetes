@@ -168,13 +168,13 @@ Do these steps in order:
 
 ### Watch the requests
 
-In a terminal beside the demo, run `l8s watch` on the K3s server. It fills the terminal, and updates live:
+Run `l8s watch` on the K3s server, in a terminal beside the demo. It updates live:
 
-- **At the top,** each engine with its model, host, and tags, and its slots, busy ● and free ○.
-- **In the middle,** each request and tool call as it starts: who sent it, with which tags, and through the gateway to the engine and host answering it, moving while it runs. It settles with its outcome and time, or why it was refused, such as a closed key or no engine at the key's tags.
-- **At the bottom,** each host's GPU memory in use over time, or on a host with no GPU, the requests that ended there.
+- **Engines:** each one's model, host, and tags, its slots, busy ● and free ○, and its latest tokens per second and time to first token, from Lemonade.
+- **Requests:** each request and tool call as it starts, from its person and tags through the gateway to its engine and host, moving while it runs. It settles with its outcome and time, or why it was refused, such as a closed key or no engine at the key's tags.
+- **Hosts:** each host's GPU use over time, with its GPU memory, or on a host with no GPU, the requests that ended there.
 
-Press **f**, **l**, or **h** to show one person's, label's, or host's requests; press it again for the next, until all show again. **p** pauses the screen, to talk over it, and **q** quits. Times are in UTC. `l8s watch` reads what `l8s status` reads, and the audit lines of every gateway pod's log, so it never shows a prompt, an answer, or a key. Without a terminal, or with `--plain`, it prints a line as each request ends.
+Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. Below 100 by 30, or with `--compact`, it draws a compact screen for a video's corner, legible at 60 by 18, beside the dashboards playbook's [`demo` dashboard](dashboards.md#open-it). Without a terminal, or with `--plain`, it prints a line as each request ends. It reads what `l8s status` reads, the gateway's audit lines, and Lemonade's metrics through the gateway, so it never shows a prompt, an answer, or a key.
 
 ## On one host
 
