@@ -13,7 +13,8 @@
         },
         "top_k": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 4294967295
         },
         "min_p": {
           "type": "number"
