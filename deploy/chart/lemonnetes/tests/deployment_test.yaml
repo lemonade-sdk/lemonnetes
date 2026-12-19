@@ -535,6 +535,72 @@ tests:
           value: lemonade-defaults
         template: configmap.yaml
 
+  - it: starts a Lemonade whose resources' limits give it 0 of a device without checking amdgpu's isolation
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+      resources: {limits: {memory: 8Gi, amd.com/gpu: 0}}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: starts a Lemonade whose resources' requests give it "0" of a device, or 0m, without checking amdgpu's isolation
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+      resources: {requests: {amd.com/gpu: "0", example.com/accelerator: 0m}}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: checks amdgpu's isolation where resources give a device "1", a quantity in a string, though another reads 0
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+      resources: {limits: {amd.com/gpu: "1", example.com/accelerator: 0}}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
   - it: checks amdgpu's isolation where resources' limits give Lemonade a GPU, though devices gives none
     set:
       node: node-a
