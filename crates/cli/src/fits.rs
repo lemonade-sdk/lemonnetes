@@ -780,33 +780,44 @@ pub fn adding_and_kept(
     let freed = freed(&registrations(deployed), &registrations(manifests));
     let (now, before) = (files(manifests), files(deployed));
     let kept = self::declared(values, catalog);
-    // An earlier run may have fetched a model that names no source, under auto, from the other
-    // registry, so its files there vouch for none here.
-    let vouching = before
-        .iter()
-        .map(|(name, files)| {
-            let named = files.iter().filter(|file| !file.starts_with("auto\n"));
-            (name.clone(), named.cloned().collect())
-        })
-        .collect();
-    let added = adding(&now, declared, &vouching, &kept);
+    // Under auto, one run may fetch a model that names no source from the other registry than
+    // another run did, so its files on one side vouch for none on the other.
+    let named =
+        |models: &BTreeMap<String, BTreeSet<String>>| -> BTreeMap<String, BTreeSet<String>> {
+            models
+                .iter()
+                .map(|(name, files)| {
+                    let named = files.iter().filter(|file| !file.starts_with("auto\n"));
+                    (name.clone(), named.cloned().collect())
+                })
+                .collect()
+        };
+    let added = adding(&now, declared, &named(&before), &kept);
     // A model the download deletes some of the files of, but not all, keeps the rest at a size
     // l8s can't tell.
     let partly = before
         .values()
         .any(|files| !files.is_disjoint(&freed) && !files.is_subset(&freed));
-    let left = before
+    let left: BTreeMap<String, BTreeSet<String>> = before
         .into_iter()
         .map(|(name, files)| (name, &files - &freed))
         .collect();
-    let remains = adding(&left, &kept, &now, declared);
+    let remains = adding(&left, &kept, &named(&now), declared);
+    // The upgrade's own auto files may be the same ones, from the same registry.
+    let shared = left
+        .values()
+        .flatten()
+        .any(|file| file.starts_with("auto\n") && now.values().any(|files| files.contains(file)));
     (
         Taken {
             at_most: added.at_most.or(Some(HELD)),
             ..added
         },
         Taken {
-            at_most: remains.at_most.or(partly.then_some(FREED)),
+            at_most: remains
+                .at_most
+                .or(partly.then_some(FREED))
+                .or(shared.then_some(AUTO)),
             ..remains
         },
     )
@@ -1195,6 +1206,31 @@ mod tests {
         };
         assert_eq!(added(auto).bytes, 365 << 20);
         assert_eq!(added("settings={}").bytes, 0);
+        // Qwen3-0.6B-GGUF dropped, and kept for one more upgrade, for a model of another name
+        // with its files: the run may fetch those from the other registry, so a 500 MiB volume
+        // may hold both copies.
+        let mut renamed = again.clone();
+        renamed.as_object_mut().unwrap().remove("source");
+        let (deployed, before) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]), auto);
+        let now = release(serde_json::json!([renamed]), auto);
+        let (_, kept) = adding_and_kept(
+            &now.0,
+            &declared(&now.1, &catalog),
+            &deployed,
+            &before,
+            &catalog,
+        );
+        assert_eq!(
+            volume_verdict(
+                total(&now),
+                kept,
+                500.0 * 1024f64.powi(2),
+                Some("ebs.csi.aws.com")
+            ),
+            Ok(Some(format!(
+                "the models take up to 365.0 MiB, and the volume keeps 365.0 MiB of the last deployed revision's files while the download runs, more than the models' volume, 500.0 MiB, which ebs.csi.aws.com holds it to; {AUTO}, so l8s doesn't refuse them. If the download runs out of room: upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads, or give the volume more"
+            )))
+        );
     }
 
     /// `chart`'s objects as Helm renders them for a CPU install of a catalog model, with `set`.
