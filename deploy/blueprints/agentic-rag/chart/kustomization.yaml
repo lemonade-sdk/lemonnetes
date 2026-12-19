@@ -1,0 +1,16 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-agentic-rag
+    releaseName: rag
+    namespace: bp-rag
+    valuesFile: values.yaml
+patches:
+  # Both wait for their dependencies after apk add, which needs root and the internet; Kubernetes restarts them until those answer.
+  - target: {kind: Deployment, name: aimsb-agentic-rag-rag-(agent-app|knowledge-mcp)}
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/initContainers
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"

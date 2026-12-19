@@ -236,6 +236,7 @@ spec:
               repository moves aside when its snapshot isn't the pinned revision, or when a file differs in a snapshot
               directory Lemonade lists, as vllm's, which counts as downloaded while it stands. Lemonade may be serving it,
               so if this run fails, each moves back, and a failed replacement leaves the volume as it was. */}}
+              {{- include "l8s.checkPins" . | nindent 14 }}
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
@@ -257,7 +258,7 @@ spec:
                 if [ -e "$revision" ] && [ "${root##*/}" != "$(cat "$revision")" ]; then
                   stale=${root%/snapshots/*}
                 else
-                  stale=$( (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
+                  stale=$( (cd "$root" && pinned_sums "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
                   [ -z "$stale" ] || [ ! -d "$listed" ] || stale=${root%/snapshots/*}
                 fi
                 printf '%s\n' "$stale" | while read -r path; do
@@ -277,12 +278,13 @@ spec:
                     exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
                     lemonade delete "$id"
                 fi
-                lemonade import "$model" || {
+                {{- /* Lemonade redraws its progress after a carriage return, which reaches the pod's log only at the line's end, so each percent becomes a line, which l8s install shows at once. */}}
+                { lemonade import "$model" 2>&1 || echo $? > /tmp/l8s-import-failed; } | stdbuf -oL tr '\r' '\n'
+                if [ -e /tmp/l8s-import-failed ]; then
                   echo "l8s: $id didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
                   exit 1
-                }
+                fi
               done
-              {{- include "l8s.checkPins" . | nindent 14 }}
               check_pins "" || exit $?
               for engine in /etc/lemonade/engine-*.json; do
                 [ -e "$engine" ] || continue

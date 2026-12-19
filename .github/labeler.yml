@@ -1,6 +1,6 @@
 area::chart:
   - changed-files:
-      - any-glob-to-any-file: [deploy/chart/**, deploy/monitoring/**, deploy/open-webui/**]
+      - any-glob-to-any-file: [deploy/chart/**, deploy/monitoring/**, deploy/open-webui/**, deploy/blueprints/**]
 area::gateway:
   - changed-files:
       - any-glob-to-any-file: crates/gateway/**

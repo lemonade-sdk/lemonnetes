@@ -309,11 +309,12 @@ def endings(answered: list[Answered]) -> dict[str, int]:
     return counted
 
 
-def kubectl(*args: str) -> str:
+def kubectl(*args: str, stdin: str | None = None) -> str:
     """Runs kubectl in the install's namespace.
 
     Args:
         args: The command's arguments, after the namespace.
+        stdin: What kubectl reads, as `apply -f -` reads its objects.
 
     Returns:
         Its standard output.
@@ -321,6 +322,7 @@ def kubectl(*args: str) -> str:
     try:
         return subprocess.run(
             ["kubectl", "-n", "lemonade", *args],
+            input=stdin,
             check=True,
             capture_output=True,
             encoding="utf-8",

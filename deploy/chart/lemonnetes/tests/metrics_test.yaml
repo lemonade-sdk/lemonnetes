@@ -177,3 +177,26 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "metrics.gatewayPodMonitor needs metrics.namespace"
+
+  - it: refuses the gateway's monitor on a cluster without the Prometheus Operator, naming the playbook
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+    # A cluster's discovery, which a namespace admin may read too, lists each kind; helm template's lists none.
+    capabilities:
+      apiVersions: [v1/ServiceAccount]
+    asserts:
+      - failedTemplate:
+          errorPattern: "metrics.gatewayPodMonitor needs the Prometheus Operator, whose PodMonitor and PrometheusRule .* this cluster doesn't serve: install it as docs/playbooks/dashboards.md says"
+
+  - it: makes the gateway's monitor on a cluster with the Prometheus Operator
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+    capabilities:
+      apiVersions: [v1/ServiceAccount, monitoring.coreos.com/v1/PodMonitor, monitoring.coreos.com/v1/PrometheusRule]
+    asserts:
+      - hasDocuments:
+          count: 2

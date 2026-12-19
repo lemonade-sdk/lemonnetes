@@ -1,7 +1,7 @@
 image:
   # The chart's default, named so Dependabot reads the image.
   repository: ghcr.io/open-webui/open-webui
-  tag: 0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10
+  tag: v0.14.3@sha256:2d24491fbd95f0a331d7e24ea1a12d9e88f50eaa0bc6fbe1f02d35d599367b7d
 ollama:
   enabled: false
 pipelines:
@@ -90,6 +90,10 @@ volumeMounts:
   container:
     - name: tmp
       mountPath: /tmp
+# Measured on kind, page cache included: 701 to 950 MiB idle, and at most 1,177 MiB while its own model embeds a 1.1 MB document.
+resources:
+  requests: {cpu: 50m, memory: 768Mi}
+  limits: {memory: 1536Mi}
 extraResources:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

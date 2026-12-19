@@ -1,0 +1,2 @@
+# Versions past AMD's pins that fix a HIGH or CRITICAL vulnerability, by Trivy; uv takes these over the blueprint's.
+pillow>=13.0.0

@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: librechat
+    releaseName: librechat
+    valuesFile: values.yaml
+    skipTests: true
+patches:
+  # The chart's liveness probe starts at once, and kills LibreChat when it takes over 30 seconds to start.
+  - target:
+      kind: Deployment
+      name: librechat
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/startupProbe
+        value:
+          httpGet:
+            path: /health
+            port: 3080
+          periodSeconds: 5
+          failureThreshold: 60

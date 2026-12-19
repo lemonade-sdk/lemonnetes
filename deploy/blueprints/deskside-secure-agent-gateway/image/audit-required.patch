@@ -1,0 +1,31 @@
+--- a/axis_mcp_connector/src/server.js
++++ b/axis_mcp_connector/src/server.js
+@@ -70,6 +70,13 @@
+     "database.",
+   { command: z.string().describe("The shell command to execute.") },
+   async ({ command }) => {
++    if (process.env.AUDIT_REQUIRED === "1" && !sink.ok()) {
++      log(`refused, since AUDIT_REQUIRED=1 and the audit database ${cfg.auditDb} isn't open: ${redactCommand(command)}`);
++      return {
++        content: [{ type: "text", text: `[refused: the audit database ${cfg.auditDb} isn't open, and AUDIT_REQUIRED=1]` }],
++        isError: true,
++      };
++    }
+     await ensureSessionStarted();
+     const seq = identity.nextSeq();
+     const trace = traceReader.current();
+--- a/lemonade_proxy/src/server.js
++++ b/lemonade_proxy/src/server.js
+@@ -157,6 +157,12 @@
+     return;
+   }
+ 
++  if (process.env.AUDIT_REQUIRED === "1" && !sink.ok()) {
++    res.writeHead(503, { "content-type": "application/json" });
++    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: `the audit database ${cfg.auditDb} isn't open, and AUDIT_REQUIRED=1` } }));
++    return;
++  }
++
+   await ensureStarted();
+   const seq = identity.nextSeq();
+   const started = Date.now();

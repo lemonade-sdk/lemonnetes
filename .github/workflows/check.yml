@@ -184,6 +184,40 @@ jobs:
           docker run --rm -v "$PWD/deploy/monitoring/tests:/tests:ro" -v "$RUNNER_TEMP/rules:/rules:ro" -w /tests --entrypoint /bin/promtool \
             "$prometheus" test rules scopes.promtool.yaml
 
+      - name: The blueprints' key sidecar's Envoy configuration loads, and its pods take a change to it
+        run: |
+          # The pod template names the configuration's hash, so applying a changed one rolls the sidecar's pods.
+          hash=$(cat deploy/blueprints/key-sidecar/envoy.yaml deploy/blueprints/key-sidecar/key-sds.yaml | sha256sum | cut -d' ' -f1)
+          grep -qF "l8s.lemonade-server.ai/key-sidecar-config: \"$hash\"" deploy/blueprints/key-sidecar/sidecar.yaml ||
+            { echo "::error file=deploy/blueprints/key-sidecar/sidecar.yaml::Set its l8s.lemonade-server.ai/key-sidecar-config annotation to $hash, the SHA-256 of envoy.yaml and key-sds.yaml, so the pods take the new configuration"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sidecar/ca" "$RUNNER_TEMP/sidecar/key"
+          cp /etc/ssl/certs/ca-certificates.crt "$RUNNER_TEMP/sidecar/ca/"
+          printf l8s-test > "$RUNNER_TEMP/sidecar/key/key"
+          docker run --rm -v "$PWD/deploy/blueprints/key-sidecar:/etc/envoy:ro" -v "$RUNNER_TEMP/sidecar/ca:/etc/l8s-ca-bundle:ro" \
+            -v "$RUNNER_TEMP/sidecar/key:/etc/l8s-key:ro" "$(sed -n 's/^ *image: //p' deploy/blueprints/key-sidecar/sidecar.yaml)" \
+            --mode validate -c /etc/envoy/envoy.yaml
+
+      - name: Each blueprint renders as its playbook installs it, inside its own namespace
+        run: bash .github/scripts/blueprint-render.sh
+
+      - name: The health blueprints' playbooks leave their namespaces off the internet once set up
+        run: |
+          dir=docs/playbooks/blueprints
+          # The clinical playbook's step 5, its code only: it connects again without --internet, and never applies warm.
+          sealed=$(awk '/^5\. Close the internet/{on = 1} on && /^## /{on = 0} on && /^   ```$/{code = 0} on && code{print} on && /^   ```bash$/{code = 1}' "$dir/clinical-diagnostic-assistant.md")
+          # shellcheck disable=SC2016 # the playbook's own $ns, as written
+          grep -qF 'l8s connect "$ns" --user' <<< "$sealed"
+          if grep -qE -e '--internet|/warm' <<< "$sealed"; then
+            echo "::error::the clinical playbook's step 5 must connect without --internet, and not apply warm"; exit 1
+          fi
+          # Its NER and embedding services load their models offline, as rendered; the render step downloaded its chart.
+          offline=$(kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant | yq ea -o=json -I=0 'select(.kind == "Deployment")' |
+            jq -r '.spec.template.spec.containers[] | select(any(.env[]?; .name == "HF_HUB_OFFLINE" and .value == "1")) | .name' | sort | paste -sd ' ')
+          [ "$offline" = "embedding ner" ] || { echo "::error::the clinical blueprint's ner and embedding must set HF_HUB_OFFLINE=1; set in: $offline"; exit 1; }
+          if grep -n -e '--internet' "$dir/preventative-healthcare.md" "$dir/mri-analysis.md"; then
+            echo "::error::preventative healthcare and MRI analysis run without --internet"; exit 1
+          fi
+
       - name: The agents workspace's Helm, and the README's, are the version CI runs, with the same SHA-256, and the README's arm64 Helm has Helm's own
         run: |
           for file in deploy/coder/claude-code/Dockerfile README.md; do
@@ -554,11 +588,11 @@ jobs:
           # Each link on its own, since a line can hold several.
           escaped=${version//./\\.}
           if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?' \
-            README.md docs/playbooks/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$"; then
+            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$"; then
             echo "::error::The README and the playbooks must install the released chart and CLI, clone the release's tag, and name the release, all of version $version, the version in Chart.yaml"
             exit 1
           fi
-          if grep -nE 'helm( -n [^ ]+)? (install|upgrade)( --install)? [^ ]+ (\./)?deploy/chart' README.md docs/playbooks/*.md; then
+          if grep -nE 'helm( -n [^ ]+)? (install|upgrade)( --install)? [^ ]+ (\./)?deploy/chart' README.md docs/playbooks/*.md docs/playbooks/*/*.md; then
             echo "::error::The README and the playbooks must install and upgrade the released chart from ghcr.io, not deploy/chart, which readers without a clone don't have"
             exit 1
           fi
@@ -732,11 +766,22 @@ jobs:
           mirror node-pods-elsewhere | kubectl "${as_node[@]}" create --dry-run=server -f -
           kubectl delete namespace node-pods-elsewhere --wait=false
 
-      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, a second Coder owner kept out of it, and its DNS probe answered where no policy holds
+      - name: The agents playbook's demo, after it leaves alone a Coder it didn't install, with CI's own workspace in place of Claude Code's, a second Coder owner kept out of it, and its DNS probe answered where no policy holds
         if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "demo"
+          mkdir -p "$RUNNER_TEMP/theirs/templates"
+          printf 'apiVersion: v2\nname: coder\nversion: 0.1.0\n' > "$RUNNER_TEMP/theirs/Chart.yaml"
+          helm install coder "$RUNNER_TEMP/theirs" --namespace coder --create-namespace
+          # A Secret of the name the demo's database has, which another Coder may have too.
+          kubectl -n coder create secret generic coder-db --from-literal=url=postgres://elsewhere
+          if refused=$(bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade 2>&1); then
+            echo "::error::demo.sh went ahead over a Coder it didn't install"; exit 1
+          fi
+          grep -q "Release coder in namespace coder isn't the demo's" <<< "$refused" || { echo "::error::$refused"; exit 1; }
+          helm uninstall coder --namespace coder
+          kubectl delete namespace coder
           bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           # CODER_DISABLE_OWNER_WORKSPACE_ACCESS: bob, a second owner, reads alice's workspace, but its agent refuses him a connection.
           export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false
@@ -918,6 +963,25 @@ jobs:
           labeled=$(models "$(kubectl -n demo-app get secret l8s-key -o go-template='{{.data.key | base64decode}}')")
           echo "The gateway answers the finance key l8s connect wrote for demo-app $labeled."
           [ "$labeled" = 200 ]
+
+      - name: The blueprints' key sidecar beside a plain pod, through a key rotation, and their namespace-only NetworkPolicy
+        if: matrix.shard == 'apps'
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh 'key sidecar'
+          export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+          bash .github/scripts/key-sidecar-pod.sh alice
+
+      - name: The blueprints README's K3s line imports an image archive, with busybox's in place of a blueprint's
+        if: matrix.shard == 'apps'
+        run: |
+          source .github/scripts/annotate-failures.sh 'K3s image import'
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          docker pull -q "$busybox"
+          docker save "$busybox" -o l8s-bp-check.tar
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$RUNNER_TEMP/k3s-import" --language bash --containing 'k3s ctr images import' --count 1 --replace '<name>' check
+          bash -euo pipefail "$RUNNER_TEMP/k3s-import/1.sh"
+          grep -q '^docker.io/library/busybox' < <(sudo k3s ctr images ls -q)
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
@@ -2026,7 +2090,8 @@ jobs:
       - *rancher-desktop-download
       - *rancher-desktop-install
 
-      # The upgraded install requests 7,826 MiB before system pods, past WSL's default of half the runner's 16 GB.
+      # The upgraded install requests 7,858 MiB before system pods: Lemonade's pod at the chart's 4 slots, which the base
+      # release's values keep, and the gateway's. A Node under WSL's default of half the runner's 16 GB allocates 7,775.
       - *wsl-memory
 
       - *rancher-desktop-start
@@ -2914,7 +2979,7 @@ jobs:
           [ -z "$(k get node host-7 --ignore-not-found -o name)" ]
           [ -z "$(k -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.host-6}')" ]
 
-      - name: kube-bench's K3s profile passes at least 73 checks on the server and 19 on host-3, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
+      - name: kube-bench's K3s profile passes at least 72 checks on the server and 19 on host-3, failing only 1.2.26, which assumes etcd, and the audit log keeps a Secret's read without its value
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "kube-bench and the audit log"
@@ -2924,13 +2989,13 @@ jobs:
           mkdir "$RUNNER_TEMP/kube-bench"
           tar -xzf "$RUNNER_TEMP/kube-bench.tar.gz" -C "$RUNNER_TEMP/kube-bench"
           # At least the passes each host had when this was written, so a run that checks less fails too; a new
-          # kube-bench may warn or inform more.
+          # kube-bench may warn or inform more. 1.2.17, unscored, warns: the audit log keeps 14 days, not 30.
           for host in server host-3; do
             targets=node
             passes=19
             if [ "$host" = server ]; then
               targets=master,etcd,controlplane,node,policies
-              passes=73
+              passes=72
             fi
             docker cp "$RUNNER_TEMP/kube-bench" "l8s-join-$host:/opt/kube-bench"
             docker exec -w /opt/kube-bench "l8s-join-$host" ./kube-bench run --targets "$targets" --benchmark k3s-cis-1.11 \
@@ -3434,6 +3499,354 @@ jobs:
           path: crates/gateway/fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
 
+  blueprints:
+    name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU
+    needs: [build, lint, helm3, comment-slop]
+    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - playbook: mri-analysis
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > analysis.json'
+            # Keys the nightly legs use, which actionlint reads in this job's matrix too.
+            connect: ""
+            diagnose: ""
+            file: ""
+            ps-check: ""
+            values: .llm.model
+            model: Gemma-3-4b-it-GGUF
+            # The prompt's last section, so a report cut off at the app's 2,048 tokens fails, and the scan's subject, which
+            # Gemma-3-4b named "brain" in some runs, only "head" in one, and only lobes, the cerebellum, and white matter in another.
+            check: >-
+              jq -e '.state == "done" and (.result.report | test("Technical Quality")
+              and test("\\b(brain|head|skull|cerebral|cerebrum|cerebell\\w*|cranial|lobes?|cortex|cortical|ventric\\w*|hemispher\\w*|white matter|gr[ae]y matter)\\b"; "i"))'
+              analysis.json
+            summary: jq -r '"a report of \(.result.report | length) characters"' analysis.json
+          - playbook: agentic-rag
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $answer > answer.json'
+            model: Qwen3-4B-Instruct-2507-GGUF
+            values: .llm.model
+            # Its embedding model needs an engine of its own, beside the chat model's. At engineParallel 4, the two engines
+            # needed 20,041 MiB, past a runner's 16 GB, so Kubernetes refused Lemonade's resize and neither started.
+            install: |
+              models: [Qwen3-4B-Instruct-2507-GGUF, Qwen3-Embedding-0.6B-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
+                - {name: embed, model: Qwen3-Embedding-0.6B-GGUF, tags: [], ctxSize: 8192}
+            check: >-
+              jq -e '(.answer | test("4417")) and (.citations | length > 0) and (.citations[0].source == "roster.txt")' answer.json
+            summary: jq -r '"\(.citations | length) citation, answering \(.answer | length) characters"' answer.json
+          - playbook: autogen-studio
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # The calculator takes only + - * /, and in 1 of 5 runs on CI the model named another operator and gave up.
+            retries: 1
+            check: >-
+              jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[].content]
+              | any(. == "7006652.0"))' team.json
+            summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.run.status)"' team.json
+          - playbook: chat
+            model: Qwen3-0.6B-GGUF
+            # alice's key is at finance, so an engine serves that tag.
+            install: |
+              models: [Qwen3-0.6B-GGUF]
+              engines:
+                - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance]}
+            # A certificate for localhost, alice at finance, and her first password, as a person would make them.
+            before: |
+              openssl req -x509 -newkey rsa:2048 -nodes -keyout chat.key -out chat.crt -subj /CN=localhost -addext subjectAltName=DNS:localhost -days 1
+              l8s user add alice --clearance finance
+              password=$(openssl rand -hex 12)
+              echo "::add-mask::$password"
+              printf 'CHAT_PASSWORD=%s\npassword=%s\nemail=alice@example.com\nmodel=%s\n' "$password" "$password" "$MODEL" >> "$GITHUB_ENV"
+              # alice's key is issued as a member of l8s:operators, as the admission policy requires.
+              printf 'L8S_AS=ci-operator\nL8S_AS_GROUPS=l8s:operators\n' >> "$GITHUB_ENV"
+            # The policies on the page, then the answer, which Check it from the shell prints.
+            # The answer's last number, as "42", "7 × 6 = 42.", or "7 times 6 equals **42**.", and not a timestamp, which ends in Z.
+            check: grep -qx 2 leg.log && grep -qE '(^|[^0-9.])42[*.]*$' leg.log
+            summary: echo "an answer through LibreChat, at finance"
+    env: &blueprint-env
+      PLAYBOOK: docs/playbooks/blueprints/${{ matrix.playbook }}.md
+      # The file in the blueprint's folder that names its model, and the model's place in it, which the job sets to its own.
+      FILE: ${{ matrix.file || 'chart/values.yaml' }}
+      VALUES: ${{ matrix.values }}
+      MODEL: ${{ matrix.model }}
+      CONNECT: ${{ matrix.connect }}
+      INSTALL: ${{ matrix.install }}
+      BEFORE: ${{ matrix.before }}
+      CHECK: ${{ matrix.check }}
+      # A PowerShell line that writes the run's objects where the check reads them, and the check of that run.
+      PS_SAVE: ${{ matrix.ps-save }}
+      PS_CHECK: ${{ matrix.ps-check || matrix.check }}
+      SUMMARY: ${{ matrix.summary }}
+      DIAGNOSE: ${{ matrix.diagnose }}
+      RETRIES: ${{ matrix.retries }}
+    steps: &blueprint-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+          checksum-policy: required
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: Lemonnetes on the CPU, with this pull request's chart, gateway, and CLI, and bob
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh "Lemonnetes for ${PLAYBOOK##*/}"
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          bash .github/scripts/load-image.sh kind l8s-gateway:ci
+          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
+          (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
+          # A blueprint that sends many requests at once waits for the CPU's slots longer than the gateway's 300 seconds.
+          echo 'gateway: {slotWaitSeconds: 600}' > "$RUNNER_TEMP/slow.yaml"
+          # A blueprint whose models need engines of their own names them all in its own values.
+          if [ -n "$INSTALL" ]; then
+            printf '%s\n' "$INSTALL" >> "$RUNNER_TEMP/slow.yaml"
+            l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci --values "$RUNNER_TEMP/slow.yaml"
+          else
+            l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --model "$MODEL" --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci --values "$RUNNER_TEMP/slow.yaml"
+          fi
+          l8s user add bob
+
+      - name: BuildKit, for a playbook that builds its blueprint's image
+        if: >-
+          ${{ hashFiles(format('deploy/blueprints/{0}/image/Dockerfile', matrix.playbook)) != ''
+          || hashFiles(format('deploy/blueprints/{0}/image/*/Dockerfile', matrix.playbook)) != '' }}
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+
+      - name: The job's own setup for the playbook
+        if: ${{ matrix.before }}
+        run: bash -euo pipefail -c "$BEFORE"
+
+      - name: The playbook's steps as written, in bash, with this job's model, and what the blueprint makes through the gateway
+        timeout-minutes: ${{ inputs.full && 120 || 50 }}
+        run: |
+          source .github/scripts/annotate-failures.sh "${PLAYBOOK##*/}"
+          name=$(basename "$PLAYBOOK" .md)
+          if [ -n "$VALUES" ]; then
+            values=deploy/blueprints/$name/$FILE
+            [ "$(yq "$VALUES | type" "$values")" = '!!str' ] || { echo "::error::$values names no model at $VALUES, as this job expects; update the job with it"; exit 1; }
+            yq -i "$VALUES = strenv(MODEL)" "$values"
+          fi
+          if [ -n "$CONNECT" ]; then
+            grep -qF -- "with \`$CONNECT\` added to \`l8s connect\`" "$PLAYBOOK" || { echo "::error::The playbook no longer adds $CONNECT to l8s connect as this job expects; update the job with it"; exit 1; }
+          fi
+          git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
+          bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
+          # A leg whose check reads what the model did runs its run sections once more when the check fails.
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$CHECK"; then
+            echo "::notice title=${PLAYBOOK##*/}::model-output check failed; retrying once"
+            bash .github/scripts/blueprint-leg.sh "$name" bash run 2>&1 | tee leg.log
+          fi
+          # Each command as it runs, so a failure's annotation shows which check failed.
+          bash -euo pipefail -xc "$CHECK"
+          echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
+
+      - name: A pod that sets no securityContext gets restricted-defaults.yaml's settings
+        run: bash .github/scripts/restricted-defaults-check.sh "$(yq .namespace "deploy/blueprints/$(basename "$PLAYBOOK" .md)/kustomization.yaml")"
+
+      - name: A project settings file the deskside sandbox writes runs nothing outside it in the next session
+        if: ${{ matrix.playbook == 'deskside-secure-agent-gateway' }}
+        run: bash .github/scripts/deskside-settings-check.sh bp-deskside
+
+      - name: The key sidecar's per-model path, and the malformed ones it leaves to the gateway
+        if: ${{ matrix.playbook == 'preventative-healthcare' }}
+        run: bash .github/scripts/key-sidecar-check.sh bp-health aimsb-preventative-healthcare-ph aimsb-preventative-healthcare "$MODEL"
+
+      - name: The playbook's removal, then its steps again in PowerShell, and the same check on what they make
+        timeout-minutes: ${{ inputs.full && 120 || 50 }}
+        run: |
+          source .github/scripts/annotate-failures.sh "${PLAYBOOK##*/} in PowerShell"
+          name=$(basename "$PLAYBOOK" .md)
+          bash .github/scripts/blueprint-leg.sh "$name" bash remove
+          # The bash run's files, so the check reads only what PowerShell makes.
+          comm -13 <(sort "$RUNNER_TEMP/untracked") <(git ls-files --others --exclude-standard | sort) | xargs -r -d '\n' rm -f --
+          # PowerShell 7 on Linux, not the Windows PowerShell 5.1 that the playbooks' Windows readers may run.
+          # shellcheck disable=SC2016 # PowerShell's own expression.
+          pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
+          ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
+          bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$PS_CHECK"; then
+            echo "::notice title=${PLAYBOOK##*/} in PowerShell::model-output check failed; retrying once"
+            bash .github/scripts/blueprint-leg.sh "$name" powershell run 2>&1 | tee leg.log
+          fi
+          bash -euo pipefail -xc "$PS_CHECK"
+          bash .github/scripts/blueprint-leg.sh "$name" powershell remove
+
+      - name: What the playbook's run left, in the shell that failed
+        if: ${{ failure() && matrix.diagnose }}
+        run: bash -c "$DIAGNOSE"
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+
+  blueprints-nightly:
+    name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU, nightly
+    needs: [build, lint, helm3, comment-slop]
+    # Nightly only: each leg here takes longer on a runner than the about 10 minutes a pull request gives a whole leg.
+    if: ${{ inputs.full && !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Its podcast took 17 minutes on a 32-core host.
+          - playbook: pdf-to-podcast
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > status.json; ConvertTo-Json -Depth 100 -InputObject $transcript > transcript.json'
+            file: chart/values.yaml
+            # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
+            before: ""
+            ps-check: ""
+            diagnose: ""
+            retries: ""
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
+            # the two engines needed 18,148 MiB, past a runner's 16 GB, so Kubernetes would refuse Lemonade's resize.
+            install: |
+              models: [Qwen3-4B-Instruct-2507-GGUF, kokoro-v1]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
+                - {name: speech, model: kokoro-v1, tags: []}
+            # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
+            connect: --internet
+            check: >-
+              jq -e '.status == "completed"' status.json &&
+              jq -e '.steps[] | select(.step_name == "final_json") | .response | fromjson | .dialogue | length > 3 and all(.[]; .text | length > 0)' transcript.json &&
+              grep -q "MPEG ADTS, layer III" < <(file podcast.mp3)
+            summary: jq -r '.steps[] | select(.step_name == "final_json") | .response | fromjson | "\(.dialogue | length) lines of dialogue"' transcript.json
+          # Its leg took 20.2 minutes on a runner.
+          - playbook: agentic-testing
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # Its playbook adds this to the shared step's l8s connect, for the browser.
+            connect: --internet
+            # Its second step's request was 7,579 tokens, past the CPU's 4,096 per slot.
+            install: |
+              models: [Qwen3-4B-Instruct-2507-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
+            # Qwen3-4B answers PASS without the browser reaching the result, so the check asserts what the browser and the agent did.
+            check: >-
+              jq -e '.results[0].status == "completed" and (.pytest | test("def test_"))' testing.json &&
+              grep -q 'Page Title: AMD - Wikipedia' testing.log
+            summary: jq -r '"\(.results[0].iterations) steps, verdict \(.results[0].result | split("\n")[0])"' testing.json
+            # What the agent and the browser saw, when the browser opened no page.
+            diagnose: >-
+              grep -i -e error -e 'Page URL' -e 'Page Title' testing.log | tail -n 40;
+              kubectl -n bp-testing logs deploy/aimsb-agentic-testing-at-playwright-mcp --tail 100
+          # Its leg took 25.6 minutes on a runner.
+          - playbook: clinical-diagnostic-assistant
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $bundle > bundle.json'
+            values: .pipeline.llmModel
+            model: Gemma-3-4b-it-GGUF
+            # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
+            connect: --internet
+            check: >-
+              jq -e '.resourceType == "Bundle" and ([.entry[].resource | select(.resourceType == "RiskAssessment")] | length > 0)' bundle.json &&
+              jq -e '.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion | test("lyme"; "i")' bundle.json
+            summary: >-
+              jq -r '"\([.entry[].resource | select(.resourceType == "RiskAssessment")] | length) diagnoses,
+              \(.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion)"' bundle.json
+          # Its leg took 14.8 minutes on a runner.
+          - playbook: preventative-healthcare
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > campaign.json'
+            values: .llm.model
+            # Qwen3-0.6B picked no agent to speak, and returned no criteria.
+            model: Qwen3-4B-Instruct-2507-GGUF
+            check: >-
+              jq -e '.status == "completed" and (.criteria.criteria | length > 0) and .summary.drafts_generated > 0
+              and (.emails[0].content | test("colonoscopy"; "i") and test("555-0100"))' campaign.json
+            summary: jq -r '"\(.summary.matched_patients) patients matched, \(.summary.drafts_generated) drafts"' campaign.json
+          # Its leg took 14.5 minutes on a runner.
+          - playbook: ai-report-generator
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > report.json'
+            values: .llm.model
+            # Qwen3-4B took 32 minutes for one shell's report on a runner's 4 cores. The introduction reads the whole draft,
+            # and one of 4,340 tokens failed at the CPU's default ctxSize of 4,096.
+            model: Qwen3-0.6B-GGUF
+            install: |
+              models: [Qwen3-0.6B-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 16384}
+            check: >-
+              jq -e '(.sections | length > 1) and all(.sections[].content; length > 0 and (startswith("*Content generation failed") | not))
+              and (.final_report | test("EPYC") and test("Instinct"))' report.json
+            summary: jq -r '"\(.metadata.section_count) sections, \(.metadata.total_words) words"' report.json
+          # Its leg took 13.8 minutes on a runner.
+          - playbook: financial-stock-intelligence
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > analysis.json; ConvertTo-Json -Depth 100 -InputObject $chat > chat.json'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # Its playbook adds this to the shared step's l8s connect.
+            connect: --internet
+            # Without Yahoo Finance's data, the app asks the model nothing.
+            check: >-
+              jq -e '.[0] | contains("No data is available") | not' analysis.json &&
+              jq -e '.[0] | contains("RECOMMENDATION FOR AMD") and test("\\b(BUY|SELL|HOLD)\\b")' analysis.json &&
+              jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not) and test("risk"; "i")' chat.json
+            summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json
+          # Its leg took 13.4 minutes on a runner.
+          - playbook: agentic-translation
+            ps-save: '$turns | ForEach-Object { ConvertTo-Json -Depth 100 -Compress -InputObject $_ } > translation.ndjson'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            check: jq -se 'any(.agent == "judge") and (map(select(.agent == "action")) | last | .content | test("jardin"; "i"))' translation.ndjson
+            summary: jq -rs '"\(length) turns, \(map(select(.agent == "judge")) | length) verdicts"' translation.ndjson
+          # Its leg took 11.1 minutes on a runner.
+          - playbook: deskside-secure-agent-gateway
+            # No Helm chart: the model is in its own ConfigMap.
+            file: model.yaml
+            values: .data.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # model.yaml's contextTokens is 32,768.
+            install: |
+              models: [Qwen3-4B-Instruct-2507-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
+            check: >-
+              jq -e '.is_error == false' agent.json &&
+              jq -se 'any(.event == "axis.toolcall" and .decision == "allow" and (.command.argv_redacted[2] | test("ROCM_OK")))
+              and any(.event == "llm.request" and .result.status == 200 and .routing.tier == "local" and .routing.upstream == "http://127.0.0.1:13309")' audit.ndjson &&
+              grep -q '^502 frontier .*fetch failed' escalate.txt &&
+              grep -qx ROCM_OK < <(kubectl -n bp-deskside exec deploy/deskside -c agent -- cat /data/work/ok.txt) &&
+              grep -q 'refused: the audit database /nowhere/audit.db' failclosed.txt &&
+              grep -q '^ls: cannot access .unrecorded.txt.' failclosed.txt &&
+              grep -q '^503 ' failclosed.txt &&
+              l8s logs gateway | jq -se --arg uid "$(kubectl -n lemonade get l8suser bob -o jsonpath='{.metadata.uid}')"
+              'any(.target == "audit" and .fields."user.id" == $uid and .fields."l8s.action" == "request_completed")'
+            ps-check: >-
+              jq -e '.is_error == false' agent.json &&
+              grep -q '^502 frontier .*fetch failed' leg.log &&
+              grep -q 'refused: the audit database /nowhere/audit.db' leg.log &&
+              grep -q '^503 ' leg.log
+            summary: jq -rs '"\(map(select(.event == "llm.request")) | length) model calls and \(map(select(.event == "axis.toolcall")) | length) commands in the audit"' audit.ndjson
+    env: *blueprint-env
+    steps: *blueprint-steps
+
   claude-code:
     name: Claude Code's permissions in the agents' workspace image
     runs-on: ubuntu-24.04
@@ -3474,6 +3887,12 @@ jobs:
       - name: Lemonade's log
         if: failure()
         run: docker logs --tail 200 lemonade 2>&1 | cut -c 1-500
+
+  blueprint-images:
+    name: Blueprint images
+    permissions:
+      contents: read
+    uses: ./.github/workflows/blueprint-images.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
 
   e2e-arm64:
     name: End-to-end on arm64, on K3s on the CPU, with the images built there
@@ -3537,7 +3956,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, prune-build-cache, plasm-image, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, prune-build-cache, plasm-image, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
