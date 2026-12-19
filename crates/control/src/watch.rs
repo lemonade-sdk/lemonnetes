@@ -16,6 +16,7 @@ use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, Patch, PatchParams};
+use kube::core::object::HasStatus;
 use kube::runtime::controller::{self, Action, Controller};
 use kube::runtime::reflector::{self, store::Writer};
 use kube::runtime::{WatchStreamExt, watcher};
@@ -307,29 +308,27 @@ impl Control {
 
 /// A kind whose status control writes: its `Accepted` and `Ready` conditions.
 trait Judged:
-    Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static
+    Resource<DynamicType = ()>
+    + HasStatus<Status = ResourceStatus>
+    + Clone
+    + DeserializeOwned
+    + Debug
+    + Send
+    + Sync
+    + 'static
 {
     fn conditions(&self, control: &Control) -> [(&'static str, bool, &'static str, String); 2];
-    fn held(&self) -> Option<&ResourceStatus>;
 }
 
 impl Judged for ModelDeployment {
     fn conditions(&self, control: &Control) -> [(&'static str, bool, &'static str, String); 2] {
         control.conditions(self)
     }
-
-    fn held(&self) -> Option<&ResourceStatus> {
-        self.status.as_ref()
-    }
 }
 
 impl Judged for Tool {
     fn conditions(&self, control: &Control) -> [(&'static str, bool, &'static str, String); 2] {
         control.tool_conditions(self)
-    }
-
-    fn held(&self) -> Option<&ResourceStatus> {
-        self.status.as_ref()
     }
 }
 
@@ -384,7 +383,7 @@ async fn reconcile<K: Judged>(
     context: Arc<Context<K>>,
 ) -> Result<Action, kube::Error> {
     let held: Vec<&Condition> = object
-        .held()
+        .status()
         .iter()
         .flat_map(|s| &s.conditions)
         .filter(|c| CONDITION_TYPES.contains(&c.type_.as_str()))
