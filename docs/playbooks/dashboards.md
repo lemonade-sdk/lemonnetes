@@ -98,7 +98,7 @@ ssh -N -L 8081:localhost:8081 <you>@<host>
 
 Perses runs any query it's given, so NetworkPolicies keep every pod out. Only someone who may port-forward in `monitoring` reads the graphs, and no one can edit them.
 
-Lemonade's own Monitor shows each engine's throughput and slots: run `kubectl -n lemonade port-forward svc/lemonade-lemonade 13305` (`-<host>` on several hosts), open <http://localhost:13305/#/monitor/performance>, and enter Lemonade's `api-key` in its Settings. The key bypasses the gateway, so use it only if you may read its Secret, in a throwaway browser profile (`--user-data-dir=$(mktemp -d)`) closed afterwards.
+Lemonade's own Monitor shows each engine's throughput and slots: run `kubectl -n lemonade port-forward svc/lemonade-lemonade 13305` (`-<host>` on several hosts), open <http://localhost:13305/#/monitor/performance>, and enter Lemonade's `api-key` in its Settings. The key bypasses the gateway, and Lemonade's Telemetry streams every user's prompts and answers, of every label, to whoever holds it. Use it only if you may read its Secret, in a throwaway Chromium profile (`--user-data-dir=$(mktemp -d)`) closed afterwards.
 
 ## On Windows
 
