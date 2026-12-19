@@ -28,28 +28,10 @@ Four rules shape the design:
 - **Agents reach models only through the gateway,** from hardened containers whose only routes out lead to the gateway and Coder, with no DNS server.
 - **Existing components first.** Helm values and Kubernetes YAML around existing components, with Lemonnetes's own Rust only where nothing existing fits: the gateway, control, the CLI, and the code runner.
 
-```mermaid
-flowchart TB
-  clients["Apps on people's computers: curl, the OpenAI SDKs, Goose, Continue, Claude Code"]
-  browsers["People's browsers"]
-  subgraph host["A host, or several in one K3s cluster"]
-    gateway["Gateway, with control in its process"]
-    lemonade["Lemonade: an engine per label and model, each its own process"]
-    openwebui["Open WebUI: a chat app per person, reaching only the gateway"]
-    tools["Tools through /mcp: agentgateway, the code runner, and the docs fetcher"]
-    coder["Coder's control plane and PostgreSQL"]
-    workspaces["Workspaces: a restricted pod per person, reaching only the gateway and Coder"]
-  end
-  clients -->|"HTTPS on 13308, a key per person"| gateway
-  openwebui -->|"HTTPS on 13308, a person's key"| gateway
-  workspaces -->|"HTTPS on 13308, the person's key"| gateway
-  gateway -->|"/mcp"| tools
-  browsers --> openwebui
-  gateway -->|"exact label"| lemonade
-  workspaces -->|"Coder's workspace agent connects out"| coder
-  browsers --> coder
-  lemonade --- gpu["GPU"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture.dark.svg">
+  <img alt="alice's apps, with a key for research, and bob's browser, through Open WebUI and a Coder workspace holding a public key, reach the gateway on the K3s server. The gateway sends MCP calls to the tools and each request only to Lemonade engines of its key's exact label: the server's research and public engines, or host-2's public engine. Prometheus and Perses chart every host and the gateway." src="assets/architecture.light.svg" width="720">
+</picture>
 
 ### The demo
 
