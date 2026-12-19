@@ -803,11 +803,21 @@ pub fn adding_and_kept(
         .map(|(name, files)| (name, &files - &freed))
         .collect();
     let remains = adding(&left, &kept, &named(&now), declared);
-    // The upgrade's own auto files may be the same ones, from the same registry.
+    // Where either side's source is auto, the same file of each may be one copy, from one registry.
+    let keyed = |file: &String| {
+        file.split_once('\n')
+            .map(|(source, rest)| (source == "auto", rest.to_owned()))
+    };
     let shared = left
         .values()
         .flatten()
-        .any(|file| file.starts_with("auto\n") && now.values().any(|files| files.contains(file)));
+        .filter_map(keyed)
+        .any(|(auto, rest)| {
+            now.values()
+                .flatten()
+                .filter_map(keyed)
+                .any(|(theirs, again)| (auto || theirs) && rest == again)
+        });
     (
         Taken {
             at_most: added.at_most.or(Some(HELD)),
@@ -1230,6 +1240,49 @@ mod tests {
             Ok(Some(format!(
                 "the models take up to 365.0 MiB, and the volume keeps 365.0 MiB of the last deployed revision's files while the download runs, more than the models' volume, 500.0 MiB, which ebs.csi.aws.com holds it to; {AUTO}, so l8s doesn't refuse them. If the download runs out of room: upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads, or give the volume more"
             )))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_hugging_face_model_may_share_its_files_with_an_auto_one() {
+        let catalog = catalog();
+        // The catalog's Qwen3-0.6B-GGUF, under a name of its own, from `source`, if any.
+        let model = |name: &str, source: Option<&str>| {
+            let mut model = serde_json::json!({"name": name, "recipe": "llamacpp", "weightsMiB": 365,
+                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
+                "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {
+                    "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}});
+            if let Some(source) = source {
+                model["source"] = serde_json::json!(source);
+            }
+            model
+        };
+        let release = |model: Value| {
+            let values = serde_json::json!({ "models": [model] });
+            let set = format!("models={}", values["models"]);
+            let auto = r#"settings={"default_model_source": "auto"}"#;
+            (
+                rendered(&chart(), &["--set-json", &set, "--set-json", auto]),
+                values,
+            )
+        };
+        // The download keeps the dropped Hugging Face model for one more upgrade, and Lemonade may
+        // take the new one's files from Hugging Face too, one copy for both.
+        let (deployed, before) = release(model("Mine-HF", Some("huggingface")));
+        let (now, values) = release(model("Mine-Auto", None));
+        let declared = declared(&values, &catalog);
+        let (_, kept) = adding_and_kept(&now, &declared, &deployed, &before, &catalog);
+        let total = adding(&files(&now), &declared, &BTreeMap::new(), &[]);
+        assert_eq!(kept.at_most, Some(AUTO));
+        assert!(
+            volume_verdict(
+                total,
+                kept,
+                500.0 * 1024f64.powi(2),
+                Some("ebs.csi.aws.com")
+            )
+            .is_ok()
         );
     }
 
