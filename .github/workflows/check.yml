@@ -592,6 +592,13 @@ jobs:
     steps:
       - *checkout
 
+      - name: release-version.sh orders versions as SemVer does, each the latest of those before it, shuffled
+        run: |
+          read -ra ordered <<< "0.1.0-alpha 0.1.0-alpha.1 0.1.0-alpha.2 0.1.0-alpha.10 0.1.0 0.1.1-alpha.1 0.2.0"
+          for i in "${!ordered[@]}"; do
+            [ "$(printf 'x\trefs/tags/v%s\n' "${ordered[@]:0:i+1}" | shuf | bash .github/scripts/release-version.sh latest)" = "${ordered[i]}" ]
+          done
+
       - name: The README and the playbooks use the chart's version, a release's no older than the latest, which the upgrade playbook's title names
         id: base
         run: |
@@ -612,9 +619,9 @@ jobs:
             echo "::error::The README and the playbooks must install and upgrade the released chart from ghcr.io, not deploy/chart, which readers without a clone don't have"
             exit 1
           fi
-          python3 -I .github/scripts/release-version.py check "$version"
-          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
-          [ -z "$latest" ] || python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
+          bash .github/scripts/release-version.sh check "$version"
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
+          [ -z "$latest" ] || bash .github/scripts/release-version.sh at-least "$version" "$latest"
           if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
             echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
             exit 0
@@ -663,7 +670,7 @@ jobs:
           CHART: deploy/chart/lemonnetes
         run: |
           source .github/scripts/annotate-failures.sh "base chart"
-          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
           if [ -z "$latest" ]; then
             echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
             exit 0

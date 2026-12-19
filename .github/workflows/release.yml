@@ -972,7 +972,7 @@ jobs:
           # Without --exit-code, git ls-remote fails only when it can't reach origin, so a retry never reads a missing
           # tag as an error, and a lookup that never succeeds stops the step rather than reading as no tag.
           tagged=$("$GITHUB_WORKSPACE/.github/scripts/retry.sh" git ls-remote --tags origin "refs/tags/v$VERSION")
-          if [[ $VERSION != "$previous" ]] && python3 -I .github/scripts/release-version.py check "$VERSION" >/dev/null &&
+          if [[ $VERSION != "$previous" ]] && bash .github/scripts/release-version.sh check "$VERSION" >/dev/null &&
             [ -z "$tagged" ]; then
             echo "draft=true" >> "$GITHUB_OUTPUT"
             echo "This drafts v$VERSION: the version was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1027,7 +1027,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          python3 -I .github/scripts/release-version.py check "$VERSION"
+          bash .github/scripts/release-version.sh check "$VERSION"
           if [ "$TAG" != "v$VERSION" ]; then
             echo "::error::The tag $TAG doesn't match the chart's version, $VERSION"
             exit 1

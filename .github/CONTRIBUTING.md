@@ -242,7 +242,7 @@ To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-s
 
 ```bash
 base=$(mktemp -d)
-latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
 helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$base"
 helm install lemonade "$base/lemonnetes" --namespace lemonade --set devices=null --set backend=cpu --set settings.ctx_size=8192 --set gateway.enabled=false
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
