@@ -404,20 +404,15 @@ impl Here {
     }
 }
 
-/// After an uninstall that keeps K3s, the steps that turn `here`'s GPU isolation off, if l8s turned
-/// it on; or why it stays: a Lemonade pod, of any release, still runs on its Node, or the cluster
-/// can't say which Node is this host's, or what runs there.
-pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, String> {
-    if here.rule != GpuRule::Ours {
-        return Ok(Vec::new());
-    }
-    let cant =
-        |e: String| format!("l8s can't tell whether a Lemonade pod here still needs it: {e}");
+/// The Lemonade pods, of any release, that run on the Node of host `hostname`, by namespace and
+/// name; or, as the error, why l8s can't tell: which Node is this host's, or what runs there.
+pub async fn lemonades_here(client: &Client, hostname: &str) -> Result<Vec<String>, String> {
+    let cant = |e: String| format!("l8s can't tell whether a Lemonade pod runs here: {e}");
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
         .await
         .map_err(|e| cant(format!("listing Nodes: {e}")))?;
-    let node = local_node(&nodes.items, &here.hostname)
+    let node = local_node(&nodes.items, hostname)
         .ok_or_else(|| cant("no one Node of the cluster's is this host's".to_owned()))?;
     let pods = Api::<Pod>::all(client.clone())
         .list(
@@ -427,7 +422,33 @@ pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, Strin
         )
         .await
         .map_err(|e| cant(format!("listing the pods on Node {node}: {e}")))?;
-    let lemonades = running(&pods.items);
+    Ok(running(&pods.items))
+}
+
+/// Refuses `--no-gpu-isolation` on a host where K3s runs while a Lemonade pod, of any release, runs
+/// on its Node, or l8s can't tell: Lemonade checks isolation only as it starts, so it would serve on
+/// without it.
+pub async fn no_lemonade_here(client: &Client, hostname: &str) -> Result<(), String> {
+    let lemonades = lemonades_here(client, hostname)
+        .await
+        .map_err(|e| format!("--no-gpu-isolation leaves GPU isolation on, since {e}"))?;
+    if !lemonades.is_empty() {
+        return Err(format!(
+            "--no-gpu-isolation would leave {} serving without GPU isolation until it restarts: remove it first, as l8s uninstall --keep-k3s does, then run l8s install --no-gpu-isolation",
+            lemonades.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// After an uninstall that keeps K3s, the steps that turn `here`'s GPU isolation off, if l8s turned
+/// it on; or why it stays: a Lemonade pod, of any release, still runs on its Node, or the cluster
+/// can't say which Node is this host's, or what runs there.
+pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, String> {
+    if here.rule != GpuRule::Ours {
+        return Ok(Vec::new());
+    }
+    let lemonades = lemonades_here(client, &here.hostname).await?;
     if !lemonades.is_empty() {
         return Err(format!(
             "{} on this host still run with it",
@@ -1627,6 +1648,12 @@ fn before_k3s(
         let mut import = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", GATEWAY_ARCHIVE]);
         import.stdin = Some(Input::File(archive.clone()));
         steps.push(Step::Run(import));
+    }
+    if options.gpu_isolation == GpuIsolation::Off
+        && host.gpu_isolation_rule == GpuRule::Ours
+        && host.k3s != K3sHere::None
+    {
+        steps.push(Step::NoLemonadeHere);
     }
     steps.extend(
         options
@@ -2829,6 +2856,45 @@ mod tests {
             )),
             "{undone}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_gpu_isolation_first_stops_while_a_lemonade_runs_on_the_k3s_here() {
+        let off = Options {
+            cpu: true,
+            gpu_isolation: GpuIsolation::Off,
+            ..Options::default()
+        };
+        let planned = |k3s, rule| {
+            let host = Host {
+                gpus: halo(),
+                gpu_isolation_rule: rule,
+                k3s,
+                ..linux()
+            };
+            plan(&host, &off, &linux_settings(local_chart()), None)
+                .unwrap()
+                .0
+                .0
+        };
+        let steps = planned(K3sHere::Server, GpuRule::Ours);
+        let check = steps
+            .iter()
+            .position(|step| *step == Step::NoLemonadeHere)
+            .expect("no check of the Lemonades here");
+        let reset = steps
+            .iter()
+            .position(|step| step.to_string().contains("enforce_isolation < [0]"))
+            .unwrap();
+        assert!(check < reset);
+        // With no K3s here, no Lemonade runs here; with no rule of l8s's, nothing is reset.
+        for (k3s, rule) in [
+            (K3sHere::None, GpuRule::Ours),
+            (K3sHere::Server, GpuRule::Absent),
+        ] {
+            assert!(!planned(k3s, rule).contains(&Step::NoLemonadeHere));
+        }
     }
 
     #[cfg(unix)]
