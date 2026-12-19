@@ -394,6 +394,11 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 
 ### On a Strix Halo's GPU, Qwen3.6-35B-A3B and gpt-oss-120b each passed 15 of 15 Claude Code tasks and recalled a planted code after compaction
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/findings-claude-tasks.dark.svg">
+  <img alt="Five small tasks, 3 times each, on a Strix Halo's GPU. Passed of 15: Qwen3.6-35B-A3B 15, gpt-oss-120b 15, Qwen3-Coder-30B-A3B-Instruct 14, Qwen3-30B-A3B-Instruct-2507 10, and gpt-oss-20b 10." src="assets/findings-claude-tasks.light.svg" width="720">
+</picture>
+
 - **Evidence:** five small tasks, each judged by its test, 3 times per model:
 
 | Model and quantization | Passed, of 15 | Per task: implement, bug fix, flag, rename, CSV | Wall time, median (p10–p90) | Later calls' TTFT, median (p90), n | First call's TTFT | Later prompt cached, median |
