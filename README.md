@@ -55,22 +55,43 @@ One private AI endpoint for a group: Lemonade's local models, with Kubernetes' c
 ## Built on
 
 <p align="center">
-  <a href="https://github.com/lemonade-sdk/lemonade"><img alt="Lemonade" src="https://img.shields.io/badge/Lemonade-engines-FFD43B"></a>
+  <b>Runs on</b>
+  <br>
+  <a href="https://rocm.docs.amd.com"><img alt="AMD GPUs" src="https://img.shields.io/badge/AMD-GPUs-ED1C24?logo=amd&logoColor=white"></a>
   <a href="https://k3s.io"><img alt="K3s" src="https://img.shields.io/badge/K3s-cluster-FFC61C?logo=k3s&logoColor=black"></a>
   <a href="https://kubernetes.io"><img alt="Kubernetes" src="https://img.shields.io/badge/Kubernetes-1.36%2B-326CE5?logo=kubernetes&logoColor=white"></a>
   <a href="https://helm.sh"><img alt="Helm" src="https://img.shields.io/badge/Helm-chart-0F1689?logo=helm&logoColor=white"></a>
-  <a href="https://rocm.docs.amd.com"><img alt="AMD GPUs" src="https://img.shields.io/badge/AMD-GPUs-ED1C24?logo=amd&logoColor=white"></a>
+  <a href="https://www.debian.org"><img alt="Debian" src="https://img.shields.io/badge/Debian-slim_image-A81D33?logo=debian&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <b>Inside</b>
+  <br>
+  <a href="https://github.com/lemonade-sdk/lemonade"><img alt="Lemonade" src="https://img.shields.io/badge/Lemonade-engines-FFD43B"></a>
+  <a href="https://github.com/ggml-org/llama.cpp"><img alt="llama.cpp" src="https://img.shields.io/badge/llama.cpp-engine-555555"></a>
+  <a href="https://github.com/vllm-project/vllm"><img alt="vLLM" src="https://img.shields.io/badge/vLLM-engine-30A2FF?logo=vllm&logoColor=white"></a>
+  <a href="https://github.com/ggml-org/whisper.cpp"><img alt="whisper.cpp" src="https://img.shields.io/badge/whisper.cpp-speech-555555"></a>
+  <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/Rust-gateway_and_CLI-000000?logo=rust&logoColor=white"></a>
+  <a href="https://agentgateway.dev"><img alt="agentgateway" src="https://img.shields.io/badge/agentgateway-MCP-555555"></a>
+  <a href="https://www.envoyproxy.io"><img alt="Envoy" src="https://img.shields.io/badge/Envoy-proxy-AC6199?logo=envoyproxy&logoColor=white"></a>
+  <a href="https://prometheus.io"><img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-metrics-E6522C?logo=prometheus&logoColor=white"></a>
+  <a href="https://perses.dev"><img alt="Perses" src="https://img.shields.io/badge/Perses-dashboard-555555"></a>
+  <a href="https://docs.sigstore.dev/cosign/"><img alt="cosign" src="https://img.shields.io/badge/cosign-signing-555555"></a>
 </p>
 
 ## Works with
 
 <p align="center">
   <a href="docs/playbooks/connect-apps.md#open-webui" title="Open WebUI"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/open-webui/logo.png" alt="Open WebUI" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/agents-with-coder.md" title="Claude Code"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/claude-code/logo.png" alt="Claude Code" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/connect-apps.md#n8n" title="n8n"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/n8n/logo.png" alt="n8n" width="60"></a>
+  <a href="docs/playbooks/blueprints/chat.md#librechat" title="LibreChat"><img src="https://raw.githubusercontent.com/danny-avila/LibreChat/b3701195f68d16235f869d5ad83e0fd2b5adffb7/client/public/assets/logo.svg" alt="LibreChat" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/agents-with-coder.md#open-claude-code" title="Claude Code"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/claude-code/logo.png" alt="Claude Code" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/agents-with-coder.md" title="Coder"><img src="https://raw.githubusercontent.com/coder/coder/09ef654097039b8e9fff74a8d310d280c1899822/site/static/apple-touch-icon.png" alt="Coder" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/connect-apps.md#continue" title="Continue"><img src="https://raw.githubusercontent.com/continuedev/continue/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/vscode/media/icon.png" alt="Continue" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/connect-apps.md#n8n" title="n8n"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/n8n/logo.png" alt="n8n" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/blueprints/autogen-studio.md" title="AutoGen Studio"><img src="https://raw.githubusercontent.com/microsoft/autogen/8390985108cb1e3881f5f7297765758d8ad2540c/python/docs/src/_static/images/logo/logo.svg" alt="AutoGen Studio" width="60"></a>
 </p>
 
-Continue, the OpenAI SDKs, and any other app that speaks OpenAI's or Anthropic's API work too, with a key ([Connect apps](docs/playbooks/connect-apps.md)).
+The OpenAI SDKs and any other app that speaks OpenAI's or Anthropic's API work too, with a key ([Connect apps](docs/playbooks/connect-apps.md)).
 
 ## Getting started
 
