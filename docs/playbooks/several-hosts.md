@@ -372,7 +372,7 @@ Docker gives a network made without a subnet a /16 of 172.17.0.0/12 or a /20 of 
 
 From its image 1.31.0.12, AMD's device plugin can name each GPU by product with `-resource_naming_strategy=product`, such as `amd.com/gpu-pro-w7900` for a Radeon Pro W7900, in place of `amd.com/gpu`. A kind's `devices` can then name one.
 
-The amd-gpu chart 0.22.0 from step 3 can't pass the flag ([ROCm/k8s-device-plugin issue 122](https://github.com/ROCm/k8s-device-plugin/issues/122)), so run the newer image, pinned by digest, and patch the flag in:
+The amd-gpu chart 0.22.0 from step 3 can't pass the flag ([ROCm/k8s-device-plugin issue 122](https://github.com/ROCm/k8s-device-plugin/issues/122)), so run the newer image, pinned by digest, and patch the flag into its DaemonSet. Save this as `product-names.yaml`:
 
 ```yaml
 - op: add
