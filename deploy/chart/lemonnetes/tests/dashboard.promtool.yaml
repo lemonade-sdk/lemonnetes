@@ -352,3 +352,54 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 0
+  - name: requests are served, refused, or failed, each summed once, and 0 while the gateway answers without any
+    interval: 30s
+    input_series:
+      - series: l8s_gateway_control_current{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
+        values: 1x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="", outcome="ok"}
+        values: 0+30x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="messages", tags="finance", outcome="cut"}
+        values: 0+30x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="", outcome="invalid_api_key"}
+        values: 0+60x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="no_deployment_for_label"}
+        values: 0+30x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="mcp", tags="finance", outcome="tool_serves_other_label"}
+        values: 0+30x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="finance", outcome="engine_answer_unreadable"}
+        values: 0+30x20
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="mcp", tags="finance", outcome="tools_timeout"}
+        values: 0+30x20
+    promql_expr_test:
+      - expr: "sum(rate(l8s_gateway_requests_total{outcome=~\"ok|cut\"}[1m])) or on () 0 * count(l8s_gateway_control_current)"
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: "sum(rate(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[1m])) or on () 0 * count(l8s_gateway_control_current)"
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 4
+      - expr: "sum(rate(l8s_gateway_requests_total{outcome=~\"engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[1m])) or on () 0 * count(l8s_gateway_control_current)"
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+  - name: with no failed or refused request yet, those lines read 0 while the gateway answers, and nothing once it doesn't
+    interval: 1m
+    input_series:
+      - series: l8s_gateway_control_current{namespace="lemonade", pod="lemonade-gateway-a", container="gateway"}
+        values: 1x5 _x10
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", container="gateway", route="chat_completions", tags="", outcome="ok"}
+        values: 0+60x5 _x10
+    promql_expr_test:
+      - expr: "sum(rate(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[1m])) or on () 0 * count(l8s_gateway_control_current)"
+        eval_time: 4m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: "sum(rate(l8s_gateway_requests_total{outcome=~\"engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[1m])) or on () 0 * count(l8s_gateway_control_current)"
+        eval_time: 14m
+        exp_samples: []

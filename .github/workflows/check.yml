@@ -175,9 +175,10 @@ jobs:
           /models/0/thinkingSampling/top_k|models=[$model, "thinkingSampling": {"top_k": -1}}]
           EOF
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
-          # the stack's recording rules; the dashboard's tests must use its queries word for word.
+          # the stack's recording rules; the dashboard's tests must use its queries word for word, with Perses's
+          # $__rate_interval at 1m, as dashboards.sh queries it.
           prometheus=$(grep -om1 'quay.io/prometheus/prometheus:[^ ]*' .github/pins/Dockerfile)
-          yq -r '.. | select(has("query")) | .query' deploy/chart/lemonnetes/files/dashboard.yaml > "$RUNNER_TEMP/queries.txt"
+          yq -r '.. | select(has("query")) | .query' deploy/chart/lemonnetes/files/dashboard.yaml | sed 's/\$__rate_interval/1m/g' > "$RUNNER_TEMP/queries.txt"
           yq -r '.tests[].promql_expr_test[]?.expr' deploy/chart/lemonnetes/tests/dashboard.promtool.yaml | while read -r expr; do
             grep -qxF "$expr" "$RUNNER_TEMP/queries.txt" || { echo "not the dashboard's query: $expr"; exit 1; }
           done

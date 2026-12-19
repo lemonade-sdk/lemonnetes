@@ -917,8 +917,8 @@ spec:
       kind: Panel
       spec:
         display:
-          name: Requests by tags and outcome
-          description: "Through the gateway: requests per second, by the tags of their key and how they ended: ok, cut, engine_error, or the code they were refused with; 0 while idle."
+          name: Requests by outcome
+          description: "Through the gateway: requests per second, served in blue, ok or cut short by the client; refused in red, by any code in Refused, by reason; and failed in dashed amber, by Lemonade, the tools, or the gateway; 0 while idle."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -929,14 +929,39 @@ spec:
               format:
                 unit: requests/sec
               min: 0
+            querySettings:
+              - queryIndex: 0
+                colorMode: fixed-single
+                colorValue: "#3B82F6"
+              - queryIndex: 1
+                colorMode: fixed-single
+                colorValue: "#E5484D"
+              - queryIndex: 2
+                colorMode: fixed-single
+                colorValue: "#B07A12"
+                lineStyle: dashed
         queries:
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "sum by (tags, outcome) (rate(l8s_gateway_requests_total[$__rate_interval]))"
-                  seriesNameFormat: "{{tags}} {{outcome}}"
+                  query: "sum(rate(l8s_gateway_requests_total{outcome=~\"ok|cut\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
+                  seriesNameFormat: served
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "sum(rate(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
+                  seriesNameFormat: refused
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "sum(rate(l8s_gateway_requests_total{outcome=~\"engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
+                  seriesNameFormat: failed
     refused:
       kind: Panel
       spec:
