@@ -27,7 +27,7 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams,
 };
-use kube::discovery::{Discovery, Scope, verbs};
+use kube::core::discovery::v2::APIGroupDiscovery;
 use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -996,50 +996,58 @@ pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> 
     // Every kind the cluster serves in a namespace, so anything of anyone's keeps it; one that
     // can't be listed keeps it too. Aggregated discovery reads them all at once, so no group can go
     // between listing it and reading its kinds.
-    let discovery = Discovery::new(client.clone())
-        .run_aggregated()
+    let finding = |e: kube::Error| {
+        format!("finding the kinds the cluster serves, to tell whether {name} is empty: {e}")
+    };
+    let mut groups = client
+        .list_core_api_versions_aggregated()
         .await
-        .map_err(|e| {
-            format!("finding the kinds the cluster serves, to tell whether {name} is empty: {e}")
-        })?;
-    let mut left = Vec::new();
-    for group in discovery.groups() {
-        for (kind, capabilities) in group.recommended_resources() {
-            if capabilities.scope != Scope::Namespaced
-                || !capabilities.supports_operation(verbs::LIST)
-                || kind.kind == "Event"
-            {
-                continue;
-            }
-            let listed = match Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
-                .list(&ListParams::default())
-                .await
-            {
-                Ok(listed) => listed,
-                // Its definition went since discovery, and every object of the kind with it.
-                Err(kube::Error::Api(status)) if status.code == 404 => continue,
-                Err(e) => {
-                    return Err(format!(
-                        "listing the {}s in {name}, to tell whether it's empty: {e}",
-                        kind.kind
-                    ));
-                }
-            };
-            left.extend(
-                listed
-                    .items
-                    .into_iter()
-                    .filter(|object| object.metadata.deletion_timestamp.is_none())
-                    .filter_map(|object| object.metadata.name)
-                    .filter(|object| {
-                        !matches!(
-                            (kind.kind.as_str(), object.as_str()),
-                            ("ConfigMap", "kube-root-ca.crt") | ("ServiceAccount", "default")
-                        )
-                    })
-                    .map(|object| format!("{} {object}", kind.kind)),
-            );
+        .map_err(finding)?
+        .items;
+    groups.extend(
+        client
+            .list_api_groups_aggregated()
+            .await
+            .map_err(finding)?
+            .items,
+    );
+    let kinds = match namespaced_kinds(&groups) {
+        Ok(kinds) => kinds,
+        Err(why) => {
+            eprintln!("l8s: kept Namespace {name}, since l8s can't tell whether it's empty: {why}");
+            return Ok(());
         }
+    };
+    let mut left = Vec::new();
+    for kind in kinds {
+        let listed = match Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
+            .list(&ListParams::default())
+            .await
+        {
+            Ok(listed) => listed,
+            // Its definition went since discovery, and every object of the kind with it.
+            Err(kube::Error::Api(status)) if status.code == 404 => continue,
+            Err(e) => {
+                return Err(format!(
+                    "listing the {}s in {name}, to tell whether it's empty: {e}",
+                    kind.kind
+                ));
+            }
+        };
+        left.extend(
+            listed
+                .items
+                .into_iter()
+                .filter(|object| object.metadata.deletion_timestamp.is_none())
+                .filter_map(|object| object.metadata.name)
+                .filter(|object| {
+                    !matches!(
+                        (kind.kind.as_str(), object.as_str()),
+                        ("ConfigMap", "kube-root-ca.crt") | ("ServiceAccount", "default")
+                    )
+                })
+                .map(|object| format!("{} {object}", kind.kind)),
+        );
     }
     if !left.is_empty() {
         eprintln!(
@@ -1056,6 +1064,80 @@ pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> 
         "Namespace",
         name,
     )
+}
+
+/// The kinds `groups`, the cluster's aggregated discovery, serve in a namespace that can be listed,
+/// each once, in the most preferred version that serves it; or, as the error, why they may not be
+/// all of them: a group or version whose discovery isn't current, or a kind it doesn't describe.
+pub fn namespaced_kinds(groups: &[APIGroupDiscovery]) -> Result<Vec<ApiResource>, String> {
+    let mut kinds: Vec<ApiResource> = Vec::new();
+    let mut unsure = Vec::new();
+    for group in groups {
+        let name = group
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.name.as_deref())
+            .unwrap_or_default();
+        if group.versions.is_empty() {
+            unsure.push(format!("group {name:?}, which lists no version"));
+        }
+        for version in &group.versions {
+            let Some(number) = version.version.as_deref() else {
+                unsure.push(format!("a version of group {name:?} with no name"));
+                continue;
+            };
+            let api_version = if name.is_empty() {
+                number.to_owned()
+            } else {
+                format!("{name}/{number}")
+            };
+            // An aggregated API whose server is down stays in discovery as Stale, with the kinds it
+            // last listed, or none.
+            if version.freshness.as_deref() != Some("Current") {
+                unsure.push(format!(
+                    "{api_version}, whose discovery is {}",
+                    version.freshness.as_deref().unwrap_or("of no freshness")
+                ));
+                continue;
+            }
+            for resource in &version.resources {
+                let kind = resource
+                    .response_kind
+                    .as_ref()
+                    .and_then(|kind| kind.kind.as_deref());
+                let (Some(plural), Some(kind)) = (resource.resource.as_deref(), kind) else {
+                    unsure.push(format!("a kind of {api_version} with no name"));
+                    continue;
+                };
+                match resource.scope.as_deref() {
+                    Some("Namespaced") => {}
+                    Some("Cluster") => continue,
+                    _ => {
+                        unsure.push(format!("{kind} of {api_version}, of no scope"));
+                        continue;
+                    }
+                }
+                if !resource.verbs.iter().any(|verb| verb == "list")
+                    || kind == "Event"
+                    || kinds.iter().any(|k| k.group == name && k.plural == plural)
+                {
+                    continue;
+                }
+                kinds.push(ApiResource {
+                    group: name.to_owned(),
+                    version: number.to_owned(),
+                    api_version: api_version.clone(),
+                    kind: kind.to_owned(),
+                    plural: plural.to_owned(),
+                });
+            }
+        }
+    }
+    if unsure.is_empty() {
+        Ok(kinds)
+    } else {
+        Err(unsure.join("; "))
+    }
 }
 
 /// `deleted`, a deletion of `kind` `name`, as done when it was already gone.
@@ -2029,6 +2111,41 @@ mod tests {
             pods_first(&namespace, "ab-cd"),
             format!("l8s-{namespace}-ab-lemonade-pods-first")
         );
+    }
+
+    #[test]
+    fn a_namespace_s_kinds_come_from_current_discovery_alone() {
+        // As k0s v1.37.2 answered /api and /apis, trimmed to a few kinds, and with an APIService
+        // whose Service isn't there.
+        let core = json!({"metadata": {}, "versions": [{"version": "v1", "freshness": "Current", "resources": [
+            {"resource": "configmaps", "responseKind": {"group": "", "version": "", "kind": "ConfigMap"}, "scope": "Namespaced", "verbs": ["create", "delete", "get", "list", "watch"]},
+            {"resource": "events", "responseKind": {"group": "", "version": "", "kind": "Event"}, "scope": "Namespaced", "verbs": ["create", "get", "list", "watch"]},
+            {"resource": "nodes", "responseKind": {"group": "", "version": "", "kind": "Node"}, "scope": "Cluster", "verbs": ["create", "get", "list", "watch"]}
+        ]}]});
+        let networking = json!({"metadata": {"name": "networking.k8s.io"}, "versions": [{"version": "v1", "freshness": "Current", "resources": [
+            {"resource": "networkpolicies", "responseKind": {"group": "", "version": "", "kind": "NetworkPolicy"}, "scope": "Namespaced", "verbs": ["create", "get", "list", "watch"]}
+        ]}]});
+        let stale = json!({"metadata": {"name": "stale.l8s-test.example.com"}, "versions": [{"version": "v1", "freshness": "Stale"}]});
+        let groups = |values: &[&Value]| -> Vec<APIGroupDiscovery> {
+            values
+                .iter()
+                .map(|value| serde_json::from_value((*value).clone()).unwrap())
+                .collect()
+        };
+        let kinds = namespaced_kinds(&groups(&[&core, &networking])).unwrap();
+        assert_eq!(
+            kinds
+                .iter()
+                .map(|kind| format!("{} {}", kind.api_version, kind.plural))
+                .collect::<Vec<_>>(),
+            ["v1 configmaps", "networking.k8s.io/v1 networkpolicies"]
+        );
+        // A stale group may hold kinds discovery no longer lists, so no list of them is whole.
+        let why = namespaced_kinds(&groups(&[&core, &networking, &stale])).unwrap_err();
+        assert!(why.contains("stale.l8s-test.example.com/v1"), "{why}");
+        let mut unnamed = core.clone();
+        unnamed["versions"][0]["resources"][0]["scope"] = Value::Null;
+        assert!(namespaced_kinds(&groups(&[&unnamed])).is_err());
     }
 
     #[test]
