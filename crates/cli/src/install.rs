@@ -194,6 +194,8 @@ const NOT_HERE: &str = "--no-gpu-isolation sets up amdgpu on the Linux host l8s 
 /// amdgpu takes one value per partition of a GPU, so the rule writes back what the GPU reports with
 /// each value 1.
 pub const GPU_ISOLATION_UDEV: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", TEST==\"run_cleaner_shader\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
+/// The rule an earlier l8s wrote there, without the cleaner shader's test, which is l8s's too.
+const GPU_ISOLATION_UDEV_EARLIER: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
 
 /// Whether amdgpu runs one GPU process at a time on each of this host's GPUs that can, and clears
 /// the GPU's local memory between them, which `ROCm` leaves for any process running beside it.
@@ -280,9 +282,15 @@ pub enum GpuRule {
 
 impl GpuRule {
     pub fn at(root: &Path) -> Self {
-        match fs::read_to_string(root.join(GPU_ISOLATION_RULE.trim_start_matches('/'))) {
-            Ok(text) if text == GPU_ISOLATION_UDEV => GpuRule::Ours,
-            Err(e) if e.kind() == ErrorKind::NotFound => GpuRule::Absent,
+        let path = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
+        // The entry itself, so a symlink, even one to nothing, holds the place.
+        if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+            return GpuRule::Absent;
+        }
+        match fs::read_to_string(&path) {
+            Ok(text) if text == GPU_ISOLATION_UDEV || text == GPU_ISOLATION_UDEV_EARLIER => {
+                GpuRule::Ours
+            }
             _ => GpuRule::Foreign,
         }
     }
@@ -423,6 +431,25 @@ pub async fn lemonades_here(client: &Client, hostname: &str) -> Result<Vec<Strin
         .await
         .map_err(|e| cant(format!("listing the pods on Node {node}: {e}")))?;
     Ok(running(&pods.items))
+}
+
+/// `no_lemonade_here` on the K3s here, through `kubeconfig`, a copy of its own, which this deletes.
+pub async fn no_lemonade_in_k3s_here(settings: &Settings, kubeconfig: &Path) -> Result<(), String> {
+    let client = Settings {
+        kubeconfig: Some(kubeconfig.to_owned()),
+        context: None,
+        ..settings.clone()
+    }
+    .client(false)
+    .await;
+    let checked = match client {
+        Ok(client) => no_lemonade_here(&client, &Here::this()?.hostname).await,
+        Err(e) => Err(format!(
+            "--no-gpu-isolation leaves GPU isolation on, since l8s can't reach the K3s here: {e}"
+        )),
+    };
+    let _ = fs::remove_file(kubeconfig);
+    checked
 }
 
 /// Refuses `--no-gpu-isolation` on a host where K3s runs while a Lemonade pod, of any release, runs
@@ -1653,7 +1680,10 @@ fn before_k3s(
         && host.gpu_isolation_rule == GpuRule::Ours
         && host.k3s != K3sHere::None
     {
-        steps.push(Step::NoLemonadeHere);
+        let kubeconfig = settings.dirs.cache.join("k3s-gpu-isolation.yaml");
+        let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
+        copy.stdout = Some(kubeconfig.clone());
+        steps.extend([Step::Run(copy), Step::NoLemonadeHere(kubeconfig)]);
     }
     steps.extend(
         options
@@ -2881,8 +2911,19 @@ mod tests {
         let steps = planned(K3sHere::Server, GpuRule::Ours);
         let check = steps
             .iter()
-            .position(|step| *step == Step::NoLemonadeHere)
+            .position(|step| matches!(step, Step::NoLemonadeHere(_)))
             .expect("no check of the Lemonades here");
+        // Through a copy of K3s's own kubeconfig, made first, since the one l8s keeps comes after
+        // K3s's installer, which an earlier run may have stopped after.
+        let kubeconfig = PathBuf::from("/home/alice/.cache/l8s/k3s-gpu-isolation.yaml");
+        assert_eq!(steps[check], Step::NoLemonadeHere(kubeconfig.clone()));
+        let Step::Run(copy) = &steps[check - 1] else {
+            panic!("{}", steps[check - 1])
+        };
+        assert_eq!(
+            (copy.root, copy.argv.join(" "), copy.stdout.as_ref()),
+            (true, format!("cat {K3S_KUBECONFIG}"), Some(&kubeconfig))
+        );
         let reset = steps
             .iter()
             .position(|step| step.to_string().contains("enforce_isolation < [0]"))
@@ -2893,7 +2934,11 @@ mod tests {
             (K3sHere::None, GpuRule::Ours),
             (K3sHere::Server, GpuRule::Absent),
         ] {
-            assert!(!planned(k3s, rule).contains(&Step::NoLemonadeHere));
+            assert!(
+                !planned(k3s, rule)
+                    .iter()
+                    .any(|step| matches!(step, Step::NoLemonadeHere(_)))
+            );
         }
     }
 
@@ -3097,6 +3142,16 @@ mod tests {
         assert_eq!(GpuRule::at(&root), GpuRule::Foreign);
         fs::write(&rule, GPU_ISOLATION_UDEV).unwrap();
         assert_eq!(GpuRule::at(&root), GpuRule::Ours);
+        // An earlier l8s's rule is l8s's too, to bring up to date or remove.
+        fs::write(&rule, GPU_ISOLATION_UDEV_EARLIER).unwrap();
+        assert_eq!(GpuRule::at(&root), GpuRule::Ours);
+        // An admin's symlink holds the place even where it points to nothing.
+        fs::remove_file(&rule).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("nowhere"), &rule).unwrap();
+            assert_eq!(GpuRule::at(&root), GpuRule::Foreign);
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 

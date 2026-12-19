@@ -602,8 +602,9 @@ pub enum Step {
     /// Root deletes the ufw rules l8s join added.
     JoinFirewall,
     /// Stops `--no-gpu-isolation` while a Lemonade pod, of any release, runs on this host's Node, as
-    /// `install::no_lemonade_here` says.
-    NoLemonadeHere,
+    /// `install::no_lemonade_here` says, through a copy of K3s's kubeconfig at the path, which it
+    /// deletes.
+    NoLemonadeHere(PathBuf),
     /// Once the release is gone and K3s stays, root turns this host's GPU isolation off, as
     /// `install::isolation_left` does.
     GpuIsolationLeft,
@@ -620,7 +621,7 @@ impl Step {
             | Step::RancherDesktop
             | Step::K3sHere { .. }
             | Step::Removes(_)
-            | Step::NoLemonadeHere => "check",
+            | Step::NoLemonadeHere(_) => "check",
             Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } | Step::Private { .. } => {
                 "write"
             }
@@ -682,9 +683,10 @@ impl fmt::Display for Step {
                 f,
                 "sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here"
             ),
-            Step::NoLemonadeHere => write!(
+            Step::NoLemonadeHere(kubeconfig) => write!(
                 f,
-                "stop if a Lemonade pod, of any release, runs on this host's Node, or the cluster can't say, since Lemonade checks GPU isolation only as it starts"
+                "stop if a Lemonade pod, of any release, runs on this host's Node, as K3s says through {}, which this step then deletes, or K3s can't say, since Lemonade checks GPU isolation only as it starts",
+                kubeconfig.display()
             ),
             Step::GpuIsolationLeft => write!(
                 f,
@@ -806,15 +808,8 @@ impl Plan {
                     }
                     kube.run(client.clone().ok_or("no client")?).await?;
                 }
-                Step::NoLemonadeHere => {
-                    if client.is_none() {
-                        client = Some(settings.client(false).await?);
-                    }
-                    install::no_lemonade_here(
-                        client.as_ref().ok_or("no client")?,
-                        &install::Here::this()?.hostname,
-                    )
-                    .await?;
+                Step::NoLemonadeHere(kubeconfig) => {
+                    install::no_lemonade_in_k3s_here(settings, kubeconfig).await?;
                 }
                 Step::GpuIsolationLeft => {
                     if client.is_none() {
