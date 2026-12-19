@@ -4,8 +4,6 @@ This walk-through takes one computer from nothing to a private AI service that t
 
 A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
-Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 8,232 MiB of memory. On Windows, WSL at the 10 GB step 1 gives it holds that, the gateway's 128 MiB, and Open WebUI's 768.
-
 ## 1. Install
 
 Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonnetes command, installs Kubernetes and Lemonnetes there, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB. Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](lemonade-on-kubernetes.md#behind-a-corporate-proxy) says. To check your download, [verify the release](lemonade-on-kubernetes.md#verify-a-release).
@@ -46,7 +44,7 @@ $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. Put it in your profile, the file `$PROFILE` names, to load it in each new PowerShell. A profile runs only once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a Windows client's default, Restricted, runs none.
+For Tab completion, add `l8s completions powershell | Out-String | Invoke-Expression` to your [PowerShell profile](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_profiles).
 
 ### With a package manager
 
