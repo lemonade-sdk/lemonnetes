@@ -34,7 +34,7 @@ use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
@@ -44,7 +44,7 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::sandbox::{Language, MAX_OUTPUT, Sandboxes};
+use crate::sandbox::{Language, Sandboxes};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -60,30 +60,6 @@ struct Runner {
     sandboxes: Arc<Sandboxes>,
     /// Runs at once; a call past them is told to try again.
     runs: Arc<Semaphore>,
-    limit: Duration,
-}
-
-impl Runner {
-    fn tool(&self) -> Tool {
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "language": {"type": "string", "enum": ["python", "shell"]},
-                "code": {"type": "string", "maxLength": MAX_CODE},
-            },
-            "required": ["language", "code"],
-            "additionalProperties": false,
-        });
-        Tool::new(
-            "run",
-            format!(
-                "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first {} KiB. It runs for at most {} s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed.",
-                MAX_OUTPUT >> 10,
-                self.limit.as_secs()
-            ),
-            schema.as_object().cloned().unwrap_or_default(),
-        )
-    }
 }
 
 /// A result the model reads as a failure, saying why.
@@ -101,7 +77,13 @@ impl ServerHandler for Runner {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
-        std::future::ready(Ok(ListToolsResult::with_all_items(vec![self.tool()])))
+        // agentgateway lists it with the Tool's own description and input schema.
+        let run = Tool::new_with_raw(
+            "run",
+            None,
+            Map::from_iter([("type".to_owned(), json!("object"))]),
+        );
+        std::future::ready(Ok(ListToolsResult::with_all_items(vec![run])))
     }
 
     async fn call_tool(
@@ -220,7 +202,6 @@ async fn run() -> Result<(), String> {
     let runner = Runner {
         sandboxes: Arc::new(sandboxes),
         runs: Arc::new(Semaphore::new(runs)),
-        limit,
     };
     // Stateless, answered in JSON: each call stands alone, as each sandbox does.
     let config = StreamableHttpServerConfig::default()

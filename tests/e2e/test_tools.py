@@ -984,21 +984,15 @@ def stated(schema: dict) -> dict:
     return kept
 
 
-@pytest.mark.parametrize(
-    ("service", "tool", "listed", "which"),
-    [("code-runner", "run", RUN, "finance"), ("docs-fetch", "fetch", FETCH, "public")],
-)
-def test_the_gateway_lists_each_tools_schema_as_its_server_does(
-    gateway, keys, service, tool, listed, which
-):
-    shown = Mcp(gateway, keys[which]).start().call("tools/list")["result"]["tools"]
-    [schema] = [t["inputSchema"] for t in shown if t["name"] == listed]
+def test_the_gateway_lists_the_docs_fetchers_schema_as_the_fetcher_does(gateway, keys):
+    shown = Mcp(gateway, keys["public"]).start().call("tools/list")["result"]["tools"]
+    [schema] = [t["inputSchema"] for t in shown if t["name"] == FETCH]
     # Past agentgateway, by the name it sends, which the server checks.
-    host = {"Host": f"lemonade-{service}.lemonade.svc:8080"}
-    with forwarded(f"svc/lemonade-{service}", 8080) as port:
+    host = {"Host": "lemonade-docs-fetch.lemonade.svc:8080"}
+    with forwarded("svc/lemonade-docs-fetch", 8080) as port:
         server = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
         own = server.start().call("tools/list")["result"]["tools"]
-    [served] = [t["inputSchema"] for t in own if t["name"] == tool]
+    [served] = [t["inputSchema"] for t in own if t["name"] == "fetch"]
     assert stated(schema) == stated(served), (schema, served)
 
 
