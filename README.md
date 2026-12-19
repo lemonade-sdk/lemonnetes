@@ -195,7 +195,7 @@ Related projects:
 
 - [Your first hour](docs/playbooks/first-hour.md): one computer, from the install to two people sharing models.
 - [Run the demo](docs/playbooks/run-the-demo.md): a chat that reads documentation, Claude Code fixing an issue, and the dashboard, on several hosts.
-- Playbooks: [Run Lemonade on Kubernetes](docs/playbooks/lemonade-on-kubernetes.md), [Host agents with Coder](docs/playbooks/agents-with-coder.md), [Connect apps](docs/playbooks/connect-apps.md), and [Watch the hosts on a dashboard](docs/playbooks/dashboards.md).
+- Playbooks: [Run Lemonade on Kubernetes](docs/playbooks/lemonade-on-kubernetes.md), [Host agents with Coder](docs/playbooks/agents-with-coder.md), [Connect apps](docs/playbooks/connect-apps.md), [Run AMD's solution blueprints](docs/playbooks/blueprints/README.md), and [Watch the hosts on a dashboard](docs/playbooks/dashboards.md).
 - [How it works, and why](docs/design.md), with the [findings](docs/findings.md) behind it.
 - [Security](docs/security.md): how Lemonnetes keeps people's data apart, and the risks it doesn't close.
 - [Roadmap](ROADMAP.md): what comes after the first release.

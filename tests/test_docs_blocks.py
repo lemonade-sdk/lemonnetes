@@ -108,6 +108,24 @@ def test_an_exemption_without_a_reason_or_a_block_fails(tmp_path):
         (["Get-Content file |", "  Select-Object -Last 1"], [2]),
         # Blank lines and comments are not statements.
         (["# a comment", "", "Get-Date"], [3]),
+        # A here-string's lines are its text, checked once with the statement it ends.
+        (['@"', "kind: Secret", "  name: $name", '"@ | kubectl apply -f -'], [4]),
+        (
+            [
+                "$script = @'",
+                "import sys",
+                "print(sys.argv)",
+                "'@",
+                "$script | python3 -",
+            ],
+            [4, 5],
+        ),
+        # A string that ends in @ opens no here-string, so the program after it is checked too.
+        (["Write-Output '@'", "kubectl get pods"], [1, 2]),
+        (['Write-Output "@"', "kubectl get pods"], [1, 2]),
+        (["Write-Output 'a @'", "kubectl get pods"], [1, 2]),
+        (["Write-Output 'it''s @'", "kubectl get pods"], [1, 2]),
+        (['Write-Output "say `"@"', "kubectl get pods"], [1, 2]),
     ],
 )
 def test_powershell_gets_a_check_after_each_complete_statement(lines, checks):

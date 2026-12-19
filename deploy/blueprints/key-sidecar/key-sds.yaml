@@ -1,0 +1,8 @@
+resources:
+  - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+    name: l8s-key
+    generic_secret:
+      secret:
+        filename: /etc/l8s-key/key
+        # kubelet replaces a Secret's files by moving a directory, so a rotated key is read again.
+        watched_directory: {path: /etc/l8s-key}

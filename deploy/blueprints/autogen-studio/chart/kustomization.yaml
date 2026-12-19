@@ -1,0 +1,47 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-autogenstudio
+    releaseName: ag
+    namespace: bp-studio
+    valuesFile: values.yaml
+images:
+  - name: python
+    newName: l8s-bp-autogen-studio
+    newTag: "0.5.9"
+patches:
+  - target:
+      kind: Deployment
+      name: aimsb-autogenstudio-ag
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      # The gallery's code tool writes its files in .coding under the working directory, which uid 1000 can't create at /.
+      - op: add
+        path: /spec/template/spec/containers/0/workingDir
+        value: /app
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value:
+          - |
+            autogenstudio ui --appdir /app > /dev/null 2>&1 &
+            pid=$!
+            for _ in $(seq 1 60); do
+              [ -f /app/autogen04202.db ] && break
+              sleep 1
+            done
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            [ -f /app/autogen04202.db ] || { echo "AutoGen Studio made no database in 60 seconds" >&2; exit 1; }
+            export MODEL_NAME=$LLM_MODEL LLM_API_KEY=${LLM_API_KEY:-none}
+            envsubst < /mnt/config/default-gallery.json > /tmp/default-gallery.json
+            sqlite-utils insert --pk id /app/autogen04202.db gallery /tmp/default-gallery.json --replace
+            exec autogenstudio ui --appdir /app --host 0.0.0.0 --port 8081
+      # The chart requests 2 GiB; the app's measured peak was 312 MiB, and the code it runs and its browser take more.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 2Gi}}

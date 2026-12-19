@@ -75,6 +75,42 @@ def fences(path):
             fence[4].append(line.removeprefix(fence[0]))
 
 
+def here_string_closer(line):
+    """The closing quote and @ of the here-string a PowerShell line opens, outside its quoted strings and comment.
+
+    Args:
+        line: The line.
+
+    Returns:
+        '"@' or "'@", or None if the line opens no here-string.
+    """
+    text = line.rstrip()
+    quote = None
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            # '' is a ' within a single-quoted string.
+            if c == "'" and text[i + 1 : i + 2] == "'":
+                i += 1
+            elif c == "'":
+                quote = None
+        elif quote == '"':
+            # A backtick escapes the next character, and "" is a " within a double-quoted string.
+            if c == "`" or (c == '"' and text[i + 1 : i + 2] == '"'):
+                i += 1
+            elif c == '"':
+                quote = None
+        elif c == "#":
+            return None
+        elif c == "@" and i == len(text) - 2 and text[i + 1] in "\"'":
+            return text[i + 1] + "@"
+        elif c in "\"'":
+            quote = c
+        i += 1
+    return None
+
+
 def checked(lines, path, first):
     """Adds a check after each complete statement that fails on a program's exit code.
 
@@ -88,11 +124,20 @@ def checked(lines, path, first):
     """
     out = []
     depth = 0
+    here = None
     for number, line in enumerate(lines, first):
         out.append(line)
+        # A here-string's lines are its text, up to the line that starts with its closing "@ or '@.
+        if here:
+            if not line.startswith(here):
+                continue
+            here = None
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         depth += sum(line.count(c) for c in "({") - sum(line.count(c) for c in ")}")
+        here = here_string_closer(line)
+        if here:
+            continue
         if depth == 0 and not line.rstrip().endswith(("|", "`")):
             text = line.strip().replace("'", "''")
             out.append(

@@ -1,0 +1,21 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-agentic-translation
+    releaseName: tr
+    namespace: bp-translate
+    valuesFile: values.yaml
+images:
+  - name: docker.io/amdenterpriseai/image-aimsb-agentic-translation-application
+    newName: l8s-bp-agentic-translation
+    newTag: "0.8.10"
+patches:
+  - target: {kind: Deployment, name: aimsb-agentic-translation-tr}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+      # The chart's helper reserves 4 GiB and a CPU; the app's measured peak was 207 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
