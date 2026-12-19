@@ -49,9 +49,9 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 const PROBE_INTERVAL: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A failed call to the API server, without its message, which can name a person: the object
-/// the call was about, or the user it ran as.
-pub(crate) fn api_failure(error: &kube::Error) -> String {
+/// A failed call to the API server, without its message, which can name a person, the object
+/// the call was about, or a program the code runner ran.
+pub fn api_failure(error: &kube::Error) -> String {
     match error {
         kube::Error::Api(status) => format!("{} {}", status.code, status.reason),
         kube::Error::SerdeError(e) => format!("a response didn't parse ({:?})", e.classify()),

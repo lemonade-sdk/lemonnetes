@@ -5,6 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use control::api_failure;
 use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::{ApiResource, AttachParams, DeleteParams, DynamicObject, PostParams};
@@ -400,14 +401,6 @@ impl Drop for Claim {
             name: std::mem::take(&mut self.name),
         };
         tokio::spawn(async move { dropped.delete().await });
-    }
-}
-
-/// A failed call to the API server, without its message, which can name the program.
-fn api_failure(error: &kube::Error) -> String {
-    match error {
-        kube::Error::Api(status) => format!("{} {}", status.code, status.reason),
-        other => other.to_string(),
     }
 }
 
