@@ -9,10 +9,12 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T000000Z|' \
       /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
-RUN apt-get update \
+# apt's lists in a cache, and the logs and ldconfig cache an install writes in tmpfs, so a rebuild matches byte for byte.
+RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked --mount=type=tmpfs,target=/var/log \
+    --mount=type=tmpfs,target=/var/cache/ldconfig \
+    apt-get update \
   && apt-get upgrade -y \
-  && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest \
-  && rm -rf /var/lib/apt/lists/*
+  && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest
 RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz \
   && echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  /tmp/helm.tgz" | sha256sum -c - \
   && tar -xzf /tmp/helm.tgz -C /usr/local/bin --strip-components=1 linux-amd64/helm \
