@@ -389,4 +389,4 @@ On a cluster l8s didn't install, and with `--keep-k3s` on one it did, it keeps:
 - **On Windows, Rancher Desktop.** Reset Kubernetes, on its Troubleshooting page, removes the rest.
 - **With tools, agent-sandbox,** and its namespace, `agent-sandbox-system`: `kubectl delete -f agent-sandbox.yaml`.
 
-With both `--remove-models` and `--remove-keys`, it deletes the `lemonade` namespace too, once nothing else is in it.
+It keeps the `lemonade` namespace, as `helm uninstall` does, and says how to delete it: `kubectl delete namespace lemonade`.

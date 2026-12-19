@@ -27,7 +27,6 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams,
 };
-use kube::core::discovery::v2::APIGroupDiscovery;
 use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -457,9 +456,6 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
             namespace: namespace.clone(),
             release: release.clone(),
         }));
-        if options.remove_models && namespace != "default" && !namespace.starts_with("kube-") {
-            steps.push(Step::Kube(Kube::DeleteNamespace(namespace.clone())));
-        }
     }
     steps
 }
@@ -501,10 +497,7 @@ impl Options {
                 .iter()
                 .any(|step| matches!(step, Step::Kube(Kube::Keys { .. })))
         {
-            confirm(plan.0.iter().find_map(|step| match step {
-                Step::Kube(Kube::DeleteNamespace(name)) => Some(name.as_str()),
-                _ => None,
-            }))?;
+            confirm()?;
         }
         if here.k3s == (K3s::Server { present: true })
             && options.keep_k3s == KeepK3s::No
@@ -560,20 +553,14 @@ impl Options {
     }
 }
 
-/// Asks, on a terminal, before the keys of every install on the cluster go, and with them
-/// `namespace`, if it's to go too.
-fn confirm(namespace: Option<&str>) -> Result<(), String> {
-    let also = namespace.map_or(String::new(), |name| {
-        format!(", and Namespace {name}, once nothing else is in it")
-    });
-    let refused = format!(
-        "l8s uninstall --remove-keys deletes every Lemonnetes User and key on the cluster, every install's, with the custom resource definitions{also}: type yes when asked, or pass --yes"
-    );
+/// Asks, on a terminal, before the keys of every install on the cluster go.
+fn confirm() -> Result<(), String> {
+    let refused = "l8s uninstall --remove-keys deletes every Lemonnetes User and key on the cluster, every install's, with the custom resource definitions: type yes when asked, or pass --yes".to_owned();
     if !std::io::stdin().is_terminal() {
         return Err(refused);
     }
     eprint!(
-        "l8s: --remove-keys deletes Lemonnetes's custom resource definitions, and with them every User and key on this cluster, every install's{also}. Type yes to go on: "
+        "l8s: --remove-keys deletes Lemonnetes's custom resource definitions, and with them every User and key on this cluster, every install's. Type yes to go on: "
     );
     let mut answer = String::new();
     std::io::stdin()
@@ -682,8 +669,20 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         ));
     }
     format!(
-        "l8s: uninstalled {release}.\nl8s: kept {}.{registries}",
-        kept.join("; ")
+        "l8s: uninstalled {release}.\nl8s: kept {}.{}{registries}",
+        kept.join("; "),
+        namespace_kept(namespace)
+    )
+}
+
+/// How to delete `namespace`, which uninstall keeps, as Helm does, on a line of its own; nothing for
+/// `default` or Kubernetes's own.
+fn namespace_kept(namespace: &str) -> String {
+    if namespace == "default" || namespace.starts_with("kube-") {
+        return String::new();
+    }
+    format!(
+        "\nl8s: kept Namespace {namespace}, as helm uninstall does: kubectl delete namespace {namespace} deletes it, with all that's left in it."
     )
 }
 
@@ -988,162 +987,6 @@ pub async fn delete_keys(client: Client, namespace: &str, release: &str) -> Resu
         )?;
     }
     Ok(())
-}
-
-/// Deletes Namespace `name`, if it's there and holds nothing but what Kubernetes puts in each:
-/// its root CA's config map and its default service account.
-pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> {
-    // Every kind the cluster serves in a namespace, so anything of anyone's keeps it; one that
-    // can't be listed keeps it too. Aggregated discovery reads them all at once, so no group can go
-    // between listing it and reading its kinds.
-    let finding = |e: kube::Error| {
-        format!("finding the kinds the cluster serves, to tell whether {name} is empty: {e}")
-    };
-    let mut groups = client
-        .list_core_api_versions_aggregated()
-        .await
-        .map_err(finding)?
-        .items;
-    groups.extend(
-        client
-            .list_api_groups_aggregated()
-            .await
-            .map_err(finding)?
-            .items,
-    );
-    let kinds = match namespaced_kinds(&groups) {
-        Ok(kinds) => kinds,
-        Err(why) => {
-            eprintln!("l8s: kept Namespace {name}, since l8s can't tell whether it's empty: {why}");
-            return Ok(());
-        }
-    };
-    let mut left = Vec::new();
-    for kind in kinds {
-        let listed = match Api::<DynamicObject>::namespaced_with(client.clone(), name, &kind)
-            .list(&ListParams::default())
-            .await
-        {
-            Ok(listed) => listed,
-            // Its definition went since discovery, and every object of the kind with it.
-            Err(kube::Error::Api(status)) if status.code == 404 => continue,
-            Err(e) => {
-                return Err(format!(
-                    "listing the {}s in {name}, to tell whether it's empty: {e}",
-                    kind.kind
-                ));
-            }
-        };
-        left.extend(
-            listed
-                .items
-                .into_iter()
-                .filter(|object| object.metadata.deletion_timestamp.is_none())
-                .filter_map(|object| object.metadata.name)
-                .filter(|object| {
-                    !matches!(
-                        (kind.kind.as_str(), object.as_str()),
-                        ("ConfigMap", "kube-root-ca.crt") | ("ServiceAccount", "default")
-                    )
-                })
-                .map(|object| format!("{} {object}", kind.kind)),
-        );
-    }
-    if !left.is_empty() {
-        eprintln!(
-            "l8s: kept Namespace {name}, which holds {}",
-            left.join(", ")
-        );
-        return Ok(());
-    }
-    gone(
-        Api::<Namespace>::all(client)
-            .delete(name, &DeleteParams::background())
-            .await
-            .map(drop),
-        "Namespace",
-        name,
-    )
-}
-
-/// The kinds `groups`, the cluster's aggregated discovery, serve in a namespace that can be listed,
-/// each once, in the most preferred version that serves it; or, as the error, why they may not be
-/// all of them: a group or version whose discovery isn't current, or a kind it doesn't describe.
-pub fn namespaced_kinds(groups: &[APIGroupDiscovery]) -> Result<Vec<ApiResource>, String> {
-    let mut kinds: Vec<ApiResource> = Vec::new();
-    let mut unsure = Vec::new();
-    for group in groups {
-        let name = group
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.name.as_deref())
-            .unwrap_or_default();
-        if group.versions.is_empty() {
-            unsure.push(format!("group {name:?}, which lists no version"));
-        }
-        for version in &group.versions {
-            let Some(number) = version.version.as_deref() else {
-                unsure.push(format!("a version of group {name:?} with no name"));
-                continue;
-            };
-            let api_version = if name.is_empty() {
-                number.to_owned()
-            } else {
-                format!("{name}/{number}")
-            };
-            // An aggregated API whose server is down stays in discovery as Stale, with the kinds it
-            // last listed, or none.
-            if version.freshness.as_deref() != Some("Current") {
-                unsure.push(format!(
-                    "{api_version}, whose discovery is {}",
-                    version.freshness.as_deref().unwrap_or("of no freshness")
-                ));
-                continue;
-            }
-            for resource in &version.resources {
-                // A parent of subresources alone has no kind to list, nor objects.
-                if !resource.verbs.iter().any(|verb| verb == "list") {
-                    continue;
-                }
-                let kind = resource
-                    .response_kind
-                    .as_ref()
-                    .and_then(|kind| kind.kind.as_deref())
-                    .filter(|kind| !kind.is_empty());
-                let plural = resource
-                    .resource
-                    .as_deref()
-                    .filter(|plural| !plural.is_empty());
-                let (Some(plural), Some(kind)) = (plural, kind) else {
-                    unsure.push(format!("a kind of {api_version} with no name"));
-                    continue;
-                };
-                match resource.scope.as_deref() {
-                    Some("Namespaced") => {}
-                    Some("Cluster") => continue,
-                    _ => {
-                        unsure.push(format!("{kind} of {api_version}, of no scope"));
-                        continue;
-                    }
-                }
-                if kind == "Event" || kinds.iter().any(|k| k.group == name && k.plural == plural) {
-                    continue;
-                }
-                kinds.push(ApiResource {
-                    group: name.to_owned(),
-                    version: number.to_owned(),
-                    api_version: api_version.clone(),
-                    kind: kind.to_owned(),
-                    plural: plural.to_owned(),
-                });
-            }
-        }
-    }
-    if unsure.is_empty() {
-        Ok(kinds)
-    } else {
-        Err(unsure.join("; "))
-    }
 }
 
 /// `deleted`, a deletion of `kind` `name`, as done when it was already gone.
@@ -1484,113 +1327,6 @@ mod tests {
             .unwrap();
         deleted.unwrap();
         assert!(policy.is_none(), "{policy:?}");
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn a_namespace_holding_anything_else_stays_whatever_its_kind() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
-        let name = format!("l8s-uninstall-test-{}", std::process::id());
-        let namespaces: Api<Namespace> = Api::all(client.clone());
-        namespaces
-            .create(
-                &kube::api::PostParams::default(),
-                &serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap(),
-            )
-            .await
-            .unwrap();
-        // A kind no fixed list of l8s's names: someone else's policy.
-        Api::<NetworkPolicy>::namespaced(client.clone(), &name)
-            .create(
-                &kube::api::PostParams::default(),
-                &serde_json::from_value(serde_json::json!({
-                    "metadata": {"name": "theirs"},
-                    "spec": {"podSelector": {}}
-                }))
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        delete_namespace(client.clone(), &name).await.unwrap();
-        let kept = namespaces.get(&name).await.unwrap();
-        namespaces
-            .delete(&name, &DeleteParams::default())
-            .await
-            .unwrap();
-        assert_eq!(kept.metadata.deletion_timestamp, None);
-        // With nothing but what Kubernetes puts in every namespace, it goes.
-        let empty = format!("{name}-empty");
-        namespaces
-            .create(
-                &kube::api::PostParams::default(),
-                &serde_json::from_value(serde_json::json!({"metadata": {"name": empty}})).unwrap(),
-            )
-            .await
-            .unwrap();
-        delete_namespace(client.clone(), &empty).await.unwrap();
-        let going = namespaces.get_opt(&empty).await.unwrap();
-        assert!(going.is_none_or(|n| n.metadata.deletion_timestamp.is_some()));
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn a_namespace_s_kinds_are_read_while_a_definition_comes_and_goes() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
-        let group = format!("l8s-race-{}.example.com", std::process::id());
-        let definition_name = format!("races.{group}");
-        let definitions: Api<CustomResourceDefinition> = Api::all(client.clone());
-        let definition: CustomResourceDefinition = serde_json::from_value(serde_json::json!({
-            "metadata": {"name": definition_name},
-            "spec": {
-                "group": group,
-                "scope": "Namespaced",
-                "names": {"plural": "races", "kind": "Race"},
-                "versions": [{"name": "v1", "served": true, "storage": true, "schema": {"openAPIV3Schema": {"type": "object"}}}]
-            }
-        }))
-        .unwrap();
-        // As another install, or another test, adds and removes its kinds while uninstall reads them.
-        let churn = tokio::spawn({
-            let (definitions, definition_name) = (definitions.clone(), definition_name.clone());
-            async move {
-                loop {
-                    let _ = definitions
-                        .create(&kube::api::PostParams::default(), &definition)
-                        .await;
-                    let _ = definitions
-                        .delete(&definition_name, &DeleteParams::default())
-                        .await;
-                }
-            }
-        });
-        let name = format!("l8s-uninstall-race-{}", std::process::id());
-        let mut failed = Vec::new();
-        for _ in 0..40 {
-            if let Err(e) = delete_namespace(client.clone(), &name).await {
-                failed.push(e);
-            }
-        }
-        churn.abort();
-        let _ = definitions
-            .delete(&definition_name, &DeleteParams::default())
-            .await;
-        assert!(failed.is_empty(), "{} of 40: {failed:?}", failed.len());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -2120,57 +1856,7 @@ mod tests {
     }
 
     #[test]
-    fn a_namespace_s_kinds_come_from_current_discovery_alone() {
-        // As k0s v1.37.2 answered /api and /apis, trimmed to a few kinds, and with an APIService
-        // whose Service isn't there.
-        let core = json!({"metadata": {}, "versions": [{"version": "v1", "freshness": "Current", "resources": [
-            {"resource": "configmaps", "responseKind": {"group": "", "version": "", "kind": "ConfigMap"}, "scope": "Namespaced", "verbs": ["create", "delete", "get", "list", "watch"]},
-            {"resource": "events", "responseKind": {"group": "", "version": "", "kind": "Event"}, "scope": "Namespaced", "verbs": ["create", "get", "list", "watch"]},
-            {"resource": "nodes", "responseKind": {"group": "", "version": "", "kind": "Node"}, "scope": "Cluster", "verbs": ["create", "get", "list", "watch"]}
-        ]}]});
-        let networking = json!({"metadata": {"name": "networking.k8s.io"}, "versions": [{"version": "v1", "freshness": "Current", "resources": [
-            {"resource": "networkpolicies", "responseKind": {"group": "", "version": "", "kind": "NetworkPolicy"}, "scope": "Namespaced", "verbs": ["create", "get", "list", "watch"]}
-        ]}]});
-        let stale = json!({"metadata": {"name": "stale.l8s-test.example.com"}, "versions": [{"version": "v1", "freshness": "Stale"}]});
-        let groups = |values: &[&Value]| -> Vec<APIGroupDiscovery> {
-            values
-                .iter()
-                .map(|value| serde_json::from_value((*value).clone()).unwrap())
-                .collect()
-        };
-        let kinds = namespaced_kinds(&groups(&[&core, &networking])).unwrap();
-        assert_eq!(
-            kinds
-                .iter()
-                .map(|kind| format!("{} {}", kind.api_version, kind.plural))
-                .collect::<Vec<_>>(),
-            ["v1 configmaps", "networking.k8s.io/v1 networkpolicies"]
-        );
-        // A stale group may hold kinds discovery no longer lists, so no list of them is whole.
-        let why = namespaced_kinds(&groups(&[&core, &networking, &stale])).unwrap_err();
-        assert!(why.contains("stale.l8s-test.example.com/v1"), "{why}");
-        let mut unnamed = core.clone();
-        unnamed["versions"][0]["resources"][0]["scope"] = Value::Null;
-        assert!(namespaced_kinds(&groups(&[&unnamed])).is_err());
-        // An APIService that serves only a subresource lists its parent with no kind, as
-        // apidiscovery/v2 allows, and no list verb, so it holds no object to keep a namespace.
-        let subresources = json!({"metadata": {"name": "custom.metrics.k8s.io"}, "versions": [{"version": "v1beta2", "freshness": "Current", "resources": [
-            {"resource": "pods", "responseKind": null, "scope": "Namespaced", "verbs": [], "subresources": [
-                {"subresource": "metrics", "responseKind": {"group": "custom.metrics.k8s.io", "version": "v1beta2", "kind": "MetricValueList"}, "verbs": ["get"]}
-            ]},
-            {"resource": "nodes", "responseKind": {}, "verbs": ["get"]}
-        ]}]});
-        assert_eq!(
-            namespaced_kinds(&groups(&[&core, &subresources])).map(|kinds| kinds.len()),
-            Ok(1)
-        );
-        let mut listable = subresources.clone();
-        listable["versions"][0]["resources"][1]["verbs"] = json!(["list"]);
-        assert!(namespaced_kinds(&groups(&[&listable])).is_err());
-    }
-
-    #[test]
-    fn it_deletes_neither_default_nor_kubernetes_s_own_namespaces() {
+    fn it_keeps_its_namespace_and_says_how_to_delete_it_unless_kubernetes_s_own() {
         let all = Options {
             remove_models: true,
             keys: Keys::RemoveUnasked,
@@ -2188,11 +1874,13 @@ mod tests {
                     cache: PathBuf::from("/home/alice/.cache/l8s"),
                 },
             );
-            let steps = plan(&host(K3s::Elsewhere, false), all, &settings).0;
+            let plan = plan(&host(K3s::Elsewhere, false), all, &settings).to_string();
+            assert!(!plan.contains("delete Namespace"), "{plan}");
+            let said = kept(&host(K3s::Elsewhere, false), all, &settings, false);
             assert_eq!(
-                steps.contains(&Step::Kube(Kube::DeleteNamespace(namespace.to_owned()))),
+                said.contains(&format!("kubectl delete namespace {namespace} deletes it")),
                 namespace == "lemonade",
-                "{steps:?}"
+                "{said}"
             );
         }
     }
