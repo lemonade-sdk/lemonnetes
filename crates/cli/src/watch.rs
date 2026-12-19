@@ -432,8 +432,8 @@ impl Host {
     }
 }
 
-/// An engine, as `l8s status` lists it, with its requests from the gateway's metrics, and its
-/// latest answer's speed from its Lemonade's.
+/// An engine, as `l8s status` lists it, with its slots and requests from the gateway's metrics,
+/// and its latest answer's speed from its Lemonade's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Engine {
     pub host: String,
@@ -450,17 +450,13 @@ impl Engine {
     fn of(
         engine: ModelDeployment,
         served: &BTreeMap<String, String>,
-        lemonades: &BTreeMap<String, Result<Lemonade, String>>,
         (queues, speeds): (&BTreeMap<String, Queue>, &BTreeMap<String, Speed>),
     ) -> Self {
         let name = engine.name_any();
-        let slots = lemonades
-            .get(&engine.spec.node)
-            .and_then(|l| l.as_ref().ok())
-            .and_then(|l| l.engines.get(&name))
-            .and_then(|r| r.slots);
+        let queue = queues.get(&name).copied();
         Self {
-            queue: queues.get(&name).copied(),
+            slots: queue.and_then(|q| q.slots),
+            queue,
             ready: status::condition(engine.status.as_ref(), "Ready").is_ok(),
             model: served
                 .get(&engine.spec.model)
@@ -474,7 +470,6 @@ impl Engine {
             speed: speeds.get(&name).copied(),
             service: engine.spec.engine_service.map(|s| s.name),
             host: engine.spec.node,
-            slots,
         }
     }
 }
@@ -536,7 +531,7 @@ impl Snapshot {
         let engines: Vec<Engine> = match engines {
             Ok((engines, served)) => engines
                 .into_iter()
-                .map(|engine| Engine::of(engine, &served, &lemonades, (&queues, &speeds)))
+                .map(|engine| Engine::of(engine, &served, (&queues, &speeds)))
                 .collect(),
             Err(e) => {
                 problems.push(format!("Engines: unknown, {e}"));
@@ -852,6 +847,31 @@ mod tests {
             lost[0].ends_with("  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  lost: its gateway pod stopped"),
             "{lost:?}"
         );
+    }
+
+    fn deployment(trusted_for: &[&str]) -> ModelDeployment {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "ModelDeployment",
+            "metadata": {"name": "lemonade-finance-1"},
+            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_engine_s_slots_are_the_gateway_s_whatever_its_recipe() {
+        let queues = live::parse_queues(concat!(
+            "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"running\"} 1\n",
+            "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"waiting\"} 0\n",
+            "l8s_gateway_engine_slots{engine=\"lemonade-finance-1\"} 4\n",
+        ));
+        let engine = Engine::of(
+            deployment(&["finance"]),
+            &BTreeMap::new(),
+            (&queues, &BTreeMap::new()),
+        );
+        assert_eq!(engine.slots, Some(4));
     }
 
     #[test]

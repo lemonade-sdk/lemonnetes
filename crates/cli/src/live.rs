@@ -108,10 +108,11 @@ pub struct Lemonade {
     pub engines: BTreeMap<String, Registered>,
 }
 
-/// An engine's requests running and waiting at the gateway, and its longest wait for a slot,
-/// which an older gateway doesn't give.
+/// An engine's slots at the gateway, its requests running and waiting there, and its longest wait
+/// for a slot; an older gateway gives neither its slots nor its longest wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Queue {
+    pub slots: Option<u64>,
     pub running: u64,
     pub waiting: u64,
     pub longest_wait: Option<Duration>,
@@ -335,7 +336,7 @@ fn label<'a>(labels: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// Each engine's requests and longest wait, from the gateway's metrics `text`.
+/// Each engine's slots, requests, and longest wait, from the gateway's metrics `text`.
 pub fn parse_queues(text: &str) -> BTreeMap<String, Queue> {
     let mut queues: BTreeMap<String, Queue> = BTreeMap::new();
     for (labels, value) in samples(text, "l8s_gateway_engine_requests") {
@@ -347,6 +348,11 @@ pub fn parse_queues(text: &str) -> BTreeMap<String, Queue> {
             Some("running") => queue.running = value.parse().unwrap_or_default(),
             Some("waiting") => queue.waiting = value.parse().unwrap_or_default(),
             _ => {}
+        }
+    }
+    for (labels, value) in samples(text, "l8s_gateway_engine_slots") {
+        if let Some(engine) = label(labels, "engine") {
+            queues.entry(engine.to_owned()).or_default().slots = value.parse().ok();
         }
     }
     for (labels, value) in samples(text, "l8s_gateway_engine_longest_wait_seconds") {
@@ -468,7 +474,7 @@ pub async fn node_exporter(client: Client, node: &str) -> Result<Vec<Card>, Stri
     Ok(parse_node_exporter(&text))
 }
 
-/// Each engine's requests and longest wait, from a running gateway pod's metrics.
+/// Each engine's slots, requests, and longest wait, from a running gateway pod's metrics.
 pub async fn queues(
     client: Client,
     settings: &Settings,
@@ -690,17 +696,19 @@ health {"all_models_loaded": []}
     }
 
     #[test]
-    fn the_gateway_s_metrics_give_each_engine_s_requests_and_longest_wait() {
+    fn the_gateway_s_metrics_give_each_engine_s_slots_requests_and_longest_wait() {
         let queues = parse_queues(concat!(
             "# TYPE l8s_gateway_engine_requests gauge\n",
             "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"running\"} 4\n",
             "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"waiting\"} 3\n",
+            "l8s_gateway_engine_slots{engine=\"lemonade-finance-1\"} 4\n",
             "l8s_gateway_engine_longest_wait_seconds{engine=\"lemonade-finance-1\"} 292.25\n",
             "l8s_gateway_engine_wait_seconds_count{engine=\"lemonade-finance-1\"} 9\n",
         ));
         assert_eq!(
             queues.get("lemonade-finance-1"),
             Some(&Queue {
+                slots: Some(4),
                 running: 4,
                 waiting: 3,
                 longest_wait: Some(Duration::from_millis(292_250))

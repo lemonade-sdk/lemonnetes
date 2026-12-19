@@ -704,8 +704,9 @@ mod tests {
         let (speeds, busy) = parse_lemonade_metrics(include_str!(
             "../../tests/fixtures/gateway-lemonade-metrics.txt"
         ));
-        let queue = |running| {
+        let queue = |slots, running| {
             Some(Queue {
+                slots: Some(slots),
                 running,
                 waiting: 0,
                 longest_wait: None,
@@ -733,7 +734,7 @@ mod tests {
                     tags: "public".to_owned(),
                     ready: true,
                     slots: Some(2),
-                    queue: queue(0),
+                    queue: queue(2, 0),
                     speed: None,
                     service: Some("lemonade-lemonade-host-1".to_owned()),
                 },
@@ -743,7 +744,7 @@ mod tests {
                     tags: "finance".to_owned(),
                     ready: true,
                     slots: Some(4),
-                    queue: queue(running),
+                    queue: queue(4, running),
                     speed: speeds.get("lemonade-finance-5304c89c").copied(),
                     service: Some("lemonade-lemonade".to_owned()),
                 },

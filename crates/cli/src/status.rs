@@ -1488,6 +1488,7 @@ mod tests {
         let queues = Ok(BTreeMap::from([(
             "lemonade-qwen-1".to_owned(),
             Queue {
+                slots: Some(2),
                 running: 2,
                 waiting: 3,
                 longest_wait: Some(std::time::Duration::from_secs(292)),
